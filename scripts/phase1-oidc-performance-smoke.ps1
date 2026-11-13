@@ -349,11 +349,11 @@ try {
     Invoke-KeycloakAdmin "Post" "/admin/realms/onecard-dev/roles" @{ name = "onecard-auditor" }
 
     Invoke-KeycloakAdmin "Post" "/admin/realms/onecard-dev/client-scopes" @{
-        name = "onecard.account.invoke"
+        name = "onecard.account.balance.read"
         protocol = "openid-connect"
     }
     $clientScopes = Invoke-KeycloakAdmin "Get" "/admin/realms/onecard-dev/client-scopes"
-    $serviceScope = $clientScopes | Where-Object name -eq "onecard.account.invoke" | Select-Object -First 1
+    $serviceScope = $clientScopes | Where-Object name -eq "onecard.account.balance.read" | Select-Object -First 1
     $roleScope = $clientScopes | Where-Object name -eq "roles" | Select-Object -First 1
     if (-not $serviceScope -or -not $roleScope) {
         throw "The temporary Keycloak realm did not create its service or role client scopes."
@@ -496,7 +496,7 @@ try {
     try {
         $serviceToken = Get-KeycloakToken $tokenUri @{
             grant_type = "client_credentials"
-            scope = "onecard.account.invoke"
+            scope = "onecard.account.balance.read"
         } $serviceBasic
         $scopeMissingToken = Get-KeycloakToken $tokenUri @{ grant_type = "client_credentials" } $serviceBasic
     } catch {
@@ -505,7 +505,7 @@ try {
     $userClaims = Get-JwtClaims $userToken.access_token
     $serviceClaims = Get-JwtClaims $serviceToken.access_token
     $hasAccountAudience = @($serviceClaims.aud) -contains "onecard-account-service"
-    $hasAccountScope = @($serviceClaims.scope -split '\s+') -contains "onecard.account.invoke"
+    $hasAccountScope = @($serviceClaims.scope -split '\s+') -contains "onecard.account.balance.read"
     $hasUserRole = @($userClaims.realm_access.roles) -contains "onecard-user"
     if ($userClaims.iss -ne $realmIssuer -or @($userClaims.aud) -notcontains "onecard-api" -or -not $hasUserRole) {
         throw "Keycloak user token claims did not match the Gateway issuer, audience, and role."
@@ -545,7 +545,7 @@ try {
     $env:ONECARD_KEYCLOAK_IT_ENABLED = "true"
     $env:ONECARD_KEYCLOAK_IT_CLIENT_ID = "onecard-transaction-to-account"
     $env:ONECARD_KEYCLOAK_IT_CLIENT_SECRET = $serviceClientSecret
-    $env:ONECARD_KEYCLOAK_IT_SCOPE = "onecard.account.invoke"
+    $env:ONECARD_KEYCLOAK_IT_SCOPE = "onecard.account.balance.read"
     $env:ONECARD_KEYCLOAK_IT_TOKEN_URI = $tokenUri
     $env:ONECARD_KEYCLOAK_IT_ISSUER = $realmIssuer
     $env:ONECARD_KEYCLOAK_IT_JWK_SET_URI = $jwkSetUri

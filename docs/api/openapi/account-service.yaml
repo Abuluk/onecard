@@ -1,0 +1,1976 @@
+openapi: 3.1.0
+info:
+  title: OneCard Account Service
+  version: 1.0.0
+  description: Private service-to-service account, card, balance, and stored-value ledger API.
+servers:
+  - url: /
+    description: The caller resolves the account service through private service discovery.
+tags:
+  - name: Accounts
+    description: Account lifecycle and balance operations.
+  - name: Cards
+    description: Opaque card credential registration, binding, and lifecycle.
+  - name: Funds
+    description: Idempotent stored-value posting and reversal operations.
+  - name: Operations
+    description: Resolve the durable result of an account operation.
+paths:
+  /api/account/internal/v1/accounts:
+    post:
+      operationId: createAccount
+      summary: Create a stored-value account
+      description: Creates an active CNY account using an internal UUID and a stable external subject reference without copying personal master data.
+      tags: [Accounts]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.card.manage
+      requestBody:
+        $ref: '#/components/requestBodies/CreateAccountDTO'
+      responses:
+        '201':
+          description: The account was created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  subjectSource: campus-directory
+                  subjectRef: subject-83217
+                  status: ACTIVE
+                  currency: CNY
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation creates one account and is not paginated.
+      x-onecard-idempotency:
+        mode: required
+        description: The caller-generated operationId is reused for retries; matching requests return the first account result and changed content returns HTTP 409.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: VALIDATION_ERROR
+          httpStatus: 400
+          meaning: An account creation field is invalid.
+          trigger: The subject source, subject reference, or currency violates the request constraints.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to manage accounts.
+          trigger: The token lacks the account management scope or its azp is not an approved caller.
+          retryable: false
+        - code: CONFLICT
+          httpStatus: 409
+          meaning: The operation identifier conflicts with a previously submitted request.
+          trigger: The same operationId is bound to a different normalized request digest.
+          retryable: false
+  /api/account/internal/v1/accounts/{accountId}:
+    get:
+      operationId: getAccount
+      summary: Read an account lifecycle record
+      description: Returns the account's external subject reference, CNY currency, and lifecycle state to an approved service caller.
+      tags: [Accounts]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.balance.read
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: The account lifecycle record was returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  subjectSource: campus-directory
+                  subjectRef: subject-83217
+                  status: ACTIVE
+                  currency: CNY
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation returns one account record and is not paginated.
+      x-onecard-idempotency:
+        mode: not_applicable
+        description: This read operation does not change account state.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to read account lifecycle state.
+          trigger: The token lacks balance.read or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The account does not exist.
+          trigger: No account has the supplied accountId.
+          retryable: false
+  /api/account/internal/v1/accounts/{accountId}/balance:
+    get:
+      operationId: getAccountBalance
+      summary: Read an account balance
+      description: Returns posted, available, and reserved CNY balances for an account the calling service is authorized to access.
+      tags: [Accounts]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.balance.read
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: The balance was returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountBalanceResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  currency: CNY
+                  bookBalance: '12.34'
+                  availableBalance: '10.00'
+                  reservedBalance: '2.34'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation returns one account balance and is not paginated.
+      x-onecard-idempotency:
+        mode: not_applicable
+        description: This operation only reads a balance and does not change account state.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller cannot read this account balance.
+          trigger: The token lacks balance.read or its azp is not approved for this operation.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The requested account does not exist.
+          trigger: No account has the supplied accountId.
+          retryable: false
+  /api/account/internal/v1/accounts/{accountId}/status:
+    patch:
+      operationId: changeAccountStatus
+      summary: Change an account status
+      description: Applies an allowed account status transition, records the caller and reason, and checks close-account balance, reservation, pending-operation, and active-card conditions.
+      tags: [Accounts]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.card.manage
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      requestBody:
+        $ref: '#/components/requestBodies/ChangeAccountStatusDTO'
+      responses:
+        '200':
+          description: The account status was changed or already matched the requested status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  subjectSource: campus-directory
+                  subjectRef: subject-83217
+                  status: FROZEN
+                  currency: CNY
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation changes one account status and is not paginated.
+      x-onecard-idempotency:
+        mode: required
+        description: The operationId is persisted with the normalized status-change request so retries return the original result.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: VALIDATION_ERROR
+          httpStatus: 400
+          meaning: The target status or reason is invalid.
+          trigger: The target status is not a supported account status or the required reason is blank.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to manage account status.
+          trigger: The token lacks card.manage or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The account does not exist.
+          trigger: No account has the supplied accountId.
+          retryable: false
+        - code: CONFLICT
+          httpStatus: 409
+          meaning: The status transition is invalid or the account cannot be closed.
+          trigger: The transition is not in the approved matrix or close conditions are not satisfied.
+          retryable: false
+  /api/account/internal/v1/cards:
+    post:
+      operationId: registerCard
+      summary: Register a card credential
+      description: Registers an issuer-scoped random opaque card token, stores no printed card number or magnetic-stripe value, and returns only the internal card UUID.
+      tags: [Cards]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.card.manage
+      requestBody:
+        $ref: '#/components/requestBodies/RegisterCardDTO'
+      responses:
+        '201':
+          description: The card credential was registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  cardId: 7d444840-9dc0-11d1-b245-5ffdce74fad2
+                  issuer: campus-card-issuer
+                  status: ACTIVE
+                  accountId: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation registers one card and is not paginated.
+      x-onecard-idempotency:
+        mode: required
+        description: The caller-generated operationId is reused for retries; the card token is not returned in any response or log.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: VALIDATION_ERROR
+          httpStatus: 400
+          meaning: The issuer or token is invalid.
+          trigger: The request does not contain a valid opaque issuer token.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to manage cards.
+          trigger: The token lacks card.manage or its azp is not an approved caller.
+          retryable: false
+        - code: CONFLICT
+          httpStatus: 409
+          meaning: The card token or operation identifier is already registered.
+          trigger: The issuer-scoped token exists or the same operationId has different request content.
+          retryable: false
+  /api/account/internal/v1/cards/{cardId}:
+    get:
+      operationId: getCard
+      summary: Read card lifecycle metadata
+      description: Returns issuer namespace, card state, and current account binding without revealing the issuer token.
+      tags: [Cards]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.balance.read
+      parameters:
+        - $ref: '#/components/parameters/CardId'
+      responses:
+        '200':
+          description: Card lifecycle metadata was returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  cardId: 7d444840-9dc0-11d1-b245-5ffdce74fad2
+                  issuer: campus-card-issuer
+                  status: ACTIVE
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation returns one card record and is not paginated.
+      x-onecard-idempotency:
+        mode: not_applicable
+        description: This read operation does not change card state.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to read card lifecycle state.
+          trigger: The token lacks balance.read or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The card does not exist.
+          trigger: No card has the supplied cardId.
+          retryable: false
+  /api/account/internal/v1/cards/{cardId}/status:
+    patch:
+      operationId: changeCardStatus
+      summary: Change a card status
+      description: Applies an allowed card status transition with an audit reason; a non-active card cannot initiate a new debit or reservation.
+      tags: [Cards]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.card.manage
+      parameters:
+        - $ref: '#/components/parameters/CardId'
+      requestBody:
+        $ref: '#/components/requestBodies/ChangeCardStatusDTO'
+      responses:
+        '200':
+          description: The card status was changed or already matched the requested status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  cardId: 7d444840-9dc0-11d1-b245-5ffdce74fad2
+                  issuer: campus-card-issuer
+                  status: LOST
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation changes one card status and is not paginated.
+      x-onecard-idempotency:
+        mode: required
+        description: The operationId is persisted with the normalized status-change request so retries return the original result.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: VALIDATION_ERROR
+          httpStatus: 400
+          meaning: The target card status or reason is invalid.
+          trigger: The status is unsupported or the required reason is blank.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to manage cards.
+          trigger: The token lacks card.manage or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The card does not exist.
+          trigger: No card has the supplied cardId.
+          retryable: false
+        - code: CONFLICT
+          httpStatus: 409
+          meaning: The card status transition is invalid.
+          trigger: The requested transition is not in the approved card state matrix.
+          retryable: false
+  /api/account/internal/v1/accounts/{accountId}/cards/{cardId}:
+    put:
+      operationId: bindCardToAccount
+      summary: Bind a card to an account
+      description: Binds one active card to one active account; an account may have multiple active cards, but a card can belong to only one account at a time.
+      tags: [Cards]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.card.manage
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '#/components/parameters/CardId'
+      requestBody:
+        $ref: '#/components/requestBodies/BindCardDTO'
+      responses:
+        '200':
+          description: The card is bound to the account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  cardId: 7d444840-9dc0-11d1-b245-5ffdce74fad2
+                  issuer: campus-card-issuer
+                  status: ACTIVE
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation changes one card binding and is not paginated.
+      x-onecard-idempotency:
+        mode: required
+        description: The operationId is persisted with the normalized binding request so retries return the original result.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: VALIDATION_ERROR
+          httpStatus: 400
+          meaning: The binding reason is invalid.
+          trigger: The binding reason is blank or exceeds its documented limit.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to manage cards.
+          trigger: The token lacks card.manage or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The account or card does not exist.
+          trigger: Either referenced identifier has no matching record.
+          retryable: false
+        - code: CONFLICT
+          httpStatus: 409
+          meaning: The account or card cannot be bound in its current state.
+          trigger: The account or card is not active, or the card is already bound to another account.
+          retryable: false
+    delete:
+      operationId: unbindCardFromAccount
+      summary: Unbind a card from an account
+      description: Ends the current card-account binding and records the caller and reason without deleting card or account history.
+      tags: [Cards]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.card.manage
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '#/components/parameters/CardId'
+        - name: operationId
+          in: query
+          required: true
+          description: Stable identifier for this unbinding operation, reused for retries.
+          example: op_01J8Z7Y9UNBIND
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+        - name: reason
+          in: query
+          required: true
+          description: Operator-provided reason for ending the binding; do not include personal data.
+          example: Card replaced
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+      responses:
+        '200':
+          description: The card is no longer bound to the account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation changes one binding and is not paginated.
+      x-onecard-idempotency:
+        mode: required
+        description: Repeated operationId and reason return the same successful unbinding result.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to manage cards.
+          trigger: The token lacks card.manage or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The account or card does not exist.
+          trigger: Either referenced identifier has no matching record.
+          retryable: false
+  /api/account/internal/v1/funds/credits:
+    post:
+      operationId: creditAccountFunds
+      summary: Credit account funds
+      description: Posts a balanced journal debiting the top-up clearing control account and crediting the customer's available stored-value liability.
+      tags: [Funds]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.funds.credit
+      requestBody:
+        $ref: '#/components/requestBodies/CreditFundsDTO'
+      responses:
+        '200':
+          description: The first committed result for this operation identifier.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountOperationResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  operationId: op_01J8Z7Y9CREDIT
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  operationType: CREDIT
+                  status: POSTED
+                  amount: '12.34'
+                  currency: CNY
+                  journalId: 0f31c124-2943-4bb0-9dc3-1188c5a90f65
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This command returns one operation result and is not paginated.
+      x-onecard-idempotency:
+        mode: required
+        description: A stable caller-generated operationId is reused for retries; matching normalized content returns the first result and changed content returns HTTP 409.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: VALIDATION_ERROR
+          httpStatus: 400
+          meaning: The amount, currency, or source reference is invalid.
+          trigger: Amount is non-positive, has more than two decimals, exceeds DECIMAL(19,2), or currency is not CNY.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to credit funds.
+          trigger: The token lacks funds.credit or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The target account does not exist.
+          trigger: No account has the supplied accountId.
+          retryable: false
+        - code: CONFLICT
+          httpStatus: 409
+          meaning: The operation identifier conflicts or the account cannot receive funds.
+          trigger: The idempotency digest differs, the account is closed, or its ledger balance would exceed database precision.
+          retryable: false
+  /api/account/internal/v1/funds/debits:
+    post:
+      operationId: debitAccountFunds
+      summary: Debit account funds
+      description: Posts a balanced journal debiting the customer's available stored-value liability and crediting the merchant settlement control account.
+      tags: [Funds]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.funds.debit
+      requestBody:
+        $ref: '#/components/requestBodies/DebitFundsDTO'
+      responses:
+        '200':
+          description: The first committed result for this operation identifier.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountOperationResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  operationId: op_01J8Z7Y9DEBIT
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  operationType: DEBIT
+                  status: POSTED
+                  amount: '3.00'
+                  currency: CNY
+                  journalId: e836b4b4-f221-45f0-b7d0-24f5f62ba272
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This command returns one operation result and is not paginated.
+      x-onecard-idempotency:
+        mode: required
+        description: A stable caller-generated operationId is reused for retries; matching normalized content returns the first result and changed content returns HTTP 409.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: VALIDATION_ERROR
+          httpStatus: 400
+          meaning: The amount, currency, or source reference is invalid.
+          trigger: Amount is non-positive, has more than two decimals, exceeds DECIMAL(19,2), or currency is not CNY.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to debit funds.
+          trigger: The token lacks funds.debit or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The account or card does not exist.
+          trigger: Either referenced identifier has no matching record.
+          retryable: false
+        - code: CONFLICT
+          httpStatus: 409
+          meaning: The request conflicts with account, card, or balance state.
+          trigger: The account or card is not active, the available balance is insufficient, or the operation identifier conflicts.
+          retryable: false
+  /api/account/internal/v1/funds/reversals:
+    post:
+      operationId: reverseAccountFunds
+      summary: Reverse a posted account operation
+      description: Appends a balanced reversal journal for a posted debit; partial and repeated partial reversals are allowed up to the original amount, and a closed account's credit is posted to refund suspense.
+      tags: [Funds]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.funds.reverse
+      requestBody:
+        $ref: '#/components/requestBodies/ReverseFundsDTO'
+      responses:
+        '200':
+          description: The first committed result for this reversal operation identifier.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountOperationResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  operationId: op_01J8Z7Y9REFUND
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  operationType: REVERSAL
+                  status: POSTED
+                  amount: '1.00'
+                  currency: CNY
+                  journalId: 2d37528b-0bb0-4c89-a45a-df2b0bb10c3d
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This command returns one reversal result and is not paginated.
+      x-onecard-idempotency:
+        mode: required
+        description: The reversal uses a new stable operationId and retains the original debit operation reference for retries and audit.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: VALIDATION_ERROR
+          httpStatus: 400
+          meaning: The reversal amount or reason is invalid.
+          trigger: Amount is non-positive, has more than two decimals, or the reason is blank.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to reverse funds.
+          trigger: The token lacks funds.reverse or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The account or original operation does not exist.
+          trigger: Either referenced identifier has no matching record.
+          retryable: false
+        - code: CONFLICT
+          httpStatus: 409
+          meaning: The original operation cannot be reversed by this amount or status.
+          trigger: The original operation is not a posted debit or cumulative reversals would exceed its amount.
+          retryable: false
+  /api/account/internal/v1/operations/{operationId}:
+    get:
+      operationId: getAccountOperation
+      summary: Read an account operation result
+      description: Resolves the durable result after a caller timeout; only a service client with the balance-read scope and an approved client identity may query operations.
+      tags: [Operations]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.balance.read
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          description: Stable operation identifier supplied before the first write attempt.
+          example: op_01J8Z7Y9DEBIT
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        '200':
+          description: The persisted account operation result was returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountOperationResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  operationId: op_01J8Z7Y9DEBIT
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  operationType: DEBIT
+                  status: POSTED
+                  amount: '3.00'
+                  currency: CNY
+                  journalId: e836b4b4-f221-45f0-b7d0-24f5f62ba272
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation returns one stored operation result and is not paginated.
+      x-onecard-idempotency:
+        mode: not_applicable
+        description: This read operation resolves a previously supplied operationId and has no side effects.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller cannot read the referenced operation.
+          trigger: The token lacks balance.read or its azp is not approved for this operation.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The operation identifier does not exist.
+          trigger: No account operation has the supplied operationId.
+          retryable: false
+  /api/account/internal/v1/reservations/{reservationId}:
+    get:
+      operationId: getAccountReservation
+      summary: Read a reservation state
+      description: Resolves the current amount, remaining value, device binding, and NEED_REVIEW state for an authorized reservation caller.
+      tags: [Funds]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.reserve.manage
+      parameters:
+        - name: reservationId
+          in: path
+          required: true
+          description: Internal UUID of the reservation to inspect.
+          example: 8dcf0f0a-34e1-4ed0-8ab0-44d7483f1a8b
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The reservation state was returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  reservationId: 8dcf0f0a-34e1-4ed0-8ab0-44d7483f1a8b
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  cardId: 7d444840-9dc0-11d1-b245-5ffdce74fad2
+                  deviceId: terminal-17
+                  amount: '6.00'
+                  remainingAmount: '6.00'
+                  currency: CNY
+                  tokenVersion: 3
+                  expiresAt: '2026-11-14T03:00:00Z'
+                  status: NEED_REVIEW
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation returns one reservation and is not paginated.
+      x-onecard-idempotency:
+        mode: not_applicable
+        description: This read operation does not change reservation state.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to read reservations.
+          trigger: The token lacks reserve.manage or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The reservation does not exist.
+          trigger: No reservation has the supplied reservationId.
+          retryable: false
+  /api/account/internal/v1/reservations:
+    post:
+      operationId: createAccountReservation
+      summary: Reserve account funds for an offline device
+      description: Moves funds from available to reserved liability for one active card and device; expiry alone never releases the reserved amount.
+      tags: [Funds]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.reserve.manage
+      requestBody:
+        $ref: '#/components/requestBodies/CreateReservationDTO'
+      responses:
+        '200':
+          description: The durable reservation state was returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  reservationId: 8dcf0f0a-34e1-4ed0-8ab0-44d7483f1a8b
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  cardId: 7d444840-9dc0-11d1-b245-5ffdce74fad2
+                  deviceId: terminal-17
+                  amount: '6.00'
+                  remainingAmount: '6.00'
+                  currency: CNY
+                  tokenVersion: 3
+                  expiresAt: '2026-11-14T03:00:00Z'
+                  status: ACTIVE
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This command creates one account reservation and returns its complete current state.
+      x-onecard-idempotency:
+        mode: required
+        description: Reusing the same operationId and request returns the first reservation; changed request content returns HTTP 409.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: VALIDATION_ERROR
+          httpStatus: 400
+          meaning: The reservation amount or expiry is invalid.
+          trigger: The amount is not a positive two-decimal CNY value or expiry is not in the future.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to manage account reservations.
+          trigger: The token lacks reserve.manage or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The account or card does not exist.
+          trigger: Either referenced identifier has no matching record.
+          retryable: false
+        - code: CONFLICT
+          httpStatus: 409
+          meaning: Account or card state cannot support the requested reservation.
+          trigger: The account or card is not active, the card is not bound to the account, or available balance is insufficient.
+          retryable: false
+  /api/account/internal/v1/reservations/{reservationId}/settlements:
+    post:
+      operationId: settleAccountReservation
+      summary: Settle or hold a reserved amount for review
+      description: Posts an approved partial or full reserved amount to merchant settlement, or marks the reservation NEED_REVIEW without releasing any funds.
+      tags: [Funds]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.reserve.manage
+      parameters:
+        - name: reservationId
+          in: path
+          required: true
+          description: Internal UUID of the reservation being settled or held for review.
+          example: 8dcf0f0a-34e1-4ed0-8ab0-44d7483f1a8b
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        $ref: '#/components/requestBodies/SettleReservationDTO'
+      responses:
+        '200':
+          description: The resulting durable reservation state was returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  reservationId: 8dcf0f0a-34e1-4ed0-8ab0-44d7483f1a8b
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  cardId: 7d444840-9dc0-11d1-b245-5ffdce74fad2
+                  deviceId: terminal-17
+                  amount: '6.00'
+                  remainingAmount: '4.00'
+                  currency: CNY
+                  tokenVersion: 3
+                  expiresAt: '2026-11-14T03:00:00Z'
+                  status: ACTIVE
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This command returns one reservation and does not return a collection.
+      x-onecard-idempotency:
+        mode: required
+        description: Each settlement or review action has a stable operationId; matching retries return the first result.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: VALIDATION_ERROR
+          httpStatus: 400
+          meaning: The settlement amount or decision is invalid.
+          trigger: The amount is not a positive two-decimal CNY value or the decision is unsupported.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to manage account reservations.
+          trigger: The token lacks reserve.manage or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The reservation does not exist.
+          trigger: No reservation has the supplied reservationId.
+          retryable: false
+        - code: CONFLICT
+          httpStatus: 409
+          meaning: The settlement conflicts with the remaining reservation or account state.
+          trigger: The amount exceeds the remaining reserved value or the account is closed.
+          retryable: false
+  /api/account/internal/v1/reservations/{reservationId}/releases:
+    post:
+      operationId: releaseAccountReservation
+      summary: Release a reserved amount explicitly
+      description: Returns a partial or full unresolved reservation to available liability; release is explicit, idempotent, and audited with a reason.
+      tags: [Funds]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.reserve.manage
+      parameters:
+        - name: reservationId
+          in: path
+          required: true
+          description: Internal UUID of the reservation being released.
+          example: 8dcf0f0a-34e1-4ed0-8ab0-44d7483f1a8b
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        $ref: '#/components/requestBodies/ReleaseReservationDTO'
+      responses:
+        '200':
+          description: The resulting durable reservation state was returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  reservationId: 8dcf0f0a-34e1-4ed0-8ab0-44d7483f1a8b
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  cardId: 7d444840-9dc0-11d1-b245-5ffdce74fad2
+                  deviceId: terminal-17
+                  amount: '6.00'
+                  remainingAmount: '0.00'
+                  currency: CNY
+                  tokenVersion: 3
+                  expiresAt: '2026-11-14T03:00:00Z'
+                  status: RELEASED
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This command returns one reservation and is not paginated.
+      x-onecard-idempotency:
+        mode: required
+        description: Each release action has a stable operationId; a repeated matching request returns the original result.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: VALIDATION_ERROR
+          httpStatus: 400
+          meaning: The release amount or audit reason is invalid.
+          trigger: The amount is not positive with two decimals or the reason is blank.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to manage account reservations.
+          trigger: The token lacks reserve.manage or its azp is not an approved caller.
+          retryable: false
+        - code: NOT_FOUND
+          httpStatus: 404
+          meaning: The reservation does not exist.
+          trigger: No reservation has the supplied reservationId.
+          retryable: false
+        - code: CONFLICT
+          httpStatus: 409
+          meaning: The release conflicts with the remaining reservation or account state.
+          trigger: The amount exceeds remaining value or the account is closed.
+          retryable: false
+components:
+  parameters:
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      description: Internal UUID of the stored-value account.
+      example: 550e8400-e29b-41d4-a716-446655440000
+      schema:
+        type: string
+        format: uuid
+    CardId:
+      name: cardId
+      in: path
+      required: true
+      description: Internal UUID of the registered card credential; the issuer token is never used as a path identifier.
+      example: 7d444840-9dc0-11d1-b245-5ffdce74fad2
+      schema:
+        type: string
+        format: uuid
+  requestBodies:
+    CreateAccountDTO:
+      required: true
+      description: Create an active account for an external subject using only a stable reference, not personal master data.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CreateAccountDTO'
+          example:
+            operationId: op_01J8Z7Y9CREATE
+            subjectSource: campus-directory
+            subjectRef: subject-83217
+            currency: CNY
+    ChangeAccountStatusDTO:
+      required: true
+      description: Idempotent account status transition with a required audit reason.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ChangeAccountStatusDTO'
+          example:
+            operationId: op_01J8Z7Y9FREEZE
+            targetStatus: FROZEN
+            reason: Account review
+    RegisterCardDTO:
+      required: true
+      description: Register a random opaque issuer token; do not submit printed card numbers or magnetic-stripe values.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RegisterCardDTO'
+          example:
+            operationId: op_01J8Z7Y9CARD
+            issuer: campus-card-issuer
+            cardToken: opaque-token-example-001
+    ChangeCardStatusDTO:
+      required: true
+      description: Idempotent card status transition with a required audit reason.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ChangeCardStatusDTO'
+          example:
+            operationId: op_01J8Z7Y9LOST
+            targetStatus: LOST
+            reason: Card reported missing
+    BindCardDTO:
+      required: true
+      description: Bind an active card to an active account with an audit reason.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/BindCardDTO'
+          example:
+            operationId: op_01J8Z7Y9BIND
+            reason: Initial card assignment
+    CreditFundsDTO:
+      required: true
+      description: Idempotent positive CNY credit instruction for a confirmed top-up or settlement event.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CreditFundsDTO'
+          example:
+            operationId: op_01J8Z7Y9CREDIT
+            accountId: 550e8400-e29b-41d4-a716-446655440000
+            amount: '12.34'
+            currency: CNY
+            sourceType: TOP_UP
+            sourceRef: topup-90017
+    DebitFundsDTO:
+      required: true
+      description: Idempotent positive CNY debit instruction tied to an active account and card.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/DebitFundsDTO'
+          example:
+            operationId: op_01J8Z7Y9DEBIT
+            accountId: 550e8400-e29b-41d4-a716-446655440000
+            cardId: 7d444840-9dc0-11d1-b245-5ffdce74fad2
+            amount: '3.00'
+            currency: CNY
+            sourceType: CAMPUS_CARD_CONSUMPTION
+            sourceRef: txn-77102
+    ReverseFundsDTO:
+      required: true
+      description: Idempotent partial or full reversal of a posted debit, with a required business reason.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ReverseFundsDTO'
+          example:
+            operationId: op_01J8Z7Y9REFUND
+            accountId: 550e8400-e29b-41d4-a716-446655440000
+            originalOperationId: op_01J8Z7Y9DEBIT
+            amount: '1.00'
+            currency: CNY
+            sourceType: REFUND
+            sourceRef: refund-3354
+            reason: Partial purchase refund
+    CreateReservationDTO:
+      required: true
+      description: Reserve available CNY against one active card and device; expiry does not release funds automatically.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CreateReservationDTO'
+          example:
+            operationId: op_01J8Z7Y9RESERVE
+            accountId: 550e8400-e29b-41d4-a716-446655440000
+            cardId: 7d444840-9dc0-11d1-b245-5ffdce74fad2
+            deviceId: terminal-17
+            amount: '6.00'
+            currency: CNY
+            tokenVersion: 3
+            expiresAt: '2026-11-14T03:00:00Z'
+    SettleReservationDTO:
+      required: true
+      description: Post a partial or full reserved amount or retain the reservation for explicit review.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SettleReservationDTO'
+          example:
+            operationId: op_01J8Z7Y9SETTLE
+            sourceRef: offline-txn-771
+            decision: POSTED
+            amount: '2.00'
+            reason: Risk review approved
+    ReleaseReservationDTO:
+      required: true
+      description: Explicitly release some or all remaining reserved value with an audit reason.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ReleaseReservationDTO'
+          example:
+            operationId: op_01J8Z7Y9RELEASE
+            amount: '1.00'
+            reason: Offline transaction rejected
+  responses:
+    ValidationError:
+      description: Request validation failed; the Result data field is null.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ResultVO'
+          example:
+            code: VALIDATION_ERROR
+            message: Request validation failed
+            data: null
+    Unauthorized:
+      description: Authentication is required; the Result data field is null.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ResultVO'
+          example:
+            code: AUTHENTICATION_REQUIRED
+            message: Authentication is required
+            data: null
+    Forbidden:
+      description: Access is denied; the Result data field is null.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ResultVO'
+          example:
+            code: ACCESS_DENIED
+            message: Access is denied
+            data: null
+    NotFound:
+      description: The requested resource was not found; the Result data field is null.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ResultVO'
+          example:
+            code: NOT_FOUND
+            message: Resource was not found
+            data: null
+    Conflict:
+      description: The request conflicts with the current account state or an earlier operation; the Result data field is null.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ResultVO'
+          example:
+            code: CONFLICT
+            message: Request conflicts with current state
+            data: null
+    InternalError:
+      description: An unexpected internal error occurred; the Result data field is null.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ResultVO'
+          example:
+            code: INTERNAL_ERROR
+            message: An unexpected error occurred
+            data: null
+  securitySchemes:
+    accountServiceOAuth:
+      type: oauth2
+      description: Client credentials for a service explicitly allowed to invoke the operation scope.
+      flows:
+        clientCredentials:
+          tokenUrl: https://identity.example.invalid/oauth/token
+          scopes:
+            onecard.account.balance.read: Read account and card state and balances.
+            onecard.account.card.manage: Create accounts, register cards, and manage card/account state.
+            onecard.account.funds.credit: Post account credits.
+            onecard.account.funds.debit: Post campus card consumption debits.
+            onecard.account.funds.reverse: Post partial or full reversals.
+            onecard.account.reserve.manage: Create, settle, and release account reservations.
+  schemas:
+    ResultVO:
+      type: object
+      description: Standard OneCard result envelope.
+      required: [code, message, data]
+      properties:
+        code:
+          type: string
+          description: Stable success or error code; success uses SUCCESS.
+          example: SUCCESS
+        message:
+          type: string
+          description: Human-readable result summary with no sensitive values.
+          example: success
+        data:
+          description: Typed result payload on success or null on failure.
+          anyOf:
+            - type: object
+              description: Typed success payload.
+            - type: 'null'
+              description: No payload is returned for an error.
+    AccountVO:
+      type: object
+      description: Account identity and lifecycle state without personal master data.
+      required: [accountId, subjectSource, subjectRef, status, currency]
+      properties:
+        accountId:
+          type: string
+          format: uuid
+          description: Internal account UUID generated by the account service.
+        subjectSource:
+          type: string
+          description: Stable identifier of the external subject authority.
+        subjectRef:
+          type: string
+          description: Stable opaque subject reference from that authority; multiple accounts may use the same subject reference.
+        status:
+          type: string
+          enum: [ACTIVE, FROZEN, CLOSED]
+          description: Account state controlling new debits, reservations, and account closure.
+        currency:
+          type: string
+          enum: [CNY]
+          description: ISO 4217 currency code; the initial stored-value ledger supports CNY only.
+    CardVO:
+      type: object
+      description: Registered card credential metadata; never includes the issuer token.
+      required: [cardId, issuer, status, accountId]
+      properties:
+        cardId:
+          type: string
+          format: uuid
+          description: Internal card UUID generated by the account service.
+        issuer:
+          type: string
+          description: Issuer namespace used to enforce uniqueness of opaque card tokens.
+        status:
+          type: string
+          enum: [ACTIVE, LOST, FROZEN, CANCELLED]
+          description: Card state controlling new consumption and reservation requests.
+        accountId:
+          description: Bound account UUID, or null when the card is unbound.
+          anyOf:
+            - type: string
+              format: uuid
+              description: Internal UUID of the bound account.
+            - type: 'null'
+              description: No account is currently bound to this card.
+    AccountBalanceVO:
+      type: object
+      description: Posted, spendable, and reserved account balance components.
+      required: [accountId, currency, bookBalance, availableBalance, reservedBalance]
+      properties:
+        accountId:
+          type: string
+          format: uuid
+          description: Internal account UUID for the balance projection.
+        currency:
+          type: string
+          enum: [CNY]
+          description: ISO 4217 currency code for all balance amounts.
+        bookBalance:
+          type: string
+          pattern: '^\d{1,17}\.\d{2}$'
+          description: Posted customer stored-value liability; equals availableBalance plus reservedBalance, formatted to two decimals.
+        availableBalance:
+          type: string
+          pattern: '^\d{1,17}\.\d{2}$'
+          description: Posted balance available for a new debit, formatted to two decimals.
+        reservedBalance:
+          type: string
+          pattern: '^\d{1,17}\.\d{2}$'
+          description: Posted balance held for unresolved reservations, formatted to two decimals.
+    AccountOperationVO:
+      type: object
+      description: Durable result of a credit, debit, reversal, reservation, reservation settlement, or release operation.
+      required: [operationId, accountId, operationType, status, amount, currency, journalId]
+      properties:
+        operationId:
+          type: string
+          description: Stable caller-generated operation identifier reused for retries.
+        accountId:
+          type: string
+          format: uuid
+          description: Account affected by the posted operation.
+        operationType:
+          type: string
+          enum: [CREDIT, DEBIT, REVERSAL, RESERVATION, RESERVATION_SETTLEMENT, RESERVATION_RELEASE]
+          description: Durable account operation category.
+        status:
+          type: string
+          enum: [POSTED, NEED_REVIEW]
+          description: The operation is posted, or its reserved funds remain held for review.
+        amount:
+          type: string
+          pattern: '^\d{1,17}\.\d{2}$'
+          description: Positive operation amount in the operation currency, formatted to two decimals.
+        currency:
+          type: string
+          enum: [CNY]
+          description: ISO 4217 currency code for the journal.
+        journalId:
+          description: Immutable journal identifier, or null for a committed NEED_REVIEW status change with no balance movement.
+          anyOf:
+            - type: string
+              format: uuid
+              description: Immutable balanced journal identifier.
+            - type: 'null'
+              description: No ledger movement occurred for this operation result.
+    AccountResultVO:
+      type: object
+      description: Standard result envelope containing an account view.
+      required: [code, message, data]
+      properties:
+        code:
+          type: string
+          description: Stable success code; success uses SUCCESS.
+        message:
+          type: string
+          description: Human-readable result summary.
+        data:
+          $ref: '#/components/schemas/AccountVO'
+          description: Account identity and status.
+    CardResultVO:
+      type: object
+      description: Standard result envelope containing card metadata.
+      required: [code, message, data]
+      properties:
+        code:
+          type: string
+          description: Stable success code; success uses SUCCESS.
+        message:
+          type: string
+          description: Human-readable result summary.
+        data:
+          $ref: '#/components/schemas/CardVO'
+          description: Card identity and status without the issuer token.
+    AccountBalanceResultVO:
+      type: object
+      description: Standard result envelope containing an account balance.
+      required: [code, message, data]
+      properties:
+        code:
+          type: string
+          description: Stable success code; success uses SUCCESS.
+        message:
+          type: string
+          description: Human-readable result summary.
+        data:
+          $ref: '#/components/schemas/AccountBalanceVO'
+          description: Balance components for the requested account.
+    AccountOperationResultVO:
+      type: object
+      description: Standard result envelope containing a committed account operation.
+      required: [code, message, data]
+      properties:
+        code:
+          type: string
+          description: Stable success code; success uses SUCCESS.
+        message:
+          type: string
+          description: Human-readable result summary.
+        data:
+          $ref: '#/components/schemas/AccountOperationVO'
+          description: Durable operation and journal result.
+    ReservationResultVO:
+      type: object
+      description: Standard result envelope containing the current reservation state.
+      required: [code, message, data]
+      properties:
+        code:
+          type: string
+          description: Stable success or error code; success uses SUCCESS.
+        message:
+          type: string
+          description: Human-readable result summary.
+        data:
+          $ref: '#/components/schemas/ReservationVO'
+          description: Reserved amount, remaining amount, device binding, expiry, and lifecycle status.
+    ReservationVO:
+      type: object
+      description: Durable reservation for one card, device, token version, and CNY amount.
+      required: [reservationId, accountId, cardId, deviceId, amount, remainingAmount, currency, tokenVersion, expiresAt, status]
+      properties:
+        reservationId:
+          type: string
+          format: uuid
+          description: Internal reservation UUID generated by the account service.
+        accountId:
+          type: string
+          format: uuid
+          description: Account whose available value is held by this reservation.
+        cardId:
+          type: string
+          format: uuid
+          description: Active card to which this reservation was issued.
+        deviceId:
+          type: string
+          description: Stable opaque device identifier that may consume this reservation.
+        amount:
+          type: string
+          pattern: '^\d{1,17}\.\d{2}$'
+          description: Original positive CNY reservation amount formatted to two decimal places.
+        remainingAmount:
+          type: string
+          pattern: '^\d{1,17}\.\d{2}$'
+          description: Amount not yet settled or explicitly released.
+        currency:
+          type: string
+          enum: [CNY]
+          description: Currency of the reserved account value.
+        tokenVersion:
+          type: integer
+          minimum: 0
+          description: Version of the device token or allowance state bound to this reservation.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Expiry metadata; passing this time does not automatically release funds.
+        status:
+          type: string
+          enum: [ACTIVE, NEED_REVIEW, SETTLED, RELEASED, PARTIALLY_CLOSED]
+          description: Durable state of the reservation and unresolved reserved amount.
+    CreateReservationDTO:
+      type: object
+      description: Idempotent CNY reservation instruction bound to one active card and device.
+      required: [operationId, accountId, cardId, deviceId, amount, currency, tokenVersion, expiresAt]
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable identifier generated before the first attempt and reused for retries.
+        accountId:
+          type: string
+          format: uuid
+          description: Internal account UUID holding the available value.
+        cardId:
+          type: string
+          format: uuid
+          description: Active card that may consume the reserved value.
+        deviceId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable opaque device identifier bound to the reservation.
+        amount:
+          type: string
+          pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$'
+          description: Positive CNY amount with exactly two decimal places.
+        currency:
+          type: string
+          enum: [CNY]
+          description: ISO 4217 currency code; only CNY is accepted.
+        tokenVersion:
+          type: integer
+          minimum: 0
+          description: Version of the device token or allowance state using this reservation.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Reservation expiry metadata; expired reservations require explicit settlement or release.
+    SettleReservationDTO:
+      type: object
+      description: Idempotent settlement or NEED_REVIEW decision for reserved offline value.
+      required: [operationId, sourceRef, decision, amount]
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable identifier generated before the first attempt and reused for retries.
+        sourceRef:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable offline transaction reference used for reconciliation.
+        decision:
+          type: string
+          enum: [POSTED, NEED_REVIEW]
+          description: Post the supplied amount or retain all remaining value for manual or risk review.
+        amount:
+          type: string
+          pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$'
+          description: Positive amount to post when decision is POSTED; NEED_REVIEW retains all reserved value.
+        reason:
+          type: string
+          maxLength: 256
+          description: Optional non-personal reason associated with review or settlement.
+    ReleaseReservationDTO:
+      type: object
+      description: Idempotent explicit release of part or all remaining reserved value.
+      required: [operationId, amount, reason]
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable identifier generated before the first attempt and reused for retries.
+        amount:
+          type: string
+          pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$'
+          description: Positive amount to return from reserved liability to available liability.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Required non-personal audit reason for explicitly releasing reserved funds.
+    CreateAccountDTO:
+      type: object
+      description: Caller-generated idempotent account creation instruction.
+      required: [operationId, subjectSource, subjectRef, currency]
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable identifier generated before the first attempt and reused for retries.
+        subjectSource:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: External system identifier that owns the subject reference.
+        subjectRef:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable opaque subject reference; do not send names, student numbers, or other personal master data.
+        currency:
+          type: string
+          enum: [CNY]
+          description: ISO 4217 currency code; only CNY is accepted.
+    ChangeAccountStatusDTO:
+      type: object
+      description: Idempotent account status change with an audit reason.
+      required: [operationId, targetStatus, reason]
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable identifier generated before the first attempt and reused for retries.
+        targetStatus:
+          type: string
+          enum: [ACTIVE, FROZEN, CLOSED]
+          description: Desired account status; only transitions in the approved state matrix are accepted.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Audit reason for the status change; do not include personal data.
+    RegisterCardDTO:
+      type: object
+      description: Idempotent registration request for an issuer-scoped random opaque token.
+      required: [operationId, issuer, cardToken]
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable identifier generated before the first attempt and reused for retries.
+        issuer:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Card issuer namespace used with the opaque token for uniqueness.
+        cardToken:
+          type: string
+          minLength: 16
+          maxLength: 255
+          writeOnly: true
+          description: Random opaque issuer token; never submit printed card numbers or magnetic-stripe values and never log or return this value.
+    ChangeCardStatusDTO:
+      type: object
+      description: Idempotent card status transition with an audit reason.
+      required: [operationId, targetStatus, reason]
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable identifier generated before the first attempt and reused for retries.
+        targetStatus:
+          type: string
+          enum: [ACTIVE, LOST, FROZEN, CANCELLED]
+          description: Desired card status; only transitions in the approved state matrix are accepted.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Audit reason for the status change; do not include personal data.
+    BindCardDTO:
+      type: object
+      description: Idempotent card-account binding with an audit reason.
+      required: [operationId, reason]
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable identifier generated before the first attempt and reused for retries.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Audit reason for creating the binding; do not include personal data.
+    CreditFundsDTO:
+      type: object
+      description: Caller-generated idempotent instruction to credit customer stored value.
+      required: [operationId, accountId, amount, currency, sourceType, sourceRef]
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable identifier generated before the first attempt and reused for retries.
+        accountId:
+          type: string
+          format: uuid
+          description: Internal UUID of the account receiving the credit.
+        amount:
+          type: string
+          pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$'
+          description: Positive CNY amount with exactly two decimal places; business-specific amount limits remain separately configured.
+        currency:
+          type: string
+          enum: [CNY]
+          description: ISO 4217 currency code; only CNY is accepted.
+        sourceType:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Stable business source category used for audit and reconciliation.
+        sourceRef:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable source operation reference used for deduplication and reconciliation.
+    DebitFundsDTO:
+      type: object
+      description: Caller-generated idempotent instruction to debit a campus card account.
+      required: [operationId, accountId, cardId, amount, currency, sourceType, sourceRef]
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable identifier generated before the first attempt and reused for retries.
+        accountId:
+          type: string
+          format: uuid
+          description: Internal UUID of the account to debit.
+        cardId:
+          type: string
+          format: uuid
+          description: Internal UUID of the active card used for the debit.
+        amount:
+          type: string
+          pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$'
+          description: Positive CNY amount with exactly two decimal places; business-specific amount limits remain separately configured.
+        currency:
+          type: string
+          enum: [CNY]
+          description: ISO 4217 currency code; only CNY is accepted.
+        sourceType:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Stable business source category used for audit and reconciliation.
+        sourceRef:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable source transaction reference used for deduplication and reconciliation.
+    ReverseFundsDTO:
+      type: object
+      description: Caller-generated idempotent partial or full reversal instruction for a posted debit.
+      required: [operationId, accountId, originalOperationId, amount, currency, sourceType, sourceRef, reason]
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: New stable identifier for this reversal, generated before the first attempt and reused for retries.
+        accountId:
+          type: string
+          format: uuid
+          description: Internal UUID of the account affected by the original debit.
+        originalOperationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Identifier of the already posted debit being reversed.
+        amount:
+          type: string
+          pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$'
+          description: Positive CNY reversal amount with exactly two decimal places; cumulative reversals cannot exceed the original debit amount.
+        currency:
+          type: string
+          enum: [CNY]
+          description: ISO 4217 currency code; only CNY is accepted.
+        sourceType:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Stable business source category used for audit and reconciliation.
+        sourceRef:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable refund or reversal reference used for deduplication and reconciliation.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Business reason for the reversal; do not include personal data.

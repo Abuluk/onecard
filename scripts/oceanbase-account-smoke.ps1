@@ -51,6 +51,10 @@ $testVariables = @(
     "ONECARD_DB_IT_APP_PASSWORD",
     "ONECARD_DB_IT_MIGRATION_USER",
     "ONECARD_DB_IT_MIGRATION_PASSWORD",
+    "ONECARD_ACCOUNT_LEDGER_IT_URL",
+    "ONECARD_ACCOUNT_LEDGER_IT_USERNAME",
+    "ONECARD_ACCOUNT_LEDGER_IT_PASSWORD",
+    "ONECARD_ACCOUNT_LEDGER_IT_SCHEMA",
     "ONECARD_DB_IT_ISOLATION_ENABLED",
     "ONECARD_TRANSACTION_DB_IT_URL",
     "ONECARD_TRANSACTION_DB_IT_SCHEMA",
@@ -299,6 +303,10 @@ GRANT ALL PRIVILEGES ON onecard_transaction.* TO 'onecard_transaction_migrator'@
     $env:ONECARD_DB_IT_APP_PASSWORD = $accountAppPassword
     $env:ONECARD_DB_IT_MIGRATION_USER = "onecard_account_migrator@$databaseTenantName"
     $env:ONECARD_DB_IT_MIGRATION_PASSWORD = $accountMigrationPassword
+    $env:ONECARD_ACCOUNT_LEDGER_IT_URL = "jdbc:mysql://127.0.0.1:$hostPort/onecard_account"
+    $env:ONECARD_ACCOUNT_LEDGER_IT_USERNAME = "onecard_account_app@$databaseTenantName"
+    $env:ONECARD_ACCOUNT_LEDGER_IT_PASSWORD = $accountAppPassword
+    $env:ONECARD_ACCOUNT_LEDGER_IT_SCHEMA = "onecard_account"
     $env:ONECARD_TRANSACTION_DB_IT_URL = "jdbc:mysql://127.0.0.1:$hostPort/onecard_transaction"
     $env:ONECARD_TRANSACTION_DB_IT_SCHEMA = "onecard_transaction"
     $env:ONECARD_TRANSACTION_DB_IT_OTHER_SCHEMA = "onecard_account"
@@ -315,6 +323,7 @@ GRANT ALL PRIVILEGES ON onecard_transaction.* TO 'onecard_transaction_migrator'@
 
     $migrationTestSuites = @(
         @{ Module = "services/onecard-account-service"; Test = "AccountDatabaseMigrationTest" },
+        @{ Module = "services/onecard-account-service"; Test = "AccountLedgerIntegrationTest" },
         @{ Module = "services/onecard-transaction-service"; Test = "TransactionDatabaseMigrationTest" }
     )
     $suiteIndex = 0
@@ -344,6 +353,8 @@ GRANT ALL PRIVILEGES ON onecard_transaction.* TO 'onecard_transaction_migrator'@
         "- Target: $(if ($SshTarget) { $SshTarget } else { 'local Docker engine' })",
         "- Resource profile: $(if ($CiProfile) { 'CI compact (sys tenant)' } else { 'development (onecard tenant)' })",
         "- Generated credentials were checked against test output; no credential leak found.",
+        "- Account business V1 migration and account ledger integration tests ran against the isolated OceanBase schemas; see migration-1.log and migration-2.log.",
+        "- Transaction migration and cross-schema isolation tests ran separately; see migration-3.log and schema-isolation.log.",
         "- Test logs are in this directory."
     ) | Set-Content -LiteralPath (Join-Path $outputDirectory "report.md")
     Write-Host "OceanBase migration smoke passed. Evidence: $outputDirectory"

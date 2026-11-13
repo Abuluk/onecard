@@ -23,7 +23,6 @@ class DatabaseSchemaIsolationTest {
     static void accountDatabaseProperties(DynamicPropertyRegistry registry) {
         registry.add("onecard.security.issuer-uri", () -> "http://issuer.test/realms/onecard-dev");
         registry.add("onecard.security.audience", () -> "onecard-account-service");
-        registry.add("onecard.security.required-scope", () -> "onecard.account.invoke");
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", () -> "http://127.0.0.1:1/jwks");
         registry.add("spring.datasource.url", () -> requiredEnvironment("ONECARD_DB_IT_URL"));
         registry.add("spring.datasource.username", () -> requiredEnvironment("ONECARD_DB_IT_APP_USER"));

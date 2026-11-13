@@ -1,0 +1,173 @@
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] onecard-parent                                                     [pom]
+[INFO] onecard-common                                                     [jar]
+[INFO] onecard-account-api                                                [jar]
+[INFO] onecard-account-service                                            [jar]
+[INFO] 
+[INFO] ---------------------< com.onecard:onecard-parent >---------------------
+[INFO] Building onecard-parent 1.0.0-SNAPSHOT                             [1/4]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.5.0:clean (default-clean) @ onecard-parent ---
+[INFO] 
+[INFO] --- flatten:1.7.3:clean (flatten-clean) @ onecard-parent ---
+[INFO] Deleting /workspace/.flattened-pom.xml
+[INFO] 
+[INFO] --- enforcer:3.6.1:enforce (enforce-build-environment) @ onecard-parent ---
+[INFO] Skipping Rule Enforcement.
+[INFO] 
+[INFO] --- flatten:1.7.3:flatten (flatten) @ onecard-parent ---
+[INFO] Generating flattened POM of project com.onecard:onecard-parent:pom:1.0.0-SNAPSHOT...
+[INFO] 
+[INFO] ---------------------< com.onecard:onecard-common >---------------------
+[INFO] Building onecard-common 1.0.0-SNAPSHOT                             [2/4]
+[INFO]   from common/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.5.0:clean (default-clean) @ onecard-common ---
+[INFO] Deleting /workspace/common/target
+[INFO] 
+[INFO] --- flatten:1.7.3:clean (flatten-clean) @ onecard-common ---
+[INFO] Deleting /workspace/common/.flattened-pom.xml
+[INFO] 
+[INFO] --- enforcer:3.6.1:enforce (enforce-build-environment) @ onecard-common ---
+[INFO] Skipping Rule Enforcement.
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ onecard-common ---
+[INFO] Copying 0 resource from src/main/resources to target/classes
+[INFO] Copying 1 resource from src/main/resources to target/classes
+[INFO] 
+[INFO] --- flatten:1.7.3:flatten (flatten) @ onecard-common ---
+[INFO] Generating flattened POM of project com.onecard:onecard-common:jar:1.0.0-SNAPSHOT...
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ onecard-common ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 7 source files with javac [debug parameters release 25] to target/classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ onecard-common ---
+[INFO] skip non existing resourceDirectory /workspace/common/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ onecard-common ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 2 source files with javac [debug parameters release 25] to target/test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ onecard-common ---
+[INFO] 
+[INFO] ------------------< com.onecard:onecard-account-api >-------------------
+[INFO] Building onecard-account-api 1.0.0-SNAPSHOT                        [3/4]
+[INFO]   from apis/onecard-account-api/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- clean:3.5.0:clean (default-clean) @ onecard-account-api ---
+[INFO] Deleting /workspace/apis/onecard-account-api/target
+[INFO] 
+[INFO] --- flatten:1.7.3:clean (flatten-clean) @ onecard-account-api ---
+[INFO] Deleting /workspace/apis/onecard-account-api/.flattened-pom.xml
+[INFO] 
+[INFO] --- enforcer:3.6.1:enforce (enforce-build-environment) @ onecard-account-api ---
+[INFO] Skipping Rule Enforcement.
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ onecard-account-api ---
+[INFO] skip non existing resourceDirectory /workspace/apis/onecard-account-api/src/main/resources
+[INFO] skip non existing resourceDirectory /workspace/apis/onecard-account-api/src/main/resources
+[INFO] 
+[INFO] --- flatten:1.7.3:flatten (flatten) @ onecard-account-api ---
+[INFO] Generating flattened POM of project com.onecard:onecard-account-api:jar:1.0.0-SNAPSHOT...
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ onecard-account-api ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 24 source files with javac [debug parameters release 25] to target/classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ onecard-account-api ---
+[INFO] skip non existing resourceDirectory /workspace/apis/onecard-account-api/src/test/resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ onecard-account-api ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ onecard-account-api ---
+[INFO] No tests to run.
+[INFO] 
+[INFO] ----------------< com.onecard:onecard-account-service >-----------------
+[INFO] Building onecard-account-service 1.0.0-SNAPSHOT                    [4/4]
+[INFO]   from services/onecard-account-service/pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[WARNING] 1 problem was encountered while building the effective model for org.javassist:javassist:jar:3.21.0-GA during dependency collection step for project (use -X to see details)
+[INFO] 
+[INFO] --- clean:3.5.0:clean (default-clean) @ onecard-account-service ---
+[INFO] Deleting /workspace/services/onecard-account-service/target
+[INFO] 
+[INFO] --- flatten:1.7.3:clean (flatten-clean) @ onecard-account-service ---
+[INFO] Deleting /workspace/services/onecard-account-service/.flattened-pom.xml
+[INFO] 
+[INFO] --- enforcer:3.6.1:enforce (enforce-build-environment) @ onecard-account-service ---
+[INFO] Skipping Rule Enforcement.
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ onecard-account-service ---
+[INFO] Copying 4 resources from src/main/resources to target/classes
+[INFO] Copying 3 resources from src/main/resources to target/classes
+[INFO] 
+[INFO] --- flatten:1.7.3:flatten (flatten) @ onecard-account-service ---
+[INFO] Generating flattened POM of project com.onecard:onecard-account-service:jar:1.0.0-SNAPSHOT...
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ onecard-account-service ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 12 source files with javac [debug parameters release 25] to target/classes
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ onecard-account-service ---
+[INFO] Copying 1 resource from src/test/resources to target/test-classes
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ onecard-account-service ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 8 source files with javac [debug parameters release 25] to target/test-classes
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ onecard-account-service ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.onecard.account.AccountOutboxRelayRocketMqIntegrationTest
+07:41:53.975 [main] INFO com.zaxxer.hikari.HikariDataSource -- HikariPool-1 - Starting...
+07:41:57.438 [main] INFO com.zaxxer.hikari.pool.HikariPool -- HikariPool-1 - Added connection conn0: url=jdbc:h2:mem:account_outbox_rocketmq_ab967110d19745af998aa4e0e6420b76 user=SA
+07:41:57.487 [main] INFO com.zaxxer.hikari.HikariDataSource -- HikariPool-1 - Start completed.
+07:41:58.000 [main] INFO org.flywaydb.core.FlywayExecutor -- Database: jdbc:h2:mem:account_outbox_rocketmq_ab967110d19745af998aa4e0e6420b76 (H2 2.4)
+07:41:58.060 [main] WARN org.flywaydb.core.internal.database.base.Database -- Using H2 2.4.240 which is newer than the version Flyway has been verified with. The latest verified version of H2 is 2.3.232.
+07:41:58.456 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Schema history table "PUBLIC"."flyway_schema_history" does not exist yet
+07:41:58.475 [main] INFO org.flywaydb.core.internal.command.DbValidate -- Successfully validated 1 migration (execution time 00:00.225s)
+07:41:58.551 [main] INFO org.flywaydb.core.internal.schemahistory.JdbcTableSchemaHistory -- Creating Schema History table "PUBLIC"."flyway_schema_history" ...
+07:41:58.791 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Current version of schema "PUBLIC": << Empty Schema >>
+07:41:58.855 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Migrating schema "PUBLIC" to version "1 - account ledger and reservations"
+07:41:59.039 [main] INFO org.flywaydb.core.internal.command.DbMigrate -- Successfully applied 1 migration to schema "PUBLIC", now at version v1 (execution time 00:00.144s)
+07:42:03.337 [main] WARN com.onecard.account.AccountOutboxRelay -- Account outbox publish failed eventId=2a01d000-f462-43ad-8a38-2effccf1184c attempts=1 retryAfterSeconds=1 errorType=IllegalStateException
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::arrayBaseOffset has been called by com.alibaba.fastjson2.util.JDKUtils (file:/root/.m2/repository/com/alibaba/fastjson2/fastjson2/2.0.43/fastjson2-2.0.43.jar)
+WARNING: Please consider reporting this to the maintainers of class com.alibaba.fastjson2.util.JDKUtils
+WARNING: sun.misc.Unsafe::arrayBaseOffset will be removed in a future release
+07:42:15.741 [main] INFO com.zaxxer.hikari.HikariDataSource -- HikariPool-1 - Shutdown initiated...
+07:42:15.743 [main] INFO com.zaxxer.hikari.HikariDataSource -- HikariPool-1 - Shutdown completed.
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 28.51 s -- in com.onecard.account.AccountOutboxRelayRocketMqIntegrationTest
+[INFO] Running com.onecard.account.AccountOutboxRocketMqIntegrationTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.666 s -- in com.onecard.account.AccountOutboxRocketMqIntegrationTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for onecard-parent 1.0.0-SNAPSHOT:
+[INFO] 
+[INFO] onecard-parent ..................................... SUCCESS [  3.746 s]
+[INFO] onecard-common ..................................... SUCCESS [ 13.794 s]
+[INFO] onecard-account-api ................................ SUCCESS [  7.615 s]
+[INFO] onecard-account-service ............................ SUCCESS [01:12 min]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  01:41 min
+[INFO] Finished at: 2026-11-13T07:42:17Z
+[INFO] ------------------------------------------------------------------------
+

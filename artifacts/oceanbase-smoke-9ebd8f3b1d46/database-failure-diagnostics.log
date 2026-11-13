@@ -1,0 +1,115 @@
+Container state:
+running
+
+Container resource snapshot:
+onecard-oceanbase-smoke-5011b751400e 50.52% 1.982GiB / 6GiB
+
+Tenant state:
+NORMAL
+
+Recent database logs:
+do normal boot
+oceanbase-ce-4.4.2.1 already installed.
++--------------------------------------------------------------------------------------------+
+|                                          Packages                                          |
++--------------+---------+------------------------+------------------------------------------+
+| Repository   | Version | Release                | Md5                                      |
++--------------+---------+------------------------+------------------------------------------+
+| oceanbase-ce | 4.4.2.1 | 101000022026050611.el8 | f39bc29ee0e67f9aaff4f01da77d79afb5257623 |
++--------------+---------+------------------------+------------------------------------------+
+Repository integrity check ok
+Load param plugin ok
+Open ssh connection ok
+Initializes observer work home ok
+Parameter check ok
+Remote oceanbase-ce-4.4.2.1-101000022026050611.el8-f39bc29ee0e67f9aaff4f01da77d79afb5257623 repository install ok
+Remote oceanbase-ce-4.4.2.1-101000022026050611.el8-f39bc29ee0e67f9aaff4f01da77d79afb5257623 repository lib check !!
+Try to get lib-repository
+oceanbase-ce-libs-4.4.2.1 already installed.
+Remote oceanbase-ce-libs-4.4.2.1-101000022026050611.el8-d440edb1e6ef56725f6a5f0fbf652cb9f7d334dd repository install ok
+Remote oceanbase-ce-4.4.2.1-101000022026050611.el8-f39bc29ee0e67f9aaff4f01da77d79afb5257623 repository lib check ok
+obcluster deployed
+Please execute ` obd cluster start obcluster ` to start
+Trace ID: a3ac2954-df28-11f1-b02d-1aed7d59a783
+If you want to view detailed obd logs, please run: obd display-trace a3ac2954-df28-11f1-b02d-1aed7d59a783
+
+
+
+
+
+
+
+
+
+Get local repositories ok
+Load cluster param plugin ok
+Open ssh connection ok
+[WARN] OBD-1011: (172.17.0.2) The recommended value of fs.aio-max-nr is 1048576 (Current value: 65536)
+[WARN] OBD-1007: (172.17.0.2) The recommended number of core file size is unlimited (Current value: 0)
+[WARN] OBD-1017: (172.17.0.2) The value of the "vm.max_map_count" must be within [327600, 1310720] (Current value: 262144, Recommended value: 655360)
+[WARN] OBD-1017: (172.17.0.2) The value of the "vm.overcommit_memory" must be 0 (Current value: 1, Recommended value: 0)
+[WARN] OBD-1017: (172.17.0.2) The value of the "fs.file-max" must be greater than 6573688 (Current value: 803522, Recommended value: 6573688)
+[WARN] OBD-1012: (172.17.0.2) clog and data use the same disk (/)
+cluster scenario: express_oltp
+Start observer ok
+observer program health check ok
+Connect to observer ok
+oceanbase bootstrap ok
+obshell start ok
+obshell program health check ok
+obshell bootstrap ok
+Connect to observer ok
+Wait for observer init ok
++----------------------------------------------+
+|                 oceanbase-ce                 |
++------------+---------+------+-------+--------+
+| ip         | version | port | zone  | status |
++------------+---------+------+-------+--------+
+| 172.17.0.2 | 4.4.2.1 | 2881 | zone1 | ACTIVE |
++------------+---------+------+-------+--------+
+obclient -h172.17.0.2 -P2881 -uroot@sys -Doceanbase -A
+
+cluster unique id: d9b90780-8381-5c89-8fb4-0f710743a1be-1a1d385cc84-01020404
+
+obshell program health check ok
+display ob-dashboard ok
++---------------------------------------------------+
+|                    ob-dashboard                   |
++------------------------+------+----------+--------+
+| url                    | user | password | status |
++------------------------+------+----------+--------+
+| http://172.17.0.2:2886 | root | ''       | active |
++------------------------+------+----------+--------+
+
+obcluster running
+Trace ID: a68e299c-df28-11f1-85b3-1aed7d59a783
+If you want to view detailed obd logs, please run: obd display-trace a68e299c-df28-11f1-85b3-1aed7d59a783
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Get local repositories ok
+Open ssh connection ok
+Connect to observer ok
+Create tenant test x
+[ERROR] ('zone1') not enough memory. (Available: 1G, Need: 2G)
+
+See https://www.oceanbase.com/product/ob-deployer/error-codes .
+Trace ID: bbd568f6-df28-11f1-bab7-1aed7d59a783
+If you want to view detailed obd logs, please run: obd display-trace bbd568f6-df28-11f1-bab7-1aed7d59a783
+
+
+
+
+boot failed!
+

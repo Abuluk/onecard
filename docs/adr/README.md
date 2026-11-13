@@ -16,3 +16,4 @@ file and include context, decision, and consequences.
 - [ADR-0009: OIDC service-to-service identity](0009-oidc-service-to-service-identity.md)
 - [ADR-0010: API errors, W3C tracing, and telemetry](0010-api-errors-tracing-and-telemetry.md)
 - [ADR-0011: Account database ownership and Flyway baseline](0011-account-database-ownership-and-flyway.md)
+- [ADR-0012: Account V1 amount, ledger, and authorization rules](0012-account-v1-ledger-and-authorization-rules.md)

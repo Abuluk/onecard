@@ -67,6 +67,26 @@ docker compose --profile business-data --profile business-messaging `
   -f deploy/monitoring/docker-compose.yml stop onecard-oceanbase onecard-rocketmq-broker
 ```
 
+The shared development host uses Docker over SSH and the persistent Compose
+project name `onecard-dev`. OceanBase and RocketMQ remain running with the
+`onecard-dev_oceanbase-data` and `onecard-dev_rocketmq-data` volumes. Re-run
+`up` to check or recover these services; `stop` preserves their data. Do not
+run `down --volumes` against this project during routine tests.
+
+```powershell
+$env:DOCKER_HOST = 'ssh://admin1@192.168.0.41'
+$env:COMPOSE_PROJECT_NAME = 'onecard-dev'
+$env:NACOS_AUTH_TOKEN = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+docker compose --profile business-data --profile business-messaging `
+  -f deploy/monitoring/docker-compose.yml up -d --wait onecard-oceanbase onecard-rocketmq-broker
+```
+
+The temporary `NACOS_AUTH_TOKEN` only satisfies Compose interpolation when the
+unselected Nacos service is present in the file; it is not written to disk or
+passed to the selected business services. SSH uses the workstation's configured
+key authentication. These services have no published host ports and remain on
+the private Docker network.
+
 Local application ports:
 
 | Module | Port |
@@ -83,8 +103,27 @@ Local application ports:
 
 These container ports are reachable from the Compose network. Direct host
 access requires the explicit debug override above. The modules currently expose
-their Actuator health and metrics endpoints; business routes and domain
-operations are added with their API contracts.
+their Actuator health and metrics endpoints. The account service's internal
+routes are documented in [the account OpenAPI contract](../../docs/api/openapi/account-service.yaml)
+and remain private to the Compose network.
+
+The account outbox publisher is disabled by default in the development Compose
+profile. To exercise it, enable `business-data` and `business-messaging`, set
+`ACCOUNT_DB_ENABLED=true` and `ACCOUNT_OUTBOX_ENABLED=true`, and configure the
+account database credentials. The service publishes to
+`onecard-account-events` by default. Delivery is at least once; consumers must
+deduplicate by `eventId`. Monitor `MANUAL_REVIEW` entries and alert on
+`AccountOutboxRelay` error logs. These queries report state without selecting
+event payloads:
+
+```sql
+SELECT delivery_status, COUNT(*) FROM account_outbox GROUP BY delivery_status;
+
+SELECT event_id, operation_id, event_type, attempts, last_error, next_attempt_at
+FROM account_outbox
+WHERE delivery_status = 'MANUAL_REVIEW';
+```
+
 For standalone application tests without Nacos, set
 `SPRING_PROFILES_ACTIVE=test`.
 

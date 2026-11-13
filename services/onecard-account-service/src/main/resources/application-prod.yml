@@ -27,4 +27,16 @@ onecard:
   security:
     issuer-uri: ${OIDC_ISSUER_URI}
     audience: ${OIDC_AUDIENCE}
-    required-scope: onecard.account.invoke
+    callers:
+      balance-read: ${ACCOUNT_BALANCE_READ_CLIENTS}
+      card-manage: ${ACCOUNT_CARD_MANAGE_CLIENTS:}
+      funds-credit: ${ACCOUNT_FUNDS_CREDIT_CLIENTS}
+      funds-debit: ${ACCOUNT_FUNDS_DEBIT_CLIENTS}
+      funds-reverse: ${ACCOUNT_FUNDS_REVERSE_CLIENTS}
+      reserve-manage: ${ACCOUNT_RESERVE_MANAGE_CLIENTS}
+  outbox:
+    enabled: ${ACCOUNT_OUTBOX_ENABLED:true}
+    namesrv-addr: ${ACCOUNT_ROCKETMQ_NAMESRV_ADDR}
+    topic: ${ACCOUNT_OUTBOX_TOPIC:onecard-account-events}
+    manual-review-after: ${ACCOUNT_OUTBOX_MANUAL_REVIEW_AFTER}
+    batch-size: ${ACCOUNT_OUTBOX_BATCH_SIZE:100}

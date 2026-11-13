@@ -36,6 +36,7 @@ build/
 .env
 .env.*
 !.env.example
+node_modules/
 
 ### Monitoring runtime data ###
 /deploy/monitoring/categraf/data/

@@ -1,7 +1,6 @@
 package com.onecard.common.security;
 
 import com.onecard.common.result.Result;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import org.springframework.http.MediaType;

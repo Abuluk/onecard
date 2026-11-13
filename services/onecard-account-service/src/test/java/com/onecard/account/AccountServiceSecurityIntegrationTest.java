@@ -52,7 +52,11 @@ class AccountServiceSecurityIntegrationTest {
 
     private static final String ISSUER = "http://issuer.test/realms/onecard-dev";
     private static final String AUDIENCE = "onecard-account-service";
-    private static final String SCOPE = "onecard.account.invoke";
+    private static final String SCOPE = "onecard.account.test";
+    private static final String BALANCE_SCOPE = "onecard.account.balance.read";
+    private static final String CREDIT_SCOPE = "onecard.account.funds.credit";
+    private static final String DEBIT_SCOPE = "onecard.account.funds.debit";
+    private static final String RESERVE_SCOPE = "onecard.account.reserve.manage";
     private static final String KEY_ID = "account-service-test-key";
     private static final KeyPair SIGNING_KEY = generateKeyPair();
     private static final KeyPair WRONG_SIGNING_KEY = generateKeyPair();
@@ -65,8 +69,15 @@ class AccountServiceSecurityIntegrationTest {
     static void securityProperties(DynamicPropertyRegistry registry) {
         registry.add("onecard.security.issuer-uri", () -> ISSUER);
         registry.add("onecard.security.audience", () -> AUDIENCE);
-        registry.add("onecard.security.required-scope", () -> SCOPE);
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", JWKS_SERVER::uri);
+        registry.add("spring.datasource.url", () -> "jdbc:h2:mem:account_security_it;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        registry.add("spring.datasource.username", () -> "sa");
+        registry.add("spring.datasource.password", () -> "");
+        registry.add("spring.flyway.enabled", () -> true);
+        registry.add("spring.flyway.locations", () -> "classpath:db/migration");
+        registry.add("spring.flyway.schemas", () -> "PUBLIC");
+        registry.add("spring.flyway.default-schema", () -> "PUBLIC");
+        registry.add("spring.flyway.create-schemas", () -> false);
     }
 
     @AfterAll
@@ -99,6 +110,77 @@ class AccountServiceSecurityIntegrationTest {
                 .andExpect(status().isUnauthorized());
         requestWithToken(token(SIGNING_KEY, ISSUER, AUDIENCE, SCOPE, Instant.now().minusSeconds(60)))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void enforcesOperationScopesAndDeniesUnknownAccountRoutes() throws Exception {
+        mockMvc.perform(get("/api/account/internal/v1/accounts/550e8400-e29b-41d4-a716-446655440000/balance")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, BALANCE_SCOPE, Instant.now().plusSeconds(60))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+
+        mockMvc.perform(post("/api/account/internal/v1/funds/credits")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, CREDIT_SCOPE, "onecard-payment-adapter-to-account",
+                                Instant.now().plusSeconds(60))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(post("/api/account/internal/v1/reservations")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, RESERVE_SCOPE, "onecard-device-to-account",
+                                Instant.now().plusSeconds(60))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mockMvc.perform(post("/api/account/internal/v1/reservations")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, DEBIT_SCOPE, "onecard-transaction-to-account",
+                                Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/account/internal/v1/reservations/8dcf0f0a-34e1-4ed0-8ab0-44d7483f1a8b")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, RESERVE_SCOPE, "onecard-device-to-account",
+                                Instant.now().plusSeconds(60))))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/account/internal/v1/reservations/8dcf0f0a-34e1-4ed0-8ab0-44d7483f1a8b")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, RESERVE_SCOPE, "onecard-risk-to-account",
+                                Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/account/internal/v1/funds/credits")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, CREDIT_SCOPE, Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/account/internal/v1/funds/credits")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, DEBIT_SCOPE, Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+
+        mockMvc.perform(get("/api/account/internal/v1/unknown")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, BALANCE_SCOPE, Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/account/internal/v1/accounts/550e8400-e29b-41d4-a716-446655440000/balance")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, BALANCE_SCOPE, "onecard-device-to-account",
+                                Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/account/internal/v1/accounts/550e8400-e29b-41d4-a716-446655440000/balance"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/account/internal/v1/accounts/550e8400-e29b-41d4-a716-446655440000/balance")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, "onecard.account.invoke", Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -213,6 +295,11 @@ class AccountServiceSecurityIntegrationTest {
     }
 
     private static String token(KeyPair keyPair, String issuer, String audience, String scope, Instant expiresAt) {
+        return token(keyPair, issuer, audience, scope, "onecard-transaction-to-account", expiresAt);
+    }
+
+    private static String token(
+            KeyPair keyPair, String issuer, String audience, String scope, String clientId, Instant expiresAt) {
         try {
             RSAKey signingJwk = new RSAKey.Builder((RSAPublicKey) keyPair.getPublic())
                     .privateKey(keyPair.getPrivate())
@@ -225,6 +312,7 @@ class AccountServiceSecurityIntegrationTest {
                     .audience(audience)
                     .issueTime(Date.from(now))
                     .expirationTime(Date.from(expiresAt))
+                    .claim("azp", clientId)
                     .claim("scope", scope)
                     .build();
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(KEY_ID).build(), claims);

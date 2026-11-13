@@ -1,0 +1,219 @@
+
+D:\juyou\onecard>set "JAVA_HOME=D:\Program Files\Java\jdk-25.0.4.1" 
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] onecard-parent                                                     [pom]
+[INFO] onecard-common                                                     [jar]
+[INFO] onecard-account-api                                                [jar]
+[INFO] onecard-account-service                                            [jar]
+[INFO] 
+[INFO] ---------------------< com.onecard:onecard-parent >---------------------
+[INFO] Building onecard-parent 1.0.0-SNAPSHOT                             [1/4]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- enforcer:3.6.1:enforce (enforce-build-environment) @ onecard-parent ---
+[INFO] Rule 0: org.apache.maven.enforcer.rules.version.RequireJavaVersion passed
+[INFO] Rule 1: org.apache.maven.enforcer.rules.version.RequireMavenVersion passed
+[INFO] 
+[INFO] --- flatten:1.7.3:flatten (flatten) @ onecard-parent ---
+[INFO] Generating flattened POM of project com.onecard:onecard-parent:pom:1.0.0-SNAPSHOT...
+[INFO] 
+[INFO] ---------------------< com.onecard:onecard-common >---------------------
+[INFO] Building onecard-common 1.0.0-SNAPSHOT                             [2/4]
+[INFO]   from common\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- enforcer:3.6.1:enforce (enforce-build-environment) @ onecard-common ---
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ onecard-common ---
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] 
+[INFO] --- flatten:1.7.3:flatten (flatten) @ onecard-common ---
+[INFO] Generating flattened POM of project com.onecard:onecard-common:jar:1.0.0-SNAPSHOT...
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ onecard-common ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ onecard-common ---
+[INFO] skip non existing resourceDirectory D:\juyou\onecard\common\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ onecard-common ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ onecard-common ---
+[INFO] 
+[INFO] ------------------< com.onecard:onecard-account-api >-------------------
+[INFO] Building onecard-account-api 1.0.0-SNAPSHOT                        [3/4]
+[INFO]   from apis\onecard-account-api\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- enforcer:3.6.1:enforce (enforce-build-environment) @ onecard-account-api ---
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ onecard-account-api ---
+[INFO] skip non existing resourceDirectory D:\juyou\onecard\apis\onecard-account-api\src\main\resources
+[INFO] skip non existing resourceDirectory D:\juyou\onecard\apis\onecard-account-api\src\main\resources
+[INFO] 
+[INFO] --- flatten:1.7.3:flatten (flatten) @ onecard-account-api ---
+[INFO] Generating flattened POM of project com.onecard:onecard-account-api:jar:1.0.0-SNAPSHOT...
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ onecard-account-api ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ onecard-account-api ---
+[INFO] skip non existing resourceDirectory D:\juyou\onecard\apis\onecard-account-api\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ onecard-account-api ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ onecard-account-api ---
+[INFO] 
+[INFO] ----------------< com.onecard:onecard-account-service >-----------------
+[INFO] Building onecard-account-service 1.0.0-SNAPSHOT                    [4/4]
+[INFO]   from services\onecard-account-service\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[WARNING] 1 problem was encountered while building the effective model for org.javassist:javassist:jar:3.21.0-GA during dependency collection step for project (use -X to see details)
+[INFO] 
+[INFO] --- enforcer:3.6.1:enforce (enforce-build-environment) @ onecard-account-service ---
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ onecard-account-service ---
+[INFO] Copying 4 resources from src\main\resources to target\classes
+[INFO] Copying 3 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- flatten:1.7.3:flatten (flatten) @ onecard-account-service ---
+[INFO] Generating flattened POM of project com.onecard:onecard-account-service:jar:1.0.0-SNAPSHOT...
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ onecard-account-service ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ onecard-account-service ---
+[INFO] Copying 1 resource from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ onecard-account-service ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ onecard-account-service ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.onecard.account.AccountDatabaseMigrationTest
+13:17:12.323 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [com.onecard.account.AccountDatabaseMigrationTest]: AccountDatabaseMigrationTest does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+13:17:12.549 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration com.onecard.account.AccountApplication for test class com.onecard.account.AccountDatabaseMigrationTest
+13:17:12.639 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [com.onecard.account.AccountDatabaseMigrationTest]: AccountDatabaseMigrationTest does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+13:17:12.643 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration com.onecard.account.AccountApplication for test class com.onecard.account.AccountDatabaseMigrationTest
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.0.9)
+
+2026-11-13T13:17:13.230+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] c.o.a.AccountDatabaseMigrationTest       : Starting AccountDatabaseMigrationTest using Java 25.0.4.1 with PID 23116 (started by Administrator in D:\juyou\onecard\services\onecard-account-service)
+2026-11-13T13:17:13.232+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] c.o.a.AccountDatabaseMigrationTest       : The following 1 profile is active: "test"
+2026-11-13T13:17:14.161+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.s.cloud.context.scope.GenericScope     : BeanFactory id=b2b5e054-7dfb-3d98-b65d-580974c2c135
+2026-11-13T13:17:14.975+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] org.flywaydb.core.FlywayExecutor         : Database: jdbc:mysql://127.0.0.1:62814/onecard_account (MySQL 5.7)
+2026-11-13T13:17:14.998+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:15.045+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbValidate     : Successfully validated 1 migration (execution time 00:00.033s)
+2026-11-13T13:17:15.178+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Current version of schema `onecard_account`: 1
+2026-11-13T13:17:15.215+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Schema `onecard_account` is up to date. No migration necessary.
+2026-11-13T13:17:16.130+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] c.o.a.AccountDatabaseMigrationTest       : Started AccountDatabaseMigrationTest in 3.283 seconds (process running for 4.863)
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Administrator\.m2\repository\net\bytebuddy\byte-buddy-agent\1.17.8\byte-buddy-agent-1.17.8.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+2026-11-13T13:17:16.867+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] org.flywaydb.core.FlywayExecutor         : Database: jdbc:mysql://127.0.0.1:62814/onecard_account (MySQL 5.7)
+2026-11-13T13:17:16.882+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:16.896+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.i.s.JdbcTableSchemaHistory         : Schema history table `onecard_account`.`flyway_schema_history_recovery_49aa555a5c07428dae37887db0aa6a3f` does not exist yet
+2026-11-13T13:17:16.898+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbValidate     : Successfully validated 2 migrations (execution time 00:00.011s)
+2026-11-13T13:17:17.019+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.i.s.JdbcTableSchemaHistory         : Creating Schema History table `onecard_account`.`flyway_schema_history_recovery_49aa555a5c07428dae37887db0aa6a3f` with baseline ...
+2026-11-13T13:17:18.317+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbBaseline     : Successfully baselined schema with version: 0
+2026-11-13T13:17:18.369+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Current version of schema `onecard_account`: 0
+2026-11-13T13:17:18.378+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Migrating schema `onecard_account` to version "1 - migration recovery base"
+2026-11-13T13:17:18.505+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Migrating schema `onecard_account` to version "2 - migration recovery failure"
+2026-11-13T13:17:18.552+08:00 ERROR 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Migration of schema `onecard_account` to version "2 - migration recovery failure" failed! Please restore backups and roll back database and code!
+2026-11-13T13:17:18.604+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...
+2026-11-13T13:17:18.625+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] com.zaxxer.hikari.pool.HikariPool        : HikariPool-1 - Added connection com.mysql.cj.jdbc.ConnectionImpl@3ae91bcc
+2026-11-13T13:17:18.628+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.
+2026-11-13T13:17:18.674+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:18.741+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:18.774+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbRepair       : Successfully repaired schema history table `onecard_account`.`flyway_schema_history_recovery_49aa555a5c07428dae37887db0aa6a3f` (execution time 00:00.030s).
+2026-11-13T13:17:18.774+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbRepair       : Manual cleanup of the remaining effects of the failed migration may still be required.
+2026-11-13T13:17:18.809+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:18.860+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:18.874+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbValidate     : Successfully validated 3 migrations (execution time 00:00.011s)
+2026-11-13T13:17:18.903+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Current version of schema `onecard_account`: 1
+2026-11-13T13:17:18.908+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Migrating schema `onecard_account` to version "2 - migration recovery failure"
+2026-11-13T13:17:18.983+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Successfully applied 1 migration to schema `onecard_account`, now at version v2 (execution time 00:00.019s)
+2026-11-13T13:17:19.017+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:19.077+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:19.092+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbValidate     : Successfully validated 3 migrations (execution time 00:00.011s)
+2026-11-13T13:17:19.266+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] org.flywaydb.core.FlywayExecutor         : Database: jdbc:mysql://127.0.0.1:62814/onecard_account (MySQL 5.7)
+2026-11-13T13:17:19.280+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:19.345+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] org.flywaydb.core.FlywayExecutor         : Database: jdbc:mysql://127.0.0.1:62814/onecard_account (MySQL 5.7)
+2026-11-13T13:17:19.360+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:19.375+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbValidate     : Successfully validated 2 migrations (execution time 00:00.011s)
+2026-11-13T13:17:19.402+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Current version of schema `onecard_account`: 1
+2026-11-13T13:17:19.411+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Schema `onecard_account` is up to date. No migration necessary.
+2026-11-13T13:17:19.459+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:19.506+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:19.520+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbValidate     : Successfully validated 1 migration (execution time 00:00.009s)
+2026-11-13T13:17:19.543+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Current version of schema `onecard_account`: 1
+2026-11-13T13:17:19.552+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Schema `onecard_account` is up to date. No migration necessary.
+2026-11-13T13:17:19.583+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : MySQL 5.7 is outside of Redgate community support. See https://rd.gt/468B6ni for details
+2026-11-13T13:17:19.597+08:00  INFO 23116 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbValidate     : Successfully validated 1 migration (execution time 00:00.011s)
+[ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 7.499 s <<< FAILURE! -- in com.onecard.account.AccountDatabaseMigrationTest
+[ERROR] com.onecard.account.AccountDatabaseMigrationTest.migratesTheBusinessV1SchemaAndAllowsMultipleAccountsForOneSubject -- Time elapsed: 0.118 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: 
+
+expected: 1
+ but was: 0
+	at com.onecard.account.AccountDatabaseMigrationTest.migratesTheBusinessV1SchemaAndAllowsMultipleAccountsForOneSubject(AccountDatabaseMigrationTest.java:83)
+
+[INFO] 
+[INFO] Results:
+[INFO] 
+[ERROR] Failures: 
+[ERROR]   AccountDatabaseMigrationTest.migratesTheBusinessV1SchemaAndAllowsMultipleAccountsForOneSubject:83 
+expected: 1
+ but was: 0
+[INFO] 
+[ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for onecard-parent 1.0.0-SNAPSHOT:
+[INFO] 
+[INFO] onecard-parent ..................................... SUCCESS [  0.670 s]
+[INFO] onecard-common ..................................... SUCCESS [  0.978 s]
+[INFO] onecard-account-api ................................ SUCCESS [  0.266 s]
+[INFO] onecard-account-service ............................ FAILURE [  9.601 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  12.124 s
+[INFO] Finished at: 2026-11-13T13:17:19+08:00
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.6:test (default-test) on project onecard-account-service: There are test failures.
+[ERROR] 
+[ERROR] See D:\juyou\onecard\services\onecard-account-service\target\surefire-reports for the individual test results.
+[ERROR] See dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+[ERROR] 
+[ERROR] After correcting the problems, you can resume the build with the command
+[ERROR]   mvn <args> -rf :onecard-account-service
+

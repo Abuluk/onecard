@@ -1,0 +1,17 @@
+openapi: 3.1.0
+info:
+  title: Compatibility test
+  version: 1.0.0
+servers:
+  - url: /
+paths:
+  /accounts:
+    get:
+      operationId: listAccounts
+      summary: List accounts
+      description: Returns accounts.
+      tags: [Accounts]
+      security: []
+      responses:
+        '200':
+          description: Accounts were returned.

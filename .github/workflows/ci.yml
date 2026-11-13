@@ -17,6 +17,32 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js for OpenAPI checks
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tools/apigen/package-lock.json
+
+      - name: Install OpenAPI tooling
+        run: npm ci --prefix tools/apigen --ignore-scripts
+
+      - name: Audit OpenAPI tooling dependencies
+        run: npm audit --prefix tools/apigen --audit-level=high
+
+      - name: Test OpenAPI contract rules
+        run: npm test --prefix tools/apigen
+
+      - name: Lint OpenAPI contracts
+        run: npm run api:lint --prefix tools/apigen
+
+      - name: Check OpenAPI compatibility
+        env:
+          OPENAPI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: npm run api:diff --prefix tools/apigen
 
       - name: Create ephemeral Nacos token
         run: |
@@ -213,7 +239,7 @@ jobs:
         env:
           ONECARD_KEYCLOAK_IT_ENABLED: "true"
           ONECARD_KEYCLOAK_IT_CLIENT_ID: onecard-transaction-to-account
-          ONECARD_KEYCLOAK_IT_SCOPE: onecard.account.invoke
+          ONECARD_KEYCLOAK_IT_SCOPE: onecard.account.balance.read
           ONECARD_KEYCLOAK_IT_TOKEN_URI: http://127.0.0.1:18080/realms/onecard-dev/protocol/openid-connect/token
           ONECARD_KEYCLOAK_IT_ISSUER: http://127.0.0.1:18080/realms/onecard-dev
           ONECARD_KEYCLOAK_IT_JWK_SET_URI: http://127.0.0.1:18080/realms/onecard-dev/protocol/openid-connect/certs

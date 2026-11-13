@@ -28,6 +28,20 @@ Remote mode creates a temporary Docker context, publishes OceanBase on the
 server loopback interface only, and removes the context, SSH tunnel, and
 uniquely named database container when the run ends.
 
+`business-profiles-smoke.ps1` can run the pinned RocketMQ health/restart smoke
+on a local Docker context or the selected development server. Add
+`-TestAccountOutboxPublisher` to run isolated account outbox relay and producer/
+consumer tests inside the temporary Compose network. The runner image is
+digest-pinned and uses JDK 25, matching the repository build.
+
+```powershell
+pwsh -File scripts/business-profiles-smoke.ps1 `
+  -DockerHost '' `
+  -LocalDockerContext desktop-linux `
+  -Profiles business-messaging `
+  -TestAccountOutboxPublisher
+```
+
 `valkey-rate-limit-smoke.ps1` starts a disposable Valkey 9.1.3 instance pinned
 by digest and runs Gateway HTTP tests for the 60-read and 10-write rolling
 minute limits, per-subject isolation, and standard `429` responses. Run it

@@ -12,6 +12,10 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
@@ -22,6 +26,7 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 import tools.jackson.databind.json.JsonMapper;
+import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
@@ -46,14 +51,21 @@ public class AccountServiceSecurityConfiguration {
     SecurityFilterChain accountServiceSecurityFilterChain(
             HttpSecurity http,
             JsonMapper jsonMapper,
-            @Value("${onecard.security.required-scope}") String requiredScope,
             @Value("${onecard.dev.config-probe.enabled:false}") boolean configProbeEnabled,
+            @Value("${onecard.dev.service-auth-probe.enabled:false}") boolean serviceAuthProbeEnabled,
+            @Value("#{'${onecard.security.callers.balance-read:onecard-transaction-to-account,onecard-risk-to-account}'.split(',')}") List<String> balanceReadCallers,
+            @Value("#{'${onecard.security.callers.card-manage:}'.split(',')}") List<String> cardManageCallers,
+            @Value("#{'${onecard.security.callers.funds-credit:onecard-payment-adapter-to-account,onecard-clearing-to-account}'.split(',')}") List<String> fundsCreditCallers,
+            @Value("#{'${onecard.security.callers.funds-debit:onecard-transaction-to-account}'.split(',')}") List<String> fundsDebitCallers,
+            @Value("#{'${onecard.security.callers.funds-reverse:onecard-transaction-to-account,onecard-payment-adapter-to-account,onecard-clearing-to-account}'.split(',')}") List<String> fundsReverseCallers,
+            @Value("#{'${onecard.security.callers.reserve-manage:onecard-transaction-to-account,onecard-device-to-account}'.split(',')}") List<String> reserveManageCallers,
             Environment environment) throws Exception {
         var authenticationEntryPoint = ServletSecurityErrorHandlers.authenticationEntryPoint(
                 "onecard-account-service", jsonMapper);
         var accessDeniedHandler = ServletSecurityErrorHandlers.accessDeniedHandler(
                 "onecard-account-service", jsonMapper);
         boolean devConfigProbeEnabled = configProbeEnabled && environment.acceptsProfiles(Profiles.of("dev"));
+        boolean devServiceAuthProbeEnabled = serviceAuthProbeEnabled && environment.acceptsProfiles(Profiles.of("dev"));
         return http.csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
@@ -70,12 +82,66 @@ public class AccountServiceSecurityConfiguration {
                     if (devConfigProbeEnabled) {
                         authorize.requestMatchers(HttpMethod.GET, "/internal/dev/config-probe").permitAll();
                     }
-                    authorize.anyRequest().hasAuthority("SCOPE_" + requiredScope);
+                    if (devServiceAuthProbeEnabled) {
+                        authorize.requestMatchers(HttpMethod.GET, "/internal/dev/service-auth-probe")
+                                .access(servicePermission("onecard.account.balance.read", balanceReadCallers));
+                    }
+                    if (environment.acceptsProfiles(Profiles.of("test"))) {
+                        authorize.requestMatchers("/test/**").hasAuthority("SCOPE_onecard.account.test");
+                    }
+                    authorize.requestMatchers(HttpMethod.GET,
+                                    "/api/account/internal/v1/accounts/*",
+                                    "/api/account/internal/v1/accounts/*/balance",
+                                    "/api/account/internal/v1/cards/*",
+                                    "/api/account/internal/v1/operations/*")
+                            .access(servicePermission("onecard.account.balance.read", balanceReadCallers));
+                    authorize.requestMatchers(HttpMethod.GET, "/api/account/internal/v1/reservations/*")
+                            .access(servicePermission("onecard.account.reserve.manage", reserveManageCallers));
+                    authorize.requestMatchers(HttpMethod.POST,
+                                    "/api/account/internal/v1/accounts",
+                                    "/api/account/internal/v1/cards")
+                            .access(servicePermission("onecard.account.card.manage", cardManageCallers));
+                    authorize.requestMatchers(HttpMethod.PATCH,
+                                    "/api/account/internal/v1/accounts/*/status",
+                                    "/api/account/internal/v1/cards/*/status")
+                            .access(servicePermission("onecard.account.card.manage", cardManageCallers));
+                    authorize.requestMatchers(HttpMethod.PUT, "/api/account/internal/v1/accounts/*/cards/*")
+                            .access(servicePermission("onecard.account.card.manage", cardManageCallers));
+                    authorize.requestMatchers(HttpMethod.DELETE, "/api/account/internal/v1/accounts/*/cards/*")
+                            .access(servicePermission("onecard.account.card.manage", cardManageCallers));
+                    authorize.requestMatchers(HttpMethod.POST, "/api/account/internal/v1/funds/credits")
+                            .access(servicePermission("onecard.account.funds.credit", fundsCreditCallers));
+                    authorize.requestMatchers(HttpMethod.POST, "/api/account/internal/v1/funds/debits")
+                            .access(servicePermission("onecard.account.funds.debit", fundsDebitCallers));
+                    authorize.requestMatchers(HttpMethod.POST, "/api/account/internal/v1/funds/reversals")
+                            .access(servicePermission("onecard.account.funds.reverse", fundsReverseCallers));
+                    authorize.requestMatchers(HttpMethod.POST,
+                                    "/api/account/internal/v1/reservations",
+                                    "/api/account/internal/v1/reservations/*/settlements",
+                                    "/api/account/internal/v1/reservations/*/releases")
+                            .access(servicePermission("onecard.account.reserve.manage", reserveManageCallers));
+                    authorize.requestMatchers("/api/account/internal/v1/**").denyAll();
+                    authorize.anyRequest().denyAll();
                 })
                 .oauth2ResourceServer(resourceServer -> resourceServer
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler)
                         .jwt(Customizer.withDefaults()))
                 .build();
+    }
+
+    private static AuthorizationManager<RequestAuthorizationContext> servicePermission(
+            String requiredScope, List<String> allowedCallers) {
+        return (authentication, context) -> {
+            var current = authentication.get();
+            if (!(current instanceof JwtAuthenticationToken jwtAuthentication)) {
+                return new AuthorizationDecision(false);
+            }
+            boolean hasScope = current.getAuthorities().stream()
+                    .anyMatch(authority -> authority.getAuthority().equals("SCOPE_" + requiredScope));
+            String caller = jwtAuthentication.getToken().getClaimAsString("azp");
+            boolean callerAllowed = caller != null && allowedCallers.contains(caller);
+            return new AuthorizationDecision(hasScope && callerAllowed);
+        };
     }
 }

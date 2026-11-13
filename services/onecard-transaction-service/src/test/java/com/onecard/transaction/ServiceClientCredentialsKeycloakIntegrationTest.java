@@ -72,7 +72,8 @@ class ServiceClientCredentialsKeycloakIntegrationTest {
                                         new OAuth2Error("invalid_token", "Required audience is missing", null))));
         var jwt = decoder.decode(authorization.substring("Bearer ".length()));
 
-        assertThat(jwt.getClaimAsString("scope")).contains("onecard.account.invoke");
+        assertThat(jwt.getClaimAsString("scope")).contains("onecard.account.balance.read");
+        assertThat(jwt.getClaimAsString("azp")).isEqualTo(requiredEnvironment("ONECARD_KEYCLOAK_IT_CLIENT_ID"));
         assertThat(SERVICE_SERVER.traceparent()).matches("00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}");
     }
 

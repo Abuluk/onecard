@@ -32,7 +32,19 @@ onecard:
   security:
     issuer-uri: ${OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
     audience: ${OIDC_AUDIENCE:onecard-account-service}
-    required-scope: onecard.account.invoke
+    callers:
+      balance-read: ${ACCOUNT_BALANCE_READ_CLIENTS:onecard-transaction-to-account,onecard-risk-to-account}
+      card-manage: ${ACCOUNT_CARD_MANAGE_CLIENTS:}
+      funds-credit: ${ACCOUNT_FUNDS_CREDIT_CLIENTS:onecard-payment-adapter-to-account,onecard-clearing-to-account}
+      funds-debit: ${ACCOUNT_FUNDS_DEBIT_CLIENTS:onecard-transaction-to-account}
+      funds-reverse: ${ACCOUNT_FUNDS_REVERSE_CLIENTS:onecard-transaction-to-account,onecard-payment-adapter-to-account,onecard-clearing-to-account}
+      reserve-manage: ${ACCOUNT_RESERVE_MANAGE_CLIENTS:onecard-transaction-to-account,onecard-device-to-account}
+  outbox:
+    enabled: ${ACCOUNT_OUTBOX_ENABLED:false}
+    namesrv-addr: ${ACCOUNT_ROCKETMQ_NAMESRV_ADDR:localhost:9876}
+    topic: ${ACCOUNT_OUTBOX_TOPIC:onecard-account-events}
+    manual-review-after: ${ACCOUNT_OUTBOX_MANUAL_REVIEW_AFTER:20}
+    batch-size: ${ACCOUNT_OUTBOX_BATCH_SIZE:100}
 management:
   health:
     db:

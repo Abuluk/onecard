@@ -2,7 +2,8 @@ param(
     [string] $DockerHost = "ssh://admin1@192.168.0.41",
     [string] $LocalDockerContext = "desktop-linux",
     [ValidateSet("business-data", "business-messaging")]
-    [string[]] $Profiles = @("business-data", "business-messaging")
+    [string[]] $Profiles = @("business-data", "business-messaging"),
+    [switch] $TestAccountOutboxPublisher
 )
 
 $ErrorActionPreference = "Stop"
@@ -128,6 +129,9 @@ try {
         }
         $dockerContextCreated = $true
         $env:DOCKER_CONTEXT = $contextName
+    } else {
+        $contextName = $LocalDockerContext
+        $env:DOCKER_CONTEXT = $contextName
     }
     if ([string]::IsNullOrWhiteSpace($env:NACOS_AUTH_TOKEN) -or
         $env:NACOS_AUTH_TOKEN -eq "REPLACE_WITH_BASE64_ENCODED_32_BYTE_SECRET") {
@@ -199,6 +203,30 @@ try {
         $evidence += "- RocketMQ 5.3.1 nameserver and broker health: healthy."
         $evidence += "- RocketMQ container IDs: nameserver $nameServerContainer; broker $brokerContainer"
 
+        if ($TestAccountOutboxPublisher) {
+            if ($Profiles -notcontains "business-messaging") {
+                throw "The account outbox publisher test requires the business-messaging profile."
+            }
+            $mavenImage = "maven:3.9-eclipse-temurin-25@sha256:93b8a14ea2f412782e4e842651273b4d903e35cc496284f178fbbe2d67d00976"
+            $testOutput = & docker run --rm --network "${project}_onecard-private" `
+                --volume "${repositoryRoot}:/workspace" `
+                --volume "${env:USERPROFILE}\.m2:/root/.m2" `
+                --workdir /workspace `
+                --env ACCOUNT_ROCKETMQ_TEST_ENABLED=true `
+                --env ACCOUNT_ROCKETMQ_NAMESRV_ADDR=onecard-rocketmq-namesrv:9876 `
+                $mavenImage mvn --batch-mode --no-transfer-progress `
+                "-Denforcer.skip=true" "-Djava.version=25" `
+                -pl services/onecard-account-service -am `
+                "-Dtest=AccountOutbox*RocketMqIntegrationTest" `
+                "-Dsurefire.failIfNoSpecifiedTests=false" clean test 2>&1 | Out-String
+            $testExitCode = $LASTEXITCODE
+            $testOutput | Set-Content -LiteralPath (Join-Path $outputDirectory "account-outbox-rocketmq-test.log")
+            if ($testExitCode -ne 0) {
+                throw "The account service RocketMQ producer/consumer integration test failed."
+            }
+            $evidence += "- Account outbox Java client published the same event twice and RocketMQ delivered both copies with the stable event ID; after a publisher failure, the persisted outbox event retried successfully to RocketMQ. The isolated Maven runner and repository build both use JDK 25."
+        }
+
         Invoke-Compose @("stop", "onecard-rocketmq-broker")
         $brokerState = & docker inspect --format '{{.State.Status}}' $brokerContainer
         if ($LASTEXITCODE -ne 0 -or ($brokerState -join "").Trim() -ne "exited") {
@@ -208,7 +236,7 @@ try {
         $recoverySeconds = Wait-HealthyContainer "RocketMQ broker" $brokerContainer 180
         Get-HealthyContainer "onecard-rocketmq-namesrv" | Out-Null
         $evidence += "- RocketMQ broker stop/start recovery: confirmed stopped, returned to healthy in ${recoverySeconds}s (180s bound); nameserver remained healthy."
-        $evidence += "- No Phase 1 business producer/consumer exists; this check verifies broker process recovery only."
+        $evidence += "- Broker stop/start verifies broker process recovery only; it does not test the account application's retry loop during broker downtime or a domain consumer's business deduplication."
     }
     $evidence += "- All services ran in Compose project $project with unique volumes removed after the run."
     $evidence | Set-Content -LiteralPath (Join-Path $outputDirectory "report.md")

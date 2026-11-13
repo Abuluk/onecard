@@ -1,0 +1,291 @@
+openapi: 3.1.0
+info:
+  title: OneCard Account Service
+  version: 1.0.0
+  description: Internal account and ledger operations.
+servers:
+  - url: /
+    description: Base path is supplied by the private service caller.
+paths:
+  /api/account/internal/v1/accounts/{accountId}/balance:
+    get:
+      operationId: getAccountBalance
+      summary: Read an account balance
+      description: Returns the posted, available, and reserved balances for an authorized account.
+      tags:
+        - Account balance
+      security:
+        - accountServiceOAuth:
+            - onecard.account.balance.read
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          description: Stable internal account identifier.
+          example: acc_01J8Z7Y9
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        '200':
+          description: Account balance was returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountBalanceResultVO'
+              example:
+                code: '0'
+                message: Success
+                data:
+                  currency: CNY
+                  bookBalance: '12.34'
+                  availableBalance: '10.00'
+                  reservedBalance: '2.34'
+        '404':
+          description: Account does not exist or is not visible to this caller.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultVO'
+              example:
+                code: ACCOUNT_NOT_FOUND
+                message: Account was not found.
+                data: null
+        '401':
+          description: A valid service access token is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultVO'
+              example:
+                code: AUTHENTICATION_REQUIRED
+                message: Authentication is required
+                data: null
+      x-onecard-pagination:
+        applicable: false
+        description: This response contains one account balance and is not paginated.
+      x-onecard-idempotency:
+        mode: not_applicable
+        description: The operation only reads an account balance.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: ACCOUNT_NOT_FOUND
+          httpStatus: 404
+          meaning: The requested account is not available to this caller.
+          trigger: The account does not exist or resource-level authorization denies access.
+          retryable: false
+  /api/account/internal/v1/funds/credits:
+    post:
+      operationId: creditAccountFunds
+      summary: Credit account funds
+      description: Posts a balanced journal that increases an account's available stored-value liability.
+      tags:
+        - Account funds
+      security:
+        - accountServiceOAuth:
+            - onecard.account.funds.credit
+      parameters:
+        - name: X-Trace-Id
+          in: header
+          required: false
+          description: Correlation identifier propagated by the trusted caller.
+          example: 01J8Z7Y9TRACE
+          schema:
+            type: string
+      requestBody:
+        required: true
+        description: Idempotent credit instruction.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditFundsDTO'
+            example:
+              operationId: op_01J8Z7Y9
+              accountId: acc_01J8Z7Y9
+              amount: '12.34'
+              currency: CNY
+      responses:
+        '200':
+          description: The first committed result for this operation identifier.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditFundsResultVO'
+              example:
+                code: '0'
+                message: Success
+                data:
+                  operationId: op_01J8Z7Y9
+                  status: POSTED
+        '409':
+          description: The operation identifier is already bound to a different request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultVO'
+              example:
+                code: IDEMPOTENCY_CONFLICT
+                message: Operation identifier conflicts with an earlier request.
+                data: null
+        '401':
+          description: A valid service access token is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResultVO'
+              example:
+                code: AUTHENTICATION_REQUIRED
+                message: Authentication is required
+                data: null
+      x-onecard-pagination:
+        applicable: false
+        description: This command returns one operation result and is not paginated.
+      x-onecard-idempotency:
+        mode: required
+        description: Repeated operation identifiers with the same request return the first result; different request content returns HTTP 409.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: IDEMPOTENCY_CONFLICT
+          httpStatus: 409
+          meaning: The operation identifier is bound to different request content.
+          trigger: The normalized request digest differs from the digest stored for this operation identifier.
+          retryable: false
+components:
+  securitySchemes:
+    accountServiceOAuth:
+      type: oauth2
+      description: Client credentials for an explicitly authorized OneCard service client.
+      flows:
+        clientCredentials:
+          tokenUrl: https://identity.invalid/oauth/token
+          scopes:
+            onecard.account.balance.read: Read account and card state and balances.
+            onecard.account.funds.credit: Post an account funds credit.
+  schemas:
+    ResultVO:
+      type: object
+      description: Standard OneCard response envelope.
+      required:
+        - code
+        - message
+        - data
+      properties:
+        code:
+          type: string
+          description: Stable success or business error code.
+        message:
+          type: string
+          description: Human-readable result summary.
+        data:
+          description: Typed operation payload or null for an error.
+          anyOf:
+            - type: object
+              description: Typed operation data on success.
+            - type: 'null'
+              description: Null data on an error response.
+    AccountBalanceVO:
+      type: object
+      description: Posted and spendable balance components for one account.
+      required:
+        - currency
+        - bookBalance
+        - availableBalance
+        - reservedBalance
+      properties:
+        currency:
+          type: string
+          enum:
+            - CNY
+          description: ISO 4217 currency code; the initial account ledger supports CNY only.
+        bookBalance:
+          type: string
+          pattern: '^\d+\.\d{2}$'
+          description: Total posted customer stored-value liability in CNY, formatted to two decimals.
+        availableBalance:
+          type: string
+          pattern: '^\d+\.\d{2}$'
+          description: Portion available for a new debit, formatted to two decimals.
+        reservedBalance:
+          type: string
+          pattern: '^\d+\.\d{2}$'
+          description: Portion held for an unresolved reservation, formatted to two decimals.
+    AccountBalanceResultVO:
+      type: object
+      description: Standard result envelope containing an account balance view.
+      required:
+        - code
+        - message
+        - data
+      properties:
+        code:
+          type: string
+          description: Stable success or business error code.
+        message:
+          type: string
+          description: Human-readable result summary.
+        data:
+          $ref: '#/components/schemas/AccountBalanceVO'
+          description: Typed account balance payload.
+    CreditFundsDTO:
+      type: object
+      description: Caller-generated idempotent account credit command.
+      required:
+        - operationId
+        - accountId
+        - amount
+        - currency
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          description: Stable identifier generated before the first attempt and reused for retries.
+        accountId:
+          type: string
+          minLength: 1
+          description: Stable account identifier whose available stored-value liability is credited.
+        amount:
+          type: string
+          pattern: '^\d+\.\d{2}$'
+          description: Positive CNY amount with exactly two decimal places; values above configured business limits are rejected.
+        currency:
+          type: string
+          enum:
+            - CNY
+          description: ISO 4217 currency code; only CNY is accepted for the initial account ledger.
+    CreditFundsResultVO:
+      type: object
+      description: Standard result envelope containing the committed credit operation.
+      required:
+        - code
+        - message
+        - data
+      properties:
+        code:
+          type: string
+          description: Stable success or business error code.
+        message:
+          type: string
+          description: Human-readable result summary.
+        data:
+          type: object
+          description: Committed account operation result.
+          required:
+            - operationId
+            - status
+          properties:
+            operationId:
+              type: string
+              description: Stable identifier of the committed operation.
+            status:
+              type: string
+              enum:
+                - POSTED
+              description: Final state of this synchronous account posting operation.

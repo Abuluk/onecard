@@ -1,0 +1,19 @@
+{
+  "name": "@onecard/api-contract-tooling",
+  "private": true,
+  "type": "module",
+  "packageManager": "npm@11.19.0",
+  "engines": {
+    "node": ">=24",
+    "npm": ">=11"
+  },
+  "scripts": {
+    "test": "node --test",
+    "api:lint": "node scripts/lint-openapi.mjs",
+    "api:diff": "node scripts/check-breaking-changes.mjs"
+  },
+  "devDependencies": {
+    "@redocly/cli": "2.78.0",
+    "yaml": "2.9.1"
+  }
+}

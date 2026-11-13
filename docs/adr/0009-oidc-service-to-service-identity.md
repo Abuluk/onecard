@@ -1,6 +1,6 @@
 # ADR-0009：服务间调用采用 OIDC Client Credentials
 
-**状态**：开发安全基线已实现；test-only Feign probe 与 account/risk 接收端通过真实 Keycloak 联测；生产业务 API 尚无服务调用契约，生产身份提供方及授权矩阵待评审
+**状态**：开发安全基线已实现；阶段 2 的 account operation scopes 和调用方 allowlist 已配置并通过本地资源服务器集成测试；真实 Keycloak 联测覆盖 balance-read scope；生产身份提供方及业务 Feign 联测仍待完成
 **日期**：2026-11-09
 
 ## 背景
@@ -17,7 +17,7 @@
 6. `dev` 使用阶段 0 的 Keycloak `onecard-dev` realm 作为联合测试模板；生产身份提供方、客户端登记、密钥生命周期、audience/scope 映射仍须经目标环境评审。
 7. 服务仍无业务 Feign 契约，因此阶段 1 的首个认证验证使用测试专用端点/上游，不增加生产业务 API。实现覆盖合法调用、缺失/伪造 token、错误 issuer/audience、scope 不足、token endpoint 不可用和下游超时。
 
-开发服务身份模板使用 `onecard-account-service`、`onecard-risk-service` audience，分别要求 `onecard.account.invoke`、`onecard.risk.invoke` scope。account/risk 的 `dev` profile 默认指向 `onecard-dev` realm；生产 profile 要求显式设置 issuer、JWKS URI 和目标服务 audience。2026-11-11 已通过 Keycloak 26.8.1 验证 transaction-service test-only Feign probe 获取 client-credentials token、account audience/scope 校验、缺 scope 拒绝及 `traceparent` 传播。`apis/` 当前没有 Java 调用契约，生产源码也没有 Feign client；服务身份与韧性配置的真实联测属于框架基线测试，不代表生产业务调用已经接通。生产身份提供方、密钥生命周期和调用方授权矩阵仍待评审。
+阶段 1 的 Keycloak 联测使用了 `onecard.account.invoke` 骨架 scope；阶段 2 已以 [ADR-0012](0012-account-v1-ledger-and-authorization-rules.md) 的六类 operation scope 取代该宽泛 account scope。account 服务对每个 HTTP operation 同时校验所需 scope 和 JWT `azp` 调用 client allowlist；Keycloak 开发模板只向获批调用 client 附加对应的可选 scope。risk 服务仍使用 `onecard.risk.invoke`。开发资源服务器配置指向 `onecard-dev` realm，生产 profile 要求显式配置 issuer、JWKS URI、目标服务 audience 和调用 client allowlist。transaction-service 的真实 Keycloak test-only Feign probe 验证 client-credentials token、account audience、`onecard.account.balance.read` scope 和 `traceparent` 传播。`apis/` 的生产 Feign 契约和真实 account 业务端点仍在阶段 2 实现中；框架联测不代表资金业务调用已接通。
 
 ### 开发 Compose 网络边界（2026-11-11）
 
@@ -38,7 +38,7 @@
 
 - 所有实际 Feign 客户端必须有对应的 OAuth2 client registration、目标端资源服务器校验和权限测试；不能因为当前没有调用就将未来默认设为匿名。
 - transaction-service 的 dev client secret 缺省为空，不能成功向 IdP 认证；在注入有效 secret 前，实际调用保持失败关闭。生产 profile 要求显式提供 token URI、client ID 和 secret。
-- account/risk 服务只允许通过各自 audience 和 scope 的 JWT 访问非 Actuator 路由；health/info/prometheus 端点保留给容器内探针和采集器。
+- account/risk 服务只允许通过各自 audience、operation scope 和授权 client 身份的 JWT 访问业务路由；health/info/prometheus 端点保留给容器内探针和采集器。
 - Gateway 与服务间身份凭据需要分开轮换；用户身份在下游的传递方式须在首个依赖用户主体的业务契约设计前确定。
 - 该开发选择不构成生产身份提供方或服务授权矩阵批准。
 

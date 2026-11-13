@@ -76,7 +76,8 @@ class ServiceClientCredentialsIntegrationTest {
         registry.add("spring.security.oauth2.client.registration.service-client.client-secret", () -> "test-secret");
         registry.add("spring.security.oauth2.client.registration.service-client.authorization-grant-type", () ->
                 "client_credentials");
-        registry.add("spring.security.oauth2.client.registration.service-client.scope", () -> "onecard.account.invoke");
+        registry.add("spring.security.oauth2.client.registration.service-client.scope",
+                () -> "onecard.account.balance.read");
         registry.add("spring.security.oauth2.client.provider.test-provider.token-uri", TOKEN_SERVER::uri);
         registry.add("service.auth-test-target-url", SERVICE_SERVER::uri);
         registry.add("spring.cloud.openfeign.client.config.service-auth-probe.connectTimeout", () -> 2000);
@@ -101,7 +102,7 @@ class ServiceClientCredentialsIntegrationTest {
     void obtainsClientCredentialsTokenAndSendsItToTheTargetService() {
         assertThat(client.probe()).isEqualTo("authenticated service call");
         assertThat(TOKEN_SERVER.requestBody()).contains("grant_type=client_credentials");
-        assertThat(TOKEN_SERVER.requestBody()).contains("scope=onecard.account.invoke");
+        assertThat(TOKEN_SERVER.requestBody()).contains("scope=onecard.account.balance.read");
         assertThat(TOKEN_SERVER.authorizationHeader())
                 .isEqualTo("Basic " + Base64.getEncoder().encodeToString("transaction-service:test-secret"
                         .getBytes(StandardCharsets.UTF_8)));

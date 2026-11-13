@@ -1,0 +1,7 @@
+openapi: 3.1.0
+info:
+  title: Compatibility test
+  version: 1.1.0
+servers:
+  - url: /
+paths: {}

@@ -39,7 +39,6 @@ class AccountDatabaseMigrationTest {
     static void databaseProperties(DynamicPropertyRegistry registry) {
         registry.add("onecard.security.issuer-uri", () -> "http://issuer.test/realms/onecard-dev");
         registry.add("onecard.security.audience", () -> "onecard-account-service");
-        registry.add("onecard.security.required-scope", () -> "onecard.account.invoke");
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", () -> "http://127.0.0.1:1/jwks");
         registry.add("spring.datasource.url", () -> requiredEnvironment("ONECARD_DB_IT_URL"));
         registry.add("spring.datasource.username", () -> requiredEnvironment("ONECARD_DB_IT_APP_USER"));
@@ -63,6 +62,58 @@ class AccountDatabaseMigrationTest {
         assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1");
         assertThat(flyway.migrate().migrationsExecuted).isZero();
         flyway.validate();
+    }
+
+    @Test
+    void migratesTheBusinessV1SchemaAndAllowsMultipleAccountsForOneSubject() {
+        String schema = requiredEnvironment("ONECARD_DB_IT_SCHEMA");
+        Flyway businessFlyway = Flyway.configure()
+                .dataSource(
+                        requiredEnvironment("ONECARD_DB_IT_URL"),
+                        requiredEnvironment("ONECARD_DB_IT_MIGRATION_USER"),
+                        requiredEnvironment("ONECARD_DB_IT_MIGRATION_PASSWORD"))
+                .locations("classpath:db/migration")
+                .schemas(schema)
+                .defaultSchema(schema)
+                .table("flyway_account_business_v1")
+                .baselineOnMigrate(true)
+                .baselineVersion("0")
+                .load();
+
+        assertThat(businessFlyway.migrate().migrationsExecuted).isEqualTo(1);
+        businessFlyway.validate();
+        assertThat(businessFlyway.migrate().migrationsExecuted).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = ? "
+                        + "AND table_name = 'ACCOUNT_JOURNAL_LINE'",
+                Integer.class, schema)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT numeric_precision FROM information_schema.columns WHERE table_schema = ? "
+                        + "AND table_name = 'ACCOUNT_BALANCE' AND column_name = 'BOOK_BALANCE'",
+                Integer.class, schema)).isEqualTo(19);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT numeric_scale FROM information_schema.columns WHERE table_schema = ? "
+                        + "AND table_name = 'ACCOUNT_BALANCE' AND column_name = 'BOOK_BALANCE'",
+                Integer.class, schema)).isEqualTo(2);
+
+        String firstId = UUID.randomUUID().toString();
+        String secondId = UUID.randomUUID().toString();
+        try {
+            insertAccount(firstId, "same-subject");
+            insertAccount(secondId, "same-subject");
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM account_record WHERE subject_source = ? AND subject_ref = ?",
+                    Integer.class, "campus-directory", "same-subject")).isEqualTo(2);
+        } finally {
+            jdbcTemplate.update("DELETE FROM account_balance WHERE account_id IN (?, ?)", firstId, secondId);
+            jdbcTemplate.update("DELETE FROM ledger_account WHERE account_id IN (?, ?)", firstId, secondId);
+            jdbcTemplate.update("DELETE FROM account_record WHERE account_id IN (?, ?)", firstId, secondId);
+        }
+    }
+
+    private void insertAccount(String accountId, String subjectRef) {
+        jdbcTemplate.update("INSERT INTO account_record (account_id, subject_source, subject_ref, currency, status) "
+                + "VALUES (?, 'campus-directory', ?, 'CNY', 'ACTIVE')", accountId, subjectRef);
     }
 
     @Test

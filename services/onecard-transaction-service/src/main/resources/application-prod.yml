@@ -36,7 +36,11 @@ spring:
             client-id: ${SERVICE_ACCOUNT_CLIENT_ID}
             client-secret: ${SERVICE_ACCOUNT_CLIENT_SECRET}
             authorization-grant-type: client_credentials
-            scope: onecard.account.invoke
+            scope:
+              - onecard.account.balance.read
+              - onecard.account.funds.debit
+              - onecard.account.funds.reverse
+              - onecard.account.reserve.manage
           onecard-risk-service:
             provider: service-identity
             client-id: ${SERVICE_RISK_CLIENT_ID}
