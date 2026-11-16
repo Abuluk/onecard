@@ -1,0 +1,175 @@
+Container state:
+running
+
+Container resource snapshot:
+onecard-oceanbase-smoke-3c40824a5c32 33.57% 1.149GiB / 6GiB
+
+Tenant state:
+NORMAL
+
+Recent database logs:
+do normal boot
+oceanbase-ce-4.4.2.1 already installed.
++--------------------------------------------------------------------------------------------+
+|                                          Packages                                          |
++--------------+---------+------------------------+------------------------------------------+
+| Repository   | Version | Release                | Md5                                      |
++--------------+---------+------------------------+------------------------------------------+
+| oceanbase-ce | 4.4.2.1 | 101000022026050611.el8 | f39bc29ee0e67f9aaff4f01da77d79afb5257623 |
++--------------+---------+------------------------+------------------------------------------+
+Repository integrity check ok
+Load param plugin ok
+Open ssh connection ok
+Initializes observer work home ok
+Parameter check ok
+Remote oceanbase-ce-4.4.2.1-101000022026050611.el8-f39bc29ee0e67f9aaff4f01da77d79afb5257623 repository install ok
+Remote oceanbase-ce-4.4.2.1-101000022026050611.el8-f39bc29ee0e67f9aaff4f01da77d79afb5257623 repository lib check !!
+Try to get lib-repository
+oceanbase-ce-libs-4.4.2.1 already installed.
+Remote oceanbase-ce-libs-4.4.2.1-101000022026050611.el8-d440edb1e6ef56725f6a5f0fbf652cb9f7d334dd repository install ok
+Remote oceanbase-ce-4.4.2.1-101000022026050611.el8-f39bc29ee0e67f9aaff4f01da77d79afb5257623 repository lib check ok
+obcluster deployed
+Please execute ` obd cluster start obcluster ` to start
+Trace ID: 4a00be80-e115-11f1-96e6-664c321730e8
+If you want to view detailed obd logs, please run: obd display-trace 4a00be80-e115-11f1-96e6-664c321730e8
+
+
+
+
+
+
+
+
+
+Get local repositories ok
+Load cluster param plugin ok
+Open ssh connection ok
+[WARN] OBD-1011: (172.17.0.2) The recommended value of fs.aio-max-nr is 1048576 (Current value: 65536)
+[WARN] OBD-1017: (172.17.0.2) The value of the "vm.max_map_count" must be within [327600, 1310720] (Current value: 65530, Recommended value: 655360)
+[WARN] OBD-1017: (172.17.0.2) The value of the "vm.overcommit_memory" must be 0 (Current value: 1, Recommended value: 0)
+[WARN] OBD-2000: (172.17.0.2) not enough memory. (Free: 879M, Need: 4G)
+[WARN] OBD-1012: (172.17.0.2) clog and data use the same disk (/)
+cluster scenario: express_oltp
+Start observer ok
+observer program health check ok
+Connect to observer ok
+oceanbase bootstrap ok
+obshell start ok
+obshell program health check ok
+obshell bootstrap ok
+Connect to observer ok
+Wait for observer init ok
++----------------------------------------------+
+|                 oceanbase-ce                 |
++------------+---------+------+-------+--------+
+| ip         | version | port | zone  | status |
++------------+---------+------+-------+--------+
+| 172.17.0.2 | 4.4.2.1 | 2881 | zone1 | ACTIVE |
++------------+---------+------+-------+--------+
+obclient -h172.17.0.2 -P2881 -uroot@sys -Doceanbase -A
+
+cluster unique id: ea69a568-26c2-5ca6-846e-2636e4a98783-1a1e022ca8e-01020404
+
+obshell program health check ok
+display ob-dashboard ok
++---------------------------------------------------+
+|                    ob-dashboard                   |
++------------------------+------+----------+--------+
+| url                    | user | password | status |
++------------------------+------+----------+--------+
+| http://172.17.0.2:2886 | root | ''       | active |
++------------------------+------+----------+--------+
+
+obcluster running
+Trace ID: 4e91ea28-e115-11f1-bff2-664c321730e8
+If you want to view detailed obd logs, please run: obd display-trace 4e91ea28-e115-11f1-bff2-664c321730e8
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Get local repositories ok
+Open ssh connection ok
+Connect to observer ok
+Create tenant test x
+[ERROR] ('zone1') not enough memory. (Available: 1G, Need: 2G)
+
+See https://www.oceanbase.com/product/ob-deployer/error-codes .
+Trace ID: b144181c-e115-11f1-8ef1-664c321730e8
+If you want to view detailed obd logs, please run: obd display-trace b144181c-e115-11f1-8ef1-664c321730e8
+
+
+
+
+boot failed!
+find obd deploy information, skip configuring...
+start ob cluster ...
+Get local repositories ok
+Load cluster param plugin ok
+Cluster status check ok
+[WARN] OBD-1011: (172.17.0.2) The recommended value of fs.aio-max-nr is 1048576 (Current value: 65536)
+[WARN] OBD-1017: (172.17.0.2) The value of the "vm.max_map_count" must be within [327600, 1310720] (Current value: 65530, Recommended value: 655360)
+[WARN] OBD-1017: (172.17.0.2) The value of the "vm.overcommit_memory" must be 0 (Current value: 1, Recommended value: 0)
+[WARN] OBD-2000: (172.17.0.2) not enough memory. (Free: 2G, Need: 4G)
+cluster scenario: express_oltp
+Start observer ok
+observer program health check ok
+Connect to observer ok
+obshell start ok
+obshell program health check ok
+Connect to observer ok
+Wait for observer init ok
++----------------------------------------------+
+|                 oceanbase-ce                 |
++------------+---------+------+-------+--------+
+| ip         | version | port | zone  | status |
++------------+---------+------+-------+--------+
+| 172.17.0.2 | 4.4.2.1 | 2881 | zone1 | ACTIVE |
++------------+---------+------+-------+--------+
+obclient -h172.17.0.2 -P2881 -uroot@sys -Doceanbase -A
+
+cluster unique id: ea69a568-26c2-5ca6-846e-2636e4a98783-1a1e022ca8e-01020404
+
+obshell program health check ok
+display ob-dashboard ok
++---------------------------------------------------+
+|                    ob-dashboard                   |
++------------------------+------+----------+--------+
+| url                    | user | password | status |
++------------------------+------+----------+--------+
+| http://172.17.0.2:2886 | root | ''       | active |
++------------------------+------+----------+--------+
+
+obcluster running
+Trace ID: 28183464-e116-11f1-b4dd-4addbaef675b
+If you want to view detailed obd logs, please run: obd display-trace 28183464-e116-11f1-b4dd-4addbaef675b
+
+
+
+
+
+
+
+
+
+
+
+
+Sun Nov 15 17:02:33 UTC 2026
+boot success!
+
+Development host snapshot:
+               total        used        free      shared  buff/cache   available
+内存：       15Gi       9.4Gi       784Mi        38Mi       5.4Gi       5.9Gi
+交换：      6.0Gi       743Mi       5.3Gi
+ 01:02:45 up 5 days,  9:25,  1 user,  load average: 9.08, 7.87, 6.78
+

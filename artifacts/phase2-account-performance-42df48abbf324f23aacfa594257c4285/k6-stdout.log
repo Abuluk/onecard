@@ -1,0 +1,242 @@
+
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+
+
+     execution: local
+        script: /home/admin1/onecard-dev/phase2/runs/42df48abbf324f23aacfa594257c4285/account-ledger.js
+        output: -
+
+     scenarios: (100.00%) 1 scenario, 1500 max VUs, 1m0s max duration (incl. graceful stop):
+              * account_business_mix: 53.33 iterations/s for 30s (maxVUs: 1500, exec: accountOperation, gracefulStop: 30s)
+
+
+running (0m00.7s), 0036/1500 VUs, 0 complete and 0 interrupted iterations
+account_business_mix   [   2% ] 0036/1500 VUs  00.7s/30s  53.33 iters/s
+
+running (0m01.7s), 0086/1500 VUs, 4 complete and 0 interrupted iterations
+account_business_mix   [   6% ] 0086/1500 VUs  01.7s/30s  53.33 iters/s
+
+running (0m02.7s), 0125/1500 VUs, 18 complete and 0 interrupted iterations
+account_business_mix   [   9% ] 0125/1500 VUs  02.7s/30s  53.33 iters/s
+
+running (0m03.7s), 0159/1500 VUs, 37 complete and 0 interrupted iterations
+account_business_mix   [  12% ] 0159/1500 VUs  03.7s/30s  53.33 iters/s
+
+running (0m04.7s), 0193/1500 VUs, 57 complete and 0 interrupted iterations
+account_business_mix   [  16% ] 0193/1500 VUs  04.7s/30s  53.33 iters/s
+
+running (0m05.7s), 0233/1500 VUs, 70 complete and 0 interrupted iterations
+account_business_mix   [  19% ] 0233/1500 VUs  05.7s/30s  53.33 iters/s
+
+running (0m06.7s), 0265/1500 VUs, 91 complete and 0 interrupted iterations
+account_business_mix   [  22% ] 0265/1500 VUs  06.7s/30s  53.33 iters/s
+
+running (0m07.7s), 0300/1500 VUs, 110 complete and 0 interrupted iterations
+account_business_mix   [  26% ] 0300/1500 VUs  07.7s/30s  53.33 iters/s
+
+running (0m08.7s), 0330/1500 VUs, 133 complete and 0 interrupted iterations
+account_business_mix   [  29% ] 0330/1500 VUs  08.7s/30s  53.33 iters/s
+
+running (0m09.7s), 0362/1500 VUs, 154 complete and 0 interrupted iterations
+account_business_mix   [  32% ] 0362/1500 VUs  09.7s/30s  53.33 iters/s
+
+running (0m10.7s), 0400/1500 VUs, 170 complete and 0 interrupted iterations
+account_business_mix   [  36% ] 0400/1500 VUs  10.7s/30s  53.33 iters/s
+
+running (0m11.7s), 0428/1500 VUs, 195 complete and 0 interrupted iterations
+account_business_mix   [  39% ] 0428/1500 VUs  11.7s/30s  53.33 iters/s
+
+running (0m12.7s), 0455/1500 VUs, 221 complete and 0 interrupted iterations
+account_business_mix   [  42% ] 0455/1500 VUs  12.7s/30s  53.33 iters/s
+
+running (0m13.7s), 0489/1500 VUs, 241 complete and 0 interrupted iterations
+account_business_mix   [  46% ] 0489/1500 VUs  13.7s/30s  53.33 iters/s
+
+running (0m14.7s), 0520/1500 VUs, 263 complete and 0 interrupted iterations
+account_business_mix   [  49% ] 0520/1500 VUs  14.7s/30s  53.33 iters/s
+
+running (0m15.7s), 0556/1500 VUs, 280 complete and 0 interrupted iterations
+account_business_mix   [  52% ] 0556/1500 VUs  15.7s/30s  53.33 iters/s
+
+running (0m16.7s), 0582/1500 VUs, 308 complete and 0 interrupted iterations
+account_business_mix   [  56% ] 0582/1500 VUs  16.7s/30s  53.33 iters/s
+
+running (0m17.7s), 0613/1500 VUs, 330 complete and 0 interrupted iterations
+account_business_mix   [  59% ] 0613/1500 VUs  17.7s/30s  53.33 iters/s
+
+running (0m18.7s), 0649/1500 VUs, 347 complete and 0 interrupted iterations
+account_business_mix   [  62% ] 0649/1500 VUs  18.7s/30s  53.33 iters/s
+
+running (0m19.7s), 0681/1500 VUs, 369 complete and 0 interrupted iterations
+account_business_mix   [  66% ] 0681/1500 VUs  19.7s/30s  53.33 iters/s
+
+running (0m20.7s), 0714/1500 VUs, 389 complete and 0 interrupted iterations
+account_business_mix   [  69% ] 0714/1500 VUs  20.7s/30s  53.33 iters/s
+
+running (0m21.7s), 0745/1500 VUs, 411 complete and 0 interrupted iterations
+account_business_mix   [  72% ] 0745/1500 VUs  21.7s/30s  53.33 iters/s
+
+running (0m22.7s), 0779/1500 VUs, 431 complete and 0 interrupted iterations
+account_business_mix   [  76% ] 0779/1500 VUs  22.7s/30s  53.33 iters/s
+
+running (0m23.7s), 0810/1500 VUs, 453 complete and 0 interrupted iterations
+account_business_mix   [  79% ] 0810/1500 VUs  23.7s/30s  53.33 iters/s
+
+running (0m24.7s), 0837/1500 VUs, 479 complete and 0 interrupted iterations
+account_business_mix   [  82% ] 0837/1500 VUs  24.7s/30s  53.33 iters/s
+
+running (0m25.7s), 0866/1500 VUs, 504 complete and 0 interrupted iterations
+account_business_mix   [  86% ] 0866/1500 VUs  25.7s/30s  53.33 iters/s
+
+running (0m26.7s), 0895/1500 VUs, 528 complete and 0 interrupted iterations
+account_business_mix   [  89% ] 0895/1500 VUs  26.7s/30s  53.33 iters/s
+
+running (0m27.7s), 0926/1500 VUs, 550 complete and 0 interrupted iterations
+account_business_mix   [  92% ] 0926/1500 VUs  27.7s/30s  53.33 iters/s
+
+running (0m28.7s), 0958/1500 VUs, 572 complete and 0 interrupted iterations
+account_business_mix   [  96% ] 0958/1500 VUs  28.7s/30s  53.33 iters/s
+
+running (0m29.7s), 0985/1500 VUs, 598 complete and 0 interrupted iterations
+account_business_mix   [  99% ] 0985/1500 VUs  29.7s/30s  53.33 iters/s
+
+running (0m30.7s), 0978/1500 VUs, 622 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m31.7s), 0955/1500 VUs, 645 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m32.7s), 0919/1500 VUs, 681 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m33.7s), 0904/1500 VUs, 696 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m34.7s), 0875/1500 VUs, 725 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m35.7s), 0860/1500 VUs, 740 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m36.7s), 0838/1500 VUs, 762 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m37.7s), 0814/1500 VUs, 786 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m38.7s), 0791/1500 VUs, 809 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m39.7s), 0769/1500 VUs, 831 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m40.7s), 0745/1500 VUs, 855 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m41.7s), 0729/1500 VUs, 871 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m42.7s), 0707/1500 VUs, 893 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m43.7s), 0686/1500 VUs, 914 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m44.7s), 0674/1500 VUs, 926 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m45.7s), 0647/1500 VUs, 953 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m46.7s), 0632/1500 VUs, 968 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m47.7s), 0608/1500 VUs, 992 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m48.7s), 0585/1500 VUs, 1015 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m49.7s), 0560/1500 VUs, 1040 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m50.7s), 0538/1500 VUs, 1062 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m51.7s), 0516/1500 VUs, 1084 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m52.7s), 0492/1500 VUs, 1108 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m53.7s), 0471/1500 VUs, 1129 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m54.7s), 0468/1500 VUs, 1132 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m55.7s), 0444/1500 VUs, 1156 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m56.7s), 0424/1500 VUs, 1176 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m57.7s), 0391/1500 VUs, 1209 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m58.7s), 0370/1500 VUs, 1230 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+running (0m59.7s), 0347/1500 VUs, 1253 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 0992/1500 VUs  30s  53.33 iters/s
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate>0.99' rate=99.76%
+
+    dropped_iterations
+    ✓ 'count==0' count=0
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.23%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 1258   20.942451/s
+    checks_succeeded...: 99.76% 1255 out of 1258
+    checks_failed......: 0.23%  3 out of 1258
+
+    ✗ debit returns success
+      ↳  99% — ✓ 1153 / ✗ 3
+    ✓ credit returns success
+    ✓ refund returns success
+
+    HTTP
+    http_req_duration..............: avg=19.21s min=1.54s med=18.8s  max=43.01s p(90)=33.56s p(95)=35.21s p(99)=37.63s
+      { expected_response:true }...: avg=19.18s min=1.54s med=18.79s max=43.01s p(90)=33.53s p(95)=35.21s p(99)=37.65s
+    http_req_failed................: 0.23%  3 out of 1258
+    http_reqs......................: 1258   20.942451/s
+
+    EXECUTION
+    dropped_iterations.............: 0      0/s
+    iteration_duration.............: avg=19.21s min=1.54s med=18.8s  max=43.01s p(90)=33.56s p(95)=35.21s p(99)=37.63s
+    iterations.....................: 1258   20.942451/s
+    vus............................: 347    min=36        max=985 
+    vus_max........................: 1500   min=1500      max=1500
+
+    NETWORK
+    data_received..................: 801 kB 13 kB/s
+    data_sent......................: 2.2 MB 36 kB/s
+
+
+
+
+running (1m00.1s), 0000/1500 VUs, 1258 complete and 342 interrupted iterations
+account_business_mix ✓ [ 100% ] 0342/1500 VUs  30s  53.33 iters/s

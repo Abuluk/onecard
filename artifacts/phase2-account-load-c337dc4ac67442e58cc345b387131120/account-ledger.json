@@ -1,0 +1,166 @@
+{
+  "refundOriginals": [
+    {
+      "siteId": "site-1",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000000",
+      "accountId": "193b3458-a677-4c95-9505-45ebc2f72b61"
+    },
+    {
+      "siteId": "site-1",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000001",
+      "accountId": "afd3905f-6d75-4e3d-9ff2-c9e7dfe18820"
+    },
+    {
+      "siteId": "site-1",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000002",
+      "accountId": "f17264f4-2b18-4817-987d-5a2b3afdd8d9"
+    },
+    {
+      "siteId": "site-1",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000003",
+      "accountId": "49e2bca3-f5e3-466d-a8ea-5250f86048ef"
+    },
+    {
+      "siteId": "site-2",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000004",
+      "accountId": "c7a9f1e1-befc-45b7-9497-28ea1a6db028"
+    },
+    {
+      "siteId": "site-2",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000005",
+      "accountId": "c2849aad-79bf-43ef-a351-c1b1acf0b028"
+    },
+    {
+      "siteId": "site-2",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000006",
+      "accountId": "7fa1e330-dc61-4b90-aafa-94af2d2836bf"
+    },
+    {
+      "siteId": "site-2",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000007",
+      "accountId": "2475619c-04f3-4c3b-9a01-88e35b3a76bf"
+    },
+    {
+      "siteId": "site-3",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000008",
+      "accountId": "5b07ac8a-f9c1-4ced-b0f7-b7f344515d3b"
+    },
+    {
+      "siteId": "site-3",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000009",
+      "accountId": "67e74455-1f38-43d2-9d1e-a1d4095b5415"
+    },
+    {
+      "siteId": "site-3",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000010",
+      "accountId": "c62462c5-df6e-4cac-a661-209bedb3cea0"
+    },
+    {
+      "siteId": "site-3",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000011",
+      "accountId": "1e341025-4ece-4085-ace7-c691a11675bd"
+    },
+    {
+      "siteId": "site-4",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000012",
+      "accountId": "f4cf501d-a133-4215-9ebc-27444cc027e0"
+    },
+    {
+      "siteId": "site-4",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000013",
+      "accountId": "a1ccf4e0-60d9-4bc8-9354-e10e5ae38115"
+    },
+    {
+      "siteId": "site-4",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000014",
+      "accountId": "66b1a707-42fb-4a24-a9d3-1a55127a2382"
+    },
+    {
+      "siteId": "site-4",
+      "operationId": "p2-c337dc4ac67442e58cc345b387131120-original-debit-000015",
+      "accountId": "6af0060d-b48f-4b1d-be1f-985e00087204"
+    }
+  ],
+  "accounts": [
+    {
+      "siteId": "site-1",
+      "accountId": "193b3458-a677-4c95-9505-45ebc2f72b61",
+      "cardId": "34a75c9f-5b85-41a7-a370-51888edb81ba"
+    },
+    {
+      "siteId": "site-1",
+      "accountId": "afd3905f-6d75-4e3d-9ff2-c9e7dfe18820",
+      "cardId": "f14d8f46-6661-4b83-be6e-e054a508e30f"
+    },
+    {
+      "siteId": "site-1",
+      "accountId": "f17264f4-2b18-4817-987d-5a2b3afdd8d9",
+      "cardId": "ecf141a1-681d-414a-9a0e-b388296ac2a1"
+    },
+    {
+      "siteId": "site-1",
+      "accountId": "49e2bca3-f5e3-466d-a8ea-5250f86048ef",
+      "cardId": "b6f07ca4-bb94-4a6c-8b5c-179c9d93c32a"
+    },
+    {
+      "siteId": "site-2",
+      "accountId": "c7a9f1e1-befc-45b7-9497-28ea1a6db028",
+      "cardId": "03d99cb2-bc0f-4caf-9e56-2d5a17f641f1"
+    },
+    {
+      "siteId": "site-2",
+      "accountId": "c2849aad-79bf-43ef-a351-c1b1acf0b028",
+      "cardId": "32844722-99c6-401b-a777-ab26a4e5c063"
+    },
+    {
+      "siteId": "site-2",
+      "accountId": "7fa1e330-dc61-4b90-aafa-94af2d2836bf",
+      "cardId": "e7d8d69f-618a-43d0-8f34-4e4905721046"
+    },
+    {
+      "siteId": "site-2",
+      "accountId": "2475619c-04f3-4c3b-9a01-88e35b3a76bf",
+      "cardId": "94e5cc42-8244-4906-a6e9-5cfb49f9ab7c"
+    },
+    {
+      "siteId": "site-3",
+      "accountId": "5b07ac8a-f9c1-4ced-b0f7-b7f344515d3b",
+      "cardId": "33dbc210-bb83-4d60-92d4-8aa1efe1cb68"
+    },
+    {
+      "siteId": "site-3",
+      "accountId": "67e74455-1f38-43d2-9d1e-a1d4095b5415",
+      "cardId": "32342a01-5581-4d45-8f13-bf06dfd8bac9"
+    },
+    {
+      "siteId": "site-3",
+      "accountId": "c62462c5-df6e-4cac-a661-209bedb3cea0",
+      "cardId": "b4eb2666-d6a5-4329-af0a-2ddb04772924"
+    },
+    {
+      "siteId": "site-3",
+      "accountId": "1e341025-4ece-4085-ace7-c691a11675bd",
+      "cardId": "77ea3cbb-05d7-45bc-abfb-3dd50aa0c398"
+    },
+    {
+      "siteId": "site-4",
+      "accountId": "f4cf501d-a133-4215-9ebc-27444cc027e0",
+      "cardId": "ca009d75-8c5e-4382-918b-1371fe2e0591"
+    },
+    {
+      "siteId": "site-4",
+      "accountId": "a1ccf4e0-60d9-4bc8-9354-e10e5ae38115",
+      "cardId": "47ed91c9-545c-4c46-bb5a-e8c4ad31d848"
+    },
+    {
+      "siteId": "site-4",
+      "accountId": "66b1a707-42fb-4a24-a9d3-1a55127a2382",
+      "cardId": "23a4257a-a21a-41e9-b75c-d28739375cfe"
+    },
+    {
+      "siteId": "site-4",
+      "accountId": "6af0060d-b48f-4b1d-be1f-985e00087204",
+      "cardId": "4a45aa51-fc68-484d-85b0-f1d2b6859235"
+    }
+  ]
+}

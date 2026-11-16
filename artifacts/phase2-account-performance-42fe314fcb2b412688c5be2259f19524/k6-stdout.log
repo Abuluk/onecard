@@ -1,0 +1,961 @@
+
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+
+
+     execution: local
+        script: /home/admin1/onecard-dev/phase2/runs/42fe314fcb2b412688c5be2259f19524/account-ledger.js
+        output: -
+
+     scenarios: (100.00%) 1 scenario, 1500 max VUs, 5m30s max duration (incl. graceful stop):
+              * account_business_mix: 53.33 iterations/s for 5m0s (maxVUs: 1500, exec: accountOperation, gracefulStop: 30s)
+
+
+running (0m00.7s), 0037/1500 VUs, 0 complete and 0 interrupted iterations
+account_business_mix   [   0% ] 0037/1500 VUs  0m00.7s/5m0s  53.33 iters/s
+
+running (0m01.7s), 0079/1500 VUs, 11 complete and 0 interrupted iterations
+account_business_mix   [   1% ] 0079/1500 VUs  0m01.7s/5m0s  53.33 iters/s
+
+running (0m02.7s), 0115/1500 VUs, 29 complete and 0 interrupted iterations
+account_business_mix   [   1% ] 0115/1500 VUs  0m02.7s/5m0s  53.33 iters/s
+
+running (0m03.7s), 0153/1500 VUs, 44 complete and 0 interrupted iterations
+account_business_mix   [   1% ] 0153/1500 VUs  0m03.7s/5m0s  53.33 iters/s
+
+running (0m04.7s), 0187/1500 VUs, 64 complete and 0 interrupted iterations
+account_business_mix   [   2% ] 0187/1500 VUs  0m04.7s/5m0s  53.33 iters/s
+
+running (0m05.7s), 0219/1500 VUs, 85 complete and 0 interrupted iterations
+account_business_mix   [   2% ] 0219/1500 VUs  0m05.7s/5m0s  53.33 iters/s
+
+running (0m06.7s), 0255/1500 VUs, 102 complete and 0 interrupted iterations
+account_business_mix   [   2% ] 0255/1500 VUs  0m06.7s/5m0s  53.33 iters/s
+
+running (0m07.7s), 0282/1500 VUs, 128 complete and 0 interrupted iterations
+account_business_mix   [   3% ] 0282/1500 VUs  0m07.7s/5m0s  53.33 iters/s
+
+running (0m08.7s), 0325/1500 VUs, 139 complete and 0 interrupted iterations
+account_business_mix   [   3% ] 0325/1500 VUs  0m08.7s/5m0s  53.33 iters/s
+
+running (0m09.7s), 0353/1500 VUs, 164 complete and 0 interrupted iterations
+account_business_mix   [   3% ] 0353/1500 VUs  0m09.7s/5m0s  53.33 iters/s
+
+running (0m10.7s), 0383/1500 VUs, 188 complete and 0 interrupted iterations
+account_business_mix   [   4% ] 0383/1500 VUs  0m10.7s/5m0s  53.33 iters/s
+
+running (0m11.7s), 0416/1500 VUs, 208 complete and 0 interrupted iterations
+account_business_mix   [   4% ] 0416/1500 VUs  0m11.7s/5m0s  53.33 iters/s
+
+running (0m12.7s), 0443/1500 VUs, 234 complete and 0 interrupted iterations
+account_business_mix   [   4% ] 0443/1500 VUs  0m12.7s/5m0s  53.33 iters/s
+
+running (0m13.7s), 0472/1500 VUs, 258 complete and 0 interrupted iterations
+account_business_mix   [   5% ] 0472/1500 VUs  0m13.7s/5m0s  53.33 iters/s
+
+running (0m14.7s), 0507/1500 VUs, 277 complete and 0 interrupted iterations
+account_business_mix   [   5% ] 0507/1500 VUs  0m14.7s/5m0s  53.33 iters/s
+
+running (0m15.7s), 0541/1500 VUs, 296 complete and 0 interrupted iterations
+account_business_mix   [   5% ] 0541/1500 VUs  0m15.7s/5m0s  53.33 iters/s
+
+running (0m16.7s), 0563/1500 VUs, 327 complete and 0 interrupted iterations
+account_business_mix   [   6% ] 0563/1500 VUs  0m16.7s/5m0s  53.33 iters/s
+
+running (0m17.7s), 0595/1500 VUs, 349 complete and 0 interrupted iterations
+account_business_mix   [   6% ] 0595/1500 VUs  0m17.7s/5m0s  53.33 iters/s
+
+running (0m18.7s), 0616/1500 VUs, 381 complete and 0 interrupted iterations
+account_business_mix   [   6% ] 0616/1500 VUs  0m18.7s/5m0s  53.33 iters/s
+
+running (0m19.7s), 0636/1500 VUs, 414 complete and 0 interrupted iterations
+account_business_mix   [   7% ] 0636/1500 VUs  0m19.7s/5m0s  53.33 iters/s
+
+running (0m20.7s), 0671/1500 VUs, 433 complete and 0 interrupted iterations
+account_business_mix   [   7% ] 0671/1500 VUs  0m20.7s/5m0s  53.33 iters/s
+
+running (0m21.7s), 0695/1500 VUs, 462 complete and 0 interrupted iterations
+account_business_mix   [   7% ] 0695/1500 VUs  0m21.7s/5m0s  53.33 iters/s
+
+running (0m22.7s), 0709/1500 VUs, 502 complete and 0 interrupted iterations
+account_business_mix   [   8% ] 0709/1500 VUs  0m22.7s/5m0s  53.33 iters/s
+
+running (0m23.7s), 0737/1500 VUs, 527 complete and 0 interrupted iterations
+account_business_mix   [   8% ] 0737/1500 VUs  0m23.7s/5m0s  53.33 iters/s
+
+running (0m24.7s), 0748/1500 VUs, 569 complete and 0 interrupted iterations
+account_business_mix   [   8% ] 0748/1500 VUs  0m24.7s/5m0s  53.33 iters/s
+
+running (0m25.7s), 0759/1500 VUs, 611 complete and 0 interrupted iterations
+account_business_mix   [   9% ] 0759/1500 VUs  0m25.7s/5m0s  53.33 iters/s
+
+running (0m26.7s), 0778/1500 VUs, 646 complete and 0 interrupted iterations
+account_business_mix   [   9% ] 0778/1500 VUs  0m26.7s/5m0s  53.33 iters/s
+
+running (0m27.7s), 0805/1500 VUs, 672 complete and 0 interrupted iterations
+account_business_mix   [   9% ] 0805/1500 VUs  0m27.7s/5m0s  53.33 iters/s
+
+running (0m28.7s), 0836/1500 VUs, 694 complete and 0 interrupted iterations
+account_business_mix   [  10% ] 0836/1500 VUs  0m28.7s/5m0s  53.33 iters/s
+
+running (0m29.7s), 0866/1500 VUs, 718 complete and 0 interrupted iterations
+account_business_mix   [  10% ] 0866/1500 VUs  0m29.7s/5m0s  53.33 iters/s
+
+running (0m30.7s), 0885/1500 VUs, 752 complete and 0 interrupted iterations
+account_business_mix   [  10% ] 0885/1500 VUs  0m30.7s/5m0s  53.33 iters/s
+
+running (0m31.7s), 0913/1500 VUs, 777 complete and 0 interrupted iterations
+account_business_mix   [  11% ] 0913/1500 VUs  0m31.7s/5m0s  53.33 iters/s
+
+running (0m32.7s), 0922/1500 VUs, 822 complete and 0 interrupted iterations
+account_business_mix   [  11% ] 0922/1500 VUs  0m32.7s/5m0s  53.33 iters/s
+
+running (0m33.7s), 0934/1500 VUs, 863 complete and 0 interrupted iterations
+account_business_mix   [  11% ] 0934/1500 VUs  0m33.7s/5m0s  53.33 iters/s
+
+running (0m34.7s), 0963/1500 VUs, 887 complete and 0 interrupted iterations
+account_business_mix   [  12% ] 0963/1500 VUs  0m34.7s/5m0s  53.33 iters/s
+
+running (0m35.7s), 0995/1500 VUs, 909 complete and 0 interrupted iterations
+account_business_mix   [  12% ] 0995/1500 VUs  0m35.7s/5m0s  53.33 iters/s
+
+running (0m36.7s), 0994/1500 VUs, 963 complete and 0 interrupted iterations
+account_business_mix   [  12% ] 0994/1500 VUs  0m36.7s/5m0s  53.33 iters/s
+
+running (0m37.7s), 1009/1500 VUs, 1001 complete and 0 interrupted iterations
+account_business_mix   [  13% ] 1009/1500 VUs  0m37.7s/5m0s  53.33 iters/s
+
+running (0m38.7s), 1000/1500 VUs, 1064 complete and 0 interrupted iterations
+account_business_mix   [  13% ] 1000/1500 VUs  0m38.7s/5m0s  53.33 iters/s
+
+running (0m39.7s), 1006/1500 VUs, 1111 complete and 0 interrupted iterations
+account_business_mix   [  13% ] 1006/1500 VUs  0m39.7s/5m0s  53.33 iters/s
+
+running (0m40.7s), 1029/1500 VUs, 1141 complete and 0 interrupted iterations
+account_business_mix   [  14% ] 1029/1500 VUs  0m40.7s/5m0s  53.33 iters/s
+
+running (0m41.7s), 1032/1500 VUs, 1192 complete and 0 interrupted iterations
+account_business_mix   [  14% ] 1032/1500 VUs  0m41.7s/5m0s  53.33 iters/s
+
+running (0m42.7s), 1047/1500 VUs, 1230 complete and 0 interrupted iterations
+account_business_mix   [  14% ] 1047/1500 VUs  0m42.7s/5m0s  53.33 iters/s
+
+running (0m43.7s), 1052/1500 VUs, 1278 complete and 0 interrupted iterations
+account_business_mix   [  15% ] 1052/1500 VUs  0m43.7s/5m0s  53.33 iters/s
+
+running (0m44.7s), 1071/1500 VUs, 1313 complete and 0 interrupted iterations
+account_business_mix   [  15% ] 1071/1500 VUs  0m44.7s/5m0s  53.33 iters/s
+
+running (0m45.7s), 1064/1500 VUs, 1373 complete and 0 interrupted iterations
+account_business_mix   [  15% ] 1064/1500 VUs  0m45.7s/5m0s  53.33 iters/s
+
+running (0m46.7s), 1062/1500 VUs, 1428 complete and 0 interrupted iterations
+account_business_mix   [  16% ] 1062/1500 VUs  0m46.7s/5m0s  53.33 iters/s
+
+running (0m47.7s), 1071/1500 VUs, 1473 complete and 0 interrupted iterations
+account_business_mix   [  16% ] 1071/1500 VUs  0m47.7s/5m0s  53.33 iters/s
+
+running (0m48.7s), 1078/1500 VUs, 1519 complete and 0 interrupted iterations
+account_business_mix   [  16% ] 1078/1500 VUs  0m48.7s/5m0s  53.33 iters/s
+
+running (0m49.7s), 1075/1500 VUs, 1575 complete and 0 interrupted iterations
+account_business_mix   [  17% ] 1075/1500 VUs  0m49.7s/5m0s  53.33 iters/s
+
+running (0m50.7s), 1047/1500 VUs, 1657 complete and 0 interrupted iterations
+account_business_mix   [  17% ] 1047/1500 VUs  0m50.7s/5m0s  53.33 iters/s
+
+running (0m51.7s), 1044/1500 VUs, 1713 complete and 0 interrupted iterations
+account_business_mix   [  17% ] 1044/1500 VUs  0m51.7s/5m0s  53.33 iters/s
+
+running (0m52.7s), 1033/1500 VUs, 1777 complete and 0 interrupted iterations
+account_business_mix   [  18% ] 1033/1500 VUs  0m52.7s/5m0s  53.33 iters/s
+
+running (0m53.7s), 1028/1500 VUs, 1836 complete and 0 interrupted iterations
+account_business_mix   [  18% ] 1028/1500 VUs  0m53.7s/5m0s  53.33 iters/s
+
+running (0m54.7s), 1025/1500 VUs, 1892 complete and 0 interrupted iterations
+account_business_mix   [  18% ] 1025/1500 VUs  0m54.7s/5m0s  53.33 iters/s
+
+running (0m55.7s), 1012/1500 VUs, 1958 complete and 0 interrupted iterations
+account_business_mix   [  19% ] 1012/1500 VUs  0m55.7s/5m0s  53.33 iters/s
+
+running (0m56.7s), 0998/1500 VUs, 2026 complete and 0 interrupted iterations
+account_business_mix   [  19% ] 0998/1500 VUs  0m56.7s/5m0s  53.33 iters/s
+
+running (0m57.7s), 0946/1500 VUs, 2131 complete and 0 interrupted iterations
+account_business_mix   [  19% ] 0946/1500 VUs  0m57.7s/5m0s  53.33 iters/s
+
+running (0m58.7s), 0927/1500 VUs, 2203 complete and 0 interrupted iterations
+account_business_mix   [  20% ] 0927/1500 VUs  0m58.7s/5m0s  53.33 iters/s
+
+running (0m59.7s), 0921/1500 VUs, 2263 complete and 0 interrupted iterations
+account_business_mix   [  20% ] 0921/1500 VUs  0m59.7s/5m0s  53.33 iters/s
+
+running (1m00.7s), 0890/1500 VUs, 2347 complete and 0 interrupted iterations
+account_business_mix   [  20% ] 0890/1500 VUs  1m00.7s/5m0s  53.33 iters/s
+
+running (1m01.7s), 0857/1500 VUs, 2433 complete and 0 interrupted iterations
+account_business_mix   [  21% ] 0857/1500 VUs  1m01.7s/5m0s  53.33 iters/s
+
+running (1m02.7s), 0833/1500 VUs, 2511 complete and 0 interrupted iterations
+account_business_mix   [  21% ] 0833/1500 VUs  1m02.7s/5m0s  53.33 iters/s
+
+running (1m03.7s), 0808/1500 VUs, 2589 complete and 0 interrupted iterations
+account_business_mix   [  21% ] 0808/1500 VUs  1m03.7s/5m0s  53.33 iters/s
+
+running (1m04.7s), 0775/1500 VUs, 2675 complete and 0 interrupted iterations
+account_business_mix   [  22% ] 0775/1500 VUs  1m04.7s/5m0s  53.33 iters/s
+
+running (1m05.7s), 0749/1500 VUs, 2755 complete and 0 interrupted iterations
+account_business_mix   [  22% ] 0749/1500 VUs  1m05.7s/5m0s  53.33 iters/s
+
+running (1m06.7s), 0714/1500 VUs, 2843 complete and 0 interrupted iterations
+account_business_mix   [  22% ] 0714/1500 VUs  1m06.7s/5m0s  53.33 iters/s
+
+running (1m07.7s), 0687/1500 VUs, 2924 complete and 0 interrupted iterations
+account_business_mix   [  23% ] 0687/1500 VUs  1m07.7s/5m0s  53.33 iters/s
+
+running (1m08.7s), 0690/1500 VUs, 2974 complete and 0 interrupted iterations
+account_business_mix   [  23% ] 0690/1500 VUs  1m08.7s/5m0s  53.33 iters/s
+
+running (1m09.7s), 0648/1500 VUs, 3069 complete and 0 interrupted iterations
+account_business_mix   [  23% ] 0648/1500 VUs  1m09.7s/5m0s  53.33 iters/s
+
+running (1m10.7s), 0623/1500 VUs, 3147 complete and 0 interrupted iterations
+account_business_mix   [  24% ] 0623/1500 VUs  1m10.7s/5m0s  53.33 iters/s
+
+running (1m11.7s), 0576/1500 VUs, 3248 complete and 0 interrupted iterations
+account_business_mix   [  24% ] 0576/1500 VUs  1m11.7s/5m0s  53.33 iters/s
+
+running (1m12.7s), 0539/1500 VUs, 3338 complete and 0 interrupted iterations
+account_business_mix   [  24% ] 0539/1500 VUs  1m12.7s/5m0s  53.33 iters/s
+
+running (1m13.7s), 0495/1500 VUs, 3435 complete and 0 interrupted iterations
+account_business_mix   [  25% ] 0495/1500 VUs  1m13.7s/5m0s  53.33 iters/s
+
+running (1m14.7s), 0412/1500 VUs, 3572 complete and 0 interrupted iterations
+account_business_mix   [  25% ] 0412/1500 VUs  1m14.7s/5m0s  53.33 iters/s
+
+running (1m15.7s), 0340/1500 VUs, 3697 complete and 0 interrupted iterations
+account_business_mix   [  25% ] 0340/1500 VUs  1m15.7s/5m0s  53.33 iters/s
+
+running (1m16.7s), 0281/1500 VUs, 3810 complete and 0 interrupted iterations
+account_business_mix   [  26% ] 0281/1500 VUs  1m16.7s/5m0s  53.33 iters/s
+
+running (1m17.7s), 0211/1500 VUs, 3933 complete and 0 interrupted iterations
+account_business_mix   [  26% ] 0211/1500 VUs  1m17.7s/5m0s  53.33 iters/s
+
+running (1m18.7s), 0153/1500 VUs, 4044 complete and 0 interrupted iterations
+account_business_mix   [  26% ] 0153/1500 VUs  1m18.7s/5m0s  53.33 iters/s
+
+running (1m19.7s), 0066/1500 VUs, 4185 complete and 0 interrupted iterations
+account_business_mix   [  27% ] 0066/1500 VUs  1m19.7s/5m0s  53.33 iters/s
+
+running (1m20.7s), 0010/1500 VUs, 4294 complete and 0 interrupted iterations
+account_business_mix   [  27% ] 0010/1500 VUs  1m20.7s/5m0s  53.33 iters/s
+
+running (1m21.7s), 0003/1500 VUs, 4354 complete and 0 interrupted iterations
+account_business_mix   [  27% ] 0003/1500 VUs  1m21.7s/5m0s  53.33 iters/s
+
+running (1m22.7s), 0022/1500 VUs, 4388 complete and 0 interrupted iterations
+account_business_mix   [  28% ] 0022/1500 VUs  1m22.7s/5m0s  53.33 iters/s
+
+running (1m23.7s), 0002/1500 VUs, 4462 complete and 0 interrupted iterations
+account_business_mix   [  28% ] 0002/1500 VUs  1m23.7s/5m0s  53.33 iters/s
+
+running (1m24.7s), 0009/1500 VUs, 4508 complete and 0 interrupted iterations
+account_business_mix   [  28% ] 0009/1500 VUs  1m24.7s/5m0s  53.33 iters/s
+
+running (1m25.7s), 0001/1500 VUs, 4569 complete and 0 interrupted iterations
+account_business_mix   [  29% ] 0001/1500 VUs  1m25.7s/5m0s  53.33 iters/s
+
+running (1m26.7s), 0009/1500 VUs, 4615 complete and 0 interrupted iterations
+account_business_mix   [  29% ] 0009/1500 VUs  1m26.7s/5m0s  53.33 iters/s
+
+running (1m27.7s), 0010/1500 VUs, 4667 complete and 0 interrupted iterations
+account_business_mix   [  29% ] 0010/1500 VUs  1m27.7s/5m0s  53.33 iters/s
+
+running (1m28.7s), 0003/1500 VUs, 4727 complete and 0 interrupted iterations
+account_business_mix   [  30% ] 0003/1500 VUs  1m28.7s/5m0s  53.33 iters/s
+
+running (1m29.7s), 0009/1500 VUs, 4775 complete and 0 interrupted iterations
+account_business_mix   [  30% ] 0009/1500 VUs  1m29.7s/5m0s  53.33 iters/s
+
+running (1m30.7s), 0003/1500 VUs, 4834 complete and 0 interrupted iterations
+account_business_mix   [  30% ] 0003/1500 VUs  1m30.7s/5m0s  53.33 iters/s
+
+running (1m31.7s), 0003/1500 VUs, 4887 complete and 0 interrupted iterations
+account_business_mix   [  31% ] 0003/1500 VUs  1m31.7s/5m0s  53.33 iters/s
+
+running (1m32.7s), 0002/1500 VUs, 4942 complete and 0 interrupted iterations
+account_business_mix   [  31% ] 0002/1500 VUs  1m32.7s/5m0s  53.33 iters/s
+
+running (1m33.7s), 0006/1500 VUs, 4991 complete and 0 interrupted iterations
+account_business_mix   [  31% ] 0006/1500 VUs  1m33.7s/5m0s  53.33 iters/s
+
+running (1m34.7s), 0006/1500 VUs, 5044 complete and 0 interrupted iterations
+account_business_mix   [  32% ] 0007/1500 VUs  1m34.7s/5m0s  53.33 iters/s
+
+running (1m35.7s), 0002/1500 VUs, 5102 complete and 0 interrupted iterations
+account_business_mix   [  32% ] 0002/1500 VUs  1m35.7s/5m0s  53.33 iters/s
+
+running (1m36.7s), 0007/1500 VUs, 5150 complete and 0 interrupted iterations
+account_business_mix   [  32% ] 0007/1500 VUs  1m36.7s/5m0s  53.33 iters/s
+
+running (1m37.7s), 0002/1500 VUs, 5208 complete and 0 interrupted iterations
+account_business_mix   [  33% ] 0002/1500 VUs  1m37.7s/5m0s  53.33 iters/s
+
+running (1m38.7s), 0003/1500 VUs, 5261 complete and 0 interrupted iterations
+account_business_mix   [  33% ] 0003/1500 VUs  1m38.7s/5m0s  53.33 iters/s
+
+running (1m39.7s), 0003/1500 VUs, 5314 complete and 0 interrupted iterations
+account_business_mix   [  33% ] 0003/1500 VUs  1m39.7s/5m0s  53.33 iters/s
+
+running (1m40.7s), 0008/1500 VUs, 5362 complete and 0 interrupted iterations
+account_business_mix   [  34% ] 0008/1500 VUs  1m40.7s/5m0s  53.33 iters/s
+
+running (1m41.7s), 0004/1500 VUs, 5420 complete and 0 interrupted iterations
+account_business_mix   [  34% ] 0004/1500 VUs  1m41.7s/5m0s  53.33 iters/s
+
+running (1m42.7s), 0006/1500 VUs, 5471 complete and 0 interrupted iterations
+account_business_mix   [  34% ] 0006/1500 VUs  1m42.7s/5m0s  53.33 iters/s
+
+running (1m43.7s), 0006/1500 VUs, 5525 complete and 0 interrupted iterations
+account_business_mix   [  35% ] 0006/1500 VUs  1m43.7s/5m0s  53.33 iters/s
+
+running (1m44.7s), 0022/1500 VUs, 5562 complete and 0 interrupted iterations
+account_business_mix   [  35% ] 0022/1500 VUs  1m44.7s/5m0s  53.33 iters/s
+
+running (1m45.7s), 0022/1500 VUs, 5615 complete and 0 interrupted iterations
+account_business_mix   [  35% ] 0022/1500 VUs  1m45.7s/5m0s  53.33 iters/s
+
+running (1m46.7s), 0013/1500 VUs, 5677 complete and 0 interrupted iterations
+account_business_mix   [  36% ] 0013/1500 VUs  1m46.7s/5m0s  53.33 iters/s
+
+running (1m47.7s), 0003/1500 VUs, 5741 complete and 0 interrupted iterations
+account_business_mix   [  36% ] 0003/1500 VUs  1m47.7s/5m0s  53.33 iters/s
+
+running (1m48.7s), 0002/1500 VUs, 5795 complete and 0 interrupted iterations
+account_business_mix   [  36% ] 0002/1500 VUs  1m48.7s/5m0s  53.33 iters/s
+
+running (1m49.7s), 0005/1500 VUs, 5845 complete and 0 interrupted iterations
+account_business_mix   [  37% ] 0005/1500 VUs  1m49.7s/5m0s  53.33 iters/s
+
+running (1m50.7s), 0003/1500 VUs, 5901 complete and 0 interrupted iterations
+account_business_mix   [  37% ] 0003/1500 VUs  1m50.7s/5m0s  53.33 iters/s
+
+running (1m51.7s), 0008/1500 VUs, 5949 complete and 0 interrupted iterations
+account_business_mix   [  37% ] 0008/1500 VUs  1m51.7s/5m0s  53.33 iters/s
+
+running (1m52.7s), 0002/1500 VUs, 6009 complete and 0 interrupted iterations
+account_business_mix   [  38% ] 0002/1500 VUs  1m52.7s/5m0s  53.33 iters/s
+
+running (1m53.7s), 0002/1500 VUs, 6062 complete and 0 interrupted iterations
+account_business_mix   [  38% ] 0002/1500 VUs  1m53.7s/5m0s  53.33 iters/s
+
+running (1m54.7s), 0003/1500 VUs, 6114 complete and 0 interrupted iterations
+account_business_mix   [  38% ] 0003/1500 VUs  1m54.7s/5m0s  53.33 iters/s
+
+running (1m55.7s), 0003/1500 VUs, 6167 complete and 0 interrupted iterations
+account_business_mix   [  39% ] 0003/1500 VUs  1m55.7s/5m0s  53.33 iters/s
+
+running (1m56.7s), 0002/1500 VUs, 6222 complete and 0 interrupted iterations
+account_business_mix   [  39% ] 0002/1500 VUs  1m56.7s/5m0s  53.33 iters/s
+
+running (1m57.7s), 0003/1500 VUs, 6274 complete and 0 interrupted iterations
+account_business_mix   [  39% ] 0003/1500 VUs  1m57.7s/5m0s  53.33 iters/s
+
+running (1m58.7s), 0014/1500 VUs, 6316 complete and 0 interrupted iterations
+account_business_mix   [  40% ] 0014/1500 VUs  1m58.7s/5m0s  53.33 iters/s
+
+running (1m59.7s), 0007/1500 VUs, 6377 complete and 0 interrupted iterations
+account_business_mix   [  40% ] 0007/1500 VUs  1m59.7s/5m0s  53.33 iters/s
+
+running (2m00.7s), 0002/1500 VUs, 6435 complete and 0 interrupted iterations
+account_business_mix   [  40% ] 0002/1500 VUs  2m00.7s/5m0s  53.33 iters/s
+
+running (2m01.7s), 0003/1500 VUs, 6487 complete and 0 interrupted iterations
+account_business_mix   [  41% ] 0003/1500 VUs  2m01.7s/5m0s  53.33 iters/s
+
+running (2m02.7s), 0003/1500 VUs, 6541 complete and 0 interrupted iterations
+account_business_mix   [  41% ] 0003/1500 VUs  2m02.7s/5m0s  53.33 iters/s
+
+running (2m03.7s), 0007/1500 VUs, 6590 complete and 0 interrupted iterations
+account_business_mix   [  41% ] 0007/1500 VUs  2m03.7s/5m0s  53.33 iters/s
+
+running (2m04.7s), 0002/1500 VUs, 6649 complete and 0 interrupted iterations
+account_business_mix   [  42% ] 0002/1500 VUs  2m04.7s/5m0s  53.33 iters/s
+
+running (2m05.7s), 0019/1500 VUs, 6685 complete and 0 interrupted iterations
+account_business_mix   [  42% ] 0019/1500 VUs  2m05.7s/5m0s  53.33 iters/s
+
+running (2m06.7s), 0004/1500 VUs, 6753 complete and 0 interrupted iterations
+account_business_mix   [  42% ] 0004/1500 VUs  2m06.7s/5m0s  53.33 iters/s
+
+running (2m07.7s), 0004/1500 VUs, 6807 complete and 0 interrupted iterations
+account_business_mix   [  43% ] 0004/1500 VUs  2m07.7s/5m0s  53.33 iters/s
+
+running (2m08.7s), 0006/1500 VUs, 6858 complete and 0 interrupted iterations
+account_business_mix   [  43% ] 0006/1500 VUs  2m08.7s/5m0s  53.33 iters/s
+
+running (2m09.7s), 0008/1500 VUs, 6909 complete and 0 interrupted iterations
+account_business_mix   [  43% ] 0008/1500 VUs  2m09.7s/5m0s  53.33 iters/s
+
+running (2m10.7s), 0003/1500 VUs, 6967 complete and 0 interrupted iterations
+account_business_mix   [  44% ] 0003/1500 VUs  2m10.7s/5m0s  53.33 iters/s
+
+running (2m11.7s), 0008/1500 VUs, 7016 complete and 0 interrupted iterations
+account_business_mix   [  44% ] 0008/1500 VUs  2m11.7s/5m0s  53.33 iters/s
+
+running (2m12.7s), 0006/1500 VUs, 7071 complete and 0 interrupted iterations
+account_business_mix   [  44% ] 0006/1500 VUs  2m12.7s/5m0s  53.33 iters/s
+
+running (2m13.7s), 0006/1500 VUs, 7125 complete and 0 interrupted iterations
+account_business_mix   [  45% ] 0006/1500 VUs  2m13.7s/5m0s  53.33 iters/s
+
+running (2m14.7s), 0007/1500 VUs, 7177 complete and 0 interrupted iterations
+account_business_mix   [  45% ] 0007/1500 VUs  2m14.7s/5m0s  53.33 iters/s
+
+running (2m15.7s), 0006/1500 VUs, 7231 complete and 0 interrupted iterations
+account_business_mix   [  45% ] 0006/1500 VUs  2m15.7s/5m0s  53.33 iters/s
+
+running (2m16.7s), 0020/1500 VUs, 7270 complete and 0 interrupted iterations
+account_business_mix   [  46% ] 0020/1500 VUs  2m16.7s/5m0s  53.33 iters/s
+
+running (2m17.7s), 0014/1500 VUs, 7330 complete and 0 interrupted iterations
+account_business_mix   [  46% ] 0014/1500 VUs  2m17.7s/5m0s  53.33 iters/s
+
+running (2m18.7s), 0008/1500 VUs, 7389 complete and 0 interrupted iterations
+account_business_mix   [  46% ] 0008/1500 VUs  2m18.7s/5m0s  53.33 iters/s
+
+running (2m19.7s), 0008/1500 VUs, 7442 complete and 0 interrupted iterations
+account_business_mix   [  47% ] 0008/1500 VUs  2m19.7s/5m0s  53.33 iters/s
+
+running (2m20.7s), 0006/1500 VUs, 7498 complete and 0 interrupted iterations
+account_business_mix   [  47% ] 0006/1500 VUs  2m20.7s/5m0s  53.33 iters/s
+
+running (2m21.7s), 0004/1500 VUs, 7553 complete and 0 interrupted iterations
+account_business_mix   [  47% ] 0004/1500 VUs  2m21.7s/5m0s  53.33 iters/s
+
+running (2m22.7s), 0006/1500 VUs, 7605 complete and 0 interrupted iterations
+account_business_mix   [  48% ] 0006/1500 VUs  2m22.7s/5m0s  53.33 iters/s
+
+running (2m23.7s), 0007/1500 VUs, 7657 complete and 0 interrupted iterations
+account_business_mix   [  48% ] 0007/1500 VUs  2m23.7s/5m0s  53.33 iters/s
+
+running (2m24.7s), 0013/1500 VUs, 7704 complete and 0 interrupted iterations
+account_business_mix   [  48% ] 0013/1500 VUs  2m24.7s/5m0s  53.33 iters/s
+
+running (2m25.7s), 0006/1500 VUs, 7764 complete and 0 interrupted iterations
+account_business_mix   [  49% ] 0006/1500 VUs  2m25.7s/5m0s  53.33 iters/s
+
+running (2m26.7s), 0009/1500 VUs, 7815 complete and 0 interrupted iterations
+account_business_mix   [  49% ] 0009/1500 VUs  2m26.7s/5m0s  53.33 iters/s
+
+running (2m27.7s), 0007/1500 VUs, 7870 complete and 0 interrupted iterations
+account_business_mix   [  49% ] 0007/1500 VUs  2m27.7s/5m0s  53.33 iters/s
+
+running (2m28.7s), 0005/1500 VUs, 7926 complete and 0 interrupted iterations
+account_business_mix   [  50% ] 0005/1500 VUs  2m28.7s/5m0s  53.33 iters/s
+
+running (2m29.7s), 0010/1500 VUs, 7974 complete and 0 interrupted iterations
+account_business_mix   [  50% ] 0010/1500 VUs  2m29.7s/5m0s  53.33 iters/s
+
+running (2m30.7s), 0048/1500 VUs, 7989 complete and 0 interrupted iterations
+account_business_mix   [  50% ] 0048/1500 VUs  2m30.7s/5m0s  53.33 iters/s
+
+running (2m31.7s), 0081/1500 VUs, 8009 complete and 0 interrupted iterations
+account_business_mix   [  51% ] 0081/1500 VUs  2m31.7s/5m0s  53.33 iters/s
+
+running (2m32.7s), 0029/1500 VUs, 8115 complete and 0 interrupted iterations
+account_business_mix   [  51% ] 0029/1500 VUs  2m32.7s/5m0s  53.33 iters/s
+
+running (2m33.7s), 0007/1500 VUs, 8190 complete and 0 interrupted iterations
+account_business_mix   [  51% ] 0007/1500 VUs  2m33.7s/5m0s  53.33 iters/s
+
+running (2m34.7s), 0015/1500 VUs, 8235 complete and 0 interrupted iterations
+account_business_mix   [  52% ] 0015/1500 VUs  2m34.7s/5m0s  53.33 iters/s
+
+running (2m35.7s), 0023/1500 VUs, 8281 complete and 0 interrupted iterations
+account_business_mix   [  52% ] 0023/1500 VUs  2m35.7s/5m0s  53.33 iters/s
+
+running (2m36.7s), 0026/1500 VUs, 8331 complete and 0 interrupted iterations
+account_business_mix   [  52% ] 0026/1500 VUs  2m36.7s/5m0s  53.33 iters/s
+
+running (2m37.7s), 0007/1500 VUs, 8403 complete and 0 interrupted iterations
+account_business_mix   [  53% ] 0007/1500 VUs  2m37.7s/5m0s  53.33 iters/s
+
+running (2m38.7s), 0005/1500 VUs, 8459 complete and 0 interrupted iterations
+account_business_mix   [  53% ] 0005/1500 VUs  2m38.7s/5m0s  53.33 iters/s
+
+running (2m39.7s), 0007/1500 VUs, 8510 complete and 0 interrupted iterations
+account_business_mix   [  53% ] 0007/1500 VUs  2m39.7s/5m0s  53.33 iters/s
+
+running (2m40.7s), 0015/1500 VUs, 8556 complete and 0 interrupted iterations
+account_business_mix   [  54% ] 0015/1500 VUs  2m40.7s/5m0s  53.33 iters/s
+
+running (2m41.7s), 0002/1500 VUs, 8622 complete and 0 interrupted iterations
+account_business_mix   [  54% ] 0002/1500 VUs  2m41.7s/5m0s  53.33 iters/s
+
+running (2m42.7s), 0007/1500 VUs, 8670 complete and 0 interrupted iterations
+account_business_mix   [  54% ] 0007/1500 VUs  2m42.7s/5m0s  53.33 iters/s
+
+running (2m43.7s), 0004/1500 VUs, 8726 complete and 0 interrupted iterations
+account_business_mix   [  55% ] 0004/1500 VUs  2m43.7s/5m0s  53.33 iters/s
+
+running (2m44.7s), 0012/1500 VUs, 8772 complete and 0 interrupted iterations
+account_business_mix   [  55% ] 0012/1500 VUs  2m44.7s/5m0s  53.33 iters/s
+
+running (2m45.7s), 0004/1500 VUs, 8833 complete and 0 interrupted iterations
+account_business_mix   [  55% ] 0004/1500 VUs  2m45.7s/5m0s  53.33 iters/s
+
+running (2m46.7s), 0022/1500 VUs, 8868 complete and 0 interrupted iterations
+account_business_mix   [  56% ] 0022/1500 VUs  2m46.7s/5m0s  53.33 iters/s
+
+running (2m47.7s), 0027/1500 VUs, 8917 complete and 0 interrupted iterations
+account_business_mix   [  56% ] 0027/1500 VUs  2m47.7s/5m0s  53.33 iters/s
+
+running (2m48.7s), 0056/1500 VUs, 8941 complete and 0 interrupted iterations
+account_business_mix   [  56% ] 0056/1500 VUs  2m48.7s/5m0s  53.33 iters/s
+
+running (2m49.7s), 0082/1500 VUs, 8968 complete and 0 interrupted iterations
+account_business_mix   [  57% ] 0082/1500 VUs  2m49.7s/5m0s  53.33 iters/s
+
+running (2m50.7s), 0097/1500 VUs, 9007 complete and 0 interrupted iterations
+account_business_mix   [  57% ] 0097/1500 VUs  2m50.7s/5m0s  53.33 iters/s
+
+running (2m51.7s), 0094/1500 VUs, 9063 complete and 0 interrupted iterations
+account_business_mix   [  57% ] 0094/1500 VUs  2m51.7s/5m0s  53.33 iters/s
+
+running (2m52.7s), 0040/1500 VUs, 9170 complete and 0 interrupted iterations
+account_business_mix   [  58% ] 0040/1500 VUs  2m52.7s/5m0s  53.33 iters/s
+
+running (2m53.7s), 0006/1500 VUs, 9258 complete and 0 interrupted iterations
+account_business_mix   [  58% ] 0006/1500 VUs  2m53.7s/5m0s  53.33 iters/s
+
+running (2m54.7s), 0007/1500 VUs, 9310 complete and 0 interrupted iterations
+account_business_mix   [  58% ] 0007/1500 VUs  2m54.7s/5m0s  53.33 iters/s
+
+running (2m55.7s), 0002/1500 VUs, 9368 complete and 0 interrupted iterations
+account_business_mix   [  59% ] 0002/1500 VUs  2m55.7s/5m0s  53.33 iters/s
+
+running (2m56.7s), 0006/1500 VUs, 9418 complete and 0 interrupted iterations
+account_business_mix   [  59% ] 0006/1500 VUs  2m56.7s/5m0s  53.33 iters/s
+
+running (2m57.7s), 0011/1500 VUs, 9466 complete and 0 interrupted iterations
+account_business_mix   [  59% ] 0011/1500 VUs  2m57.7s/5m0s  53.33 iters/s
+
+running (2m58.7s), 0009/1500 VUs, 9521 complete and 0 interrupted iterations
+account_business_mix   [  60% ] 0009/1500 VUs  2m58.7s/5m0s  53.33 iters/s
+
+running (2m59.7s), 0015/1500 VUs, 9569 complete and 0 interrupted iterations
+account_business_mix   [  60% ] 0015/1500 VUs  2m59.7s/5m0s  53.33 iters/s
+
+running (3m00.7s), 0013/1500 VUs, 9624 complete and 0 interrupted iterations
+account_business_mix   [  60% ] 0013/1500 VUs  3m00.7s/5m0s  53.33 iters/s
+
+running (3m01.7s), 0006/1500 VUs, 9684 complete and 0 interrupted iterations
+account_business_mix   [  61% ] 0006/1500 VUs  3m01.7s/5m0s  53.33 iters/s
+
+running (3m02.7s), 0016/1500 VUs, 9728 complete and 0 interrupted iterations
+account_business_mix   [  61% ] 0016/1500 VUs  3m02.7s/5m0s  53.33 iters/s
+
+running (3m03.7s), 0003/1500 VUs, 9794 complete and 0 interrupted iterations
+account_business_mix   [  61% ] 0003/1500 VUs  3m03.7s/5m0s  53.33 iters/s
+
+running (3m04.7s), 0004/1500 VUs, 9846 complete and 0 interrupted iterations
+account_business_mix   [  62% ] 0004/1500 VUs  3m04.7s/5m0s  53.33 iters/s
+
+running (3m05.7s), 0007/1500 VUs, 9897 complete and 0 interrupted iterations
+account_business_mix   [  62% ] 0007/1500 VUs  3m05.7s/5m0s  53.33 iters/s
+
+running (3m06.7s), 0012/1500 VUs, 9945 complete and 0 interrupted iterations
+account_business_mix   [  62% ] 0012/1500 VUs  3m06.7s/5m0s  53.33 iters/s
+
+running (3m07.7s), 0025/1500 VUs, 9985 complete and 0 interrupted iterations
+account_business_mix   [  63% ] 0025/1500 VUs  3m07.7s/5m0s  53.33 iters/s
+
+running (3m08.7s), 0010/1500 VUs, 10054 complete and 0 interrupted iterations
+account_business_mix   [  63% ] 0010/1500 VUs  3m08.7s/5m0s  53.33 iters/s
+
+running (3m09.7s), 0004/1500 VUs, 10113 complete and 0 interrupted iterations
+account_business_mix   [  63% ] 0004/1500 VUs  3m09.7s/5m0s  53.33 iters/s
+
+running (3m10.7s), 0008/1500 VUs, 10163 complete and 0 interrupted iterations
+account_business_mix   [  64% ] 0008/1500 VUs  3m10.7s/5m0s  53.33 iters/s
+
+running (3m11.7s), 0024/1500 VUs, 10200 complete and 0 interrupted iterations
+account_business_mix   [  64% ] 0024/1500 VUs  3m11.7s/5m0s  53.33 iters/s
+
+running (3m12.7s), 0017/1500 VUs, 10260 complete and 0 interrupted iterations
+account_business_mix   [  64% ] 0017/1500 VUs  3m12.7s/5m0s  53.33 iters/s
+
+running (3m13.7s), 0014/1500 VUs, 10316 complete and 0 interrupted iterations
+account_business_mix   [  65% ] 0014/1500 VUs  3m13.7s/5m0s  53.33 iters/s
+
+running (3m14.7s), 0012/1500 VUs, 10372 complete and 0 interrupted iterations
+account_business_mix   [  65% ] 0012/1500 VUs  3m14.7s/5m0s  53.33 iters/s
+
+running (3m15.7s), 0015/1500 VUs, 10422 complete and 0 interrupted iterations
+account_business_mix   [  65% ] 0015/1500 VUs  3m15.7s/5m0s  53.33 iters/s
+
+running (3m16.7s), 0007/1500 VUs, 10484 complete and 0 interrupted iterations
+account_business_mix   [  66% ] 0007/1500 VUs  3m16.7s/5m0s  53.33 iters/s
+
+running (3m17.7s), 0024/1500 VUs, 10520 complete and 0 interrupted iterations
+account_business_mix   [  66% ] 0024/1500 VUs  3m17.7s/5m0s  53.33 iters/s
+
+running (3m18.7s), 0013/1500 VUs, 10584 complete and 0 interrupted iterations
+account_business_mix   [  66% ] 0013/1500 VUs  3m18.7s/5m0s  53.33 iters/s
+
+running (3m19.7s), 0005/1500 VUs, 10645 complete and 0 interrupted iterations
+account_business_mix   [  67% ] 0005/1500 VUs  3m19.7s/5m0s  53.33 iters/s
+
+running (3m20.7s), 0007/1500 VUs, 10697 complete and 0 interrupted iterations
+account_business_mix   [  67% ] 0007/1500 VUs  3m20.7s/5m0s  53.33 iters/s
+
+running (3m21.7s), 0013/1500 VUs, 10744 complete and 0 interrupted iterations
+account_business_mix   [  67% ] 0013/1500 VUs  3m21.7s/5m0s  53.33 iters/s
+
+running (3m22.7s), 0008/1500 VUs, 10802 complete and 0 interrupted iterations
+account_business_mix   [  68% ] 0008/1500 VUs  3m22.7s/5m0s  53.33 iters/s
+
+running (3m23.7s), 0008/1500 VUs, 10856 complete and 0 interrupted iterations
+account_business_mix   [  68% ] 0008/1500 VUs  3m23.7s/5m0s  53.33 iters/s
+
+running (3m24.7s), 0004/1500 VUs, 10913 complete and 0 interrupted iterations
+account_business_mix   [  68% ] 0004/1500 VUs  3m24.7s/5m0s  53.33 iters/s
+
+running (3m25.7s), 0014/1500 VUs, 10957 complete and 0 interrupted iterations
+account_business_mix   [  69% ] 0014/1500 VUs  3m25.7s/5m0s  53.33 iters/s
+
+running (3m26.7s), 0014/1500 VUs, 11010 complete and 0 interrupted iterations
+account_business_mix   [  69% ] 0014/1500 VUs  3m26.7s/5m0s  53.33 iters/s
+
+running (3m27.7s), 0006/1500 VUs, 11071 complete and 0 interrupted iterations
+account_business_mix   [  69% ] 0006/1500 VUs  3m27.7s/5m0s  53.33 iters/s
+
+running (3m28.7s), 0005/1500 VUs, 11125 complete and 0 interrupted iterations
+account_business_mix   [  70% ] 0005/1500 VUs  3m28.7s/5m0s  53.33 iters/s
+
+running (3m29.7s), 0016/1500 VUs, 11168 complete and 0 interrupted iterations
+account_business_mix   [  70% ] 0016/1500 VUs  3m29.7s/5m0s  53.33 iters/s
+
+running (3m30.7s), 0011/1500 VUs, 11226 complete and 0 interrupted iterations
+account_business_mix   [  70% ] 0011/1500 VUs  3m30.7s/5m0s  53.33 iters/s
+
+running (3m31.7s), 0017/1500 VUs, 11273 complete and 0 interrupted iterations
+account_business_mix   [  71% ] 0017/1500 VUs  3m31.7s/5m0s  53.33 iters/s
+
+running (3m32.7s), 0006/1500 VUs, 11338 complete and 0 interrupted iterations
+account_business_mix   [  71% ] 0006/1500 VUs  3m32.7s/5m0s  53.33 iters/s
+
+running (3m33.7s), 0023/1500 VUs, 11374 complete and 0 interrupted iterations
+account_business_mix   [  71% ] 0023/1500 VUs  3m33.7s/5m0s  53.33 iters/s
+
+running (3m34.7s), 0004/1500 VUs, 11446 complete and 0 interrupted iterations
+account_business_mix   [  72% ] 0004/1500 VUs  3m34.7s/5m0s  53.33 iters/s
+
+running (3m35.7s), 0005/1500 VUs, 11499 complete and 0 interrupted iterations
+account_business_mix   [  72% ] 0005/1500 VUs  3m35.7s/5m0s  53.33 iters/s
+
+running (3m36.7s), 0012/1500 VUs, 11545 complete and 0 interrupted iterations
+account_business_mix   [  72% ] 0012/1500 VUs  3m36.7s/5m0s  53.33 iters/s
+
+running (3m37.7s), 0008/1500 VUs, 11602 complete and 0 interrupted iterations
+account_business_mix   [  73% ] 0008/1500 VUs  3m37.7s/5m0s  53.33 iters/s
+
+running (3m38.7s), 0018/1500 VUs, 11646 complete and 0 interrupted iterations
+account_business_mix   [  73% ] 0018/1500 VUs  3m38.7s/5m0s  53.33 iters/s
+
+running (3m39.7s), 0014/1500 VUs, 11703 complete and 0 interrupted iterations
+account_business_mix   [  73% ] 0014/1500 VUs  3m39.7s/5m0s  53.33 iters/s
+
+running (3m40.7s), 0004/1500 VUs, 11766 complete and 0 interrupted iterations
+account_business_mix   [  74% ] 0004/1500 VUs  3m40.7s/5m0s  53.33 iters/s
+
+running (3m41.7s), 0009/1500 VUs, 11815 complete and 0 interrupted iterations
+account_business_mix   [  74% ] 0009/1500 VUs  3m41.7s/5m0s  53.33 iters/s
+
+running (3m42.7s), 0015/1500 VUs, 11862 complete and 0 interrupted iterations
+account_business_mix   [  74% ] 0015/1500 VUs  3m42.7s/5m0s  53.33 iters/s
+
+running (3m43.7s), 0019/1500 VUs, 11911 complete and 0 interrupted iterations
+account_business_mix   [  75% ] 0019/1500 VUs  3m43.7s/5m0s  53.33 iters/s
+
+running (3m44.7s), 0006/1500 VUs, 11978 complete and 0 interrupted iterations
+account_business_mix   [  75% ] 0006/1500 VUs  3m44.7s/5m0s  53.33 iters/s
+
+running (3m45.7s), 0004/1500 VUs, 12033 complete and 0 interrupted iterations
+account_business_mix   [  75% ] 0004/1500 VUs  3m45.7s/5m0s  53.33 iters/s
+
+running (3m46.7s), 0007/1500 VUs, 12083 complete and 0 interrupted iterations
+account_business_mix   [  76% ] 0007/1500 VUs  3m46.7s/5m0s  53.33 iters/s
+
+running (3m47.7s), 0005/1500 VUs, 12139 complete and 0 interrupted iterations
+account_business_mix   [  76% ] 0005/1500 VUs  3m47.7s/5m0s  53.33 iters/s
+
+running (3m48.7s), 0015/1500 VUs, 12182 complete and 0 interrupted iterations
+account_business_mix   [  76% ] 0015/1500 VUs  3m48.7s/5m0s  53.33 iters/s
+
+running (3m49.7s), 0019/1500 VUs, 12231 complete and 0 interrupted iterations
+account_business_mix   [  77% ] 0019/1500 VUs  3m49.7s/5m0s  53.33 iters/s
+
+running (3m50.7s), 0008/1500 VUs, 12296 complete and 0 interrupted iterations
+account_business_mix   [  77% ] 0008/1500 VUs  3m50.7s/5m0s  53.33 iters/s
+
+running (3m51.7s), 0006/1500 VUs, 12351 complete and 0 interrupted iterations
+account_business_mix   [  77% ] 0006/1500 VUs  3m51.7s/5m0s  53.33 iters/s
+
+running (3m52.7s), 0006/1500 VUs, 12404 complete and 0 interrupted iterations
+account_business_mix   [  78% ] 0006/1500 VUs  3m52.7s/5m0s  53.33 iters/s
+
+running (3m53.7s), 0013/1500 VUs, 12451 complete and 0 interrupted iterations
+account_business_mix   [  78% ] 0013/1500 VUs  3m53.7s/5m0s  53.33 iters/s
+
+running (3m54.7s), 0011/1500 VUs, 12506 complete and 0 interrupted iterations
+account_business_mix   [  78% ] 0011/1500 VUs  3m54.7s/5m0s  53.33 iters/s
+
+running (3m55.7s), 0008/1500 VUs, 12562 complete and 0 interrupted iterations
+account_business_mix   [  79% ] 0008/1500 VUs  3m55.7s/5m0s  53.33 iters/s
+
+running (3m56.7s), 0008/1500 VUs, 12616 complete and 0 interrupted iterations
+account_business_mix   [  79% ] 0008/1500 VUs  3m56.7s/5m0s  53.33 iters/s
+
+running (3m57.7s), 0013/1500 VUs, 12664 complete and 0 interrupted iterations
+account_business_mix   [  79% ] 0013/1500 VUs  3m57.7s/5m0s  53.33 iters/s
+
+running (3m58.7s), 0006/1500 VUs, 12724 complete and 0 interrupted iterations
+account_business_mix   [  80% ] 0006/1500 VUs  3m58.7s/5m0s  53.33 iters/s
+
+running (3m59.7s), 0005/1500 VUs, 12779 complete and 0 interrupted iterations
+account_business_mix   [  80% ] 0005/1500 VUs  3m59.7s/5m0s  53.33 iters/s
+
+running (4m00.7s), 0003/1500 VUs, 12834 complete and 0 interrupted iterations
+account_business_mix   [  80% ] 0003/1500 VUs  4m00.7s/5m0s  53.33 iters/s
+
+running (4m01.7s), 0013/1500 VUs, 12877 complete and 0 interrupted iterations
+account_business_mix   [  81% ] 0013/1500 VUs  4m01.7s/5m0s  53.33 iters/s
+
+running (4m02.7s), 0006/1500 VUs, 12938 complete and 0 interrupted iterations
+account_business_mix   [  81% ] 0006/1500 VUs  4m02.7s/5m0s  53.33 iters/s
+
+running (4m03.7s), 0006/1500 VUs, 12991 complete and 0 interrupted iterations
+account_business_mix   [  81% ] 0006/1500 VUs  4m03.7s/5m0s  53.33 iters/s
+
+running (4m04.7s), 0004/1500 VUs, 13046 complete and 0 interrupted iterations
+account_business_mix   [  82% ] 0004/1500 VUs  4m04.7s/5m0s  53.33 iters/s
+
+running (4m05.7s), 0011/1500 VUs, 13093 complete and 0 interrupted iterations
+account_business_mix   [  82% ] 0011/1500 VUs  4m05.7s/5m0s  53.33 iters/s
+
+running (4m06.7s), 0007/1500 VUs, 13150 complete and 0 interrupted iterations
+account_business_mix   [  82% ] 0007/1500 VUs  4m06.7s/5m0s  53.33 iters/s
+
+running (4m07.7s), 0016/1500 VUs, 13194 complete and 0 interrupted iterations
+account_business_mix   [  83% ] 0016/1500 VUs  4m07.7s/5m0s  53.33 iters/s
+
+running (4m08.7s), 0015/1500 VUs, 13249 complete and 0 interrupted iterations
+account_business_mix   [  83% ] 0015/1500 VUs  4m08.7s/5m0s  53.33 iters/s
+
+running (4m09.7s), 0020/1500 VUs, 13297 complete and 0 interrupted iterations
+account_business_mix   [  83% ] 0020/1500 VUs  4m09.7s/5m0s  53.33 iters/s
+
+running (4m10.7s), 0007/1500 VUs, 13363 complete and 0 interrupted iterations
+account_business_mix   [  84% ] 0007/1500 VUs  4m10.7s/5m0s  53.33 iters/s
+
+running (4m11.7s), 0016/1500 VUs, 13408 complete and 0 interrupted iterations
+account_business_mix   [  84% ] 0016/1500 VUs  4m11.7s/5m0s  53.33 iters/s
+
+running (4m12.7s), 0015/1500 VUs, 13462 complete and 0 interrupted iterations
+account_business_mix   [  84% ] 0015/1500 VUs  4m12.7s/5m0s  53.33 iters/s
+
+running (4m13.7s), 0005/1500 VUs, 13526 complete and 0 interrupted iterations
+account_business_mix   [  85% ] 0005/1500 VUs  4m13.7s/5m0s  53.33 iters/s
+
+running (4m14.7s), 0006/1500 VUs, 13578 complete and 0 interrupted iterations
+account_business_mix   [  85% ] 0006/1500 VUs  4m14.7s/5m0s  53.33 iters/s
+
+running (4m15.7s), 0006/1500 VUs, 13631 complete and 0 interrupted iterations
+account_business_mix   [  85% ] 0006/1500 VUs  4m15.7s/5m0s  53.33 iters/s
+
+running (4m16.7s), 0007/1500 VUs, 13683 complete and 0 interrupted iterations
+account_business_mix   [  86% ] 0007/1500 VUs  4m16.7s/5m0s  53.33 iters/s
+
+running (4m17.7s), 0013/1500 VUs, 13731 complete and 0 interrupted iterations
+account_business_mix   [  86% ] 0013/1500 VUs  4m17.7s/5m0s  53.33 iters/s
+
+running (4m18.7s), 0002/1500 VUs, 13795 complete and 0 interrupted iterations
+account_business_mix   [  86% ] 0002/1500 VUs  4m18.7s/5m0s  53.33 iters/s
+
+running (4m19.7s), 0015/1500 VUs, 13835 complete and 0 interrupted iterations
+account_business_mix   [  87% ] 0015/1500 VUs  4m19.7s/5m0s  53.33 iters/s
+
+running (4m20.7s), 0014/1500 VUs, 13890 complete and 0 interrupted iterations
+account_business_mix   [  87% ] 0014/1500 VUs  4m20.7s/5m0s  53.33 iters/s
+
+running (4m21.7s), 0007/1500 VUs, 13950 complete and 0 interrupted iterations
+account_business_mix   [  87% ] 0007/1500 VUs  4m21.7s/5m0s  53.33 iters/s
+
+running (4m22.7s), 0007/1500 VUs, 14003 complete and 0 interrupted iterations
+account_business_mix   [  88% ] 0007/1500 VUs  4m22.7s/5m0s  53.33 iters/s
+
+running (4m23.7s), 0009/1500 VUs, 14055 complete and 0 interrupted iterations
+account_business_mix   [  88% ] 0009/1500 VUs  4m23.7s/5m0s  53.33 iters/s
+
+running (4m24.7s), 0007/1500 VUs, 14110 complete and 0 interrupted iterations
+account_business_mix   [  88% ] 0007/1500 VUs  4m24.7s/5m0s  53.33 iters/s
+
+running (4m25.7s), 0005/1500 VUs, 14165 complete and 0 interrupted iterations
+account_business_mix   [  89% ] 0005/1500 VUs  4m25.7s/5m0s  53.33 iters/s
+
+running (4m26.7s), 0013/1500 VUs, 14211 complete and 0 interrupted iterations
+account_business_mix   [  89% ] 0013/1500 VUs  4m26.7s/5m0s  53.33 iters/s
+
+running (4m27.7s), 0017/1500 VUs, 14260 complete and 0 interrupted iterations
+account_business_mix   [  89% ] 0017/1500 VUs  4m27.7s/5m0s  53.33 iters/s
+
+running (4m28.7s), 0007/1500 VUs, 14323 complete and 0 interrupted iterations
+account_business_mix   [  90% ] 0007/1500 VUs  4m28.7s/5m0s  53.33 iters/s
+
+running (4m29.7s), 0006/1500 VUs, 14378 complete and 0 interrupted iterations
+account_business_mix   [  90% ] 0006/1500 VUs  4m29.7s/5m0s  53.33 iters/s
+
+running (4m30.7s), 0010/1500 VUs, 14427 complete and 0 interrupted iterations
+account_business_mix   [  90% ] 0010/1500 VUs  4m30.7s/5m0s  53.33 iters/s
+
+running (4m31.7s), 0008/1500 VUs, 14482 complete and 0 interrupted iterations
+account_business_mix   [  91% ] 0008/1500 VUs  4m31.7s/5m0s  53.33 iters/s
+
+running (4m32.7s), 0005/1500 VUs, 14539 complete and 0 interrupted iterations
+account_business_mix   [  91% ] 0005/1500 VUs  4m32.7s/5m0s  53.33 iters/s
+
+running (4m33.7s), 0008/1500 VUs, 14589 complete and 0 interrupted iterations
+account_business_mix   [  91% ] 0008/1500 VUs  4m33.7s/5m0s  53.33 iters/s
+
+running (4m34.7s), 0019/1500 VUs, 14631 complete and 0 interrupted iterations
+account_business_mix   [  92% ] 0019/1500 VUs  4m34.7s/5m0s  53.33 iters/s
+
+running (4m35.7s), 0004/1500 VUs, 14700 complete and 0 interrupted iterations
+account_business_mix   [  92% ] 0004/1500 VUs  4m35.7s/5m0s  53.33 iters/s
+
+running (4m36.7s), 0017/1500 VUs, 14740 complete and 0 interrupted iterations
+account_business_mix   [  92% ] 0017/1500 VUs  4m36.7s/5m0s  53.33 iters/s
+
+running (4m37.7s), 0007/1500 VUs, 14803 complete and 0 interrupted iterations
+account_business_mix   [  93% ] 0007/1500 VUs  4m37.7s/5m0s  53.33 iters/s
+
+running (4m38.7s), 0002/1500 VUs, 14862 complete and 0 interrupted iterations
+account_business_mix   [  93% ] 0002/1500 VUs  4m38.7s/5m0s  53.33 iters/s
+
+running (4m39.7s), 0006/1500 VUs, 14911 complete and 0 interrupted iterations
+account_business_mix   [  93% ] 0006/1500 VUs  4m39.7s/5m0s  53.33 iters/s
+
+running (4m40.7s), 0011/1500 VUs, 14959 complete and 0 interrupted iterations
+account_business_mix   [  94% ] 0011/1500 VUs  4m40.7s/5m0s  53.33 iters/s
+
+running (4m41.7s), 0006/1500 VUs, 15018 complete and 0 interrupted iterations
+account_business_mix   [  94% ] 0006/1500 VUs  4m41.7s/5m0s  53.33 iters/s
+
+running (4m42.7s), 0002/1500 VUs, 15075 complete and 0 interrupted iterations
+account_business_mix   [  94% ] 0002/1500 VUs  4m42.7s/5m0s  53.33 iters/s
+
+running (4m43.7s), 0002/1500 VUs, 15129 complete and 0 interrupted iterations
+account_business_mix   [  95% ] 0002/1500 VUs  4m43.7s/5m0s  53.33 iters/s
+
+running (4m44.7s), 0012/1500 VUs, 15172 complete and 0 interrupted iterations
+account_business_mix   [  95% ] 0012/1500 VUs  4m44.7s/5m0s  53.33 iters/s
+
+running (4m45.7s), 0003/1500 VUs, 15234 complete and 0 interrupted iterations
+account_business_mix   [  95% ] 0003/1500 VUs  4m45.7s/5m0s  53.33 iters/s
+
+running (4m46.7s), 0003/1500 VUs, 15288 complete and 0 interrupted iterations
+account_business_mix   [  96% ] 0003/1500 VUs  4m46.7s/5m0s  53.33 iters/s
+
+running (4m47.7s), 0006/1500 VUs, 15338 complete and 0 interrupted iterations
+account_business_mix   [  96% ] 0006/1500 VUs  4m47.7s/5m0s  53.33 iters/s
+
+running (4m48.7s), 0016/1500 VUs, 15381 complete and 0 interrupted iterations
+account_business_mix   [  96% ] 0016/1500 VUs  4m48.7s/5m0s  53.33 iters/s
+
+running (4m49.7s), 0013/1500 VUs, 15437 complete and 0 interrupted iterations
+account_business_mix   [  97% ] 0013/1500 VUs  4m49.7s/5m0s  53.33 iters/s
+
+running (4m50.7s), 0003/1500 VUs, 15501 complete and 0 interrupted iterations
+account_business_mix   [  97% ] 0003/1500 VUs  4m50.7s/5m0s  53.33 iters/s
+
+running (4m51.7s), 0005/1500 VUs, 15552 complete and 0 interrupted iterations
+account_business_mix   [  97% ] 0005/1500 VUs  4m51.7s/5m0s  53.33 iters/s
+
+running (4m52.7s), 0003/1500 VUs, 15608 complete and 0 interrupted iterations
+account_business_mix   [  98% ] 0003/1500 VUs  4m52.7s/5m0s  53.33 iters/s
+
+running (4m53.7s), 0014/1500 VUs, 15650 complete and 0 interrupted iterations
+account_business_mix   [  98% ] 0014/1500 VUs  4m53.7s/5m0s  53.33 iters/s
+
+running (4m54.7s), 0003/1500 VUs, 15714 complete and 0 interrupted iterations
+account_business_mix   [  98% ] 0003/1500 VUs  4m54.7s/5m0s  53.33 iters/s
+
+running (4m55.7s), 0020/1500 VUs, 15750 complete and 0 interrupted iterations
+account_business_mix   [  99% ] 0020/1500 VUs  4m55.7s/5m0s  53.33 iters/s
+
+running (4m56.7s), 0003/1500 VUs, 15821 complete and 0 interrupted iterations
+account_business_mix   [  99% ] 0003/1500 VUs  4m56.7s/5m0s  53.33 iters/s
+
+running (4m57.7s), 0002/1500 VUs, 15875 complete and 0 interrupted iterations
+account_business_mix   [  99% ] 0002/1500 VUs  4m57.7s/5m0s  53.33 iters/s
+
+running (4m58.7s), 0005/1500 VUs, 15925 complete and 0 interrupted iterations
+account_business_mix   [ 100% ] 0005/1500 VUs  4m58.7s/5m0s  53.33 iters/s
+
+running (4m59.7s), 0002/1500 VUs, 15982 complete and 0 interrupted iterations
+account_business_mix   [ 100% ] 0002/1500 VUs  4m59.7s/5m0s  53.33 iters/s
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate>0.99' rate=100.00%
+
+    dropped_iterations
+    ✓ 'count==0' count=0
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 16000   53.280708/s
+    checks_succeeded...: 100.00% 16000 out of 16000
+    checks_failed......: 0.00%   0 out of 16000
+
+    ✓ debit returns success
+    ✓ credit returns success
+    ✓ refund returns success
+
+    HTTP
+    http_req_duration..............: avg=3.66s min=16.71ms med=201.96ms max=32.74s p(90)=16.35s p(95)=19.1s p(99)=22.17s
+      { expected_response:true }...: avg=3.66s min=16.71ms med=201.96ms max=32.74s p(90)=16.35s p(95)=19.1s p(99)=22.17s
+    http_req_failed................: 0.00% 0 out of 16000
+    http_reqs......................: 16000 53.280708/s
+
+    EXECUTION
+    dropped_iterations.............: 0     0/s
+    iteration_duration.............: avg=3.66s min=17.01ms med=202.37ms max=32.74s p(90)=16.35s p(95)=19.1s p(99)=22.18s
+    iterations.....................: 16000 53.280708/s
+    vus............................: 2     min=1          max=1078
+    vus_max........................: 1500  min=1500       max=1500
+
+    NETWORK
+    data_received..................: 10 MB 34 kB/s
+    data_sent......................: 22 MB 73 kB/s
+
+
+
+
+running (5m00.3s), 0000/1500 VUs, 16000 complete and 0 interrupted iterations
+account_business_mix ✓ [ 100% ] 0000/1500 VUs  5m0s  53.33 iters/s

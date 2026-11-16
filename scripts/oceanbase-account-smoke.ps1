@@ -4,7 +4,10 @@ param(
     [string] $SshTarget,
     [ValidateRange(1, 4)]
     [int] $CpuLimit = 4,
-    [switch] $CiProfile
+    [switch] $CiProfile,
+    [switch] $RestartVerification,
+    [ValidatePattern('^[a-f0-9]{12}$')]
+    [string] $BrokerFaultReuseSuffix
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,6 +58,8 @@ $testVariables = @(
     "ONECARD_ACCOUNT_LEDGER_IT_USERNAME",
     "ONECARD_ACCOUNT_LEDGER_IT_PASSWORD",
     "ONECARD_ACCOUNT_LEDGER_IT_SCHEMA",
+    "ONECARD_ACCOUNT_CRASH_IT_ENABLED",
+    "ONECARD_ACCOUNT_NETWORK_FAULT_IT_ENABLED",
     "ONECARD_DB_IT_ISOLATION_ENABLED",
     "ONECARD_TRANSACTION_DB_IT_URL",
     "ONECARD_TRANSACTION_DB_IT_SCHEMA",
@@ -160,7 +165,7 @@ try {
     $transactionMigrationPassword = New-TestPassword
     $startCommand = "/usr/sbin/sshd && sed -i 's/--min-cpu=/--max-cpu=$tenantMaxCpu --min-cpu=/' /root/boot/start.sh && /root/boot/start.sh"
     if ($CiProfile) {
-        $startCommand += " || sleep 300"
+        $startCommand += " || sleep infinity"
     }
     $dockerId = docker run --detach --name $containerName `
         --memory $containerMemory --cpus $CpuLimit `
@@ -307,6 +312,8 @@ GRANT ALL PRIVILEGES ON onecard_transaction.* TO 'onecard_transaction_migrator'@
     $env:ONECARD_ACCOUNT_LEDGER_IT_USERNAME = "onecard_account_app@$databaseTenantName"
     $env:ONECARD_ACCOUNT_LEDGER_IT_PASSWORD = $accountAppPassword
     $env:ONECARD_ACCOUNT_LEDGER_IT_SCHEMA = "onecard_account"
+    $env:ONECARD_ACCOUNT_CRASH_IT_ENABLED = "true"
+    $env:ONECARD_ACCOUNT_NETWORK_FAULT_IT_ENABLED = "true"
     $env:ONECARD_TRANSACTION_DB_IT_URL = "jdbc:mysql://127.0.0.1:$hostPort/onecard_transaction"
     $env:ONECARD_TRANSACTION_DB_IT_SCHEMA = "onecard_transaction"
     $env:ONECARD_TRANSACTION_DB_IT_OTHER_SCHEMA = "onecard_account"
@@ -338,6 +345,103 @@ GRANT ALL PRIVILEGES ON onecard_transaction.* TO 'onecard_transaction_migrator'@
         ) "migration-$suiteIndex.log" "The OceanBase Spring JDBC/Flyway migration smoke failed for $($suite.Module)."
     }
 
+    if ($BrokerFaultReuseSuffix) {
+        if (-not $SshTarget) { throw "Broker outage verification requires an SSH target." }
+        $brokerSchema = @"
+CREATE DATABASE onecard_account_broker;
+GRANT SELECT, INSERT, UPDATE, DELETE ON onecard_account_broker.* TO 'onecard_account_app'@'%';
+GRANT ALL PRIVILEGES ON onecard_account_broker.* TO 'onecard_account_migrator'@'%';
+"@
+        $brokerSchema | docker exec --interactive $containerName obclient -h 127.0.0.1 -u "root@$databaseTenantName" -P 2881
+        if ($LASTEXITCODE -ne 0) { throw "Unable to create the isolated broker-test schema." }
+        $ledgerUrl = $env:ONECARD_ACCOUNT_LEDGER_IT_URL
+        try {
+            $env:ONECARD_ACCOUNT_LEDGER_IT_URL = "jdbc:mysql://127.0.0.1:$hostPort/onecard_account_broker"
+            & (Join-Path $PSScriptRoot "phase2-rocketmq-fault-smoke.ps1") `
+                -SshTarget $SshTarget -ReuseSuffix $BrokerFaultReuseSuffix -UseOceanBase
+        } finally {
+            $env:ONECARD_ACCOUNT_LEDGER_IT_URL = $ledgerUrl
+        }
+    }
+
+    if ($RestartVerification) {
+        Invoke-SecretScannedTest @(
+            "--batch-mode", "--no-transfer-progress",
+            "-pl", "services/onecard-account-service", "-am",
+            "-Dtest=AccountLedgerIntegrationTest#allowsFrozenAccountsToReceiveCreditsButRejectsNewDebits",
+            "-Dsurefire.failIfNoSpecifiedTests=false",
+            "test"
+        ) "restart-fixture.log" "Could not prepare the committed journal before the isolated database restart."
+        $query = @'
+SELECT CONCAT(j.operation_id, ':', j.amount, ':',
+  (SELECT COUNT(*) FROM onecard_account.account_journal_line l WHERE l.journal_id = j.journal_id), ':',
+  (SELECT COUNT(*) FROM onecard_account.account_outbox o WHERE o.operation_id = j.operation_id))
+FROM onecard_account.account_journal j WHERE j.operation_id = 'frozen-credit'
+'@
+        $beforeRestart = docker exec --env "MYSQL_PWD=$accountAppPassword" $containerName `
+            obclient -h 127.0.0.1 -u "onecard_account_app@$databaseTenantName" -P 2881 --connect-timeout=3 -N -e $query
+        if ($LASTEXITCODE -ne 0 -or $beforeRestart -ne "frozen-credit:5.00:2:1") {
+            throw "Could not obtain the expected committed journal before the isolated database restart."
+        }
+        docker restart --time 30 $containerName | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not restart the isolated OceanBase container."
+        }
+        $deadline = (Get-Date).AddMinutes(5)
+        $afterRestart = $null
+        while ((Get-Date) -lt $deadline) {
+            $afterRestart = docker exec --env "MYSQL_PWD=$accountAppPassword" $containerName `
+                obclient -h 127.0.0.1 -u "onecard_account_app@$databaseTenantName" -P 2881 --connect-timeout=3 -N -e $query 2>$null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 5
+        }
+        if ($LASTEXITCODE -ne 0 -or $afterRestart -ne $beforeRestart) {
+            throw "Isolated OceanBase did not recover the committed journal after restart."
+        }
+        $portLine = docker port $containerName 2881/tcp
+        if ($LASTEXITCODE -ne 0 -or $portLine -notmatch ":(?<port>\d+)$") {
+            throw "Unable to resolve the isolated OceanBase port after restart."
+        }
+        $restartedPort = $Matches.port
+        if ($SshTarget) {
+            if ($sshTunnel -and -not $sshTunnel.HasExited) {
+                Stop-Process -Id $sshTunnel.Id -Force
+                Wait-Process -Id $sshTunnel.Id -ErrorAction SilentlyContinue
+            }
+            $sshTunnel = Start-Process -FilePath "ssh" -ArgumentList @(
+                "-N", "-L", "127.0.0.1:${hostPort}:127.0.0.1:${restartedPort}",
+                "-o", "ExitOnForwardFailure=yes", "-o", "BatchMode=yes",
+                "-o", "ConnectTimeout=10", $SshTarget
+            ) -PassThru -WindowStyle Hidden
+            $tunnelReady = $false
+            for ($attempt = 1; $attempt -le 100; $attempt++) {
+                if ($sshTunnel.HasExited) { throw "The restarted SSH tunnel exited before it became ready." }
+                if (Get-NetTCPConnection -State Listen -LocalPort $hostPort -ErrorAction SilentlyContinue) {
+                    $tunnelReady = $true
+                    break
+                }
+                Start-Sleep -Milliseconds 100
+            }
+            if (-not $tunnelReady) { throw "The restarted SSH tunnel did not become ready." }
+        } else {
+            $hostPort = $restartedPort
+            $env:ONECARD_DB_IT_URL = "jdbc:mysql://127.0.0.1:$hostPort/onecard_account"
+            $env:ONECARD_ACCOUNT_LEDGER_IT_URL = $env:ONECARD_DB_IT_URL
+            $env:ONECARD_TRANSACTION_DB_IT_URL = "jdbc:mysql://127.0.0.1:$hostPort/onecard_transaction"
+        }
+        Invoke-SecretScannedTest @(
+            "--batch-mode", "--no-transfer-progress",
+            "-pl", "services/onecard-account-service", "-am",
+            "-Dtest=AccountLedgerIntegrationTest",
+            "-Dsurefire.failIfNoSpecifiedTests=false",
+            "test"
+        ) "ledger-after-restart.log" "The OceanBase ledger regression failed after database restart."
+        @(
+            "Journal operation, amount, line count and outbox count before and after isolated restart: $beforeRestart",
+            "Published database port before restart: $remotePort; after restart: $restartedPort"
+        ) | Set-Content -LiteralPath (Join-Path $outputDirectory "restart-verification.txt")
+    }
+
     $env:ONECARD_DB_IT_ISOLATION_ENABLED = "true"
     Invoke-SecretScannedTest @(
         "--batch-mode", "--no-transfer-progress",
@@ -355,6 +459,8 @@ GRANT ALL PRIVILEGES ON onecard_transaction.* TO 'onecard_transaction_migrator'@
         "- Generated credentials were checked against test output; no credential leak found.",
         "- Account business V1 migration and account ledger integration tests ran against the isolated OceanBase schemas; see migration-1.log and migration-2.log.",
         "- Transaction migration and cross-schema isolation tests ran separately; see migration-3.log and schema-isolation.log.",
+        "- Isolated database restart verification: $(if ($RestartVerification) { 'passed; see restart-verification.txt and ledger-after-restart.log' } else { 'not requested' }).",
+        "- Isolated OceanBase and broker outage verification: $(if ($BrokerFaultReuseSuffix) { 'passed; see the linked phase2-rocketmq-fault artifact' } else { 'not requested' }).",
         "- Test logs are in this directory."
     ) | Set-Content -LiteralPath (Join-Path $outputDirectory "report.md")
     Write-Host "OceanBase migration smoke passed. Evidence: $outputDirectory"

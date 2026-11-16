@@ -1,5 +1,10 @@
 package com.onecard.account;
 
+import com.onecard.account.api.BindCardDTO;
+import com.onecard.account.api.CreateAccountDTO;
+import com.onecard.account.api.CreditFundsDTO;
+import com.onecard.account.api.CurrencyCode;
+import com.onecard.account.api.RegisterCardDTO;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -10,24 +15,38 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.onecard.common.exception.BizException;
 import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.Date;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.MDC;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -43,7 +62,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ExtendWith(OutputCaptureExtension.class)
@@ -52,6 +71,13 @@ class AccountServiceSecurityIntegrationTest {
 
     private static final String ISSUER = "http://issuer.test/realms/onecard-dev";
     private static final String AUDIENCE = "onecard-account-service";
+    private static final String DATABASE_URL = databaseUrl();
+    private static final String DATABASE_SCHEMA = System.getenv().getOrDefault("ONECARD_ACCOUNT_LEDGER_IT_SCHEMA",
+            "PUBLIC");
+    private static final String DATABASE_USERNAME = System.getenv().getOrDefault(
+            "ONECARD_ACCOUNT_LEDGER_IT_USERNAME", "sa");
+    private static final String DATABASE_PASSWORD = System.getenv().getOrDefault(
+            "ONECARD_ACCOUNT_LEDGER_IT_PASSWORD", "");
     private static final String SCOPE = "onecard.account.test";
     private static final String BALANCE_SCOPE = "onecard.account.balance.read";
     private static final String CREDIT_SCOPE = "onecard.account.funds.credit";
@@ -65,18 +91,34 @@ class AccountServiceSecurityIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private AccountDomainService accountService;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @LocalServerPort
+    private int serverPort;
+
     @DynamicPropertySource
     static void securityProperties(DynamicPropertyRegistry registry) {
         registry.add("onecard.security.issuer-uri", () -> ISSUER);
         registry.add("onecard.security.audience", () -> AUDIENCE);
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", JWKS_SERVER::uri);
-        registry.add("spring.datasource.url", () -> "jdbc:h2:mem:account_security_it;MODE=MySQL;DB_CLOSE_DELAY=-1");
-        registry.add("spring.datasource.username", () -> "sa");
-        registry.add("spring.datasource.password", () -> "");
+        registry.add("spring.datasource.url", () -> DATABASE_URL);
+        registry.add("spring.datasource.username", () -> DATABASE_USERNAME);
+        registry.add("spring.datasource.password", () -> DATABASE_PASSWORD);
         registry.add("spring.flyway.enabled", () -> true);
         registry.add("spring.flyway.locations", () -> "classpath:db/migration");
-        registry.add("spring.flyway.schemas", () -> "PUBLIC");
-        registry.add("spring.flyway.default-schema", () -> "PUBLIC");
+        if (System.getenv("ONECARD_ACCOUNT_LEDGER_IT_MIGRATION_URL") != null) {
+            registry.add("spring.flyway.url", () -> System.getenv("ONECARD_ACCOUNT_LEDGER_IT_MIGRATION_URL"));
+            registry.add("spring.flyway.user", () -> System.getenv("ONECARD_ACCOUNT_LEDGER_IT_MIGRATION_USERNAME"));
+            registry.add("spring.flyway.password", () -> System.getenv("ONECARD_ACCOUNT_LEDGER_IT_MIGRATION_PASSWORD"));
+        }
+        registry.add("spring.flyway.table", () -> System.getenv().getOrDefault(
+                "ONECARD_ACCOUNT_LEDGER_IT_FLYWAY_TABLE", "flyway_account_http_it"));
+        registry.add("spring.flyway.schemas", () -> DATABASE_SCHEMA);
+        registry.add("spring.flyway.default-schema", () -> DATABASE_SCHEMA);
         registry.add("spring.flyway.create-schemas", () -> false);
     }
 
@@ -184,6 +226,86 @@ class AccountServiceSecurityIntegrationTest {
     }
 
     @Test
+    void retriesOnceWhenTheHttpResponseIsLostAfterTheDebitCommits() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        String debitOperationId = "http-lost-debit-" + suffix;
+        var account = accountService.createAccount(new CreateAccountDTO(
+                "http-lost-account-" + suffix, "test-directory", "subject-" + suffix, CurrencyCode.CNY),
+                "card-admin");
+        var card = accountService.registerCard(new RegisterCardDTO(
+                "http-lost-card-" + suffix, "test-issuer", "opaque-token-" + suffix), "card-admin");
+        accountService.bindCard(account.accountId(), card.cardId(),
+                new BindCardDTO("http-lost-bind-" + suffix, "HTTP response-loss test"), "card-admin");
+        accountService.credit(new CreditFundsDTO("http-lost-credit-" + suffix, account.accountId(), "10.00",
+                CurrencyCode.CNY, "TEST_TOP_UP", "source-" + suffix), "payment-adapter");
+
+        String requestBody = "{\"operationId\":\"" + debitOperationId + "\",\"accountId\":\""
+                + account.accountId() + "\",\"cardId\":\"" + card.cardId()
+                + "\",\"amount\":\"2.00\",\"currency\":\"CNY\","
+                + "\"sourceType\":\"HTTP_TEST\",\"sourceRef\":\"source-" + suffix + "\"}";
+        byte[] requestBytes = requestBody.getBytes(StandardCharsets.UTF_8);
+        String bearerToken = token(SIGNING_KEY, ISSUER, AUDIENCE, DEBIT_SCOPE,
+                "onecard-transaction-to-account", Instant.now().plusSeconds(60));
+        HttpClient client = HttpClient.newHttpClient();
+        HttpRequest backendRetry = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + serverPort
+                        + "/api/account/internal/v1/funds/debits"))
+                .header("Authorization", "Bearer " + bearerToken)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(requestBytes))
+                .build();
+        AtomicInteger committedResponseStatus = new AtomicInteger(-1);
+        CountDownLatch upstreamCompleted = new CountDownLatch(1);
+
+        try (ServerSocket responseDroppingProxy = new ServerSocket()) {
+            responseDroppingProxy.bind(new InetSocketAddress("127.0.0.1", 0));
+            var executor = Executors.newSingleThreadExecutor();
+            try {
+                var upstream = executor.submit(() -> {
+                    try (Socket downstream = responseDroppingProxy.accept()) {
+                        downstream.setSoLinger(true, 0);
+                        readRequestBody(downstream);
+                        HttpResponse<byte[]> committed = client.send(backendRetry,
+                                HttpResponse.BodyHandlers.ofByteArray());
+                        committedResponseStatus.set(committed.statusCode());
+                    } catch (IOException | InterruptedException exception) {
+                        throw new IllegalStateException("Response-loss proxy failed", exception);
+                    } finally {
+                        upstreamCompleted.countDown();
+                    }
+                });
+
+                HttpRequest initialRequest = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"
+                                + responseDroppingProxy.getLocalPort() + "/api/account/internal/v1/funds/debits"))
+                        .header("Authorization", "Bearer " + bearerToken)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(requestBytes))
+                        .build();
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> client.send(initialRequest,
+                                HttpResponse.BodyHandlers.ofByteArray()))
+                        .isInstanceOf(IOException.class);
+
+                assertThat(upstreamCompleted.await(5, TimeUnit.SECONDS)).isTrue();
+                upstream.get(5, TimeUnit.SECONDS);
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+
+        assertThat(committedResponseStatus).hasValue(200);
+        HttpResponse<String> retry = client.send(backendRetry, HttpResponse.BodyHandlers.ofString());
+        assertThat(retry.statusCode()).isEqualTo(200);
+        assertThat(retry.body()).contains("\"code\":\"SUCCESS\"").contains(debitOperationId);
+        assertThat(accountService.getBalance(account.accountId()).bookBalance()).isEqualTo("8.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_operation WHERE operation_id = ?",
+                Integer.class, debitOperationId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
+                Integer.class, debitOperationId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal_line WHERE journal_id = "
+                        + "(SELECT journal_id FROM account_journal WHERE operation_id = ?)",
+                Integer.class, debitOperationId)).isEqualTo(2);
+    }
+
+    @Test
     void leavesHealthPublicButProtectsOtherManagementEndpoints() throws Exception {
         mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
         mockMvc.perform(get("/actuator/env").header("Authorization", "Bearer "
@@ -195,6 +317,8 @@ class AccountServiceSecurityIntegrationTest {
 
     @Test
     void exposesOnlyApprovedLowCardinalityPlatformMetrics() throws Exception {
+        jdbc.queryForObject("SELECT 1", Integer.class);
+        mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
         String body = mockMvc.perform(get("/actuator/prometheus"))
                 .andExpect(status().isOk())
                 .andReturn()
@@ -202,7 +326,8 @@ class AccountServiceSecurityIntegrationTest {
                 .getContentAsString();
 
         assertThat(body)
-                .contains("http_server_requests_seconds_count")
+                .contains("http_server_requests_seconds_count", "hikaricp_connections_active",
+                        "hikaricp_connections_pending", "hikaricp_connections_timeout_total")
                 .doesNotContain("disk_free_bytes", "disk_total_bytes", "traceparent", "Authorization");
     }
 
@@ -331,6 +456,40 @@ class AccountServiceSecurityIntegrationTest {
         } catch (Exception exception) {
             throw new IllegalStateException("Unable to create test signing key", exception);
         }
+    }
+
+    private static String databaseUrl() {
+        String url = System.getenv().getOrDefault("ONECARD_ACCOUNT_LEDGER_IT_URL",
+                "jdbc:h2:mem:account_security_it;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        if (url.startsWith("jdbc:h2:") && !url.toUpperCase().contains("DB_CLOSE_DELAY")) {
+            return url + ";DB_CLOSE_DELAY=-1";
+        }
+        return url;
+    }
+
+    private static byte[] readRequestBody(Socket socket) throws IOException {
+        var input = socket.getInputStream();
+        var headers = new ByteArrayOutputStream();
+        int value;
+        while ((value = input.read()) != -1) {
+            headers.write(value);
+            byte[] current = headers.toByteArray();
+            int size = current.length;
+            if (size >= 4 && current[size - 4] == '\r' && current[size - 3] == '\n'
+                    && current[size - 2] == '\r' && current[size - 1] == '\n') {
+                break;
+            }
+        }
+        String headerText = headers.toString(StandardCharsets.ISO_8859_1);
+        int contentLength = headerText.lines()
+                .filter(line -> line.regionMatches(true, 0, "Content-Length:", 0, 15))
+                .map(line -> line.substring(15).trim())
+                .mapToInt(Integer::parseInt)
+                .findFirst()
+                .orElseThrow(() -> new IOException("HTTP request has no Content-Length"));
+        byte[] body = input.readNBytes(contentLength);
+        if (body.length != contentLength) throw new IOException("HTTP request body was incomplete");
+        return body;
     }
 
     @org.springframework.web.bind.annotation.RestController

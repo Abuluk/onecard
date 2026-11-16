@@ -1,13 +1,27 @@
 import http from 'k6/http';
 import { check } from 'k6';
+import { SharedArray } from 'k6/data';
 import exec from 'k6/execution';
 
 const RATE_PER_MINUTE = Number(__ENV.RATE_PER_MINUTE || 3200);
 const DURATION = __ENV.DURATION || '30m';
-const PERF_DATA = __ENV.ACCOUNT_PERF_DATA_FILE ? JSON.parse(open(__ENV.ACCOUNT_PERF_DATA_FILE)) : {};
-const ACCOUNTS = Array.isArray(PERF_DATA.accounts) ? PERF_DATA.accounts : [];
-const REFUND_ORIGINALS = Array.isArray(PERF_DATA.refundOriginals) ? PERF_DATA.refundOriginals : [];
-const SITE_IDS = [...new Set(ACCOUNTS.map(({ siteId }) => siteId).filter(Boolean))].sort();
+const readData = () => __ENV.ACCOUNT_PERF_DATA_FILE ? JSON.parse(open(__ENV.ACCOUNT_PERF_DATA_FILE)) : {};
+const ACCOUNTS = new SharedArray('account-fixtures', () => {
+  const accounts = readData().accounts;
+  return Array.isArray(accounts) ? accounts : [];
+});
+const REFUND_ORIGINALS = new SharedArray('refund-fixtures', () => {
+  const refunds = readData().refundOriginals;
+  return Array.isArray(refunds) ? refunds : [];
+});
+const SITE_IDS = new SharedArray('fixture-sites', () =>
+  [...new Set(ACCOUNTS.map(({ siteId }) => siteId).filter(Boolean))].sort());
+const SITE_ACCOUNTS = SITE_IDS.length === 4 ? Object.fromEntries(SITE_IDS.map((siteId) => [siteId,
+  new SharedArray(`accounts-${siteId}`, () => ACCOUNTS.filter((account) => account.siteId === siteId)),
+])) : {};
+const SITE_REFUNDS = SITE_IDS.length === 4 ? Object.fromEntries(SITE_IDS.map((siteId) => [siteId,
+  new SharedArray(`refunds-${siteId}`, () => REFUND_ORIGINALS.filter((entry) => entry.siteId === siteId)),
+])) : {};
 const AMOUNT = __ENV.ACCOUNT_PERF_AMOUNT || '0.01';
 const RUN_ID = __ENV.RUN_ID || Date.now().toString();
 
@@ -75,8 +89,8 @@ export function setup() {
     throw new Error('Refund original operation IDs must be unique');
   }
   for (const siteId of SITE_IDS) {
-    const siteAccounts = ACCOUNTS.filter((account) => account.siteId === siteId);
-    const siteRefunds = REFUND_ORIGINALS.filter((entry) => entry.siteId === siteId);
+    const siteAccounts = SITE_ACCOUNTS[siteId];
+    const siteRefunds = SITE_REFUNDS[siteId];
     if (siteAccounts.length === 0 || siteRefunds.length < refundsPerSite) {
       throw new Error(`Site ${siteId} needs an account/card pair and at least ${refundsPerSite} refund originals`);
     }
@@ -95,19 +109,19 @@ export function accountOperation(data) {
   const iteration = exec.scenario.iterationInTest;
   const requestNumber = iteration % 100;
   const operation = requestNumber < 92 ? 'debit' : requestNumber < 99 ? 'credit' : 'refund';
-  const siteIndex = operation === 'refund' ? Math.floor(iteration / 100) % SITE_IDS.length : iteration % SITE_IDS.length;
+  const siteIndex = (iteration + Math.floor(iteration / 100)) % SITE_IDS.length;
   const siteId = SITE_IDS[siteIndex];
   let accountId;
   let cardId;
   let originalOperationId;
   if (operation === 'refund') {
-    const siteRefunds = REFUND_ORIGINALS.filter((entry) => entry.siteId === siteId);
+    const siteRefunds = SITE_REFUNDS[siteId];
     const refundOrdinal = Math.floor(iteration / 100);
     const original = siteRefunds[Math.floor(refundOrdinal / SITE_IDS.length)];
     accountId = original.accountId;
     originalOperationId = original.operationId;
   } else {
-    const siteAccounts = ACCOUNTS.filter((account) => account.siteId === siteId);
+    const siteAccounts = SITE_ACCOUNTS[siteId];
     const account = siteAccounts[Math.floor(iteration / SITE_IDS.length) % siteAccounts.length];
     accountId = account.accountId;
     cardId = account.cardId;

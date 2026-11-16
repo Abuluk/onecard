@@ -1,0 +1,2 @@
+Journal operation, amount, line count and outbox count before and after isolated restart: frozen-credit:5.00:2:1
+Published database port before restart: 32808; after restart: 32809

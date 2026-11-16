@@ -15,23 +15,31 @@ import com.onecard.account.api.ReservationDecision;
 import com.onecard.account.api.ReservationStatus;
 import com.onecard.account.api.ReverseFundsDTO;
 import com.onecard.account.api.SettleReservationDTO;
+import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
-import java.time.Clock;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,6 +60,12 @@ class AccountLedgerIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private ObjectMapper objectMapper;
 
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
@@ -165,9 +179,9 @@ class AccountLedgerIntegrationTest {
                 "outbox-retry");
         String eventId = jdbc.queryForObject("SELECT event_id FROM account_outbox WHERE operation_id = ?",
                 String.class, "outbox-retry");
-        AccountOutboxRelay relay = new AccountOutboxRelay(jdbc, event -> {
+        AccountOutboxRelay relay = new AccountOutboxRelay(jdbc, transactionManager, event -> {
             throw new IllegalStateException("sensitive-card-token");
-        }, Clock.systemUTC(), 10, 3);
+        }, 10, 3);
 
         relay.publishPending();
 
@@ -179,12 +193,19 @@ class AccountLedgerIntegrationTest {
                 .containsEntry("LAST_ERROR", "IllegalStateException");
         assertThat(jdbc.queryForObject("SELECT last_error FROM account_outbox WHERE event_id = ?", String.class,
                 eventId)).doesNotContain("sensitive-card-token");
+        assertThat(jdbc.queryForObject("SELECT next_attempt_at <= TIMESTAMPADD(SECOND, 2, CURRENT_TIMESTAMP(6)) "
+                + "FROM account_outbox WHERE event_id = ?", Boolean.class, eventId)).isTrue();
+
+        AtomicReference<String> deliveredEventId = new AtomicReference<>();
+        AccountOutboxRelay succeedingRelay = new AccountOutboxRelay(jdbc, transactionManager,
+                event -> deliveredEventId.set(event.eventId()), 10, 3);
+        jdbc.update("UPDATE account_outbox SET next_attempt_at = TIMESTAMPADD(SECOND, 60, CURRENT_TIMESTAMP(6)) "
+                + "WHERE event_id = ?", eventId);
+        succeedingRelay.publishPending();
+        assertThat(deliveredEventId.get()).isNull();
 
         jdbc.update("UPDATE account_outbox SET next_attempt_at = TIMESTAMP '2000-01-01 00:00:00' "
                 + "WHERE event_id = ?", eventId);
-        AtomicReference<String> deliveredEventId = new AtomicReference<>();
-        AccountOutboxRelay succeedingRelay = new AccountOutboxRelay(jdbc,
-                event -> deliveredEventId.set(event.eventId()), Clock.systemUTC(), 10, 3);
         succeedingRelay.publishPending();
 
         assertThat(deliveredEventId.get()).isEqualTo(eventId);
@@ -192,6 +213,296 @@ class AccountLedgerIntegrationTest {
                 + "FROM account_outbox WHERE event_id = ?", eventId))
                 .containsEntry("DELIVERY_STATUS", "PUBLISHED")
                 .containsEntry("ATTEMPTS", 2);
+    }
+
+    @Test
+    void prioritizesOutboxEventsThatBecameDueFirst() {
+        var account = createAccount();
+        accountService.credit(new CreditFundsDTO("outbox-due-first", account.accountId(), "3.00", CurrencyCode.CNY,
+                "TOP_UP", "outbox-due-first-source"), "payment-adapter");
+        jdbc.update("UPDATE account_outbox SET occurred_at = TIMESTAMP '2000-01-01 00:00:00', "
+                + "next_attempt_at = TIMESTAMP '2001-01-01 00:00:00' WHERE operation_id <> ?", "outbox-due-first");
+        jdbc.update("UPDATE account_outbox SET occurred_at = TIMESTAMP '2001-01-01 00:00:00', "
+                + "next_attempt_at = TIMESTAMP '2000-01-01 00:00:00' WHERE operation_id = ?", "outbox-due-first");
+        AtomicReference<String> deliveredOperationId = new AtomicReference<>();
+        AccountOutboxRelay relay = new AccountOutboxRelay(jdbc, transactionManager,
+                event -> deliveredOperationId.set(event.operationId()), 1, 3);
+
+        relay.publishPending();
+
+        assertThat(deliveredOperationId.get()).isEqualTo("outbox-due-first");
+    }
+
+    @Test
+    void preventsConcurrentRelaysFromPublishingTheSameActiveAttempt() throws Exception {
+        createAccount();
+        CountDownLatch enteredPublisher = new CountDownLatch(1);
+        CountDownLatch releasePublisher = new CountDownLatch(1);
+        AtomicInteger secondPublications = new AtomicInteger();
+        AccountOutboxRelay first = new AccountOutboxRelay(jdbc, transactionManager, event -> {
+            enteredPublisher.countDown();
+            if (!releasePublisher.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("test timed out");
+        }, 10, 3);
+        AccountOutboxRelay second = new AccountOutboxRelay(jdbc, transactionManager, event -> secondPublications.incrementAndGet(), 10, 3);
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var firstResult = executor.submit(first::publishPending);
+            try {
+                assertThat(enteredPublisher.await(10, TimeUnit.SECONDS)).isTrue();
+                second.publishPending();
+                assertThat(secondPublications.get()).isZero();
+            } finally {
+                releasePublisher.countDown();
+            }
+            firstResult.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(jdbc.queryForMap("SELECT delivery_status AS DELIVERY_STATUS, attempts AS ATTEMPTS FROM account_outbox"))
+                .containsEntry("DELIVERY_STATUS", "PUBLISHED")
+                .containsEntry("ATTEMPTS", 1);
+    }
+
+    @Test
+    void expiredOutboxAttemptCannotOverwriteANewerFailedAttempt() throws Exception {
+        createAccount();
+        CountDownLatch enteredPublisher = new CountDownLatch(1);
+        CountDownLatch releasePublisher = new CountDownLatch(1);
+        AccountOutboxRelay first = new AccountOutboxRelay(jdbc, transactionManager, event -> {
+            enteredPublisher.countDown();
+            if (!releasePublisher.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("test timed out");
+        }, 10, 3);
+        AccountOutboxRelay second = new AccountOutboxRelay(jdbc, transactionManager, event -> {
+            throw new IllegalStateException("broker unavailable");
+        }, 10, 3);
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var firstResult = executor.submit(first::publishPending);
+            try {
+                assertThat(enteredPublisher.await(10, TimeUnit.SECONDS)).isTrue();
+                jdbc.update("UPDATE account_outbox SET next_attempt_at = TIMESTAMP '2000-01-01 00:00:00'");
+                second.publishPending();
+            } finally {
+                releasePublisher.countDown();
+            }
+            firstResult.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(jdbc.queryForMap("SELECT delivery_status AS DELIVERY_STATUS, attempts AS ATTEMPTS, "
+                + "last_error AS LAST_ERROR FROM account_outbox"))
+                .containsEntry("DELIVERY_STATUS", "PENDING")
+                .containsEntry("ATTEMPTS", 2)
+                .containsEntry("LAST_ERROR", "IllegalStateException");
+    }
+
+    @Test
+    void retriesAnAbandonedOutboxAttemptAfterItsClaimExpires() {
+        createAccount();
+        AccountOutboxRelay interrupted = new AccountOutboxRelay(jdbc, transactionManager, event -> {
+            throw new AssertionError("simulated process termination");
+        }, 10, 3);
+        assertThatThrownBy(interrupted::publishPending).isInstanceOf(AssertionError.class);
+
+        AtomicInteger publications = new AtomicInteger();
+        AccountOutboxRelay recovered = new AccountOutboxRelay(jdbc, transactionManager, event -> publications.incrementAndGet(), 10, 3);
+        recovered.publishPending();
+        assertThat(publications.get()).isZero();
+        jdbc.update("UPDATE account_outbox SET next_attempt_at = TIMESTAMP '2000-01-01 00:00:00'");
+        recovered.publishPending();
+
+        assertThat(publications.get()).isEqualTo(1);
+        assertThat(jdbc.queryForMap("SELECT delivery_status AS DELIVERY_STATUS, attempts AS ATTEMPTS FROM account_outbox"))
+                .containsEntry("DELIVERY_STATUS", "PUBLISHED")
+                .containsEntry("ATTEMPTS", 2);
+    }
+
+    @Test
+    void retriesPublishedBatchWhenItsAcknowledgmentFails() {
+        createAccount();
+        accountService.createAccount(new CreateAccountDTO("batch-account-2", "campus-directory",
+                "batch-subject-2", CurrencyCode.CNY), "card-admin");
+        accountService.createAccount(new CreateAccountDTO("batch-account-3", "campus-directory",
+                "batch-subject-3", CurrencyCode.CNY), "card-admin");
+        JdbcTemplate failingJdbc = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override
+            public int update(String sql, Object... args) {
+                if (sql.startsWith("UPDATE account_outbox SET delivery_status = 'PUBLISHED'")) {
+                    throw new TransientDataAccessResourceException("injected acknowledgment failure");
+                }
+                return super.update(sql, args);
+            }
+        };
+        java.util.List<String> firstDelivery = new java.util.ArrayList<>();
+        AccountOutboxRelay failing = new AccountOutboxRelay(failingJdbc, transactionManager,
+                event -> firstDelivery.add(event.eventId()), 10, 3);
+
+        assertThatThrownBy(failing::publishPending).isInstanceOf(TransientDataAccessResourceException.class);
+        assertThat(firstDelivery).hasSize(3).doesNotHaveDuplicates();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE delivery_status = 'PENDING'",
+                Integer.class)).isEqualTo(3);
+        jdbc.update("UPDATE account_outbox SET next_attempt_at = TIMESTAMP '2000-01-01 00:00:00'");
+        java.util.List<String> retried = new java.util.ArrayList<>();
+        new AccountOutboxRelay(jdbc, transactionManager, event -> retried.add(event.eventId()), 10, 3).publishPending();
+
+        assertThat(retried).containsExactlyInAnyOrderElementsOf(firstDelivery);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE delivery_status = 'PUBLISHED' "
+                + "AND attempts = 2", Integer.class)).isEqualTo(3);
+    }
+
+    @Test
+    void preservesIndividualFailuresWhenAcknowledgingPublishedBatch() {
+        createAccount();
+        accountService.createAccount(new CreateAccountDTO("batch-mixed-2", "campus-directory",
+                "batch-mixed-subject-2", CurrencyCode.CNY), "card-admin");
+        accountService.createAccount(new CreateAccountDTO("batch-mixed-3", "campus-directory",
+                "batch-mixed-subject-3", CurrencyCode.CNY), "card-admin");
+        AccountOutboxRelay relay = new AccountOutboxRelay(jdbc, transactionManager, event -> {
+            if ("batch-mixed-2".equals(event.operationId())) throw new IllegalStateException("broker unavailable");
+        }, 10, 3);
+
+        relay.publishPending();
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE delivery_status = 'PUBLISHED'",
+                Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForMap("SELECT delivery_status AS DELIVERY_STATUS, attempts AS ATTEMPTS, "
+                + "last_error AS LAST_ERROR FROM account_outbox WHERE operation_id = ?", "batch-mixed-2"))
+                .containsEntry("DELIVERY_STATUS", "PENDING")
+                .containsEntry("ATTEMPTS", 1)
+                .containsEntry("LAST_ERROR", "IllegalStateException");
+    }
+
+    @Test
+    void acknowledgesSuccessfulEventsBeforeContinuingAfterPublisherFailure() {
+        accountService.createAccount(new CreateAccountDTO("batch-failure-1", "campus-directory",
+                "batch-failure-subject-1", CurrencyCode.CNY), "card-admin");
+        accountService.createAccount(new CreateAccountDTO("batch-failure-2", "campus-directory",
+                "batch-failure-subject-2", CurrencyCode.CNY), "card-admin");
+        accountService.createAccount(new CreateAccountDTO("batch-failure-3", "campus-directory",
+                "batch-failure-subject-3", CurrencyCode.CNY), "card-admin");
+        jdbc.update("UPDATE account_outbox SET next_attempt_at = TIMESTAMP '2000-01-01 00:00:00' "
+                + "WHERE operation_id = ?", "batch-failure-1");
+        jdbc.update("UPDATE account_outbox SET next_attempt_at = TIMESTAMP '2000-01-02 00:00:00' "
+                + "WHERE operation_id = ?", "batch-failure-2");
+        jdbc.update("UPDATE account_outbox SET next_attempt_at = TIMESTAMP '2000-01-03 00:00:00' "
+                + "WHERE operation_id = ?", "batch-failure-3");
+        AccountOutboxRelay relay = new AccountOutboxRelay(jdbc, transactionManager, event -> {
+            if ("batch-failure-2".equals(event.operationId())) throw new IllegalStateException("broker unavailable");
+            if ("batch-failure-3".equals(event.operationId())) throw new AssertionError("simulated termination");
+        }, 10, 3);
+
+        assertThatThrownBy(relay::publishPending).isInstanceOf(AssertionError.class);
+        assertThat(jdbc.queryForObject("SELECT delivery_status FROM account_outbox WHERE operation_id = ?",
+                String.class, "batch-failure-1")).isEqualTo("PUBLISHED");
+        assertThat(jdbc.queryForObject("SELECT delivery_status FROM account_outbox WHERE operation_id = ?",
+                String.class, "batch-failure-2")).isEqualTo("PENDING");
+    }
+
+    @Test
+    void rollsBackTheWholeClaimBatchBeforePublishingWhenDatabaseFails() {
+        createAccount();
+        accountService.createAccount(new CreateAccountDTO("claim-rollback-2", "campus-directory",
+                "claim-rollback-subject-2", CurrencyCode.CNY), "card-admin");
+        JdbcTemplate failingJdbc = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override
+            public int[] batchUpdate(String sql, java.util.List<? extends Object[]> args) {
+                super.batchUpdate(sql, args);
+                throw new TransientDataAccessResourceException("injected claim batch failure");
+            }
+        };
+        AtomicInteger publications = new AtomicInteger();
+        AccountOutboxRelay relay = new AccountOutboxRelay(failingJdbc, transactionManager, event -> publications.incrementAndGet(), 10, 3);
+
+        assertThatThrownBy(relay::publishPending).isInstanceOf(TransientDataAccessResourceException.class);
+        assertThat(publications.get()).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE attempts = 0 "
+                + "AND delivery_status = 'PENDING'", Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void retriesClaimsIndividuallyWhenBatchUpdateCountsAreUnknown() {
+        createAccount();
+        accountService.createAccount(new CreateAccountDTO("claim-unknown-2", "campus-directory",
+                "claim-unknown-subject-2", CurrencyCode.CNY), "card-admin");
+        AtomicInteger batches = new AtomicInteger();
+        JdbcTemplate unknownCountsJdbc = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override
+            public int[] batchUpdate(String sql, java.util.List<? extends Object[]> args) {
+                int[] counts = super.batchUpdate(sql, args);
+                java.util.Arrays.fill(counts, java.sql.Statement.SUCCESS_NO_INFO);
+                batches.incrementAndGet();
+                return counts;
+            }
+        };
+        AtomicInteger publications = new AtomicInteger();
+        new AccountOutboxRelay(unknownCountsJdbc, transactionManager, event -> publications.incrementAndGet(), 10, 3).publishPending();
+
+        assertThat(batches.get()).isEqualTo(1);
+        assertThat(publications.get()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE attempts = 1 "
+                + "AND delivery_status = 'PUBLISHED'", Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void recoversAllClaimedEventsWhenPublisherStopsDuringTheBatch() {
+        createAccount();
+        accountService.createAccount(new CreateAccountDTO("claim-crash-2", "campus-directory",
+                "claim-crash-subject-2", CurrencyCode.CNY), "card-admin");
+        accountService.createAccount(new CreateAccountDTO("claim-crash-3", "campus-directory",
+                "claim-crash-subject-3", CurrencyCode.CNY), "card-admin");
+        AccountOutboxRelay interrupted = new AccountOutboxRelay(jdbc, transactionManager, event -> {
+            throw new AssertionError("simulated termination");
+        }, 10, 3);
+
+        assertThatThrownBy(interrupted::publishPending).isInstanceOf(AssertionError.class);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE attempts = 1 "
+                + "AND delivery_status = 'PENDING'", Integer.class)).isEqualTo(3);
+        jdbc.update("UPDATE account_outbox SET next_attempt_at = TIMESTAMP '2000-01-01 00:00:00'");
+        java.util.Set<String> delivered = new java.util.HashSet<>();
+        new AccountOutboxRelay(jdbc, transactionManager, event -> delivered.add(event.eventId()), 10, 3)
+                .publishPending();
+
+        assertThat(delivered).hasSize(3);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE attempts = 2 "
+                + "AND delivery_status = 'PUBLISHED'", Integer.class)).isEqualTo(3);
+    }
+
+    @Test
+    void concurrentRelaysClaimEachEventFromTheSameSnapshotOnlyOnce() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            accountService.createAccount(new CreateAccountDTO("claim-race-" + i, "campus-directory",
+                    "claim-race-subject-" + i, CurrencyCode.CNY), "card-admin");
+        }
+        CountDownLatch snapshots = new CountDownLatch(2);
+        JdbcTemplate synchronizedJdbc = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override
+            public <T> java.util.List<T> query(String sql, org.springframework.jdbc.core.RowMapper<T> mapper,
+                    Object... args) {
+                java.util.List<T> result = super.query(sql, mapper, args);
+                if (sql.startsWith("SELECT event_id, operation_id")) {
+                    snapshots.countDown();
+                    try {
+                        if (!snapshots.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("test timed out");
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(exception);
+                    }
+                }
+                return result;
+            }
+        };
+        var deliveries = new java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>();
+        AccountEventPublisher publisher = event -> deliveries.computeIfAbsent(event.eventId(),
+                ignored -> new AtomicInteger()).incrementAndGet();
+        AccountOutboxRelay first = new AccountOutboxRelay(synchronizedJdbc, transactionManager, publisher, 20, 3);
+        AccountOutboxRelay second = new AccountOutboxRelay(synchronizedJdbc, transactionManager, publisher, 20, 3);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var firstResult = executor.submit(first::publishPending);
+            var secondResult = executor.submit(second::publishPending);
+            firstResult.get(30, TimeUnit.SECONDS);
+            secondResult.get(30, TimeUnit.SECONDS);
+        }
+        assertThat(deliveries).hasSize(20);
+        assertThat(deliveries.values()).allSatisfy(count -> assertThat(count.get()).isEqualTo(1));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE attempts = 1 "
+                + "AND delivery_status = 'PUBLISHED'", Integer.class)).isEqualTo(20);
     }
 
     @Test
@@ -203,9 +514,9 @@ class AccountLedgerIntegrationTest {
                 "outbox-review");
         String eventId = jdbc.queryForObject("SELECT event_id FROM account_outbox WHERE operation_id = ?",
                 String.class, "outbox-review");
-        AccountOutboxRelay failingRelay = new AccountOutboxRelay(jdbc, event -> {
+        AccountOutboxRelay failingRelay = new AccountOutboxRelay(jdbc, transactionManager, event -> {
             throw new IllegalStateException("broker unavailable");
-        }, Clock.systemUTC(), 10, 2);
+        }, 10, 2);
 
         failingRelay.publishPending();
         jdbc.update("UPDATE account_outbox SET next_attempt_at = TIMESTAMP '2000-01-01 00:00:00' "
@@ -265,6 +576,30 @@ class AccountLedgerIntegrationTest {
     }
 
     @Test
+    void rejectsDebitForAnotherAccountsCardOrAnUnboundCardWithoutSideEffects() {
+        var account = createAccount();
+        var otherAccount = createAccount();
+        var otherCard = registerAndBind(otherAccount.accountId());
+        accountService.credit(new CreditFundsDTO("credit-binding-check", account.accountId(), "5.00",
+                CurrencyCode.CNY, "TOP_UP", "top-up-binding-check"), "payment-adapter");
+
+        assertThatThrownBy(() -> accountService.debit(new DebitFundsDTO("debit-wrong-card", account.accountId(),
+                otherCard.cardId(), "1.00", CurrencyCode.CNY, "SALE", "sale-wrong-card"), "transaction"))
+                .isInstanceOf(ResponseStatusException.class);
+        accountService.unbindCard(otherAccount.accountId(), otherCard.cardId(), "unbind-check", "Card replacement",
+                "card-admin");
+        assertThatThrownBy(() -> accountService.debit(new DebitFundsDTO("debit-unbound-card", account.accountId(),
+                otherCard.cardId(), "1.00", CurrencyCode.CNY, "SALE", "sale-unbound-card"), "transaction"))
+                .isInstanceOf(ResponseStatusException.class);
+
+        assertThat(accountService.getBalance(account.accountId()).bookBalance()).isEqualTo("5.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_operation WHERE operation_id IN (?, ?)",
+                Integer.class, "debit-wrong-card", "debit-unbound-card")).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id IN (?, ?)",
+                Integer.class, "debit-wrong-card", "debit-unbound-card")).isZero();
+    }
+
+    @Test
     void serializesConcurrentDebitsAndNeverAllowsAnOverdraft() throws Exception {
         var account = createAccount();
         var card = registerAndBind(account.accountId());
@@ -316,6 +651,211 @@ class AccountLedgerIntegrationTest {
 
         assertThat(accountService.getBalance(firstAccount.accountId()).availableBalance()).isEqualTo("3.00");
         assertThat(accountService.getBalance(secondAccount.accountId()).availableBalance()).isEqualTo("3.00");
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ONECARD_ACCOUNT_CRASH_IT_ENABLED", matches = "true")
+    void recoversReservationAfterProcessCrashesBeforeCommit() throws Exception {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("credit-reserve-crash", account.accountId(), "10.00",
+                CurrencyCode.CNY, "TOP_UP", "top-up-reserve-crash"), "payment-adapter");
+        Instant expiry = Instant.now().plusSeconds(3600);
+        var request = new CreateReservationDTO("reserve-crash", account.accountId(), card.cardId(),
+                "terminal-crash", "7.00", CurrencyCode.CNY, 1L, expiry);
+        String javaExecutable = Path.of(System.getProperty("java.home"), "bin",
+                System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java").toString();
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        Process worker = new ProcessBuilder(javaExecutable, "-cp", classpath, AccountReservationCrashWorker.class.getName(),
+                request.operationId(), account.accountId().toString(), card.cardId().toString(), expiry.toString())
+                .redirectErrorStream(true).start();
+        boolean exited = worker.waitFor(60, TimeUnit.SECONDS);
+        if (!exited) worker.destroyForcibly().waitFor();
+        String output = new String(worker.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(exited).as("crash worker completed: %s", output).isTrue();
+        assertThat(worker.exitValue()).as("crash worker reached the pre-commit point: %s", output).isEqualTo(77);
+
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("10.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("0.00");
+        for (String table : new String[] {"account_operation", "account_reservation", "account_journal",
+                "account_audit", "account_outbox"}) {
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE operation_id = ?",
+                    Integer.class, request.operationId())).as(table).isZero();
+        }
+        var reservation = accountService.createReservation(request, "transaction");
+        assertThat(accountService.createReservation(request, "transaction")).isEqualTo(reservation);
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("3.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("7.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
+                Integer.class, request.operationId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE operation_id = ?",
+                Integer.class, request.operationId())).isEqualTo(1);
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ONECARD_ACCOUNT_CRASH_IT_ENABLED", matches = "true")
+    void recoversReservationAfterProcessCrashesAfterCommit() throws Exception {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("credit-reserve-post-commit", account.accountId(), "10.00",
+                CurrencyCode.CNY, "TOP_UP", "top-up-reserve-post-commit"), "payment-adapter");
+        Instant expiry = Instant.now().plusSeconds(3600);
+        var request = new CreateReservationDTO("reserve-post-commit", account.accountId(), card.cardId(),
+                "terminal-crash", "7.00", CurrencyCode.CNY, 1L, expiry);
+        String javaExecutable = Path.of(System.getProperty("java.home"), "bin",
+                System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java").toString();
+        String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        Process worker = new ProcessBuilder(javaExecutable, "-cp", classpath, AccountReservationCrashWorker.class.getName(),
+                request.operationId(), account.accountId().toString(), card.cardId().toString(), expiry.toString(),
+                "after-commit").redirectErrorStream(true).start();
+        boolean exited = worker.waitFor(60, TimeUnit.SECONDS);
+        if (!exited) worker.destroyForcibly().waitFor();
+        String output = new String(worker.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(exited).as("crash worker completed: %s", output).isTrue();
+        assertThat(worker.exitValue()).as("crash worker reached the post-commit point: %s", output).isEqualTo(78);
+
+        var reservation = accountService.createReservation(request, "transaction");
+        assertThat(accountService.createReservation(request, "transaction")).isEqualTo(reservation);
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("3.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("7.00");
+        for (String table : new String[] {"account_operation", "account_reservation", "account_journal",
+                "account_audit", "account_outbox"}) {
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE operation_id = ?",
+                    Integer.class, request.operationId())).as(table).isEqualTo(1);
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal_line WHERE journal_id = "
+                        + "(SELECT journal_id FROM account_journal WHERE operation_id = ?)",
+                Integer.class, request.operationId())).isEqualTo(2);
+        assertThat(reconciliationService.reconcile().accountMismatches()).isEmpty();
+        assertThat(reconciliationService.reconcile().unbalancedJournalIds()).isEmpty();
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ONECARD_ACCOUNT_NETWORK_FAULT_IT_ENABLED", matches = "true")
+    void rollsBackAndRetriesWhenDatabaseConnectionDropsDuringPosting() throws Exception {
+        var account = createAccount();
+        var request = new CreditFundsDTO("credit-connection-drop", account.accountId(), "4.00", CurrencyCode.CNY,
+                "TOP_UP", "top-up-connection-drop");
+        var target = java.net.URI.create(DATABASE_URL.substring("jdbc:".length()));
+        try (var proxy = new DatabaseConnectionDropProxy(target.getHost(), target.getPort());
+                var dataSource = new HikariDataSource()) {
+            dataSource.setJdbcUrl("jdbc:mysql://127.0.0.1:" + proxy.port() + target.getRawPath() + "?socketTimeout=5000");
+            dataSource.setUsername(System.getenv("ONECARD_ACCOUNT_LEDGER_IT_USERNAME"));
+            dataSource.setPassword(System.getenv("ONECARD_ACCOUNT_LEDGER_IT_PASSWORD"));
+            dataSource.setMaximumPoolSize(1);
+            dataSource.setConnectionTimeout(5000);
+            var failingJdbc = new JdbcTemplate(dataSource) {
+                private boolean dropped;
+
+                @Override
+                public int update(String sql, Object... parameters) {
+                    if (!dropped && sql.startsWith("INSERT INTO account_outbox")) {
+                        dropped = true;
+                        proxy.dropConnections();
+                    }
+                    return super.update(sql, parameters);
+                }
+            };
+            var service = new AccountDomainService(failingJdbc, new DataSourceTransactionManager(dataSource), objectMapper);
+            assertThatThrownBy(() -> service.credit(request, "payment-adapter")).isInstanceOf(RuntimeException.class);
+            assertThat(accountService.getBalance(account.accountId()).bookBalance()).isEqualTo("0.00");
+            for (String table : new String[] {"account_operation", "account_journal", "account_audit", "account_outbox"}) {
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE operation_id = ?",
+                        Integer.class, request.operationId())).as(table).isZero();
+            }
+            var result = service.credit(request, "payment-adapter");
+            assertThat(service.credit(request, "payment-adapter")).isEqualTo(result);
+            assertThat(accountService.getBalance(account.accountId()).bookBalance()).isEqualTo("4.00");
+            for (String table : new String[] {"account_operation", "account_journal", "account_audit", "account_outbox"}) {
+                assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE operation_id = ?",
+                        Integer.class, request.operationId())).as(table).isEqualTo(1);
+            }
+            assertThat(reconciliationService.reconcile().accountMismatches()).isEmpty();
+            assertThat(reconciliationService.reconcile().unbalancedJournalIds()).isEmpty();
+        }
+    }
+
+    @Test
+    void rollsBackReservationWhenOutboxWriteFailsAndRetriesWithTheSameOperation() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("credit-reserve-rollback", account.accountId(), "10.00",
+                CurrencyCode.CNY, "TOP_UP", "top-up-reserve-rollback"), "payment-adapter");
+        var request = new CreateReservationDTO("reserve-rollback", account.accountId(), card.cardId(),
+                "terminal-rollback", "7.00", CurrencyCode.CNY, 1L, Instant.now().plusSeconds(3600));
+        JdbcTemplate failingJdbc = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override
+            public int update(String sql, Object... args) {
+                if (sql.startsWith("INSERT INTO account_outbox")) {
+                    throw new TransientDataAccessResourceException("injected outbox write failure");
+                }
+                return super.update(sql, args);
+            }
+        };
+        var failingService = new AccountDomainService(failingJdbc, transactionManager, objectMapper);
+
+        assertThatThrownBy(() -> failingService.createReservation(request, "transaction"))
+                .isInstanceOf(TransientDataAccessResourceException.class);
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("10.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("0.00");
+        for (String table : new String[] {"account_operation", "account_reservation", "account_journal",
+                "account_audit", "account_outbox"}) {
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE operation_id = ?",
+                    Integer.class, request.operationId())).as(table).isZero();
+        }
+
+        var reservation = accountService.createReservation(request, "transaction");
+        assertThat(reservation.remainingAmount()).isEqualTo("7.00");
+        assertThat(accountService.createReservation(request, "transaction")).isEqualTo(reservation);
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("3.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("7.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
+                Integer.class, request.operationId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE operation_id = ?",
+                Integer.class, request.operationId())).isEqualTo(1);
+    }
+
+    @Test
+    void rollsBackFailedReservationReleaseAndRetriesWithTheSameOperation() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("credit-release-rollback", account.accountId(), "10.00",
+                CurrencyCode.CNY, "TOP_UP", "top-up-release-rollback"), "payment-adapter");
+        var reservation = accountService.createReservation(new CreateReservationDTO("reserve-release-rollback",
+                account.accountId(), card.cardId(), "terminal-release-rollback", "7.00", CurrencyCode.CNY,
+                1L, Instant.now().plusSeconds(3600)), "transaction");
+        var request = new ReleaseReservationDTO("release-rollback", "2.00", "Compensation");
+        JdbcTemplate failingJdbc = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override
+            public int update(String sql, Object... args) {
+                if (sql.startsWith("INSERT INTO account_outbox")) {
+                    throw new TransientDataAccessResourceException("injected outbox write failure");
+                }
+                return super.update(sql, args);
+            }
+        };
+        var failingService = new AccountDomainService(failingJdbc, transactionManager, objectMapper);
+
+        assertThatThrownBy(() -> failingService.releaseReservation(reservation.reservationId(), request, "transaction"))
+                .isInstanceOf(TransientDataAccessResourceException.class);
+        assertThat(accountService.getReservation(reservation.reservationId()).remainingAmount()).isEqualTo("7.00");
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("3.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("7.00");
+        for (String table : new String[] {"account_operation", "account_journal", "account_audit", "account_outbox"}) {
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE operation_id = ?",
+                    Integer.class, request.operationId())).as(table).isZero();
+        }
+
+        var released = accountService.releaseReservation(reservation.reservationId(), request, "transaction");
+        assertThat(accountService.releaseReservation(reservation.reservationId(), request, "transaction"))
+                .isEqualTo(released);
+        assertThat(released.remainingAmount()).isEqualTo("5.00");
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("5.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("5.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
+                Integer.class, request.operationId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE operation_id = ?",
+                Integer.class, request.operationId())).isEqualTo(1);
     }
 
     @Test

@@ -1,7 +1,7 @@
 # 阶段 2：账户、卡务与账本详细开发任务
 
 **状态**：进行中；阶段 1 与阶段 2 准入已完成，账户/卡务基础实现、V1 迁移和部分故障验证已落地，阶段 2 退出条件未满足。
-**核对日期**：2026-11-13
+**核对日期**：2026-11-16
 **范围**：账户/卡介质生命周期、余额、账户账务操作、预留额度原语、不可变分录、幂等、审计与账户 outbox。  
 **依据**：[`docs/开发阶段规划.md`](../docs/开发阶段规划.md)、[ADR-0003](../docs/adr/0003-offline-payment-reserve-and-review.md)、[ADR-0007](../docs/adr/0007-campus-stored-value-and-aggregator-boundary.md)、[ADR-0008](../docs/adr/0008-idempotent-account-operations-and-reliable-progression.md)、[ADR-0011](../docs/adr/0011-account-database-ownership-and-flyway.md)、[ADR-0012](../docs/adr/0012-account-v1-ledger-and-authorization-rules.md)。
 
@@ -11,11 +11,11 @@
 
 - `apis/onecard-account-api` 已提供账户、卡、资金操作、预留和结果 DTO/Feign 契约；`docs/api/openapi/account-service.yaml` 是仓库内权威 HTTP 契约，`tools/apigen` 和 CI 已配置 OpenAPI lint 与兼容性检查。
 - 账户服务已有内部版本化控制器、账户/卡生命周期、CNY 余额投影、幂等双重记账、退款/冲正、预留与持久审计/outbox。生产 V1 位于 `services/onecard-account-service/src/main/resources/db/migration/`；测试专用迁移探针仍独立放在测试资源。
-- OceanBase smoke 已通过业务 V1 空 schema 安装、重复校验、运行账号 DDL 拒绝、账户/交易 schema 隔离，以及 15 项账户账本集成测试（含同账户扣款竞争、跨账户并行、跨卡预留竞争、同预留并发结清、提交结果重放和对账差异检测）；最新 CI 紧凑资源档远端证据见 [`artifacts/oceanbase-smoke-e8cd9e9609f1`](../artifacts/oceanbase-smoke-e8cd9e9609f1)。该重试用例在服务层丢弃首次提交结果后用相同 operationId 重试；未注入真实 HTTP 连接断开、提交/回滚故障或数据库故障恢复。
+- OceanBase smoke 已通过业务 V1 空 schema 安装、重复校验、运行账号 DDL 拒绝和账户/交易 schema 隔离；[32 项账本回归](../artifacts/oceanbase-smoke-a261547da0de/migration-2.log)覆盖并发、对账、提交前后进程崩溃和事务中连接中断后恢复及同键重试。[隔离节点重启](../artifacts/oceanbase-smoke-a261547da0de/restart-verification.txt)后账务记录保留，32 项回归再次通过；负载中恢复仍待验证。
 - 账户资金 API 按操作 scope 与 JWT `azp` 调用方 allowlist 授权；Gateway 继续默认拒绝，内部资金路由不经 Gateway。Keycloak 开发模板按调用服务授予最小 scope，生产 IdP 与真实用户/管理员 API 暴露仍受独立门禁控制。
-- 隔离 RocketMQ 5.3.1 smoke 已验证账户 Java 客户端重复发布时两条消息保留同一事件 ID，以及持久 outbox 发布失败后重试并由消费者收到事件；broker stop/start 恢复亦通过，报告见 [`artifacts/business-profiles-934337038de7`](../artifacts/business-profiles-934337038de7)。远端 `admin1@192.168.0.41` 的 `onecard-dev` 项目现保留健康的 OceanBase/RocketMQ 服务和命名数据卷，见 [`deploy/monitoring/README.md`](../deploy/monitoring/README.md)。尚无消费者业务去重和账户服务连接真实 OceanBase 后的 outbox 端到端故障收敛证据。
+- 隔离 RocketMQ 5.3.1 和 OceanBase 联合 smoke 已验证 broker 停机时的失败退避、恢复期间并发写入和稳定事件 ID 投递，见[故障报告](../artifacts/phase2-rocketmq-fault-0a8c896e33fb/report.md)。远端服务与数据卷保留，两个 relay 容器和独立性能容器已更新，见[部署记录](../artifacts/phase2-account-deployment-ce8e726f4124.md)；实际业务消费者去重和目标速率下的故障收敛仍未验收。
 - 阶段 0 已记录校园卡储值、消费、充值和聚合直付的资金边界，以及离线预留与 `NEED_REVIEW` 的处理方向。阶段 2 V1 金额表示、账户/卡状态机、复式记账事件方向、退款/冲正边界及按操作拆分的调用 scope 已由用户确认，记录于 [`docs/阶段2-账户规则与账务模型提案.md`](../docs/阶段2-账户规则与账务模型提案.md)；单笔/余额上限、正式人员主数据源和财务科目编码/异常款时点仍是生产启用门禁。
-- 阶段 2 业务 k6 场景已落盘为 [`tests/performance/account-ledger.js`](../tests/performance/account-ledger.js)，每 100 个计划请求按消费 92、充值 7、退款 1 分配四个站点（每站点 800/min）；默认 3,200/min、30 分钟。当前通过 k6 脚本解析检查，完整业务压测仍待合成账户/原扣款数据、临时授权令牌和目标 OceanBase 服务环境。
+- 阶段 2 业务 k6 场景已落盘为 [`tests/performance/account-ledger.js`](../tests/performance/account-ledger.js)，每 100 个计划请求按消费 92、充值 7、退款 1 分配四个站点（每站点 800/min）；默认 3,200/min、30 分钟。[完整运行](../artifacts/phase2-account-performance-4f86244838874c46a9a4ec324d2d2bde/report.md)完成 96,000 笔、零失败和零丢弃，账务无差异；结束时积压随后清零。[四账户热点诊断](../artifacts/phase2-account-performance-c4b4e2afe8f34e939d6cd787eb0b6bfa/context.md)未通过目标速率下的请求门槛，仍需业务确认热点验收目标。
 - 最新全仓 `clean verify` 已在 JDK 25.0.4.1 通过；OpenAPI 工具测试 4/4、lint 通过、npm audit 0 vulnerabilities，k6 2.3.0 场景解析通过。上述构建/契约/脚本检查不替代真实业务负载和故障验收。
 - `tasks/phase1-todo.md` 记录任务 0-8、检查点 A/B/C 和阶段 1 退出评审均已完成，PR #15 已合并到受保护的 `main` 且合并后 required checks 成功。阶段 1 的性能报告是平台到 stub 的基线，不是账户业务容量结果；生产启用门禁仍独立有效。
 
@@ -122,7 +122,7 @@
 - [x] 同账户并发扣款测试不允许透支；锁策略是账户行锁与本地事务。
 - [x] OceanBase 上同账户并发扣款不透支、跨账户并行互不阻塞的集成验证通过，见 [`migration-2.log`](../artifacts/oceanbase-smoke-5fbacfd5b45f/migration-2.log)。
 - [x] 同 operationId 在提交后丢弃首个服务结果并重试，会读取已提交结果且不重复记账；OceanBase 服务层验证通过，见 [`migration-2.log`](../artifacts/oceanbase-smoke-5fbacfd5b45f/migration-2.log)。
-- [ ] 实际 HTTP 响应在提交后断开/丢失的故障注入尚未完成。
+- [x] 实际 HTTP 响应在提交后断开：代理收到已提交扣款响应后重置客户端连接，使用同一 operationId 重试只产生一笔资金效果；已在远端 OceanBase 与 JDK 25 下验证。
 - [x] 仅账户服务持有余额/账本写逻辑。
 - [x] 账户服务内部只读对账核对由 journal 重算的 available/reserved、book = available + reserved，以及 journal 借贷平衡；异常账户和 journal ID 可查询并有差异注入测试。
 
@@ -144,7 +144,8 @@
 - [x] H2 集成测试核对部分结清/释放、重复请求、终态拒绝和余额组成。
 - [x] OceanBase 上两个卡/设备同时预留同一账户资金的竞争验证通过：仅一笔成功，另一笔因可用余额不足冲突；见 [`migration-2.log`](../artifacts/oceanbase-smoke-5fbacfd5b45f/migration-2.log)。
 - [x] OceanBase 上对同一预留的并发部分结清验证通过：仅一笔成功，另一笔超过剩余额度并冲突；见 [`migration-2.log`](../artifacts/oceanbase-smoke-5fbacfd5b45f/migration-2.log)。
-- [ ] OceanBase 事务故障后的预留状态恢复尚未验证。
+- [x] OceanBase 预留事务在写入 outbox 后、提交前强制终止 JVM，验证未提交的余额、预留、账本、审计与 outbox 均回滚，同一操作重试只提交一次；见 [账本集成测试日志](../artifacts/oceanbase-smoke-d28bd0ff6e6c/migration-2.log)。
+- [x] OceanBase 释放预留时注入 outbox 写入失败，验证预留、余额、账本、审计及操作结果回滚；同一操作号重试仅提交一次，见 [账本集成测试日志](../artifacts/oceanbase-smoke-e0517eb88663/migration-2.log)。
 
 **验证**：覆盖并发预留、超限/过期/撤销、重复结清、乱序输入、风控待复核、补偿失败恢复和账务守恒；真实终端断电/离线受理测试留给阶段 6，不以账户单测代替。
 
@@ -162,7 +163,14 @@
 - [x] 定时 relay 在提交后至少一次发送；失败按退避重试，超过配置次数标记 `MANUAL_REVIEW`；日志仅记录事件 ID、次数和异常类型。
 - [x] 单测验证发布失败、错误脱敏、稳定事件 ID 和人工复核；真实 RocketMQ 测试验证同事件 ID 的重复消息可送达，broker stop/start smoke 通过。
 - [x] Compose dev 配置提供显式 outbox 开关、RocketMQ 地址、topic 与人工复核阈值；人工复核 SQL 查询不读取载荷。
-- [ ] OceanBase 事务提交/崩溃窗口、broker 停机期间应用退避恢复、消息消费者业务去重及持久审计留存策略尚未验收。
+- [ ] OceanBase 提交前后进程崩溃、事务中连接中断后同键重试以及隔离节点重启后的数据恢复已验证，见 [重启报告](../artifacts/oceanbase-smoke-a261547da0de/report.md)。隔离 RocketMQ 停机和恢复期间继续写入，101 个资金事件均收到，账务对账零差异；测试专用消费者验证提交前回滚、提交后重试和重复投递，见[联合故障报告](../artifacts/phase2-rocketmq-fault-0a8c896e33fb/report.md)。目标速率故障恢复和实际业务消费者去重仍待验收。
+- [ ] [目标速率短时 broker 故障观察](../artifacts/phase2-account-performance-8894e1a9d2f94cc8afe43395346a8a2e/fault-recovery.md)：两分钟 6,400 笔请求成功，broker 中断期间持续写入，全部对应 outbox 最终发布，账务快照零差异。积压在负载停止后排空；真实业务消费者幂等和持续故障下的端到端效果仍未验收。
+- [ ] [目标速率三分钟 broker 停机观察](../artifacts/phase2-account-performance-82106190c43344c7b894fe5d9facf51e/fault-recovery.md)：五分钟 16,001 次请求成功、零丢弃和中断，账务快照及本轮事件/分录完整性无差异；结束快照 13,154 条待投递，之后全部发布，恢复期间切换数据库配置。真实消费者及超过人工复核阈值的故障仍未验收。
+- [x] 账户审计当前开发留存和恢复边界已记录于 [审计留存说明](../docs/阶段2-账户审计留存与恢复.md)；管理审计正式期限、归档、完整性保护和恢复演练仍是上线前事项。
+- [x] outbox 使用数据库时钟判断到期并计算退避，避免数据库 `+08:00`、应用 UTC 时延迟投递；远端 20 条新事件均一次发布，H2/OceanBase 回归通过。
+- [x] 多实例 relay 通过短期占用和递增尝试次数避免同一有效尝试并发发送及过期任务覆盖新状态；占用到期恢复与并发保护通过 OceanBase 测试，远端已部署。消息仍可能在发送成功后、状态更新前崩溃时重复，消费者须幂等处理。
+- [x] 认领事务和成功确认按最多 10 条分组，发送在事务外进行；同快照争抢、认领回滚、未知批处理结果回退及中断恢复通过 [OceanBase 回归](../artifacts/oceanbase-smoke-97f8f0996a3e/migration-2.log)。两次短测结束快照无积压，但业务负载仍丢弃调度，不代表持续吞吐达标。
+- [ ] 积压时按 `next_attempt_at, event_id` 选择待投递事件，使用现有到期索引避免对全部待投递记录按发生时间排序；事件投递不保证发生顺序。OceanBase 执行计划及查询采样见 [积压诊断](../artifacts/phase2-account-performance-ecd30d2b235f4402aa610521990ce051/report.md)，到期顺序及账务回归见 [OceanBase smoke](../artifacts/oceanbase-smoke-6847730c4805/report.md)；仍需验证真实 relay 持续吞吐与故障恢复。
 
 **验证**：使用隔离 RocketMQ/OceanBase 环境做事务提交/响应丢失、broker 停止恢复、重复投递、重启和积压排空测试；核对发布次数可以大于一次但业务效果仅一次。记录适用的审计留存决定，不把项目留存输入表述为法定结论。
 
@@ -177,8 +185,27 @@
 **验收条件**：
 
 - [x] 账户业务 k6 场景已加入 `tests/performance/account-ledger.js`；原有 `tests/performance/smoke.js` 仍只访问 Actuator，不作为业务容量证据。已冻结每 100 笔消费/充值/退款为 92/7/1；脚本将四站点各分配 800 笔/分钟，并通过 `k6 inspect` 解析检查。
-- [ ] 按阶段 0 设计输入完成四站点并发 3,200 笔/分钟、持续 30 分钟（96,000 笔）；执行前仍须准备站点账户/卡与已过账退款原交易数据，并冻结账户分布/热点比例及读请求比例。结果仅为记录硬件/版本/配置下的开发基线，不声称生产容量达标。
+- [x] 在记录的开发配置下完成四站点并发 3,200 笔/分钟、30 分钟 96,000 笔写请求；[报告](../artifacts/phase2-account-performance-4f86244838874c46a9a4ec324d2d2bde/report.md)记录零失败、零丢弃、账务无差异。测试使用每站点均匀账户分布且无读请求；热点和读比例未获批准为生产工作负载，结果只代表本次开发基线。结束快照有 6,224 条待投递，约 14 分钟后观察到清零；配置恢复及并行测试的影响见[补充记录](../artifacts/phase2-account-performance-4f86244838874c46a9a4ec324d2d2bde/context.md)。
+- [ ] 2026-11-15 的 3,200 笔/分钟运行在约 3 分 23 秒达到 1,000 VU 上限并丢弃 4,112 次调度后提前中断；5,719 笔请求 p95 为 49.3 秒，中断时余额和 journal 对账为零差异，后续 outbox 积压全部排空。见 [失败报告](../artifacts/phase2-account-performance-ce10d4cb49f340d19d6986d379c2a827/report.md)。新容器的 30 秒目标速率诊断观测到 10/10 连接活跃、最多 189 个等待请求和 413 次调度丢弃，见 [诊断报告](../artifacts/phase2-account-performance-ef9ac4ab9dab48bd9fc2175247db4fb8/report.md)；连接占用时间长的根因待定位，不能视为完成 30 分钟验收。
+- [ ] 临时降低 OceanBase 缓存淘汰阈值后，30 秒诊断 1,601 笔无丢弃，但更长运行因积压在 2 分 34 秒中断且已出现 313 次丢弃；记录见 [对照报告](../artifacts/phase2-account-performance-23d790372bad40d494850a02db1a2b97/report.md)和 [中断报告](../artifacts/phase2-account-performance-ecd30d2b235f4402aa610521990ce051/report.md)。测试后阈值恢复 4G；不得据此声称长期吞吐已达标。
+- [ ] 批量认领/确认部署后，[默认 VU 短测](../artifacts/phase2-account-performance-0cefe806530741faa702cc4e88c9bf07/report.md)丢弃 51 次、[500 预分配 VU 短测](../artifacts/phase2-account-performance-e69f2bedce5f4d69a4e5cd38a7e071e7/report.md)丢弃 81 次；两次结束时 outbox 无积压且账务无差异。业务连接池饱和和事务延迟仍需定位，再运行完整验收。
+- [ ] 账户 SQL 优化和发送状态修复部署后，[两分钟复测](../artifacts/phase2-account-performance-bc2654c2242c4991a46f2c8458a9f575/report.md)完成 5,981 笔、丢弃 419 次，p95 16.94 秒；结束时 2,529 条待投递随后排空，账务无差异，仍未达到持续负载目标。
 - [ ] 报告至少包括吞吐、p50/p95/p99、失败/超时、账户账务不变量、锁等待、CPU/内存/GC、连接池/慢查询、outbox 积压与恢复时间；另测热点账户、连接池饱和、数据库断连/恢复和并发重复请求。
+- [ ] 四站点各单账户的极端热点[诊断](../artifacts/phase2-account-performance-c4b4e2afe8f34e939d6cd787eb0b6bfa/context.md)在 3,200 笔/分钟到达率下未通过请求门槛，p95 为 38.5 秒，连接池饱和；未批准热点比例和专用目标，不能将其当作生产容量结论。
+- [ ] 补足合成账户余额后的[四账户短测](../artifacts/phase2-account-performance-b32ea4167b294a56bb6b36111fa7cafa/report.md)在临时 7G/3G/1G 配置下 1,600 次均成功、零中断，但 p95 20.07 秒、含宽限期吞吐约 2,092/min，不能证明持续目标速率；账务快照无差异，积压随后排空。
+- [ ] 相同配置下[四账户两分钟热点测试](../artifacts/phase2-account-performance-22ec7144e2da491fbb5bf3680f491bde/report.md)6,400 笔均成功、零中断，p95 26.70 秒，含宽限期吞吐约 3,086/min；账务快照零差异，全部对应事件最终发布。恢复时间只知落在采样区间内；长期热点、延迟目标与生产工作负载仍未验收。
+- [ ] [四账户五分钟热点预检](../artifacts/phase2-account-performance-42fe314fcb2b412688c5be2259f19524/report.md)16,000 笔均成功、零中断，p95 19.11 秒；结束账务零差异、9,022 条待投递，之后均已发布并再次核对账务零差异。更长时间、批准的热点延迟目标与生产工作负载未验收。
+- [ ] [四账户 30 分钟热点测试](../artifacts/phase2-account-performance-d8de4eaf462f45d6afb0008778a3224a/report.md)95,760 笔响应成功，但 1,500 VU 用尽导致 240 次调度丢弃，p95 20.35 秒；结束快照 44,961 条待投递，余额与借贷平衡无差异，本轮无缺失事件或分录。恢复情况见[配置和热点记录](../artifacts/phase2-hotspot-configuration-comparison-20261116.md)。
+- [ ] [四账户 30 分钟热点复测](../artifacts/phase2-account-performance-150ca97bc20441aab292e9eeea921da7/report.md)96,001 次成功、零丢弃或中断，p95 4.84 秒；实际活跃 VU 峰值 699，顺序环境不同，不能归因于 VU 上限调整。结束快照 43,641 条待投递，账务和本轮分录/事件完整性无差异；恢复见[记录](../artifacts/phase2-account-performance-150ca97bc20441aab292e9eeea921da7/context.md)。
+- [ ] [双 relay 两分钟观察](../artifacts/phase2-account-performance-f30e43b2a2ef4bc2b6cf6249fe560e0a/context.md)6,401 次成功、零丢弃或中断，结束快照 3,215 条待投递，后续全部发布；账务及本轮事件/分录完整性无差异。顺序样本不能证明相对单 relay 的吞吐效果。
+- [ ] 同样四账户在原数据库配置下以 400 笔/分钟运行 30 秒，200 笔均完成但 p95 仍为 23.2 秒，见[对照记录](../artifacts/phase2-account-performance-e7a044ef6d544390abdb8a38260ec0c5/context.md)；该单次结果不代表持续容量。
+- [ ] 已记录约 23.5 万和 25.5 万条操作时的[表与索引大小快照](../artifacts/phase2-index-size-baseline-20261116.md)；首次未记录合并状态，受控同配置对照、查询延迟及增长曲线仍待完成。
+- [ ] [热点和数据库配置对照](../artifacts/phase2-hotspot-configuration-comparison-20261116.md)显示临时调整可改善短测，但 3,200 笔/分钟的极端热点仍有 389 次中断；共享 I/O 与账户锁竞争均需进一步定位，不能仅靠调大配置认定达标。
+- [ ] 停止其他容器后，在默认数据库配置下复测 3,200 笔/分钟：四账户与十六账户分别完成 491 和 712 笔，仍有 1,109 和 888 次中断，账务快照零差异；停止负载后 relay 排空积压。详细条件与限制见[对照记录](../artifacts/phase2-hotspot-configuration-comparison-20261116.md)。该结果说明共享资源压力不是唯一因素，锁等待、事务成本与连接池等待仍需采样区分。
+- [ ] 启用 relay 后 1,796 个账户的短测仍有 947 次中断；不同账户会话同时执行分录插入，主机 I/O pressure 偏高，数据卷位于系统报告为 `ROTA=1` 的设备。该轮与关闭 relay 的短测条件不同，不能直接比较；详情和限制见[存储观察](../artifacts/phase2-hotspot-configuration-comparison-20261116.md)。需补齐不受业务请求排队影响的连接池采样、存储等待及隔离对照。
+- [ ] 独立管理端口复测采到连接池 20/20 活跃、约 180 个等待者，超时累计 107；停止负载后连接池和 outbox 均排空，账务快照零差异。见[采样记录](../artifacts/phase2-hotspot-configuration-comparison-20261116.md)；数据库及存储的因果拆分和目标速率故障恢复尚未完成。
+- [ ] 相同诊断容器临时使用 7G/3G/1G 数据库组合后，30 秒短测 1,601 笔全部成功、无中断，p95 6.23 秒；仍观察到连接池满载和等待，短测结束后配置已恢复。见[配置对照](../artifacts/phase2-hotspot-configuration-comparison-20261116.md)，不能据此认定长期容量或某一参数的独立作用。
+- [ ] 顺序短测中仅调缓存阈值至 1G 或仅提高实例/租户内存至 7G/3G 均未达到目标；后者 1,122 次中断、连接池超时增加，停止负载后队列和 outbox 排空。环境和缓存状态随时间变化，见[对照记录](../artifacts/phase2-hotspot-configuration-comparison-20261116.md)，仍不能确定单项参数的因果贡献。
 - [x] 每类 API 的身份/权限负向路由测试通过；未批准路由与管理端点拒绝访问，基础 Compose 不发布业务服务端口。
 - [x] 测试使用合成 subject/card token 与临时凭据；OceanBase smoke 扫描测试输出并清理临时数据库容器。
 
@@ -191,6 +218,8 @@
 ### 任务 8：阶段 2 退出评审
 
 **目标**：基于证据判断账户/卡务/账本切片是否可交给阶段 3/4 依赖。
+
+当前[退出评审草稿](../artifacts/phase2-exit-review-draft-20261116.md)列出了已完成证据和未通过项，尚未批准阶段退出。
 
 **验收条件**：
 

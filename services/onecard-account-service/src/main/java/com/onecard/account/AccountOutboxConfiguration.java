@@ -1,6 +1,7 @@
 package com.onecard.account;
 
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
+import org.apache.rocketmq.client.producer.SendStatus;
 import org.apache.rocketmq.common.message.Message;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -9,7 +10,6 @@ import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "onecard.outbox.enabled", havingValue = "true")
@@ -31,16 +31,20 @@ public class AccountOutboxConfiguration {
             String body = objectMapper.writeValueAsString(event);
             Message message = new Message(topic, event.eventType(), event.eventId(), body.getBytes(StandardCharsets.UTF_8));
             message.setKeys(event.eventId());
-            producer.send(message);
+            var result = producer.send(message);
+            if (result == null || result.getSendStatus() != SendStatus.SEND_OK) {
+                throw new IllegalStateException("RocketMQ did not confirm the account event");
+            }
         };
     }
 
     @Bean
     AccountOutboxRelay accountOutboxRelay(
             org.springframework.jdbc.core.JdbcTemplate jdbcTemplate,
+            org.springframework.transaction.PlatformTransactionManager transactionManager,
             AccountEventPublisher publisher,
             @Value("${onecard.outbox.batch-size:100}") int batchSize,
             @Value("${onecard.outbox.manual-review-after}") int manualReviewAfter) {
-        return new AccountOutboxRelay(jdbcTemplate, publisher, Clock.systemUTC(), batchSize, manualReviewAfter);
+        return new AccountOutboxRelay(jdbcTemplate, transactionManager, publisher, batchSize, manualReviewAfter);
     }
 }

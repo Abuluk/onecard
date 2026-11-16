@@ -36,6 +36,12 @@ public class OneCardCommonAutoConfiguration {
                 || name.startsWith("jvm.")
                 || name.startsWith("process.")
                 || name.startsWith("system.cpu.")
+                || name.equals("hikaricp.connections.active")
+                || name.equals("hikaricp.connections.idle")
+                || name.equals("hikaricp.connections.pending")
+                || name.equals("hikaricp.connections.max")
+                || name.equals("hikaricp.connections.min")
+                || name.equals("hikaricp.connections.timeout")
                 || name.startsWith("executor.");
     }
 }

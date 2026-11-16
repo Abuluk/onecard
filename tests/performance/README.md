@@ -11,6 +11,12 @@ rate reaches 1%, or successful API checks fall below 99%. Latency is reported;
 no p95/p99 acceptance threshold is set until an account-service target is
 approved.
 
+The site and operation allocation can be checked without a running service:
+
+```powershell
+node --experimental-vm-modules --test tests/performance/account-ledger.test.mjs
+```
+
 The test requires active account/card pairs under exactly four site IDs and 960
 unique, already-posted debit operation IDs (240 per site) with at least the
 configured amount still reversible. Refund entries must identify the original

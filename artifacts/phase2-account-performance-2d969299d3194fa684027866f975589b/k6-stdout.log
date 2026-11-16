@@ -1,0 +1,80 @@
+
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+
+
+     execution: local
+        script: /home/admin1/onecard-dev/phase2/runs/2d969299d3194fa684027866f975589b/account-ledger.js
+        output: -
+
+     scenarios: (100.00%) 1 scenario, 20 max VUs, 35s max duration (incl. graceful stop):
+              * account_business_mix: 1.00 iterations/s for 5s (maxVUs: 20, exec: accountOperation, gracefulStop: 30s)
+
+
+running (01.0s), 01/20 VUs, 0 complete and 0 interrupted iterations
+account_business_mix   [  20% ] 01/20 VUs  1.0s/5s  1.00 iters/s
+
+running (02.0s), 02/20 VUs, 0 complete and 0 interrupted iterations
+account_business_mix   [  40% ] 02/20 VUs  2.0s/5s  1.00 iters/s
+
+running (03.0s), 00/20 VUs, 3 complete and 0 interrupted iterations
+account_business_mix   [  60% ] 00/20 VUs  3.0s/5s  1.00 iters/s
+
+running (04.0s), 01/20 VUs, 3 complete and 0 interrupted iterations
+account_business_mix   [  80% ] 01/20 VUs  4.0s/5s  1.00 iters/s
+
+running (05.0s), 00/20 VUs, 5 complete and 0 interrupted iterations
+account_business_mix   [ 100% ] 00/20 VUs  5.0s/5s  1.00 iters/s
+
+running (06.0s), 01/20 VUs, 5 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 01/20 VUs  5s  1.00 iters/s
+
+running (07.0s), 01/20 VUs, 5 complete and 0 interrupted iterations
+account_business_mix ↓ [ 100% ] 01/20 VUs  5s  1.00 iters/s
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate>0.99' rate=100.00%
+
+    dropped_iterations
+    ✓ 'count==0' count=0
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 6       0.807309/s
+    checks_succeeded...: 100.00% 6 out of 6
+    checks_failed......: 0.00%   0 out of 6
+
+    ✓ debit returns success
+
+    HTTP
+    http_req_duration..............: avg=1.57s min=758.56ms med=1.42s max=2.6s p(90)=2.51s p(95)=2.55s p(99)=2.59s
+      { expected_response:true }...: avg=1.57s min=758.56ms med=1.42s max=2.6s p(90)=2.51s p(95)=2.55s p(99)=2.59s
+    http_req_failed................: 0.00%  0 out of 6
+    http_reqs......................: 6      0.807309/s
+
+    EXECUTION
+    dropped_iterations.............: 0      0/s
+    iteration_duration.............: avg=1.57s min=759.35ms med=1.43s max=2.6s p(90)=2.51s p(95)=2.56s p(99)=2.59s
+    iterations.....................: 6      0.807309/s
+    vus............................: 1      min=0      max=2 
+    vus_max........................: 20     min=20     max=20
+
+    NETWORK
+    data_received..................: 3.8 kB 513 B/s
+    data_sent......................: 8.2 kB 1.1 kB/s
+
+
+
+
+running (07.4s), 00/20 VUs, 6 complete and 0 interrupted iterations
+account_business_mix ✓ [ 100% ] 00/20 VUs  5s  1.00 iters/s

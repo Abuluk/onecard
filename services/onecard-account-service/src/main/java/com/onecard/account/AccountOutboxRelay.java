@@ -5,12 +5,14 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Timestamp;
-import java.time.Clock;
-import java.time.Instant;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -18,23 +20,30 @@ public class AccountOutboxRelay {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AccountOutboxRelay.class);
     private static final long[] RETRY_SECONDS = {1, 2, 5, 10, 30};
+    private static final int CLAIM_SECONDS = 60;
+    private static final int CLAIM_BATCH_SIZE = 10;
+    private static final int ACK_BATCH_SIZE = 10;
+    private static final String CLAIM_SQL = "UPDATE account_outbox SET attempts = ?, "
+            + "next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) "
+            + "WHERE event_id = ? AND delivery_status = 'PENDING' AND attempts = ? "
+            + "AND next_attempt_at <= CURRENT_TIMESTAMP(6)";
     private static final RowMapper<AccountOutboxEventWithAttempts> EVENT_MAPPER = AccountOutboxRelay::event;
 
     private final JdbcTemplate jdbc;
+    private final TransactionTemplate transaction;
     private final AccountEventPublisher publisher;
-    private final Clock clock;
     private final int batchSize;
     private final int manualReviewAfter;
 
     public AccountOutboxRelay(
             JdbcTemplate jdbc,
+            PlatformTransactionManager transactionManager,
             AccountEventPublisher publisher,
-            Clock clock,
             int batchSize,
             int manualReviewAfter) {
         this.jdbc = jdbc;
+        this.transaction = new TransactionTemplate(transactionManager);
         this.publisher = publisher;
-        this.clock = clock;
         this.batchSize = batchSize;
         this.manualReviewAfter = manualReviewAfter;
     }
@@ -44,14 +53,61 @@ public class AccountOutboxRelay {
         List<AccountOutboxEventWithAttempts> events = jdbc.query(
                 "SELECT event_id, operation_id, event_type, schema_version, aggregate_type, aggregate_id, "
                         + "payload, occurred_at, attempts FROM account_outbox "
-                        + "WHERE delivery_status = 'PENDING' AND next_attempt_at <= ? "
-                        + "ORDER BY occurred_at LIMIT ?",
-                EVENT_MAPPER, Timestamp.from(clock.instant()), batchSize);
-        events.forEach(this::publish);
+                        + "WHERE delivery_status = 'PENDING' AND next_attempt_at <= CURRENT_TIMESTAMP(6) "
+                        + "ORDER BY next_attempt_at, event_id LIMIT ?",
+                EVENT_MAPPER, batchSize);
+        List<AccountOutboxEventWithAttempts> published = new ArrayList<>(ACK_BATCH_SIZE);
+        for (int offset = 0; offset < events.size(); offset += CLAIM_BATCH_SIZE) {
+            List<AccountOutboxEventWithAttempts> candidates = events.subList(offset,
+                    Math.min(offset + CLAIM_BATCH_SIZE, events.size()));
+            for (AccountOutboxEventWithAttempts event : claim(candidates)) {
+                PublishResult result = publish(event);
+                if (result == PublishResult.PUBLISHED) published.add(event);
+                if (!published.isEmpty() && (published.size() == ACK_BATCH_SIZE || result == PublishResult.FAILED)) {
+                    acknowledge(published);
+                    published.clear();
+                }
+            }
+        }
+        if (!published.isEmpty()) acknowledge(published);
     }
 
-    private void publish(AccountOutboxEventWithAttempts item) {
+    private List<AccountOutboxEventWithAttempts> claim(List<AccountOutboxEventWithAttempts> candidates) {
+        List<Object[]> parameters = candidates.stream().map(item -> new Object[] {
+                item.attempts() + 1, CLAIM_SECONDS, item.event().eventId(), item.attempts()
+        }).toList();
+        int[] counts = transaction.execute(status -> {
+            int[] result = jdbc.batchUpdate(CLAIM_SQL, parameters);
+            if (result.length != candidates.size()) throw new IllegalStateException("Invalid outbox claim counts");
+            boolean unknown = false;
+            for (int count : result) {
+                if (count == Statement.SUCCESS_NO_INFO) {
+                    unknown = true;
+                } else if (count != 0 && count != 1) {
+                    throw new IllegalStateException("Invalid outbox claim count");
+                }
+            }
+            if (unknown) {
+                status.setRollbackOnly();
+                return null;
+            }
+            return result;
+        });
+        if (counts == null) {
+            counts = new int[parameters.size()];
+            for (int i = 0; i < parameters.size(); i++) counts[i] = jdbc.update(CLAIM_SQL, parameters.get(i));
+        }
+        List<AccountOutboxEventWithAttempts> claimed = new ArrayList<>(candidates.size());
+        for (int i = 0; i < counts.length; i++) {
+            if (counts[i] == 1) claimed.add(candidates.get(i));
+        }
+        return claimed;
+    }
+
+    private PublishResult publish(AccountOutboxEventWithAttempts item) {
+        // The attempt number fences stale senders after an expired claim is acquired again.
         int attempts = item.attempts() + 1;
+
         Exception failure = null;
         try {
             publisher.publish(item.event());
@@ -59,20 +115,18 @@ public class AccountOutboxRelay {
             failure = exception;
         }
         if (failure == null) {
-            jdbc.update("UPDATE account_outbox SET delivery_status = 'PUBLISHED', attempts = ?, "
-                            + "published_at = ?, last_error = NULL WHERE event_id = ? AND delivery_status = 'PENDING'",
-                    attempts, Timestamp.from(clock.instant()), item.event().eventId());
-            return;
+            return PublishResult.PUBLISHED;
         }
 
         boolean manualReview = attempts >= manualReviewAfter;
         int retryDelay = retryDelaySeconds(attempts);
-        Instant nextAttempt = clock.instant().plusSeconds(retryDelay);
         String status = manualReview ? "MANUAL_REVIEW" : "PENDING";
         String error = failure.getClass().getSimpleName();
-        jdbc.update("UPDATE account_outbox SET delivery_status = ?, attempts = ?, next_attempt_at = ?, "
-                        + "last_error = ? WHERE event_id = ? AND delivery_status = 'PENDING'",
-                status, attempts, Timestamp.from(nextAttempt), error, item.event().eventId());
+        int updated = jdbc.update("UPDATE account_outbox SET delivery_status = ?, "
+                        + "next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)), "
+                        + "last_error = ? WHERE event_id = ? AND delivery_status = 'PENDING' AND attempts = ?",
+                status, retryDelay, error, item.event().eventId(), attempts);
+        if (updated != 1) return PublishResult.FAILED;
         if (manualReview) {
             LOGGER.error("Account outbox event requires manual review eventId={} attempts={} errorType={}",
                     item.event().eventId(), attempts, error);
@@ -80,6 +134,19 @@ public class AccountOutboxRelay {
             LOGGER.warn("Account outbox publish failed eventId={} attempts={} retryAfterSeconds={} errorType={}",
                     item.event().eventId(), attempts, retryDelay, error);
         }
+        return PublishResult.FAILED;
+    }
+
+    private void acknowledge(List<AccountOutboxEventWithAttempts> published) {
+        String matches = String.join(" OR ", Collections.nCopies(published.size(), "(event_id = ? AND attempts = ?)"));
+        List<Object> parameters = new ArrayList<>(published.size() * 2);
+        for (AccountOutboxEventWithAttempts item : published) {
+            parameters.add(item.event().eventId());
+            parameters.add(item.attempts() + 1);
+        }
+        jdbc.update("UPDATE account_outbox SET delivery_status = 'PUBLISHED', "
+                + "published_at = CURRENT_TIMESTAMP(6), last_error = NULL "
+                + "WHERE delivery_status = 'PENDING' AND (" + matches + ")", parameters.toArray());
     }
 
     private static int retryDelaySeconds(int attempts) {
@@ -100,5 +167,9 @@ public class AccountOutboxRelay {
     }
 
     private record AccountOutboxEventWithAttempts(AccountOutboxEvent event, int attempts) {
+    }
+
+    private enum PublishResult {
+        PUBLISHED, FAILED
     }
 }

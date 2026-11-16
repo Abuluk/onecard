@@ -1,0 +1,89 @@
+
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+
+
+     execution: local
+        script: /home/admin1/onecard-dev/phase2/runs/23127962c9d4416ab18188124f7704fe/account-ledger.js
+        output: -
+
+     scenarios: (100.00%) 1 scenario, 1000 max VUs, 40s max duration (incl. graceful stop):
+              * account_business_mix: 1.00 iterations/s for 10s (maxVUs: 250-1000, exec: accountOperation, gracefulStop: 30s)
+
+
+running (00.6s), 0001/0250 VUs, 0 complete and 0 interrupted iterations
+account_business_mix   [   6% ] 0001/0250 VUs  00.6s/10s  1.00 iters/s
+
+running (01.6s), 0000/0250 VUs, 2 complete and 0 interrupted iterations
+account_business_mix   [  16% ] 0000/0250 VUs  01.6s/10s  1.00 iters/s
+
+running (02.6s), 0000/0250 VUs, 3 complete and 0 interrupted iterations
+account_business_mix   [  26% ] 0000/0250 VUs  02.6s/10s  1.00 iters/s
+
+running (03.6s), 0000/0250 VUs, 4 complete and 0 interrupted iterations
+account_business_mix   [  36% ] 0000/0250 VUs  03.6s/10s  1.00 iters/s
+
+running (04.6s), 0000/0250 VUs, 5 complete and 0 interrupted iterations
+account_business_mix   [  46% ] 0000/0250 VUs  04.6s/10s  1.00 iters/s
+
+running (05.6s), 0000/0250 VUs, 6 complete and 0 interrupted iterations
+account_business_mix   [  56% ] 0000/0250 VUs  05.6s/10s  1.00 iters/s
+
+running (06.6s), 0000/0250 VUs, 7 complete and 0 interrupted iterations
+account_business_mix   [  66% ] 0000/0250 VUs  06.6s/10s  1.00 iters/s
+
+running (07.6s), 0000/0250 VUs, 8 complete and 0 interrupted iterations
+account_business_mix   [  76% ] 0000/0250 VUs  07.6s/10s  1.00 iters/s
+
+running (08.6s), 0000/0250 VUs, 9 complete and 0 interrupted iterations
+account_business_mix   [  86% ] 0000/0250 VUs  08.6s/10s  1.00 iters/s
+
+running (09.6s), 0000/0250 VUs, 10 complete and 0 interrupted iterations
+account_business_mix   [  96% ] 0000/0250 VUs  09.6s/10s  1.00 iters/s
+
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate>0.99' rate=100.00%
+
+    dropped_iterations
+    ✓ 'count==0' count=0
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.00%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 10      0.999684/s
+    checks_succeeded...: 100.00% 10 out of 10
+    checks_failed......: 0.00%   0 out of 10
+
+    ✓ debit returns success
+
+    HTTP
+    http_req_duration..............: avg=218.78ms min=49.49ms med=223.83ms max=452.71ms p(90)=416.61ms p(95)=434.66ms p(99)=449.1ms 
+      { expected_response:true }...: avg=218.78ms min=49.49ms med=223.83ms max=452.71ms p(90)=416.61ms p(95)=434.66ms p(99)=449.1ms 
+    http_req_failed................: 0.00%  0 out of 10
+    http_reqs......................: 10     0.999684/s
+
+    EXECUTION
+    dropped_iterations.............: 0      0/s
+    iteration_duration.............: avg=266.63ms min=50.19ms med=224.63ms max=884.26ms p(90)=496.53ms p(95)=690.39ms p(99)=845.48ms
+    iterations.....................: 10     0.999684/s
+    vus............................: 0      min=0       max=1  
+    vus_max........................: 250    min=250     max=250
+
+    NETWORK
+    data_received..................: 6.4 kB 635 B/s
+    data_sent......................: 14 kB  1.4 kB/s
+
+
+
+
+running (10.0s), 0000/0250 VUs, 10 complete and 0 interrupted iterations
+account_business_mix ✓ [ 100% ] 0000/0250 VUs  10s  1.00 iters/s

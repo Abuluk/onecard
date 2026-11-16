@@ -211,12 +211,9 @@ public class AccountDomainService {
                     requireAllowed(status == AccountStatus.ACTIVE, "Account must be active for a debit");
                     CardVO card = lockCard(request.cardId());
                     requireAllowed(card.status() == CardStatus.ACTIVE, "Card must be active for a debit");
-                    requireAllowed(jdbc.queryForList("SELECT card_id FROM account_card WHERE account_id = ? AND card_id = ?",
-                            request.accountId().toString(), request.cardId().toString()).size() == 1,
-                            "Card is not bound to the account");
+                    requireAllowed(request.accountId().equals(card.accountId()), "Card is not bound to the account");
                     UUID journalId = UUID.randomUUID();
-                    lockBalance(request.accountId());
-                    BigDecimal available = balance(request.accountId(), "available_balance");
+                    BigDecimal available = lockBalance(request.accountId()).available();
                     requireAllowed(available.compareTo(amount) >= 0, "Account has insufficient available balance");
                     jdbc.update("UPDATE account_balance SET book_balance = book_balance - ?, "
                                     + "available_balance = available_balance - ?, updated_at = CURRENT_TIMESTAMP(6) "
@@ -285,8 +282,7 @@ public class AccountDomainService {
             CardVO card = lockCard(request.cardId());
             requireAllowed(card.status() == CardStatus.ACTIVE, "Card must be active for a new reservation");
             requireAllowed(request.accountId().equals(card.accountId()), "Card is not bound to the reservation account");
-            lockBalance(request.accountId());
-            BigDecimal available = balance(request.accountId(), "available_balance");
+            BigDecimal available = lockBalance(request.accountId()).available();
             requireAllowed(available.compareTo(amount) >= 0, "Account has insufficient available balance");
             UUID reservationId = UUID.randomUUID();
             jdbc.update("UPDATE account_balance SET available_balance = available_balance - ?, "
@@ -515,9 +511,9 @@ public class AccountDomainService {
     }
 
     private void ensureClosable(UUID accountId, String currentOperationId) {
-        lockBalance(accountId);
-        BigDecimal book = balance(accountId, "book_balance");
-        BigDecimal reserved = balance(accountId, "reserved_balance");
+        LockedBalance balance = lockBalance(accountId);
+        BigDecimal book = balance.book();
+        BigDecimal reserved = balance.reserved();
         int activeReservations = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM account_reservation WHERE account_id = ? AND remaining_amount > 0",
                 Integer.class, accountId.toString());
@@ -533,20 +529,18 @@ public class AccountDomainService {
                 && boundCards == 0 && pendingOperations == 0, "Account does not satisfy closure conditions");
     }
 
-    private void lockBalance(UUID accountId) {
-        one("SELECT account_id FROM account_balance WHERE account_id = ? FOR UPDATE",
-                (rs, rowNum) -> rs.getString(1), accountId.toString(), "Account balance was not found");
-    }
-
-    private BigDecimal balance(UUID accountId, String column) {
-        return jdbc.queryForObject("SELECT " + column + " FROM account_balance WHERE account_id = ?",
-                BigDecimal.class, accountId.toString());
+    private LockedBalance lockBalance(UUID accountId) {
+        return one("SELECT book_balance, available_balance, reserved_balance FROM account_balance "
+                        + "WHERE account_id = ? FOR UPDATE",
+                (rs, rowNum) -> new LockedBalance(rs.getBigDecimal("book_balance"),
+                        rs.getBigDecimal("available_balance"), rs.getBigDecimal("reserved_balance")),
+                accountId.toString(), "Account balance was not found");
     }
 
     private void ensureCapacity(UUID accountId, BigDecimal amount, boolean includeBookBalance) {
-        lockBalance(accountId);
-        BigDecimal book = balance(accountId, "book_balance");
-        BigDecimal available = balance(accountId, "available_balance");
+        LockedBalance balance = lockBalance(accountId);
+        BigDecimal book = balance.book();
+        BigDecimal available = balance.available();
         BigDecimal max = new BigDecimal("99999999999999999.99");
         requireAllowed(available.add(amount).compareTo(max) <= 0
                         && (!includeBookBalance || book.add(amount).compareTo(max) <= 0),
@@ -572,14 +566,13 @@ public class AccountDomainService {
         jdbc.update("INSERT INTO account_journal (journal_id, operation_id, account_id, operation_type, "
                         + "original_operation_id, amount, currency) VALUES (?, ?, ?, ?, ?, ?, 'CNY')",
                 journalId.toString(), operationId, accountId.toString(), type, originalOperationId, amount);
-        insertJournalLine(journalId, 1, debitLedger, amount, BigDecimal.ZERO);
-        insertJournalLine(journalId, 2, creditLedger, BigDecimal.ZERO, amount);
+        jdbc.update("INSERT INTO account_journal_line (journal_id, line_no, ledger_account_id, debit_amount, credit_amount) "
+                        + "VALUES (?, 1, ?, ?, ?), (?, 2, ?, ?, ?)",
+                journalId.toString(), debitLedger, amount, BigDecimal.ZERO,
+                journalId.toString(), creditLedger, BigDecimal.ZERO, amount);
     }
 
-    private void insertJournalLine(UUID journalId, int lineNo, String ledgerId, BigDecimal debit, BigDecimal credit) {
-        jdbc.update("INSERT INTO account_journal_line (journal_id, line_no, ledger_account_id, debit_amount, credit_amount) "
-                        + "VALUES (?, ?, ?, ?, ?)",
-                journalId.toString(), lineNo, ledgerId, debit, credit);
+    private record LockedBalance(BigDecimal book, BigDecimal available, BigDecimal reserved) {
     }
 
     private AccountOperationVO operationResult(String operationId, UUID accountId,

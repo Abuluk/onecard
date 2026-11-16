@@ -1,0 +1,17 @@
+accounts	COUNT(*)
+accounts	1771
+operations	17897
+journals	12584
+journal_lines	25168
+outbox_pending	0
+outbox_published	17897
+outbox_manual_review	0
+balance_mismatches	0
+unbalanced_journals	0
+operation_type	COUNT(*)
+BIND_CARD	1771
+CREATE_ACCOUNT	1771
+CREDIT	2380
+DEBIT	10117
+REGISTER_CARD	1771
+REVERSAL	87

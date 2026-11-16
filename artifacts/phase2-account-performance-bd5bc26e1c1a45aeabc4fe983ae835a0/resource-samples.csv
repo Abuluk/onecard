@@ -1,0 +1,2 @@
+time,host_load,host_memory,account_cpu,account_memory,oceanbase_cpu,oceanbase_memory,rocketmq_cpu,rocketmq_memory,hikari_metrics
+2026-11-13T18:06:50.9601505+08:00,", 18:06:46 up 3 days,  2:29,  1 user,  load average: 3.89, 2.88, 2.58,",",onecard-dev-account-perf-phase2,0.46%,272.7MiB / 2GiB,",",,",",31.79%/3.235GiB / 10GiB,",",2.53%/513.1MiB / 1GiB,",",,"
