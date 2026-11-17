@@ -1,0 +1,11 @@
+time="2026-11-17T15:14:12+08:00" level=warning msg="Insufficient VUs, reached 2500 active VUs and cannot initialize more" executor=constant-arrival-rate scenario=account_business_mix
+time="2026-11-17T15:14:38+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.6:8082/api/account/internal/v1/funds/debits\": request timeout"
+time="2026-11-17T15:14:41+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.6:8082/api/account/internal/v1/funds/debits\": request timeout"
+time="2026-11-17T15:14:46+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.6:8082/api/account/internal/v1/funds/debits\": request timeout"
+time="2026-11-17T15:14:46+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.6:8082/api/account/internal/v1/funds/debits\": request timeout"
+time="2026-11-17T15:14:47+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.6:8082/api/account/internal/v1/funds/debits\": request timeout"
+time="2026-11-17T15:14:48+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.6:8082/api/account/internal/v1/funds/debits\": request timeout"
+time="2026-11-17T15:14:48+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.6:8082/api/account/internal/v1/funds/debits\": request timeout"
+time="2026-11-17T15:14:50+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.6:8082/api/account/internal/v1/funds/debits\": request timeout"
+time="2026-11-17T15:14:51+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.6:8082/api/account/internal/v1/funds/reversals\": request timeout"
+time="2026-11-17T15:19:39+08:00" level=error msg="thresholds on metrics 'dropped_iterations' have been crossed"

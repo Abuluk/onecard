@@ -327,7 +327,8 @@ class AccountServiceSecurityIntegrationTest {
 
         assertThat(body)
                 .contains("http_server_requests_seconds_count", "hikaricp_connections_active",
-                        "hikaricp_connections_pending", "hikaricp_connections_timeout_total")
+                        "hikaricp_connections_pending", "hikaricp_connections_timeout_total",
+                        "hikaricp_connections_acquire_seconds_count", "hikaricp_connections_usage_seconds_count")
                 .doesNotContain("disk_free_bytes", "disk_total_bytes", "traceparent", "Authorization");
     }
 

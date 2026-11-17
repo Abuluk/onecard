@@ -42,6 +42,8 @@ public class OneCardCommonAutoConfiguration {
                 || name.equals("hikaricp.connections.max")
                 || name.equals("hikaricp.connections.min")
                 || name.equals("hikaricp.connections.timeout")
+                || name.equals("hikaricp.connections.acquire")
+                || name.equals("hikaricp.connections.usage")
                 || name.startsWith("executor.");
     }
 }

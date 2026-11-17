@@ -10,7 +10,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -21,8 +20,8 @@ public class AccountOutboxRelay {
     private static final Logger LOGGER = LoggerFactory.getLogger(AccountOutboxRelay.class);
     private static final long[] RETRY_SECONDS = {1, 2, 5, 10, 30};
     private static final int CLAIM_SECONDS = 60;
-    private static final int CLAIM_BATCH_SIZE = 10;
-    private static final int ACK_BATCH_SIZE = 10;
+    private static final int CLAIM_BATCH_SIZE = 100;
+    private static final int ACK_BATCH_SIZE = 100;
     private static final String CLAIM_SQL = "UPDATE account_outbox SET attempts = ?, "
             + "next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) "
             + "WHERE event_id = ? AND delivery_status = 'PENDING' AND attempts = ? "
@@ -73,33 +72,32 @@ public class AccountOutboxRelay {
     }
 
     private List<AccountOutboxEventWithAttempts> claim(List<AccountOutboxEventWithAttempts> candidates) {
-        List<Object[]> parameters = candidates.stream().map(item -> new Object[] {
-                item.attempts() + 1, CLAIM_SECONDS, item.event().eventId(), item.attempts()
-        }).toList();
-        int[] counts = transaction.execute(status -> {
-            int[] result = jdbc.batchUpdate(CLAIM_SQL, parameters);
-            if (result.length != candidates.size()) throw new IllegalStateException("Invalid outbox claim counts");
-            boolean unknown = false;
-            for (int count : result) {
-                if (count == Statement.SUCCESS_NO_INFO) {
-                    unknown = true;
-                } else if (count != 0 && count != 1) {
-                    throw new IllegalStateException("Invalid outbox claim count");
-                }
-            }
-            if (unknown) {
+        String matches = String.join(" OR ", Collections.nCopies(candidates.size(), "(event_id = ? AND attempts = ?)"));
+        List<Object> parameters = new ArrayList<>(1 + candidates.size() * 2);
+        parameters.add(CLAIM_SECONDS);
+        for (AccountOutboxEventWithAttempts item : candidates) {
+            parameters.add(item.event().eventId());
+            parameters.add(item.attempts());
+        }
+        Integer count = transaction.execute(status -> {
+            int result = jdbc.update("UPDATE account_outbox SET attempts = attempts + 1, "
+                    + "next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) "
+                    + "WHERE delivery_status = 'PENDING' AND next_attempt_at <= CURRENT_TIMESTAMP(6) "
+                    + "AND (" + matches + ")", parameters.toArray());
+            if (result < 0 || result > candidates.size()) throw new IllegalStateException("Invalid outbox claim count");
+            if (result > 0 && result < candidates.size()) {
+                // A partial count cannot identify which candidates this relay owns.
                 status.setRollbackOnly();
                 return null;
             }
             return result;
         });
-        if (counts == null) {
-            counts = new int[parameters.size()];
-            for (int i = 0; i < parameters.size(); i++) counts[i] = jdbc.update(CLAIM_SQL, parameters.get(i));
-        }
+        if (count != null) return count == 0 ? List.of() : candidates;
         List<AccountOutboxEventWithAttempts> claimed = new ArrayList<>(candidates.size());
-        for (int i = 0; i < counts.length; i++) {
-            if (counts[i] == 1) claimed.add(candidates.get(i));
+        for (AccountOutboxEventWithAttempts item : candidates) {
+            if (jdbc.update(CLAIM_SQL, item.attempts() + 1, CLAIM_SECONDS, item.event().eventId(), item.attempts()) == 1) {
+                claimed.add(item);
+            }
         }
         return claimed;
     }

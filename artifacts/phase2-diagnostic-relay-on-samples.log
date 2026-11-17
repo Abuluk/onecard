@@ -1,0 +1,107 @@
+2026-11-17T02:47:27Z
+some avg10=27.33 avg60=24.42 avg300=21.13 total=63740850611
+full avg10=22.72 avg60=20.93 avg300=18.96 total=59076055689
+CON_ID	SESSION_STATE	WAIT_CLASS	EVENT	samples
+1002	WAITING	COMMIT	tx commiting wait	345
+1002	WAITING	USER_IO	db file data read	129
+1002	WAITING	SYSTEM_IO	palf write	42
+1002	WAITING	OTHER	exec inner sql wait	34
+1002	WAITING	COMMIT	sync tx commiting wait	30
+1002	WAITING	CONCURRENCY	remote log writer cond wait	25
+1002	ON CPU	OTHER		23
+1002	WAITING	CONFIGURATION	wait in request queue	6
+1002	WAITING	SYSTEM_IO	db file compact write	5
+1002	WAITING	CONCURRENCY	slog flush condition wait	4
+1002	WAITING	NETWORK	sync rpc	4
+1002	WAITING	SYSTEM_IO	db file compact read	2
+locks_waiting
+0
+2026-11-17T02:47:47Z
+some avg10=32.33 avg60=26.58 avg300=21.84 total=63747410240
+full avg10=26.89 avg60=22.54 avg300=19.46 total=59081508599
+CON_ID	SESSION_STATE	WAIT_CLASS	EVENT	samples
+1002	WAITING	COMMIT	tx commiting wait	412
+1002	WAITING	USER_IO	db file data read	72
+1002	WAITING	SYSTEM_IO	palf write	47
+1002	WAITING	OTHER	exec inner sql wait	34
+1002	WAITING	COMMIT	sync tx commiting wait	30
+1002	WAITING	CONCURRENCY	remote log writer cond wait	25
+1002	ON CPU	OTHER		17
+1002	WAITING	CONFIGURATION	wait in request queue	4
+1002	WAITING	CONCURRENCY	sleep: lock for read need wait for concurrency control	4
+1002	WAITING	SYSTEM_IO	db file compact write	3
+1002	WAITING	CONCURRENCY	slog flush condition wait	3
+1002	WAITING	IDLE	sleep wait	2
+locks_waiting
+0
+2026-11-17T02:48:07Z
+some avg10=27.63 avg60=26.75 avg300=22.20 total=63753010265
+full avg10=23.16 avg60=22.59 avg300=19.67 total=59086178309
+CON_ID	SESSION_STATE	WAIT_CLASS	EVENT	samples
+1002	WAITING	COMMIT	tx commiting wait	416
+1002	WAITING	USER_IO	db file data read	47
+1002	WAITING	SYSTEM_IO	palf write	45
+1002	WAITING	OTHER	exec inner sql wait	29
+1002	WAITING	COMMIT	sync tx commiting wait	25
+1002	WAITING	CONCURRENCY	remote log writer cond wait	25
+1002	ON CPU	OTHER		23
+1002	WAITING	SYSTEM_IO	db file compact write	4
+1002	WAITING	CONCURRENCY	slog flush condition wait	4
+1002	WAITING	CONFIGURATION	wait in request queue	3
+1002	WAITING	IDLE	sleep wait	2
+1002	WAITING	CONCURRENCY	sleep: lock for read need wait for concurrency control	2
+locks_waiting
+0
+2026-11-17T02:48:27Z
+some avg10=27.34 avg60=27.17 avg300=22.62 total=63758924649
+full avg10=22.81 avg60=22.87 avg300=19.94 total=59091108094
+CON_ID	SESSION_STATE	WAIT_CLASS	EVENT	samples
+1002	WAITING	COMMIT	tx commiting wait	407
+1002	WAITING	USER_IO	db file data read	59
+1002	WAITING	SYSTEM_IO	palf write	45
+1002	WAITING	CONCURRENCY	remote log writer cond wait	25
+1002	ON CPU	OTHER		22
+1002	WAITING	OTHER	exec inner sql wait	19
+1002	WAITING	COMMIT	sync tx commiting wait	16
+1002	WAITING	SYSTEM_IO	db file compact write	4
+1002	WAITING	CONFIGURATION	wait in request queue	4
+1002	WAITING	CONCURRENCY	slog flush condition wait	4
+1002	WAITING	CONCURRENCY	sleep: lock for read need wait for concurrency control	2
+1002	WAITING	IDLE	sleep wait	1
+locks_waiting
+0
+2026-11-17T02:48:48Z
+some avg10=27.55 avg60=27.77 avg300=23.08 total=63764939380
+full avg10=23.76 avg60=23.57 avg300=20.32 total=59096296126
+CON_ID	SESSION_STATE	WAIT_CLASS	EVENT	samples
+1002	WAITING	COMMIT	tx commiting wait	316
+1002	WAITING	SYSTEM_IO	palf write	37
+1002	WAITING	USER_IO	db file data read	35
+1002	WAITING	CONCURRENCY	remote log writer cond wait	25
+1002	WAITING	COMMIT	sync tx commiting wait	19
+1002	WAITING	OTHER	exec inner sql wait	19
+1002	ON CPU	OTHER		16
+1002	WAITING	SYSTEM_IO	db file compact write	11
+1002	WAITING	SYSTEM_IO	db file compact read	8
+1002	WAITING	CONCURRENCY	slog flush condition wait	6
+1002	WAITING	CONFIGURATION	wait in request queue	2
+1002	WAITING	IDLE	sleep wait	1
+locks_waiting
+0
+2026-11-17T02:49:08Z
+some avg10=30.08 avg60=28.14 avg300=23.47 total=63770938793
+full avg10=27.24 avg60=24.36 avg300=20.71 total=59101731719
+CON_ID	SESSION_STATE	WAIT_CLASS	EVENT	samples
+1002	WAITING	CONCURRENCY	remote log writer cond wait	25
+1002	WAITING	CONCURRENCY	slog flush condition wait	16
+1002	WAITING	SYSTEM_IO	db file compact write	16
+1002	ON CPU	OTHER		16
+1002	WAITING	SYSTEM_IO	palf write	14
+1002	WAITING	OTHER	exec inner sql wait	10
+1002	WAITING	COMMIT	sync tx commiting wait	9
+1002	WAITING	COMMIT	tx commiting wait	7
+1002	WAITING	SYSTEM_IO	db file compact read	4
+1002	WAITING	IDLE	sleep wait	1
+locks_waiting
+0
+bash: 行 8: $'\r': 未找到命令

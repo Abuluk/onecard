@@ -1,0 +1,165 @@
+
+D:\juyou\onecard>set "JAVA_HOME=D:\Program Files\Java\jdk-25.0.4.1" 
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] onecard-parent                                                     [pom]
+[INFO] onecard-common                                                     [jar]
+[INFO] onecard-account-api                                                [jar]
+[INFO] onecard-account-service                                            [jar]
+[INFO] 
+[INFO] ---------------------< com.onecard:onecard-parent >---------------------
+[INFO] Building onecard-parent 1.0.0-SNAPSHOT                             [1/4]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] --- enforcer:3.6.1:enforce (enforce-build-environment) @ onecard-parent ---
+[INFO] Rule 0: org.apache.maven.enforcer.rules.version.RequireJavaVersion passed
+[INFO] Rule 1: org.apache.maven.enforcer.rules.version.RequireMavenVersion passed
+[INFO] 
+[INFO] --- flatten:1.7.3:flatten (flatten) @ onecard-parent ---
+[INFO] Generating flattened POM of project com.onecard:onecard-parent:pom:1.0.0-SNAPSHOT...
+[INFO] 
+[INFO] ---------------------< com.onecard:onecard-common >---------------------
+[INFO] Building onecard-common 1.0.0-SNAPSHOT                             [2/4]
+[INFO]   from common\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- enforcer:3.6.1:enforce (enforce-build-environment) @ onecard-common ---
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ onecard-common ---
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] 
+[INFO] --- flatten:1.7.3:flatten (flatten) @ onecard-common ---
+[INFO] Generating flattened POM of project com.onecard:onecard-common:jar:1.0.0-SNAPSHOT...
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ onecard-common ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ onecard-common ---
+[INFO] skip non existing resourceDirectory D:\juyou\onecard\common\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ onecard-common ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ onecard-common ---
+[INFO] 
+[INFO] ------------------< com.onecard:onecard-account-api >-------------------
+[INFO] Building onecard-account-api 1.0.0-SNAPSHOT                        [3/4]
+[INFO]   from apis\onecard-account-api\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- enforcer:3.6.1:enforce (enforce-build-environment) @ onecard-account-api ---
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ onecard-account-api ---
+[INFO] skip non existing resourceDirectory D:\juyou\onecard\apis\onecard-account-api\src\main\resources
+[INFO] skip non existing resourceDirectory D:\juyou\onecard\apis\onecard-account-api\src\main\resources
+[INFO] 
+[INFO] --- flatten:1.7.3:flatten (flatten) @ onecard-account-api ---
+[INFO] Generating flattened POM of project com.onecard:onecard-account-api:jar:1.0.0-SNAPSHOT...
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ onecard-account-api ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ onecard-account-api ---
+[INFO] skip non existing resourceDirectory D:\juyou\onecard\apis\onecard-account-api\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ onecard-account-api ---
+[INFO] No sources to compile
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ onecard-account-api ---
+[INFO] No tests to run.
+[INFO] 
+[INFO] ----------------< com.onecard:onecard-account-service >-----------------
+[INFO] Building onecard-account-service 1.0.0-SNAPSHOT                    [4/4]
+[INFO]   from services\onecard-account-service\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[WARNING] 1 problem was encountered while building the effective model for org.javassist:javassist:jar:3.21.0-GA during dependency collection step for project (use -X to see details)
+[INFO] 
+[INFO] --- enforcer:3.6.1:enforce (enforce-build-environment) @ onecard-account-service ---
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ onecard-account-service ---
+[INFO] Copying 4 resources from src\main\resources to target\classes
+[INFO] Copying 3 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- flatten:1.7.3:flatten (flatten) @ onecard-account-service ---
+[INFO] Generating flattened POM of project com.onecard:onecard-account-service:jar:1.0.0-SNAPSHOT...
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ onecard-account-service ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ onecard-account-service ---
+[INFO] Copying 1 resource from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ onecard-account-service ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ onecard-account-service ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.onecard.account.AccountLedgerIntegrationTest
+23:13:14.478 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [com.onecard.account.AccountLedgerIntegrationTest]: AccountLedgerIntegrationTest does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+23:13:14.677 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration com.onecard.account.AccountApplication for test class com.onecard.account.AccountLedgerIntegrationTest
+23:13:14.756 [main] INFO org.springframework.test.context.support.AnnotationConfigContextLoaderUtils -- Could not detect default configuration classes for test class [com.onecard.account.AccountLedgerIntegrationTest]: AccountLedgerIntegrationTest does not declare any static, non-private, non-final, nested classes annotated with @Configuration.
+23:13:14.758 [main] INFO org.springframework.boot.test.context.SpringBootTestContextBootstrapper -- Found @SpringBootConfiguration com.onecard.account.AccountApplication for test class com.onecard.account.AccountLedgerIntegrationTest
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.0.9)
+
+2026-11-17T23:13:15.309+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] c.o.a.AccountLedgerIntegrationTest       : Starting AccountLedgerIntegrationTest using Java 25.0.4.1 with PID 21432 (started by Administrator in D:\juyou\onecard\services\onecard-account-service)
+2026-11-17T23:13:15.311+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] c.o.a.AccountLedgerIntegrationTest       : The following 1 profile is active: "test"
+2026-11-17T23:13:16.223+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] o.s.cloud.context.scope.GenericScope     : BeanFactory id=bfc34403-a9c2-3ea8-b99e-5258eaa51578
+2026-11-17T23:13:16.867+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Starting...
+2026-11-17T23:13:17.098+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] com.zaxxer.hikari.pool.HikariPool        : HikariPool-1 - Added connection conn0: url=jdbc:h2:mem:account_ledger_it user=SA
+2026-11-17T23:13:17.099+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] com.zaxxer.hikari.HikariDataSource       : HikariPool-1 - Start completed.
+2026-11-17T23:13:17.139+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] org.flywaydb.core.FlywayExecutor         : Database: jdbc:h2:mem:account_ledger_it (H2 2.4)
+2026-11-17T23:13:17.149+08:00  WARN 21432 --- [onecard-account-service] [           main] [                                                 ] o.f.c.internal.database.base.Database    : Using H2 2.4.240 which is newer than the version Flyway has been verified with. The latest verified version of H2 is 2.3.232.
+2026-11-17T23:13:17.172+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] o.f.c.i.s.JdbcTableSchemaHistory         : Schema history table "PUBLIC"."flyway_account_business_v1" does not exist yet
+2026-11-17T23:13:17.182+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbValidate     : Successfully validated 1 migration (execution time 00:00.019s)
+2026-11-17T23:13:17.188+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] o.f.c.i.s.JdbcTableSchemaHistory         : Creating Schema History table "PUBLIC"."flyway_account_business_v1" ...
+2026-11-17T23:13:17.214+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Current version of schema "PUBLIC": << Empty Schema >>
+2026-11-17T23:13:17.228+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Migrating schema "PUBLIC" to version "1 - account ledger and reservations"
+2026-11-17T23:13:17.282+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] o.f.core.internal.command.DbMigrate      : Successfully applied 1 migration to schema "PUBLIC", now at version v1 (execution time 00:00.045s)
+2026-11-17T23:13:18.462+08:00  INFO 21432 --- [onecard-account-service] [           main] [                                                 ] c.o.a.AccountLedgerIntegrationTest       : Started AccountLedgerIntegrationTest in 3.492 seconds (process running for 4.96)
+Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/doc/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+Java HotSpot(TM) 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+WARNING: A Java agent has been loaded dynamically (C:\Users\Administrator\.m2\repository\net\bytebuddy\byte-buddy-agent\1.17.8\byte-buddy-agent-1.17.8.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+2026-11-17T23:13:19.417+08:00  WARN 21432 --- [onecard-account-service] [           main] [                                                 ] com.onecard.account.AccountOutboxRelay   : Account outbox publish failed eventId=72701d11-1d89-48df-9bc3-dd5d7490c664 attempts=1 retryAfterSeconds=1 errorType=IllegalStateException
+2026-11-17T23:13:19.455+08:00  WARN 21432 --- [onecard-account-service] [           main] [                                                 ] com.onecard.account.AccountOutboxRelay   : Account outbox publish failed eventId=2d2c19fc-528a-409a-bef8-cc49c90a9262 attempts=2 retryAfterSeconds=2 errorType=IllegalStateException
+2026-11-17T23:13:19.569+08:00  WARN 21432 --- [onecard-account-service] [           main] [                                                 ] com.onecard.account.AccountOutboxRelay   : Account outbox publish failed eventId=832dcca5-2434-4ef2-93da-2406a3a0f649 attempts=1 retryAfterSeconds=1 errorType=IllegalStateException
+2026-11-17T23:13:19.651+08:00  WARN 21432 --- [onecard-account-service] [           main] [                                                 ] com.onecard.account.AccountOutboxRelay   : Account outbox publish failed eventId=ac6ed342-ef58-4a97-82fc-5d5052f658f6 attempts=1 retryAfterSeconds=1 errorType=IllegalStateException
+2026-11-17T23:13:19.652+08:00 ERROR 21432 --- [onecard-account-service] [           main] [                                                 ] com.onecard.account.AccountOutboxRelay   : Account outbox event requires manual review eventId=ac6ed342-ef58-4a97-82fc-5d5052f658f6 attempts=2 errorType=IllegalStateException
+2026-11-17T23:13:19.910+08:00  WARN 21432 --- [onecard-account-service] [           main] [                                                 ] com.onecard.account.AccountOutboxRelay   : Account outbox publish failed eventId=a44e0e9e-b295-4378-9df5-1855275a1adb attempts=1 retryAfterSeconds=1 errorType=IllegalStateException
+[WARNING] Tests run: 33, Failures: 0, Errors: 0, Skipped: 3, Time elapsed: 5.626 s -- in com.onecard.account.AccountLedgerIntegrationTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 33, Failures: 0, Errors: 0, Skipped: 3
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for onecard-parent 1.0.0-SNAPSHOT:
+[INFO] 
+[INFO] onecard-parent ..................................... SUCCESS [  0.480 s]
+[INFO] onecard-common ..................................... SUCCESS [  0.771 s]
+[INFO] onecard-account-api ................................ SUCCESS [  0.233 s]
+[INFO] onecard-account-service ............................ SUCCESS [  7.551 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  9.589 s
+[INFO] Finished at: 2026-11-17T23:13:20+08:00
+[INFO] ------------------------------------------------------------------------

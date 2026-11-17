@@ -1,0 +1,167 @@
+{
+  "root_group": {
+    "id": "d41d8cd98f00b204e9800998ecf8427e",
+    "groups": {},
+    "checks": {
+      "debit returns success": {
+        "path": "::debit returns success",
+        "id": "14607a8bf5f313f8559153a5155987ea",
+        "passes": 5888,
+        "fails": 0,
+        "name": "debit returns success"
+      },
+      "credit returns success": {
+        "fails": 0,
+        "name": "credit returns success",
+        "path": "::credit returns success",
+        "id": "da77614296eb6c64cd561a186940bc93",
+        "passes": 448
+      },
+      "refund returns success": {
+        "name": "refund returns success",
+        "path": "::refund returns success",
+        "id": "8e1101d8a3153904486cf512097cd7d3",
+        "passes": 64,
+        "fails": 0
+      }
+    },
+    "name": "",
+    "path": ""
+  },
+  "metrics": {
+    "http_req_connecting": {
+      "p(90)": 0.2022322,
+      "p(95)": 0.25632709999999986,
+      "p(99)": 0.4992811799999988,
+      "avg": 0.05584084179290955,
+      "min": 0,
+      "med": 0,
+      "max": 7.314259
+    },
+    "iteration_duration": {
+      "p(90)": 10942.8310925,
+      "p(95)": 12458.218329999987,
+      "p(99)": 15597.382620270002,
+      "avg": 4112.2927924773485,
+      "min": 187.657722,
+      "med": 1794.9101385,
+      "max": 21250.331714
+    },
+    "http_req_sending": {
+      "p(95)": 0.09857189999999999,
+      "p(99)": 0.1708719999999987,
+      "avg": 0.04760742355146027,
+      "min": 0.014599,
+      "med": 0.039158,
+      "max": 0.520854,
+      "p(90)": 0.078564
+    },
+    "vus": {
+      "value": 39,
+      "min": 14,
+      "max": 661
+    },
+    "data_received": {
+      "count": 4086680,
+      "rate": 33936.412676445776
+    },
+    "http_req_duration": {
+      "p(99)": 15595.174691559967,
+      "avg": 4109.753835300484,
+      "min": 3.965557,
+      "med": 1793.187061,
+      "max": 21249.143963,
+      "p(90)": 10940.7318108,
+      "p(95)": 12455.568074399996
+    },
+    "iterations": {
+      "rate": 53.146574023229846,
+      "count": 6400
+    },
+    "http_req_failed": {
+      "passes": 0,
+      "fails": 6403,
+      "thresholds": {
+        "rate<0.01": false
+      },
+      "value": 0
+    },
+    "http_req_tls_handshaking": {
+      "avg": 0,
+      "min": 0,
+      "med": 0,
+      "max": 0,
+      "p(90)": 0,
+      "p(95)": 0,
+      "p(99)": 0
+    },
+    "http_req_waiting": {
+      "med": 1793.075775,
+      "max": 21248.963462,
+      "p(90)": 10940.557106,
+      "p(95)": 12455.449108899997,
+      "p(99)": 15595.063733139967,
+      "avg": 4109.610113938616,
+      "min": 3.843983
+    },
+    "data_sent": {
+      "count": 8728511,
+      "rate": 72482.88374594937
+    },
+    "dropped_iterations": {
+      "count": 0,
+      "rate": 0,
+      "thresholds": {
+        "count==0": false
+      }
+    },
+    "http_req_duration{expected_response:true}": {
+      "avg": 4109.753835300484,
+      "min": 3.965557,
+      "med": 1793.187061,
+      "max": 21249.143963,
+      "p(90)": 10940.7318108,
+      "p(95)": 12455.568074399996,
+      "p(99)": 15595.174691559967
+    },
+    "http_reqs": {
+      "rate": 53.171486479803235,
+      "count": 6403
+    },
+    "http_req_blocked": {
+      "p(90)": 0.2944660000000001,
+      "p(95)": 0.3642278999999998,
+      "p(99)": 0.6398752199999995,
+      "avg": 0.08421580665313082,
+      "min": 0.003299,
+      "med": 0.00846,
+      "max": 7.445852
+    },
+    "http_req_receiving": {
+      "p(95)": 0.2811430999999995,
+      "p(99)": 0.8989609999999998,
+      "avg": 0.09611393831016724,
+      "min": 0.016289,
+      "med": 0.052998,
+      "max": 4.914868,
+      "p(90)": 0.16502600000000003
+    },
+    "vus_max": {
+      "max": 1500,
+      "value": 1500,
+      "min": 1500
+    },
+    "checks": {
+      "fails": 0,
+      "passes": 6400,
+      "thresholds": {
+        "rate>0.99": false
+      },
+      "value": 1
+    }
+  },
+  "setup_data": {
+    "runId": "02da3e379723452fbb1feae151cf13cf",
+    "baseUrl": "http://172.18.0.8:8082"
+  }
+}

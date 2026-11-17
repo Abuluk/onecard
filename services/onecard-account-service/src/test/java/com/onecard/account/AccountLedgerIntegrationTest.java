@@ -401,9 +401,12 @@ class AccountLedgerIntegrationTest {
                 "claim-rollback-subject-2", CurrencyCode.CNY), "card-admin");
         JdbcTemplate failingJdbc = new JdbcTemplate(jdbc.getDataSource()) {
             @Override
-            public int[] batchUpdate(String sql, java.util.List<? extends Object[]> args) {
-                super.batchUpdate(sql, args);
-                throw new TransientDataAccessResourceException("injected claim batch failure");
+            public int update(String sql, Object... args) {
+                int count = super.update(sql, args);
+                if (sql.startsWith("UPDATE account_outbox SET attempts")) {
+                    throw new TransientDataAccessResourceException("injected claim batch failure");
+                }
+                return count;
             }
         };
         AtomicInteger publications = new AtomicInteger();
@@ -416,27 +419,78 @@ class AccountLedgerIntegrationTest {
     }
 
     @Test
-    void retriesClaimsIndividuallyWhenBatchUpdateCountsAreUnknown() {
+    void rollsBackPartialClaimsBeforeRetryingOnlyEligibleEvents() {
         createAccount();
-        accountService.createAccount(new CreateAccountDTO("claim-unknown-2", "campus-directory",
-                "claim-unknown-subject-2", CurrencyCode.CNY), "card-admin");
-        AtomicInteger batches = new AtomicInteger();
-        JdbcTemplate unknownCountsJdbc = new JdbcTemplate(jdbc.getDataSource()) {
+        accountService.createAccount(new CreateAccountDTO("claim-partial-2", "campus-directory",
+                "claim-partial-subject-2", CurrencyCode.CNY), "card-admin");
+        accountService.createAccount(new CreateAccountDTO("claim-partial-3", "campus-directory",
+                "claim-partial-subject-3", CurrencyCode.CNY), "card-admin");
+        AtomicInteger partialClaims = new AtomicInteger();
+        JdbcTemplate competingJdbc = new JdbcTemplate(jdbc.getDataSource()) {
             @Override
-            public int[] batchUpdate(String sql, java.util.List<? extends Object[]> args) {
-                int[] counts = super.batchUpdate(sql, args);
-                java.util.Arrays.fill(counts, java.sql.Statement.SUCCESS_NO_INFO);
-                batches.incrementAndGet();
-                return counts;
+            public <T> java.util.List<T> query(String sql, org.springframework.jdbc.core.RowMapper<T> mapper,
+                    Object... args) {
+                java.util.List<T> result = super.query(sql, mapper, args);
+                if (sql.startsWith("SELECT event_id, operation_id")) {
+                    jdbc.update("UPDATE account_outbox SET attempts = 1, "
+                            + "next_attempt_at = TIMESTAMPADD(SECOND, 60, CURRENT_TIMESTAMP(6)) "
+                            + "WHERE operation_id = ?", "claim-partial-2");
+                }
+                return result;
+            }
+
+            @Override
+            public int update(String sql, Object... args) {
+                int count = super.update(sql, args);
+                if (sql.startsWith("UPDATE account_outbox SET attempts = attempts + 1")) {
+                    assertThat(count).isEqualTo(2);
+                    partialClaims.incrementAndGet();
+                }
+                return count;
             }
         };
         AtomicInteger publications = new AtomicInteger();
-        new AccountOutboxRelay(unknownCountsJdbc, transactionManager, event -> publications.incrementAndGet(), 10, 3).publishPending();
+        new AccountOutboxRelay(competingJdbc, transactionManager, event -> {
+            assertThat(event.operationId()).isNotEqualTo("claim-partial-2");
+            publications.incrementAndGet();
+        }, 10, 3).publishPending();
 
-        assertThat(batches.get()).isEqualTo(1);
+        assertThat(partialClaims.get()).isEqualTo(1);
         assertThat(publications.get()).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE attempts = 1 "
                 + "AND delivery_status = 'PUBLISHED'", Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE attempts = 1 "
+                + "AND delivery_status = 'PENDING'", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void claimsUncontendedEventsWithinOneStatementPerTenEvents() {
+        for (int i = 0; i < 21; i++) {
+            accountService.createAccount(new CreateAccountDTO("claim-budget-" + i, "campus-directory",
+                    "claim-budget-subject-" + i, CurrencyCode.CNY), "card-admin");
+        }
+        AtomicInteger claimStatements = new AtomicInteger();
+        JdbcTemplate measuredJdbc = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override
+            public int[] batchUpdate(String sql, java.util.List<? extends Object[]> args) {
+                if (sql.startsWith("UPDATE account_outbox SET attempts")) claimStatements.addAndGet(args.size());
+                return super.batchUpdate(sql, args);
+            }
+
+            @Override
+            public int update(String sql, Object... args) {
+                if (sql.startsWith("UPDATE account_outbox SET attempts")) claimStatements.incrementAndGet();
+                return super.update(sql, args);
+            }
+        };
+        AtomicInteger publications = new AtomicInteger();
+        new AccountOutboxRelay(measuredJdbc, transactionManager, event -> publications.incrementAndGet(), 21, 3)
+                .publishPending();
+
+        assertThat(publications.get()).isEqualTo(21);
+        assertThat(claimStatements.get()).isLessThanOrEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE attempts = 1 "
+                + "AND delivery_status = 'PUBLISHED'", Integer.class)).isEqualTo(21);
     }
 
     @Test
@@ -465,7 +519,7 @@ class AccountLedgerIntegrationTest {
 
     @Test
     void concurrentRelaysClaimEachEventFromTheSameSnapshotOnlyOnce() throws Exception {
-        for (int i = 0; i < 20; i++) {
+        for (int i = 0; i < 205; i++) {
             accountService.createAccount(new CreateAccountDTO("claim-race-" + i, "campus-directory",
                     "claim-race-subject-" + i, CurrencyCode.CNY), "card-admin");
         }
@@ -490,8 +544,8 @@ class AccountLedgerIntegrationTest {
         var deliveries = new java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>();
         AccountEventPublisher publisher = event -> deliveries.computeIfAbsent(event.eventId(),
                 ignored -> new AtomicInteger()).incrementAndGet();
-        AccountOutboxRelay first = new AccountOutboxRelay(synchronizedJdbc, transactionManager, publisher, 20, 3);
-        AccountOutboxRelay second = new AccountOutboxRelay(synchronizedJdbc, transactionManager, publisher, 20, 3);
+        AccountOutboxRelay first = new AccountOutboxRelay(synchronizedJdbc, transactionManager, publisher, 205, 3);
+        AccountOutboxRelay second = new AccountOutboxRelay(synchronizedJdbc, transactionManager, publisher, 205, 3);
 
         try (var executor = Executors.newFixedThreadPool(2)) {
             var firstResult = executor.submit(first::publishPending);
@@ -499,10 +553,10 @@ class AccountLedgerIntegrationTest {
             firstResult.get(30, TimeUnit.SECONDS);
             secondResult.get(30, TimeUnit.SECONDS);
         }
-        assertThat(deliveries).hasSize(20);
+        assertThat(deliveries).hasSize(205);
         assertThat(deliveries.values()).allSatisfy(count -> assertThat(count.get()).isEqualTo(1));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE attempts = 1 "
-                + "AND delivery_status = 'PUBLISHED'", Integer.class)).isEqualTo(20);
+                + "AND delivery_status = 'PUBLISHED'", Integer.class)).isEqualTo(205);
     }
 
     @Test

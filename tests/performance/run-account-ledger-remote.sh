@@ -14,12 +14,13 @@ stderr_path=$8
 exit_path=$9
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
-trap 'rm -f "$script_dir/k6.env"' EXIT HUP INT TERM
+trap 'rm -f "$script_dir/k6.env" "$script_dir/account-perf-credentials.json"' EXIT HUP INT TERM
 set -a
 . "$script_dir/k6.env"
 set +a
 export BASE_URL="$base_url"
 export ACCOUNT_PERF_DATA_FILE="$data_path"
+export ACCOUNT_PERF_CREDENTIALS_FILE="$script_dir/account-perf-credentials.json"
 export DURATION="$duration"
 export RATE_PER_MINUTE="$rate"
 

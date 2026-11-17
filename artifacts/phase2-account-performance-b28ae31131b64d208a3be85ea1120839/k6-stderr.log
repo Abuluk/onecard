@@ -1,0 +1,7 @@
+time="2026-11-17T22:19:19+08:00" level=warning msg="Insufficient VUs, reached 1500 active VUs and cannot initialize more" executor=constant-arrival-rate scenario=account_business_mix
+time="2026-11-17T22:36:30+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.8:8082/api/account/internal/v1/funds/debits\": request timeout"
+time="2026-11-17T22:36:32+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.8:8082/api/account/internal/v1/funds/debits\": request timeout"
+time="2026-11-17T22:36:46+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.8:8082/api/account/internal/v1/funds/debits\": request timeout"
+time="2026-11-17T22:36:51+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.8:8082/api/account/internal/v1/funds/credits\": request timeout"
+time="2026-11-17T22:36:56+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.8:8082/api/account/internal/v1/funds/debits\": request timeout"
+time="2026-11-17T22:41:32+08:00" level=error msg="thresholds on metrics 'dropped_iterations' have been crossed"

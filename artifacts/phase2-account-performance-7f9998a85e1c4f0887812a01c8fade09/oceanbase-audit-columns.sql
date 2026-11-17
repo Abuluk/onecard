@@ -1,0 +1,2 @@
+DESC GV$OB_SQL_AUDIT;
+SELECT request_type, count(*) AS n, max(elapsed_time) AS max_elapsed, max(queue_time) AS max_queue, max(execute_time) AS max_exec, max(get_plan_time) AS max_plan, max(application_wait_time) AS max_app_wait, max(concurrency_wait_time) AS max_conc_wait, max(user_io_wait_time) AS max_io_wait, LEFT(MAX(query_sql),200) AS query_sql FROM GV$OB_SQL_AUDIT WHERE user_name LIKE 'onecard_perf_app%' GROUP BY request_type;

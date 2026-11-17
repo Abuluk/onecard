@@ -24,6 +24,9 @@ const SITE_REFUNDS = SITE_IDS.length === 4 ? Object.fromEntries(SITE_IDS.map((si
 ])) : {};
 const AMOUNT = __ENV.ACCOUNT_PERF_AMOUNT || '0.01';
 const RUN_ID = __ENV.RUN_ID || Date.now().toString();
+const TOKEN_REFRESH_BUFFER_SECONDS = 60;
+const CREDENTIALS = __ENV.ACCOUNT_PERF_CREDENTIALS_FILE
+  ? JSON.parse(open(__ENV.ACCOUNT_PERF_CREDENTIALS_FILE)) : null;
 
 export const options = {
   scenarios: {
@@ -50,6 +53,36 @@ function required(name) {
   return value;
 }
 
+function requestServiceToken(credentials, operation) {
+  const client = credentials.clients[operation];
+  if (!client) throw new Error(`Credentials for ${operation} are required`);
+  const response = http.post(credentials.tokenUrl, {
+    grant_type: 'client_credentials',
+    client_id: client.clientId,
+    client_secret: client.clientSecret,
+    scope: client.scope,
+  }, { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, tags: { name: 'keycloak_token' } });
+  const body = response.json();
+  if (response.status !== 200 || !body.access_token || !Number.isFinite(Number(body.expires_in))) {
+    throw new Error(`Unable to obtain a ${operation} service token from Keycloak`);
+  }
+  const lifetime = Number(body.expires_in);
+  return {
+    value: body.access_token,
+    expiresAt: Date.now() + lifetime * 1000,
+  };
+}
+
+function serviceToken(data, operation) {
+  const cached = data.tokenCache[operation];
+  const vuId = Number(exec.vu?.idInTest || 1);
+  const refreshBuffer = TOKEN_REFRESH_BUFFER_SECONDS + ((vuId * 37) % 60);
+  if (data.credentials && (!cached || Date.now() >= cached.expiresAt - refreshBuffer * 1000)) {
+    data.tokenCache[operation] = requestServiceToken(data.credentials, operation);
+  }
+  return data.tokenCache[operation].value;
+}
+
 function parseDurationSeconds(value) {
   const match = value.match(/^(\d+)(s|m|h)$/);
   if (!match) throw new Error('DURATION must use seconds, minutes, or hours, such as 30m');
@@ -60,9 +93,6 @@ function parseDurationSeconds(value) {
 
 export function setup() {
   required('BASE_URL');
-  required('ACCOUNT_PERF_DEBIT_TOKEN');
-  required('ACCOUNT_PERF_CREDIT_TOKEN');
-  required('ACCOUNT_PERF_REFUND_TOKEN');
   if (!__ENV.ACCOUNT_PERF_DATA_FILE || SITE_IDS.length !== 4
       || ACCOUNTS.some(({ accountId, cardId, siteId }) => !accountId || !cardId
         || !/^[A-Za-z0-9_-]{1,32}$/.test(siteId || ''))) {
@@ -102,7 +132,23 @@ export function setup() {
   if (!/^\d{1,17}\.\d{2}$/.test(AMOUNT) || /^0+\.00$/.test(AMOUNT)) {
     throw new Error('ACCOUNT_PERF_AMOUNT must be a positive CNY amount with exactly two decimal places');
   }
-  return { baseUrl: required('BASE_URL').replace(/\/$/, ''), runId: RUN_ID };
+  let credentials = null;
+  let tokenCache;
+  if (CREDENTIALS) {
+    credentials = CREDENTIALS;
+    if (!credentials.tokenUrl || ['debit', 'credit', 'refund'].some((operation) =>
+      !credentials.clients?.[operation]?.clientId || !credentials.clients?.[operation]?.clientSecret
+        || !credentials.clients?.[operation]?.scope)) {
+      throw new Error('ACCOUNT_PERF_CREDENTIALS_FILE must provide the Keycloak token URL and three operation clients');
+    }
+    tokenCache = Object.fromEntries(['debit', 'credit', 'refund'].map((operation) =>
+      [operation, requestServiceToken(credentials, operation)]));
+  } else {
+    tokenCache = Object.fromEntries(['debit', 'credit', 'refund'].map((operation) => [operation, {
+      value: required(`ACCOUNT_PERF_${operation.toUpperCase()}_TOKEN`), refreshAt: Number.POSITIVE_INFINITY,
+    }]));
+  }
+  return { baseUrl: required('BASE_URL').replace(/\/$/, ''), runId: RUN_ID, credentials, tokenCache };
 }
 
 export function accountOperation(data) {
@@ -128,7 +174,7 @@ export function accountOperation(data) {
   }
   const operationId = `account-perf-${data.runId}-${iteration}`;
   const sourceRef = `account-perf-source-${data.runId}-${iteration}`;
-  const token = __ENV[`ACCOUNT_PERF_${operation.toUpperCase()}_TOKEN`];
+  const token = serviceToken(data, operation);
   let path;
   let body;
 

@@ -189,6 +189,16 @@
 - [ ] 2026-11-15 的 3,200 笔/分钟运行在约 3 分 23 秒达到 1,000 VU 上限并丢弃 4,112 次调度后提前中断；5,719 笔请求 p95 为 49.3 秒，中断时余额和 journal 对账为零差异，后续 outbox 积压全部排空。见 [失败报告](../artifacts/phase2-account-performance-ce10d4cb49f340d19d6986d379c2a827/report.md)。新容器的 30 秒目标速率诊断观测到 10/10 连接活跃、最多 189 个等待请求和 413 次调度丢弃，见 [诊断报告](../artifacts/phase2-account-performance-ef9ac4ab9dab48bd9fc2175247db4fb8/report.md)；连接占用时间长的根因待定位，不能视为完成 30 分钟验收。
 - [ ] 临时降低 OceanBase 缓存淘汰阈值后，30 秒诊断 1,601 笔无丢弃，但更长运行因积压在 2 分 34 秒中断且已出现 313 次丢弃；记录见 [对照报告](../artifacts/phase2-account-performance-23d790372bad40d494850a02db1a2b97/report.md)和 [中断报告](../artifacts/phase2-account-performance-ecd30d2b235f4402aa610521990ce051/report.md)。测试后阈值恢复 4G；不得据此声称长期吞吐已达标。
 - [ ] 批量认领/确认部署后，[默认 VU 短测](../artifacts/phase2-account-performance-0cefe806530741faa702cc4e88c9bf07/report.md)丢弃 51 次、[500 预分配 VU 短测](../artifacts/phase2-account-performance-e69f2bedce5f4d69a4e5cd38a7e071e7/report.md)丢弃 81 次；两次结束时 outbox 无积压且账务无差异。业务连接池饱和和事务延迟仍需定位，再运行完整验收。
+- [ ] 50 条批次 relay 的远端 Java 25 长测 [30 分钟报告](../artifacts/phase2-account-performance-944aa7e7115b4f16a0b7bcdf4b216375/report.md)完成 96,000 笔且账务不变量成立，但 p95 19.58 秒、连接池等待峰值 180、结束积压 3,992 条，停止写入后约 3 分钟清零；持续吞吐和已批准的延迟/积压目标仍未通过。
+- [ ] 50 条批次实验的正确性通过 OceanBase 和 broker 故障测试，但与 10 条批次相比没有可归因的性能收益，已回退；详见 [relay 调查记录](../artifacts/phase2-relay-investigation-20261117.md)。
+- [ ] [共享数据库资源对照](../artifacts/phase2-storage-relay-isolation-20261117.md)发现 relay 开启时的顺序样本 p95 为 14.32 秒、停止时为 0.77 秒，提交等待和存储 I/O 压力值得继续定位；两次均完成 6,401 笔，不能将差异全部归因于 relay。事务日志 I/O 隔离参数未证明收益，已恢复默认；单盘环境下缺少独立持久存储对照。
+- [ ] 用户确认暂不增加磁盘；[现有单盘 30 分钟复测](../artifacts/phase2-account-performance-86afeb69e4594dc08beeab558a49706e/context.md)未达到目标到达率，结束积压 52,810 条，后续确认全部发布，未连续记录准确清零时间；账务快照及操作到事件、资金操作到分录关联无差异。业务与管理端口共用导致指标采样不完整；新的同 JAR 诊断容器已使用独立管理端口，持续吞吐仍需验证。
+- [ ] [连接池独立管理端口对照](../artifacts/phase2-pool-connection-comparison-20261117.md)显示 20 到 40 连接将两分钟完成数从 5,719 提高至 6,401、消除调度丢弃，但 40 连接 p95 仍为 18.19 秒且结束积压 5,180 条；需在数据库提交/I/O 约束下继续验证，不能直接视为最终配置。
+- [ ] 60 连接池短测将 p95 降至 7.26 秒但滚动提交平均约 770 ms、结束积压 5,071 条；需用长时运行确认是否持续增长，不能把短测结果作为最终连接池或阶段退出依据。
+- [ ] 60 连接池十分钟持续运行达到 3,198.1/分钟且请求全成功，但 outbox 从零增长至 28,069 条，OceanBase CPU 接近满载而 relay CPU 很低；需排空和 relay 事务/发布吞吐优化，不能据此退出阶段。
+- [ ] 单盘调度器 `none` 与恢复后的 `mq-deadline` 邻近对照分别 p95 12.46 秒/6.37 秒，均约 3,200 次/分钟且零丢弃；保留 `mq-deadline`/64。顺序短测不足以解释底层 I/O 根因。
+- [ ] [60 连接池下的 relay 批次实验](../artifacts/phase2-relay-pool60-batching-20261117.md)：50 条十分钟完成 32,001 次但结束积压 19,083 条；100 条三十分钟仅完成 85,291 次、丢弃 10,566 次、中断 143 次，p95 41.74 秒，账务及关联完整性无差异。扩大批次未证明持续收益，已恢复原串行 10 条源码与远端 relay。随后仅将租户内存从 3G 调到 4G，真实 OceanBase 回归及单变量负载验证仍在进行。
+- [ ] 租户 4G 下原串行版本 [32 项 OceanBase 回归](../artifacts/phase2-relay-pool60-final-oceanbase-test.log)全部通过、无跳过；[两分钟负载](../artifacts/phase2-account-performance-d89a442e2e0948beb20339cd971cfa56/report.md)6,400 笔零失败/丢弃/中断，p95 2.13 秒，连接等待峰值 54，结束积压 5,044 条随后排空，账务无差异。持续 relay 能力仍待验证。
 - [ ] 账户 SQL 优化和发送状态修复部署后，[两分钟复测](../artifacts/phase2-account-performance-bc2654c2242c4991a46f2c8458a9f575/report.md)完成 5,981 笔、丢弃 419 次，p95 16.94 秒；结束时 2,529 条待投递随后排空，账务无差异，仍未达到持续负载目标。
 - [ ] 报告至少包括吞吐、p50/p95/p99、失败/超时、账户账务不变量、锁等待、CPU/内存/GC、连接池/慢查询、outbox 积压与恢复时间；另测热点账户、连接池饱和、数据库断连/恢复和并发重复请求。
 - [ ] 四站点各单账户的极端热点[诊断](../artifacts/phase2-account-performance-c4b4e2afe8f34e939d6cd787eb0b6bfa/context.md)在 3,200 笔/分钟到达率下未通过请求门槛，p95 为 38.5 秒，连接池饱和；未批准热点比例和专用目标，不能将其当作生产容量结论。

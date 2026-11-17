@@ -61,3 +61,61 @@ test('distributes the complete load and refund originals evenly across four site
   }
   assert.equal(seenRefunds.size, 960);
 });
+
+test('renews operation tokens before they expire during a long run', async () => {
+  const siteIds = ['site-1', 'site-2', 'site-3', 'site-4'];
+  const accounts = siteIds.map((siteId) => ({ siteId, accountId: `account-${siteId}`, cardId: `card-${siteId}` }));
+  const refundOriginals = siteIds.flatMap((siteId) => Array.from({ length: 1 }, (_, index) => ({
+    siteId, accountId: `account-${siteId}`, operationId: `original-${siteId}-${index}`,
+  })));
+  const tokenRequests = { debit: 0, credit: 0, refund: 0 };
+  const operationTokens = [];
+  let now = 1_000_000;
+  const http = { post: (url, body, params) => {
+    if (url === 'http://keycloak:8080/token') {
+      const fields = new URLSearchParams(body);
+      const operation = fields.get('scope').endsWith('debit') ? 'debit'
+        : fields.get('scope').endsWith('credit') ? 'credit' : 'refund';
+      tokenRequests[operation]++;
+      return { status: 200, json: () => ({ access_token: `${operation}-${tokenRequests[operation]}`, expires_in: 300 }) };
+    }
+    operationTokens.push(params.headers.Authorization);
+    return { status: 200, json: () => ({ code: 'SUCCESS' }) };
+  } };
+  const env = {
+    BASE_URL: 'http://localhost', ACCOUNT_PERF_DATA_FILE: 'fixture.json',
+    ACCOUNT_PERF_CREDENTIALS_FILE: 'credentials.json', DURATION: '1s', RATE_PER_MINUTE: '60', RUN_ID: 'renewal-test',
+  };
+  const context = createContext({
+    __ENV: env,
+    Date: class extends Date { static now() { return now; } },
+    open: (path) => path === 'fixture.json' ? JSON.stringify({ accounts, refundOriginals }) : JSON.stringify({
+      tokenUrl: 'http://keycloak:8080/token',
+      clients: Object.fromEntries(['debit', 'credit', 'refund'].map((operation) => [operation, {
+        clientId: `client-${operation}`, clientSecret: `secret-${operation}`, scope: `onecard.account.funds.${operation}`,
+      }])),
+    }),
+  });
+  const source = await readFile(new URL('./account-ledger.js', import.meta.url), 'utf8');
+  const module = new SourceTextModule(source, { context });
+  await module.link((specifier) => {
+    const exports = specifier === 'k6/http' ? { default: http }
+      : specifier === 'k6/execution' ? { default: { scenario: { iterationInTest: 0 } } }
+      : specifier === 'k6/data' ? { SharedArray: class { constructor(_name, factory) { return factory(); } } }
+      : { check: () => true };
+    return new SyntheticModule(Object.keys(exports), function () {
+      for (const [name, value] of Object.entries(exports)) this.setExport(name, value);
+    }, { context });
+  });
+  await module.evaluate();
+  const setup = module.namespace.setup();
+  assert.deepEqual(tokenRequests, { debit: 1, credit: 1, refund: 1 });
+
+  module.namespace.accountOperation(setup);
+  assert.equal(operationTokens.at(-1), 'Bearer debit-1');
+
+  now += 205_000;
+  module.namespace.accountOperation(setup);
+  assert.equal(operationTokens.at(-1), 'Bearer debit-2');
+  assert.equal(tokenRequests.debit, 2);
+});

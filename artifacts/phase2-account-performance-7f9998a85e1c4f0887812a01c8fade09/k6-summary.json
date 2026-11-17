@@ -1,0 +1,201 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+                "debit returns success": {
+                    "name": "debit returns success",
+                    "path": "::debit returns success",
+                    "id": "14607a8bf5f313f8559153a5155987ea",
+                    "passes": 20231,
+                    "fails": 9
+                },
+                "credit returns success": {
+                    "path": "::credit returns success",
+                    "id": "da77614296eb6c64cd561a186940bc93",
+                    "passes": 1538,
+                    "fails": 0,
+                    "name": "credit returns success"
+                },
+                "refund returns success": {
+                    "path": "::refund returns success",
+                    "id": "8e1101d8a3153904486cf512097cd7d3",
+                    "passes": 45,
+                    "fails": 174,
+                    "name": "refund returns success"
+                }
+            }
+    },
+    "metrics": {
+        "http_reqs": {
+            "count": 25043,
+            "rate": 59.596562227474294
+        },
+        "http_req_blocked": {
+            "p(95)": 0.3620219,
+            "p(99)": 0.571651819999998,
+            "avg": 0.07196909092361159,
+            "min": 0.002291,
+            "med": 0.007961,
+            "max": 5.439387,
+            "p(90)": 0.29159279999999993
+        },
+        "http_req_waiting": {
+            "avg": 14136.466566270301,
+            "min": 2.224101,
+            "med": 841.095352,
+            "max": 60001.203603,
+            "p(90)": 48175.8883402,
+            "p(95)": 52509.39464069999,
+            "p(99)": 54194.909118959986
+        },
+        "http_req_duration{expected_response:true}": {
+            "med": 821.7110935000001,
+            "max": 59973.729251,
+            "p(90)": 48144.10173280001,
+            "p(95)": 52472.64348225,
+            "p(99)": 54161.14782298,
+            "avg": 14077.643473485443,
+            "min": 2.316987
+        },
+        "http_req_failed": {
+            "passes": 183,
+            "fails": 24860,
+            "thresholds": {
+                "rate<0.01": false
+            },
+            "value": 0.0073074312183045165
+        },
+        "http_req_receiving": {
+            "p(99)": 0.8446286999999948,
+            "avg": 0.11658491430739164,
+            "min": 0,
+            "med": 0.079114,
+            "max": 3.406044,
+            "p(90)": 0.19237519999999997,
+            "p(95)": 0.29885399999999757
+        },
+        "data_received": {
+            "count": 17951823,
+            "rate": 42721.197001801076
+        },
+        "checks": {
+            "passes": 21814,
+            "fails": 183,
+            "thresholds": {
+                "rate>0.99": false
+            },
+            "value": 0.9916806837295995
+        },
+        "http_req_duration": {
+            "p(90)": 48175.9473098,
+            "p(95)": 52509.64397359999,
+            "p(99)": 54194.96950253999,
+            "avg": 14136.62745531771,
+            "min": 2.316987,
+            "med": 841.303866,
+            "max": 60001.246755
+        },
+        "http_req_tls_handshaking": {
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 0,
+            "avg": 0,
+            "min": 0
+        },
+        "iterations": {
+            "count": 21997,
+            "rate": 52.34778498254011
+        },
+        "http_req_connecting": {
+            "min": 0,
+            "med": 0,
+            "max": 5.330979,
+            "p(90)": 0.19636119999999996,
+            "p(95)": 0.25056589999999984,
+            "p(99)": 0.41712941999999775,
+            "avg": 0.045606356506808235
+        },
+        "vus": {
+            "value": 5,
+            "min": 1,
+            "max": 2500
+        },
+        "http_req_sending": {
+            "max": 2.249907,
+            "p(90)": 0.070484,
+            "p(95)": 0.08739099999999991,
+            "p(99)": 0.13885061999999992,
+            "avg": 0.044304133290740004,
+            "min": 0.0103,
+            "med": 0.037102
+        },
+        "iteration_duration": {
+            "min": 10.010766,
+            "med": 2867.541901,
+            "max": 60002.295876,
+            "p(90)": 49021.0029364,
+            "p(95)": 52820.6214712,
+            "p(99)": 54261.32988648,
+            "avg": 16094.835208513055
+        },
+        "vus_max": {
+            "value": 2500,
+            "min": 2500,
+            "max": 2500
+        },
+        "dropped_iterations": {
+            "rate": 0.9590470222286523,
+            "count": 403,
+            "thresholds": {
+                "count==0": true
+            }
+        },
+        "data_sent": {
+            "count": 30748183,
+            "rate": 73173.58150146816
+        }
+    },
+    "setup_data": {
+        "baseUrl": "http://172.18.0.6:8082",
+        "credentials": {
+            "clients": {
+                "credit": {
+                    "clientId": "onecard-payment-adapter-to-account",
+                    "clientSecret": "IBbiHhcCClhfA1S25d0wTWgBfIJIgJEia0Ihk4a8o1I",
+                    "scope": "onecard.account.funds.credit"
+                },
+                "debit": {
+                    "clientId": "onecard-transaction-to-account",
+                    "clientSecret": "VxhGUuZ_JgGFTcbqAMj9vITx5apkOq65J7QAcMb1glI",
+                    "scope": "onecard.account.funds.debit"
+                },
+                "refund": {
+                    "clientId": "onecard-payment-adapter-to-account",
+                    "clientSecret": "IBbiHhcCClhfA1S25d0wTWgBfIJIgJEia0Ihk4a8o1I",
+                    "scope": "onecard.account.funds.reverse"
+                }
+            },
+            "tokenUrl": "http://172.18.0.5:8080/realms/onecard-dev/protocol/openid-connect/token"
+        },
+        "runId": "7f9998a85e1c4f0887812a01c8fade09",
+        "tokenCache": {
+            "credit": {
+                "expiresAt": 1794899858312,
+                "value": "eyJhbGciOiJSUzI1NiIsInR5cCIgOiAiSldUIiwia2lkIiA6ICJ2T2JqcTZlNi1BZTFoaDNxUlVrYjNKY25PTVNybUNPNFE0TzNYQ3hiNmMwIn0.eyJleHAiOjE3OTQ4OTk4NTgsImlhdCI6MTc5NDg5OTU1OCwianRpIjoidHJydGNjOmM2NGIxMmRiLTkwMzgtZGNjMS0zM2RhLTYxMzE4NDIwZGEzMSIsImlzcyI6Imh0dHA6Ly9rZXljbG9hazo4MDgwL3JlYWxtcy9vbmVjYXJkLWRldiIsImF1ZCI6Im9uZWNhcmQtYWNjb3VudC1zZXJ2aWNlIiwic3ViIjoiMGJlZjVkNjctY2E5NS00ODA4LWFiYTItYjU3NWM1YzE0OTk1IiwidHlwIjoiQmVhcmVyIiwiYXpwIjoib25lY2FyZC1wYXltZW50LWFkYXB0ZXItdG8tYWNjb3VudCIsInNjb3BlIjoib25lY2FyZC5hY2NvdW50LmZ1bmRzLmNyZWRpdCJ9.AZwDmquDKXu6ZrcT_CaSZlhDruDvkcwIyYfwr5lG3bhEPOmme-dR1q4_a0eIujAlntT896RSeT8cgzIy9IKX7gtAlJoJ6GK2VKG7rxqcQLMj4tt1s41rFnqT0AVQzvPr4Yu3PismOg2lUJBQm8EumZzrtyOzCmVs9wuZz0Y_NuYS16pbfEoqwgW92b1yMWxMfiuf3bcYf1MDPEI1rw7dSUWbVWz5ZiT4SrA3BoTw1GfN6RllZLvWlmQSTrjdF7_onvZAeXxkQATOrP6W_SzKcRGl7EDoYZ-Rm4FT6MvWiynSl5Y15rx-RmTRIl_KRoddkuQefaRzn_AQ8NI2oI6CiQ"
+            },
+            "debit": {
+                "expiresAt": 1794899858303,
+                "value": "eyJhbGciOiJSUzI1NiIsInR5cCIgOiAiSldUIiwia2lkIiA6ICJ2T2JqcTZlNi1BZTFoaDNxUlVrYjNKY25PTVNybUNPNFE0TzNYQ3hiNmMwIn0.eyJleHAiOjE3OTQ4OTk4NTgsImlhdCI6MTc5NDg5OTU1OCwianRpIjoidHJydGNjOjUyMDZmN2U2LWI5MzItODk2YS05MzU2LWIwMGRlODE2MzQxOSIsImlzcyI6Imh0dHA6Ly9rZXljbG9hazo4MDgwL3JlYWxtcy9vbmVjYXJkLWRldiIsImF1ZCI6Im9uZWNhcmQtYWNjb3VudC1zZXJ2aWNlIiwic3ViIjoiNzkyODFhOGItOGRhNi00YTVjLTg1NzYtN2YxNDM3N2E3NTVhIiwidHlwIjoiQmVhcmVyIiwiYXpwIjoib25lY2FyZC10cmFuc2FjdGlvbi10by1hY2NvdW50Iiwic2NvcGUiOiJvbmVjYXJkLmFjY291bnQuZnVuZHMuZGViaXQifQ.IdTex7gmjif_m-KeQQxcHnWF5cxawfgTonC9p2FYB7fqNuqF93UYniUEjjMexqFToOi5M2R6AIHtDnQrmb2g8xv4sYswSd_JoRf94F3Skpg-ypNpbOiFwPeqQ2_k7gu-dKRghYxzD206HYzAteQF3jliwK7G0mLGmboyEiM-visX-9DfETUDzzQo1YINHL0fMCNUUOnitdQnkS2gxVsPUI68Qlw0hpM4fETm08HBLwBKGUZKq2ZBj3IQOu68pwsjuzAOO2r3QTIhbp19PdKR0ESI7wlRwlQbzjQFiQF5XeXH7UlTXjcE-k4sdfEalFGSVBFS9ZwyGYlyoikILeSyrQ"
+            },
+            "refund": {
+                "expiresAt": 1794899858320,
+                "value": "eyJhbGciOiJSUzI1NiIsInR5cCIgOiAiSldUIiwia2lkIiA6ICJ2T2JqcTZlNi1BZTFoaDNxUlVrYjNKY25PTVNybUNPNFE0TzNYQ3hiNmMwIn0.eyJleHAiOjE3OTQ4OTk4NTgsImlhdCI6MTc5NDg5OTU1OCwianRpIjoidHJydGNjOmI1NGNmNDg1LWRjYWYtZjJjMy05M2NjLWQ2OTIyNzRlYjRhYSIsImlzcyI6Imh0dHA6Ly9rZXljbG9hazo4MDgwL3JlYWxtcy9vbmVjYXJkLWRldiIsImF1ZCI6Im9uZWNhcmQtYWNjb3VudC1zZXJ2aWNlIiwic3ViIjoiMGJlZjVkNjctY2E5NS00ODA4LWFiYTItYjU3NWM1YzE0OTk1IiwidHlwIjoiQmVhcmVyIiwiYXpwIjoib25lY2FyZC1wYXltZW50LWFkYXB0ZXItdG8tYWNjb3VudCIsInNjb3BlIjoib25lY2FyZC5hY2NvdW50LmZ1bmRzLnJldmVyc2UifQ.T6dQtllYLfQlstjuGR-sEaKsTczNFdJ1jgst6fV2pGJTQBvdc56YwDtzyn78WLb4X3VYZisZYSLss0PL7MbLoTiDfk62Z3n70Uriu8cJRft5Aq0MnWbO283FHIfXARr7zGfmrMzzhwZ6JudfTc3X1F3BzW5jwzIg0zpCVmYBJLPoGfGnrlheRIc2Kq48qyN0k8lBWOxeEfliWGraTuYW9cLFm8xj9f5CgU_Nbl6qzWiYkZiRdxrvmS18DIfLmcxqbIR5ZaSfOLtcItr3uUgZ41w7siK2dLQmlzUmxZ_eJWae7qkQCMf53lHO67qwAcT0TgTYFIqmT-eNm2p7OSyxqw"
+            }
+        }
+    }
+}

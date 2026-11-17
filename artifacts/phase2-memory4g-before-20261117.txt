@@ -1,0 +1,59 @@
+sampled_at	delivery_status	total
+2026-11-17 23:00:52	PUBLISHED	1106534
+TABLE_NAME	TABLE_TYPE	INDEX_NAME	data_size
+account_outbox	USER TABLE	NULL	134891546
+account_operation	USER TABLE	NULL	126562806
+account_audit	USER TABLE	NULL	69565028
+account_journal_line	USER TABLE	NULL	62076468
+account_journal	USER TABLE	NULL	60053001
+__idx_500105_idx_account_journal_line_ledger	INDEX	idx_account_journal_line_ledger	48290962
+__idx_500099_uq_account_journal_operation	INDEX	uq_account_journal_operation	29102231
+__idx_500120_idx_account_audit_entity	INDEX	idx_account_audit_entity	25649374
+__idx_500123_uq_account_outbox_operation_event	INDEX	uq_account_outbox_operation_event	25313016
+__idx_500120_idx_account_audit_operation	INDEX	idx_account_audit_operation	25193165
+__idx_500123_idx_account_outbox_delivery	INDEX	idx_account_outbox_delivery	20721389
+__idx_500092_idx_account_operation_account	INDEX	idx_account_operation_account	16249518
+__idx_500092_uq_account_source_ref	INDEX	uq_account_source_ref	11014872
+__idx_500092_idx_account_operation_original	INDEX	idx_account_operation_original	10818532
+ledger_account	USER TABLE	NULL	168159
+card_record	USER TABLE	NULL	116313
+__idx_500086_uq_ledger_account_owner	INDEX	uq_ledger_account_owner	113165
+__idx_500075_uq_card_issuer_token	INDEX	uq_card_issuer_token	105613
+__idx_500086_uq_ledger_control_key	INDEX	uq_ledger_control_key	85153
+account_record	USER TABLE	NULL	84986
+account_card	USER TABLE	NULL	84042
+__idx_500071_idx_account_subject	INDEX	idx_account_subject	74578
+__idx_500078_idx_account_card_account	INDEX	idx_account_card_account	74033
+account_balance	USER TABLE	NULL	53245
+flyway_schema_history	USER TABLE	NULL	670
+__idx_500069_flyway_schema_history_s_idx	INDEX	flyway_schema_history_s_idx	387
+__AUX_LOB_META_500094_	LOB AUX TABLE	NULL	0
+__AUX_LOB_PIECE_500095_	LOB AUX TABLE	NULL	0
+__idx_500110_uq_account_reservation_operation	INDEX	uq_account_reservation_operation	0
+__idx_500110_idx_account_reservation_account	INDEX	idx_account_reservation_account	0
+__idx_500110_idx_account_reservation_card_device	INDEX	idx_account_reservation_card_device	0
+account_reservation	USER TABLE	NULL	0
+__AUX_LOB_META_500126_	LOB AUX TABLE	NULL	0
+__AUX_LOB_PIECE_500127_	LOB AUX TABLE	NULL	0
+SVR_IP	SVR_PORT	TENANT_ID	TYPE	ZONE	COMPACTION_SCN	STATUS	TOTAL_TABLET_COUNT	UNFINISHED_TABLET_COUNT	DATA_SIZE	UNFINISHED_DATA_SIZE	COMPRESSION_RATIO	START_TIME	ESTIMATED_FINISH_TIME	COMMENTS
+172.18.0.3	2882	1002	MAJOR_MERGE	zone1	1794621604380513000	FINISH	892	0	60813731	0	0.23	2026-11-14 10:00:11.452273	2026-11-14 10:16:52.368847	add_time:1794621611452273|is_inited:1,real_finish_cnt:892
+172.18.0.3	2882	1002	MAJOR_MERGE	zone1	1794708002831987000	FINISH	892	0	555281657	0	0.23	2026-11-15 10:00:10.734372	2026-11-15 10:19:12.448323	add_time:1794708010734372|is_inited:1,real_finish_cnt:892
+172.18.0.3	2882	1002	MAJOR_MERGE	zone1	1794794406384824000	FINISH	892	0	668815420	0	0.2	2026-11-16 10:00:17.506126	2026-11-16 10:32:23.272222	add_time:1794794417506126|is_inited:1,real_finish_cnt:892
+172.18.0.3	2882	1002	MAJOR_MERGE	zone1	1794880805698118000	FINISH	926	0	906242490	0	0.19	2026-11-17 10:00:12.528948	2026-11-17 10:15:00.235914	add_time:1794880812528948|is_inited:1,real_finish_cnt:926
+sampled_at	NAME	VALUE
+2026-11-17 23:00:53	row cache hit	3031727
+2026-11-17 23:00:53	row cache miss	2575870
+2026-11-17 23:00:53	block cache hit	6853953
+2026-11-17 23:00:53	block cache miss	9537283
+2026-11-17 23:00:53	io read count	17557821
+2026-11-17 23:00:53	io write count	5711433
+2026-11-17 23:00:53	active memstore used	272629760
+2026-11-17 23:00:53	memstore limit	1288490160
+CACHE_NAME	CACHE_SIZE	HIT_RATIO
+user_block_cache	1156904960	90.875
+log_kv_cache	85310464	0.000
+user_row_cache	66581504	34.023
+index_block_cache	54098944	99.737
+storage_meta_cache	16645120	81.419
+fuse_row_cache	10402816	83.898
+bf_cache	10402816	56.704

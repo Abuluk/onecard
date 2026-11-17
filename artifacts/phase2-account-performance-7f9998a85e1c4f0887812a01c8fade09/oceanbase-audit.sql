@@ -1,0 +1,1 @@
+SELECT request_type, COUNT(*) AS executions, ROUND(AVG(elapsed_time)/1000,1) AS avg_ms, ROUND(MAX(elapsed_time)/1000,1) AS max_ms, LEFT(query_sql,180) AS sql_text FROM GV$OB_SQL_AUDIT WHERE user_name LIKE 'onecard_perf_app%' GROUP BY request_type, LEFT(query_sql,180) ORDER BY SUM(elapsed_time) DESC LIMIT 30;

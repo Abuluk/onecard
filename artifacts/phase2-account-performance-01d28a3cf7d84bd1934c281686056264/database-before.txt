@@ -1,0 +1,17 @@
+accounts	COUNT(*)
+accounts	1907
+operations	496454
+journals	490733
+journal_lines	981466
+outbox_pending	0
+outbox_published	496454
+outbox_manual_review	0
+balance_mismatches	0
+unbalanced_journals	0
+operation_type	COUNT(*)
+BIND_CARD	1907
+CREATE_ACCOUNT	1907
+CREDIT	35733
+DEBIT	450168
+REGISTER_CARD	1907
+REVERSAL	4832

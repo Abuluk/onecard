@@ -1,0 +1,5 @@
+missing_outbox	COUNT(*)
+missing_outbox	0
+missing_journal	COUNT(*)
+missing_journal	0
+

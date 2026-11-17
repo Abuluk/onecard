@@ -7,6 +7,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $sql = @'
+SET SESSION ob_query_timeout = 120000000;
 SELECT o.operation_id, o.account_id FROM account_operation o
 WHERE o.operation_type = 'DEBIT' AND o.status = 'POSTED' AND o.source_type = 'PERF_FIXTURE' AND o.amount = 0.01
   AND NOT EXISTS (SELECT 1 FROM account_operation r WHERE r.original_operation_id = o.operation_id AND r.status = 'POSTED');
