@@ -1,0 +1,177 @@
+2026-11-18T00:12:53+08:00
+724E5B28E0DAFF46E8B36ABFF5CF4057	10	591	898	590	0	0	0	0	
+1D0BA376E273B9D622641124D8C59264	831	579	1320	579	0	0	0	0	
+D08DDC03D0F61392BEB63C1C9AC6C6FC	816	50	674	0	0	0	0	0	db file data read
+91F188B7BD9B0A95E859BBBB7333DF0E	1	38	38	0	0	0	0	0	mysql response wait client
+3DB06AD9E6E50F8EA62229C75276B027	817	38	800	0	0	0	0	0	db file data read
+F3B81B4D45761DE040DA619FFCB12E59	10	1	5	0	0	0	0	0	
+CEB2B3B4406692E91013B7609C4B5754	9	1	4	0	0	0	0	0	exec inner sql wait
+D0A4F18E0349F173B94F895D1FB95B5F	829	1	23	0	0	0	0	1	
+3059DF4DD7C0C302FACBAF134B23C564	818	1	116	0	0	0	0	0	
+168A14250C476A6EFA04FC9E95CAC342	817	1	82	0	0	0	0	0	
+FAF0B5463BBDBCCA9F8584234D5908C2	828	1	98	0	0	0	0	1	
+2DFADD49CF090281BE8EE39B5C1B1B22	747	0	1	0	0	0	0	0	
+2664531FBBE8892B7C1F45168D7ED464	70	0	2	0	0	0	0	0	
+681BCE54F2F686D170DD42AD0EC637E7	821	0	22	0	0	0	0	0	
+3B5E52656935A3FF70606E52CA73425E	817	0	1	0	0	0	0	0	
+5E91F4033327C50A099313267D10C1D1	817	0	24	0	0	0	0	0	
+470551E50A8EFC636F969194F7BD00A5	817	0	2	0	0	0	0	0	
+174CF0E426C97C4B9A69769C103D0B0F	9	0	1	0	0	0	0	0	
+E334848281F74E926BDDB18324151EF3	747	0	2	0	0	0	0	0	
+D41E8C8180D4E9037415B2F7A70DF471	817	0	1	0	0	0	0	0	
+C8228A76CD765EFC6E0C459A737287E0	SELECT ?, COUNT(*) FROM account_record UNION ALL SELECT ?, COUNT(*) FROM account_operation UNION ALL SELECT ?, COUNT(*) FROM account_journal UNION ALL SELECT ?, COUNT(*) FROM account_journal_line UNION ALL SELECT ?, COUNT(*) FROM 	1	13628.6
+A9080002B2103E20BB0E2C1AD58D4203	SELECT operation_type, COUNT(*) FROM account_operation GROUP BY operation_type ORDER BY operation_type	3	4061.9
+507FE94EA934EBAF28C003F36582C6BD	SELECT CURRENT_TIMESTAMP(6),delivery_status,COUNT(*) FROM account_outbox GROUP BY delivery_status	2	1150.1
+4B97A3C7717327A9B06180D299D47798	UPDATE account_outbox SET attempts = attempts + ?, next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) AND ((event_id = ? AND attempts = ?) OR (even	1	377.0
+0ED66D15CC0350BF6556EBF0D4D384D1	SELECT o.operation_id, o.account_id FROM account_operation o WHERE o.operation_type = ? AND o.status = ? AND o.source_type = ? AND o.amount = ?   AND NOT EXISTS (SELECT ? FROM account_operation r WHERE r.original_operation_id = o.	3	335.9
+89D36475C3A297864D44DCBA0F12EB83	UPDATE account_outbox SET delivery_status = ?, published_at = CURRENT_TIMESTAMP(6), last_error = ? WHERE delivery_status = ? AND ((event_id = ? AND attempts = ?) OR (event_id = ? AND attempts = ?) OR (event_id = ? AND attempts = ?	1	188.2
+91F188B7BD9B0A95E859BBBB7333DF0E	SELECT event_id, operation_id, event_type, schema_version, aggregate_type, aggregate_id, payload, occurred_at, attempts FROM account_outbox WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) ORDER BY next_attemp	4527	148.1
+5333881E9EE9D5397C119285D46EF665	SELECT delivery_status,COUNT(*) FROM onecard_account_perf.account_outbox GROUP BY delivery_status	1	116.8
+7EAA0488AC7311887304362D4215D486	SELECT SUM(l.credit_amount) FROM account_journal_line l JOIN account_journal j ON j.journal_id = l.journal_id JOIN ledger_account a ON a.ledger_account_id = l.ledger_account_id WHERE j.operation_id = ? AND a.control_key = ?	1	65.1
+9BFE87C844BDEED6BE510C319724146C	SELECT delivery_status,COUNT(*),TIMESTAMPDIFF(SECOND,MIN(occurred_at),CURRENT_TIMESTAMP(6)) oldest_seconds FROM onecard_account_perf.account_outbox WHERE delivery_status=? GROUP BY delivery_status	3	48.7
+D08DDC03D0F61392BEB63C1C9AC6C6FC	INSERT INTO account_audit (audit_id, operation_id, actor_service, action, entity_type, entity_id, reason, outcome, trace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)	8411	37.9
+24A27515E507FB2180C0F6135A8ED4C1	SELECT COUNT(*) FROM account_card ac JOIN card_record c ON c.card_id = ac.card_id WHERE ac.account_id = ? AND (c.status = ? OR c.status = ? OR c.status = ?)	1	33.7
+3DB06AD9E6E50F8EA62229C75276B027	INSERT INTO account_outbox (event_id, operation_id, event_type, schema_version, aggregate_type, aggregate_id, payload) VALUES (?, ?, ?, ?, ?, ?, ?)	8412	31.7
+26A5631D647C0D3D7934B0DDB84FAD80	SELECT `installed_rank`,`version`,`description`,`type`,`script`,`checksum`,`installed_on`,`installed_by`,`execution_time`,`success` FROM `onecard_relay_it_59e406a6ee2e`.`flyway_account_business_v1` WHERE `installed_rank` > ? ORDER	3	23.6
+214C5F3F045DCA9D421FF4246CDCB87D	UPDATE account_outbox SET attempts = attempts + ?, next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) AND ((event_id = ? AND attempts = ?) OR (even	4	23.6
+4A9E8ECA66ED64341F86A25ADA7D019D	SELECT `installed_rank`,`version`,`description`,`type`,`script`,`checksum`,`installed_on`,`installed_by`,`execution_time`,`success` FROM `onecard_account_perf`.`flyway_schema_history` WHERE `installed_rank` > ? ORDER BY `installed	5	23.4
+24A27515E507FB2180C0F6135A8ED4C1	SELECT COUNT(*) FROM account_card ac JOIN card_record c ON c.card_id = ac.card_id WHERE ac.account_id = ? AND (c.status = ? OR c.status = ? OR c.status = ?)	1	19.1
+F3B81B4D45761DE040DA619FFCB12E59	UPDATE account_outbox SET attempts = attempts + ?, next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) AND ((event_id = ? AND attempts = ?) OR (even	6	17.5
+99480406E4CDB19F11A714004C31968F	SELECT /*+ ob_ddl_schema_version("account_card", 1794930278589216) */ ? FROM `onecard_relay_it_59e406a6ee2e`.`account_card` WHERE NOT ? != ? LIMIT ?	2	14.1
+64BCCD835D79C2A1DD1B533DD5F5214A	SELECT /*+ ob_ddl_schema_version("account_operation", 1794930296691376) */ ? FROM `onecard_relay_it_59e406a6ee2e`.`account_operation` WHERE NOT ? != ? LIMIT ?	2	13.7
+F7111C6391DB9D1D3C777E835B222B10	SELECT /*+ ob_ddl_schema_version("account_reservation", 1794930298899984) */ ? FROM `onecard_relay_it_59e406a6ee2e`.`account_reservation` WHERE NOT ? != ? LIMIT ?	2	13.5
+E85C6654A0EC53A3DC972AA1A9B59077	SELECT /*+ ob_ddl_schema_version("account_reservation", 1794928559996928) */ ? FROM `onecard_relay_it_a4650192d9d3`.`account_reservation` WHERE NOT ? != ? LIMIT ?	2	13.3
+7EAA0488AC7311887304362D4215D486	SELECT SUM(l.credit_amount) FROM account_journal_line l JOIN account_journal j ON j.journal_id = l.journal_id JOIN ledger_account a ON a.ledger_account_id = l.ledger_account_id WHERE j.operation_id = ? AND a.control_key = ?	1	10.7
+13751CF7E6C0782D4155A02D15863726	UPDATE account_outbox SET attempts = attempts + ?, next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) AND ((event_id = ? AND attempts = ?) OR (even	1	9.9
+1B0C22B972527D73C5460F5F8501A52B	INSERT INTO ledger_account (ledger_account_id, account_type, control_key, currency) VALUES (?, ?, ?, ?)	3	9.3
+tx commiting wait	518
+db file data read	70
+palf write	28
+exec inner sql wait	27
+sync tx commiting wait	25
+remote log writer cond wait	16
+	10
+wait in request queue	3
+sleep wait	2
+slog flush condition wait	2
+PENDING	1777	33
+some avg10=29.76 avg60=23.83 avg300=17.21 total=74723541932
+full avg10=24.62 avg60=20.38 avg300=15.43 total=68876665606
+2026-11-18T00:13:04+08:00
+724E5B28E0DAFF46E8B36ABFF5CF4057	11	669	1070	668	0	0	0	0	
+1D0BA376E273B9D622641124D8C59264	847	522	1065	522	0	0	0	0	
+91F188B7BD9B0A95E859BBBB7333DF0E	1	38	38	0	0	0	0	0	mysql response wait client
+D08DDC03D0F61392BEB63C1C9AC6C6FC	834	35	333	0	0	0	0	0	db file data read
+3DB06AD9E6E50F8EA62229C75276B027	834	32	292	0	0	0	0	0	db file data read
+3059DF4DD7C0C302FACBAF134B23C564	835	1	16	0	0	0	0	0	
+CEB2B3B4406692E91013B7609C4B5754	9	1	4	0	0	0	0	0	exec inner sql wait
+D0A4F18E0349F173B94F895D1FB95B5F	846	1	21	0	0	0	0	1	
+FAF0B5463BBDBCCA9F8584234D5908C2	845	1	77	0	0	0	0	1	
+F3B81B4D45761DE040DA619FFCB12E59	10	1	3	0	0	0	0	0	
+174CF0E426C97C4B9A69769C103D0B0F	9	0	0	0	0	0	0	0	
+168A14250C476A6EFA04FC9E95CAC342	836	0	2	0	0	0	0	0	
+2DFADD49CF090281BE8EE39B5C1B1B22	763	0	1	0	0	0	0	0	
+470551E50A8EFC636F969194F7BD00A5	835	0	1	0	0	0	0	0	
+681BCE54F2F686D170DD42AD0EC637E7	837	0	13	0	0	0	0	0	
+3B5E52656935A3FF70606E52CA73425E	835	0	1	0	0	0	0	0	
+001A71074157A89B0563BE887773C96C	835	0	20	0	0	0	0	0	
+2664531FBBE8892B7C1F45168D7ED464	72	0	1	0	0	0	0	0	
+5E91F4033327C50A099313267D10C1D1	836	0	2	0	0	0	0	0	
+D11021A0BD9F51698350A0EC6811A28E	835	0	8	0	0	0	0	0	
+C8228A76CD765EFC6E0C459A737287E0	SELECT ?, COUNT(*) FROM account_record UNION ALL SELECT ?, COUNT(*) FROM account_operation UNION ALL SELECT ?, COUNT(*) FROM account_journal UNION ALL SELECT ?, COUNT(*) FROM account_journal_line UNION ALL SELECT ?, COUNT(*) FROM 	1	13628.6
+A9080002B2103E20BB0E2C1AD58D4203	SELECT operation_type, COUNT(*) FROM account_operation GROUP BY operation_type ORDER BY operation_type	3	4061.9
+507FE94EA934EBAF28C003F36582C6BD	SELECT CURRENT_TIMESTAMP(6),delivery_status,COUNT(*) FROM account_outbox GROUP BY delivery_status	2	1150.1
+4B97A3C7717327A9B06180D299D47798	UPDATE account_outbox SET attempts = attempts + ?, next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) AND ((event_id = ? AND attempts = ?) OR (even	1	377.0
+0ED66D15CC0350BF6556EBF0D4D384D1	SELECT o.operation_id, o.account_id FROM account_operation o WHERE o.operation_type = ? AND o.status = ? AND o.source_type = ? AND o.amount = ?   AND NOT EXISTS (SELECT ? FROM account_operation r WHERE r.original_operation_id = o.	3	335.9
+9BFE87C844BDEED6BE510C319724146C	SELECT delivery_status,COUNT(*),TIMESTAMPDIFF(SECOND,MIN(occurred_at),CURRENT_TIMESTAMP(6)) oldest_seconds FROM onecard_account_perf.account_outbox WHERE delivery_status=? GROUP BY delivery_status	4	334.1
+89D36475C3A297864D44DCBA0F12EB83	UPDATE account_outbox SET delivery_status = ?, published_at = CURRENT_TIMESTAMP(6), last_error = ? WHERE delivery_status = ? AND ((event_id = ? AND attempts = ?) OR (event_id = ? AND attempts = ?) OR (event_id = ? AND attempts = ?	1	188.2
+91F188B7BD9B0A95E859BBBB7333DF0E	SELECT event_id, operation_id, event_type, schema_version, aggregate_type, aggregate_id, payload, occurred_at, attempts FROM account_outbox WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) ORDER BY next_attemp	4527	148.1
+5333881E9EE9D5397C119285D46EF665	SELECT delivery_status,COUNT(*) FROM onecard_account_perf.account_outbox GROUP BY delivery_status	1	116.8
+7EAA0488AC7311887304362D4215D486	SELECT SUM(l.credit_amount) FROM account_journal_line l JOIN account_journal j ON j.journal_id = l.journal_id JOIN ledger_account a ON a.ledger_account_id = l.ledger_account_id WHERE j.operation_id = ? AND a.control_key = ?	1	65.1
+D08DDC03D0F61392BEB63C1C9AC6C6FC	INSERT INTO account_audit (audit_id, operation_id, actor_service, action, entity_type, entity_id, reason, outcome, trace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)	9014	37.8
+24A27515E507FB2180C0F6135A8ED4C1	SELECT COUNT(*) FROM account_card ac JOIN card_record c ON c.card_id = ac.card_id WHERE ac.account_id = ? AND (c.status = ? OR c.status = ? OR c.status = ?)	1	33.7
+3DB06AD9E6E50F8EA62229C75276B027	INSERT INTO account_outbox (event_id, operation_id, event_type, schema_version, aggregate_type, aggregate_id, payload) VALUES (?, ?, ?, ?, ?, ?, ?)	9015	31.8
+26A5631D647C0D3D7934B0DDB84FAD80	SELECT `installed_rank`,`version`,`description`,`type`,`script`,`checksum`,`installed_on`,`installed_by`,`execution_time`,`success` FROM `onecard_relay_it_59e406a6ee2e`.`flyway_account_business_v1` WHERE `installed_rank` > ? ORDER	3	23.6
+214C5F3F045DCA9D421FF4246CDCB87D	UPDATE account_outbox SET attempts = attempts + ?, next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) AND ((event_id = ? AND attempts = ?) OR (even	4	23.6
+4A9E8ECA66ED64341F86A25ADA7D019D	SELECT `installed_rank`,`version`,`description`,`type`,`script`,`checksum`,`installed_on`,`installed_by`,`execution_time`,`success` FROM `onecard_account_perf`.`flyway_schema_history` WHERE `installed_rank` > ? ORDER BY `installed	5	23.4
+24A27515E507FB2180C0F6135A8ED4C1	SELECT COUNT(*) FROM account_card ac JOIN card_record c ON c.card_id = ac.card_id WHERE ac.account_id = ? AND (c.status = ? OR c.status = ? OR c.status = ?)	1	19.1
+F3B81B4D45761DE040DA619FFCB12E59	UPDATE account_outbox SET attempts = attempts + ?, next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) AND ((event_id = ? AND attempts = ?) OR (even	6	17.5
+99480406E4CDB19F11A714004C31968F	SELECT /*+ ob_ddl_schema_version("account_card", 1794930278589216) */ ? FROM `onecard_relay_it_59e406a6ee2e`.`account_card` WHERE NOT ? != ? LIMIT ?	2	14.1
+64BCCD835D79C2A1DD1B533DD5F5214A	SELECT /*+ ob_ddl_schema_version("account_operation", 1794930296691376) */ ? FROM `onecard_relay_it_59e406a6ee2e`.`account_operation` WHERE NOT ? != ? LIMIT ?	2	13.7
+F7111C6391DB9D1D3C777E835B222B10	SELECT /*+ ob_ddl_schema_version("account_reservation", 1794930298899984) */ ? FROM `onecard_relay_it_59e406a6ee2e`.`account_reservation` WHERE NOT ? != ? LIMIT ?	2	13.5
+E85C6654A0EC53A3DC972AA1A9B59077	SELECT /*+ ob_ddl_schema_version("account_reservation", 1794928559996928) */ ? FROM `onecard_relay_it_a4650192d9d3`.`account_reservation` WHERE NOT ? != ? LIMIT ?	2	13.3
+7EAA0488AC7311887304362D4215D486	SELECT SUM(l.credit_amount) FROM account_journal_line l JOIN account_journal j ON j.journal_id = l.journal_id JOIN ledger_account a ON a.ledger_account_id = l.ledger_account_id WHERE j.operation_id = ? AND a.control_key = ?	1	10.7
+13751CF7E6C0782D4155A02D15863726	UPDATE account_outbox SET attempts = attempts + ?, next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) AND ((event_id = ? AND attempts = ?) OR (even	1	9.9
+1B0C22B972527D73C5460F5F8501A52B	INSERT INTO ledger_account (ledger_account_id, account_type, control_key, currency) VALUES (?, ?, ?, ?)	3	9.3
+tx commiting wait	466
+db file data read	70
+palf write	27
+exec inner sql wait	22
+sync tx commiting wait	20
+remote log writer cond wait	16
+	7
+db file compact write	3
+slog flush condition wait	3
+sleep wait	2
+PENDING	2300	43
+some avg10=30.58 avg60=24.98 avg300=17.69 total=74726842814
+full avg10=25.10 avg60=21.17 avg300=15.78 total=68879389288
+2026-11-18T00:13:15+08:00
+724E5B28E0DAFF46E8B36ABFF5CF4057	10	652	1097	650	0	0	0	1	
+1D0BA376E273B9D622641124D8C59264	818	542	1149	542	0	0	0	0	
+91F188B7BD9B0A95E859BBBB7333DF0E	1	40	40	0	0	0	0	0	mysql response wait client
+D08DDC03D0F61392BEB63C1C9AC6C6FC	806	33	372	0	0	0	0	1	db file data read
+3DB06AD9E6E50F8EA62229C75276B027	806	25	343	0	0	0	0	0	db file data read
+168A14250C476A6EFA04FC9E95CAC342	806	1	50	0	0	0	0	0	
+F3B81B4D45761DE040DA619FFCB12E59	10	1	1	0	0	0	0	0	
+FAF0B5463BBDBCCA9F8584234D5908C2	816	1	111	0	0	0	0	1	
+5E91F4033327C50A099313267D10C1D1	806	1	50	0	0	0	0	0	
+D0A4F18E0349F173B94F895D1FB95B5F	803	1	21	0	0	0	0	1	
+3059DF4DD7C0C302FACBAF134B23C564	806	1	125	0	0	0	0	0	
+174CF0E426C97C4B9A69769C103D0B0F	8	0	0	0	0	0	0	0	
+E334848281F74E926BDDB18324151EF3	742	0	1	0	0	0	0	0	
+470551E50A8EFC636F969194F7BD00A5	806	0	1	0	0	0	0	0	
+681BCE54F2F686D170DD42AD0EC637E7	808	0	44	0	0	0	0	0	
+3B5E52656935A3FF70606E52CA73425E	806	0	44	0	0	0	0	0	
+D41E8C8180D4E9037415B2F7A70DF471	806	0	1	0	0	0	0	0	
+2DFADD49CF090281BE8EE39B5C1B1B22	742	0	2	0	0	0	0	0	
+CEB2B3B4406692E91013B7609C4B5754	8	0	1	0	0	0	0	0	
+2664531FBBE8892B7C1F45168D7ED464	64	0	1	0	0	0	0	0	
+C8228A76CD765EFC6E0C459A737287E0	SELECT ?, COUNT(*) FROM account_record UNION ALL SELECT ?, COUNT(*) FROM account_operation UNION ALL SELECT ?, COUNT(*) FROM account_journal UNION ALL SELECT ?, COUNT(*) FROM account_journal_line UNION ALL SELECT ?, COUNT(*) FROM 	1	13628.6
+A9080002B2103E20BB0E2C1AD58D4203	SELECT operation_type, COUNT(*) FROM account_operation GROUP BY operation_type ORDER BY operation_type	3	4061.9
+507FE94EA934EBAF28C003F36582C6BD	SELECT CURRENT_TIMESTAMP(6),delivery_status,COUNT(*) FROM account_outbox GROUP BY delivery_status	2	1150.1
+4B97A3C7717327A9B06180D299D47798	UPDATE account_outbox SET attempts = attempts + ?, next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) AND ((event_id = ? AND attempts = ?) OR (even	1	377.0
+0ED66D15CC0350BF6556EBF0D4D384D1	SELECT o.operation_id, o.account_id FROM account_operation o WHERE o.operation_type = ? AND o.status = ? AND o.source_type = ? AND o.amount = ?   AND NOT EXISTS (SELECT ? FROM account_operation r WHERE r.original_operation_id = o.	3	335.9
+9BFE87C844BDEED6BE510C319724146C	SELECT delivery_status,COUNT(*),TIMESTAMPDIFF(SECOND,MIN(occurred_at),CURRENT_TIMESTAMP(6)) oldest_seconds FROM onecard_account_perf.account_outbox WHERE delivery_status=? GROUP BY delivery_status	5	327.4
+89D36475C3A297864D44DCBA0F12EB83	UPDATE account_outbox SET delivery_status = ?, published_at = CURRENT_TIMESTAMP(6), last_error = ? WHERE delivery_status = ? AND ((event_id = ? AND attempts = ?) OR (event_id = ? AND attempts = ?) OR (event_id = ? AND attempts = ?	1	188.2
+91F188B7BD9B0A95E859BBBB7333DF0E	SELECT event_id, operation_id, event_type, schema_version, aggregate_type, aggregate_id, payload, occurred_at, attempts FROM account_outbox WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) ORDER BY next_attemp	4528	148.1
+5333881E9EE9D5397C119285D46EF665	SELECT delivery_status,COUNT(*) FROM onecard_account_perf.account_outbox GROUP BY delivery_status	1	116.8
+7EAA0488AC7311887304362D4215D486	SELECT SUM(l.credit_amount) FROM account_journal_line l JOIN account_journal j ON j.journal_id = l.journal_id JOIN ledger_account a ON a.ledger_account_id = l.ledger_account_id WHERE j.operation_id = ? AND a.control_key = ?	1	65.1
+D08DDC03D0F61392BEB63C1C9AC6C6FC	INSERT INTO account_audit (audit_id, operation_id, actor_service, action, entity_type, entity_id, reason, outcome, trace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)	9573	37.4
+24A27515E507FB2180C0F6135A8ED4C1	SELECT COUNT(*) FROM account_card ac JOIN card_record c ON c.card_id = ac.card_id WHERE ac.account_id = ? AND (c.status = ? OR c.status = ? OR c.status = ?)	1	33.7
+3DB06AD9E6E50F8EA62229C75276B027	INSERT INTO account_outbox (event_id, operation_id, event_type, schema_version, aggregate_type, aggregate_id, payload) VALUES (?, ?, ?, ?, ?, ?, ?)	9574	31.3
+26A5631D647C0D3D7934B0DDB84FAD80	SELECT `installed_rank`,`version`,`description`,`type`,`script`,`checksum`,`installed_on`,`installed_by`,`execution_time`,`success` FROM `onecard_relay_it_59e406a6ee2e`.`flyway_account_business_v1` WHERE `installed_rank` > ? ORDER	3	23.6
+214C5F3F045DCA9D421FF4246CDCB87D	UPDATE account_outbox SET attempts = attempts + ?, next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) AND ((event_id = ? AND attempts = ?) OR (even	4	23.6
+4A9E8ECA66ED64341F86A25ADA7D019D	SELECT `installed_rank`,`version`,`description`,`type`,`script`,`checksum`,`installed_on`,`installed_by`,`execution_time`,`success` FROM `onecard_account_perf`.`flyway_schema_history` WHERE `installed_rank` > ? ORDER BY `installed	5	23.4
+24A27515E507FB2180C0F6135A8ED4C1	SELECT COUNT(*) FROM account_card ac JOIN card_record c ON c.card_id = ac.card_id WHERE ac.account_id = ? AND (c.status = ? OR c.status = ? OR c.status = ?)	1	19.1
+F3B81B4D45761DE040DA619FFCB12E59	UPDATE account_outbox SET attempts = attempts + ?, next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) AND ((event_id = ? AND attempts = ?) OR (even	6	17.5
+99480406E4CDB19F11A714004C31968F	SELECT /*+ ob_ddl_schema_version("account_card", 1794930278589216) */ ? FROM `onecard_relay_it_59e406a6ee2e`.`account_card` WHERE NOT ? != ? LIMIT ?	2	14.1
+64BCCD835D79C2A1DD1B533DD5F5214A	SELECT /*+ ob_ddl_schema_version("account_operation", 1794930296691376) */ ? FROM `onecard_relay_it_59e406a6ee2e`.`account_operation` WHERE NOT ? != ? LIMIT ?	2	13.7
+F7111C6391DB9D1D3C777E835B222B10	SELECT /*+ ob_ddl_schema_version("account_reservation", 1794930298899984) */ ? FROM `onecard_relay_it_59e406a6ee2e`.`account_reservation` WHERE NOT ? != ? LIMIT ?	2	13.5
+E85C6654A0EC53A3DC972AA1A9B59077	SELECT /*+ ob_ddl_schema_version("account_reservation", 1794928559996928) */ ? FROM `onecard_relay_it_a4650192d9d3`.`account_reservation` WHERE NOT ? != ? LIMIT ?	2	13.3
+7EAA0488AC7311887304362D4215D486	SELECT SUM(l.credit_amount) FROM account_journal_line l JOIN account_journal j ON j.journal_id = l.journal_id JOIN ledger_account a ON a.ledger_account_id = l.ledger_account_id WHERE j.operation_id = ? AND a.control_key = ?	1	10.7
+13751CF7E6C0782D4155A02D15863726	UPDATE account_outbox SET attempts = attempts + ?, next_attempt_at = TIMESTAMPADD(SECOND, ?, CURRENT_TIMESTAMP(6)) WHERE delivery_status = ? AND next_attempt_at <= CURRENT_TIMESTAMP(6) AND ((event_id = ? AND attempts = ?) OR (even	1	9.9
+1B0C22B972527D73C5460F5F8501A52B	INSERT INTO ledger_account (ledger_account_id, account_type, control_key, currency) VALUES (?, ?, ?, ?)	3	9.3
+tx commiting wait	478
+db file data read	49
+palf write	26
+sync tx commiting wait	25
+exec inner sql wait	25
+remote log writer cond wait	16
+	7
+db file compact write	4
+slog flush condition wait	4
+sleep wait	1
+PENDING	2789	52
+some avg10=28.01 avg60=25.29 avg300=18.06 total=74729745054
+full avg10=23.20 avg60=21.36 avg300=16.04 total=68881815157

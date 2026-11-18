@@ -1,0 +1,3 @@
+account=onecard-dev-account-perf-phase2
+relay=onecard-dev-account-phase2
+jar_sha256=d411fb6ba6c7a7de79fa442906ca183cd91329035786bc08423d1c8d4cdedbfc

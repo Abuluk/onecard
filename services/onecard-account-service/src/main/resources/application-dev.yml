@@ -45,6 +45,7 @@ onecard:
     topic: ${ACCOUNT_OUTBOX_TOPIC:onecard-account-events}
     manual-review-after: ${ACCOUNT_OUTBOX_MANUAL_REVIEW_AFTER:20}
     batch-size: ${ACCOUNT_OUTBOX_BATCH_SIZE:100}
+    poll-delay-ms: ${ACCOUNT_OUTBOX_POLL_DELAY_MS:100}
 management:
   health:
     db:

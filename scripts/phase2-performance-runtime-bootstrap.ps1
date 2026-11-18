@@ -40,6 +40,30 @@ try {
             $client | Add-Member -MemberType NoteProperty -Name secret `
                 -Value $secrets[$client.clientId] -Force
         }
+        $realm.clients = @($realm.clients) + @([pscustomobject]@{
+            clientId = "onecard-phase2-card-fixture"
+            enabled = $true
+            clientAuthenticatorType = "client-secret"
+            secret = $secrets["onecard-phase2-card-fixture"]
+            serviceAccountsEnabled = $true
+            standardFlowEnabled = $false
+            directAccessGrantsEnabled = $false
+            protocol = "openid-connect"
+            optionalClientScopes = @("onecard.account.card.manage")
+            protocolMappers = @([pscustomobject]@{
+                name = "onecard-account-service-audience"
+                protocol = "openid-connect"
+                protocolMapper = "oidc-audience-mapper"
+                consentRequired = $false
+                config = @{
+                    "included.client.audience" = "onecard-account-service"
+                    "id.token.claim" = "false"
+                    "access.token.claim" = "true"
+                    "userinfo.token.claim" = "false"
+                    "introspection.token.claim" = "true"
+                }
+            })
+        })
         [IO.File]::WriteAllText($realmPath, ($realm | ConvertTo-Json -Depth 40), [Text.UTF8Encoding]::new($false))
 
         Invoke-Remote "mkdir -p $importDirectory; chmod 700 $remoteBase $importDirectory" | Out-Null
@@ -96,7 +120,7 @@ try {
     }
 
     $accountCommand = @'
-set -eu; if test -f /home/admin1/onecard-dev/phase2/credentials/account-db.json; then app_password=$(python3 -c 'import json; print(json.load(open("/home/admin1/onecard-dev/phase2/credentials/account-db.json"))["appPassword"])'); migrator_password=$(python3 -c 'import json; print(json.load(open("/home/admin1/onecard-dev/phase2/credentials/account-db.json"))["migrationPassword"])'); else app_password=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' onecard-dev-account-phase2 | sed -n 's/^ACCOUNT_DB_PASSWORD=//p'); migrator_password=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' onecard-dev-account-phase2 | sed -n 's/^ACCOUNT_DB_MIGRATION_PASSWORD=//p'); fi; test -n "$app_password"; test -n "$migrator_password"; docker run --detach --name onecard-dev-account-perf-phase2 --network onecard-dev_onecard-private --network-alias account-phase2-perf --memory 2g --cpus 2 --restart unless-stopped --env SPRING_PROFILES_ACTIVE=dev --env SPRING_CLOUD_NACOS_CONFIG_ENABLED=false --env SPRING_CLOUD_NACOS_DISCOVERY_ENABLED=false --env SERVER_PORT=8082 --env ACCOUNT_DB_ENABLED=true --env ACCOUNT_DB_URL=jdbc:mysql://onecard-oceanbase:2881/onecard_account_perf --env ACCOUNT_DB_USERNAME=onecard_perf_app@onecard --env "ACCOUNT_DB_PASSWORD=$app_password" --env ACCOUNT_DB_MIGRATION_URL=jdbc:mysql://onecard-oceanbase:2881/onecard_account_perf --env ACCOUNT_DB_MIGRATION_USERNAME=onecard_perf_migrator@onecard --env "ACCOUNT_DB_MIGRATION_PASSWORD=$migrator_password" --env ACCOUNT_DB_SCHEMA=onecard_account_perf --env ACCOUNT_OUTBOX_ENABLED=false --env OIDC_ISSUER_URI=http://keycloak-phase2-perf:8080/realms/onecard-dev --env OIDC_JWK_SET_URI=http://keycloak-phase2-perf:8080/realms/onecard-dev/protocol/openid-connect/certs --env OIDC_AUDIENCE=onecard-account-service --env ACCOUNT_CARD_MANAGE_CLIENTS=onecard-phase2-card-fixture --env ACCOUNT_FUNDS_CREDIT_CLIENTS=onecard-payment-adapter-to-account,onecard-clearing-to-account --env ACCOUNT_FUNDS_DEBIT_CLIENTS=onecard-transaction-to-account --env ACCOUNT_FUNDS_REVERSE_CLIENTS=onecard-transaction-to-account,onecard-payment-adapter-to-account,onecard-clearing-to-account --env ACCOUNT_RESERVE_MANAGE_CLIENTS=onecard-transaction-to-account,onecard-device-to-account onecard-dev/account-service:phase2
+set -eu; if test -f /home/admin1/onecard-dev/phase2/credentials/account-db.json; then app_password=$(python3 -c 'import json; print(json.load(open("/home/admin1/onecard-dev/phase2/credentials/account-db.json"))["appPassword"])'); migrator_password=$(python3 -c 'import json; print(json.load(open("/home/admin1/onecard-dev/phase2/credentials/account-db.json"))["migrationPassword"])'); else app_password=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' onecard-dev-account-phase2 | sed -n 's/^ACCOUNT_DB_PASSWORD=//p'); migrator_password=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' onecard-dev-account-phase2 | sed -n 's/^ACCOUNT_DB_MIGRATION_PASSWORD=//p'); fi; test -n "$app_password"; test -n "$migrator_password"; docker run --detach --name onecard-dev-account-perf-phase2 --network onecard-dev_onecard-private --network-alias account-phase2-perf --memory 2g --cpus 2 --restart unless-stopped --env SPRING_PROFILES_ACTIVE=dev --env SPRING_CLOUD_NACOS_CONFIG_ENABLED=false --env SPRING_CLOUD_NACOS_DISCOVERY_ENABLED=false --env SERVER_PORT=8082 --env MANAGEMENT_SERVER_PORT=9085 --env SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE=60 --env SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE=60 --env ACCOUNT_DB_ENABLED=true --env ACCOUNT_DB_URL=jdbc:mysql://onecard-oceanbase:2881/onecard_account_perf --env ACCOUNT_DB_USERNAME=onecard_perf_app@onecard --env "ACCOUNT_DB_PASSWORD=$app_password" --env ACCOUNT_DB_MIGRATION_URL=jdbc:mysql://onecard-oceanbase:2881/onecard_account_perf --env ACCOUNT_DB_MIGRATION_USERNAME=onecard_perf_migrator@onecard --env "ACCOUNT_DB_MIGRATION_PASSWORD=$migrator_password" --env ACCOUNT_DB_SCHEMA=onecard_account_perf --env ACCOUNT_OUTBOX_ENABLED=false --env OIDC_ISSUER_URI=http://keycloak-phase2-perf:8080/realms/onecard-dev --env OIDC_JWK_SET_URI=http://keycloak-phase2-perf:8080/realms/onecard-dev/protocol/openid-connect/certs --env OIDC_AUDIENCE=onecard-account-service --env ACCOUNT_CARD_MANAGE_CLIENTS=onecard-phase2-card-fixture --env ACCOUNT_FUNDS_CREDIT_CLIENTS=onecard-payment-adapter-to-account,onecard-clearing-to-account --env ACCOUNT_FUNDS_DEBIT_CLIENTS=onecard-transaction-to-account --env ACCOUNT_FUNDS_REVERSE_CLIENTS=onecard-transaction-to-account,onecard-payment-adapter-to-account,onecard-clearing-to-account --env ACCOUNT_RESERVE_MANAGE_CLIENTS=onecard-transaction-to-account,onecard-device-to-account onecard-dev/account-service:phase2
 '@
     ssh -o BatchMode=yes $SshTarget $accountCommand
     if ($LASTEXITCODE -ne 0) {
@@ -106,7 +130,7 @@ set -eu; if test -f /home/admin1/onecard-dev/phase2/credentials/account-db.json;
     $accountReady = $false
     for ($attempt = 0; $attempt -lt 120; $attempt++) {
         $health = Invoke-Remote `
-            "docker exec onecard-dev-account-perf-phase2 wget -q -O - http://127.0.0.1:8082/actuator/health 2>/dev/null || true"
+            "docker exec onecard-dev-account-perf-phase2 wget -q -O - http://127.0.0.1:9085/actuator/health 2>/dev/null || true"
         if ($health -match '"status":"UP"') {
             $accountReady = $true
             break

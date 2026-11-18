@@ -72,14 +72,14 @@ services:
     environment:
       MODE: MINI
       EXIT_WHILE_ERROR: "YES"
-      OB_MEMORY_LIMIT: 6G
+      OB_MEMORY_LIMIT: 9G
       OB_SYSTEM_MEMORY: 1G
       OB_DATAFILE_SIZE: 5G
       OB_LOG_DISK_SIZE: 5G
       OB_TENANT_NAME: onecard
       OB_TENANT_MIN_CPU: "1"
       OB_TENANT_MAX_CPU: "2"
-      OB_TENANT_MEMORY_SIZE: 2G
+      OB_TENANT_MEMORY_SIZE: 6G
       OB_TENANT_LOG_DISK_SIZE: 2G
     mem_limit: 10g
     cpus: 4
@@ -202,6 +202,7 @@ services:
       ACCOUNT_OUTBOX_TOPIC: ${ACCOUNT_OUTBOX_TOPIC:-onecard-account-events}
       ACCOUNT_OUTBOX_MANUAL_REVIEW_AFTER: ${ACCOUNT_OUTBOX_MANUAL_REVIEW_AFTER:-20}
       ACCOUNT_OUTBOX_BATCH_SIZE: ${ACCOUNT_OUTBOX_BATCH_SIZE:-100}
+      ACCOUNT_OUTBOX_POLL_DELAY_MS: ${ACCOUNT_OUTBOX_POLL_DELAY_MS:-100}
     depends_on:
       nacos:
         condition: service_healthy

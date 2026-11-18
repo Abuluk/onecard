@@ -1,0 +1,24 @@
+
+
+
+
+
+Describing Phase 2 performance Keycloak selection
+ [+] uses the development Keycloak for the main account issuer 404ms
+ [+] uses the isolated Keycloak for the performance account issuer 67ms
+ [+] rejects an issuer without a known matching Keycloak 16ms
+Describing Phase 2 k6 summary sanitization
+ [+] removes client credentials and bearer tokens while retaining performance metrics 197ms
+Describing Phase 2 development acceptance
+ [+] accepts the approved boundary and complete evidence 103ms
+ [+] rejects a successful HTTP run above the latency limit 11ms
+ [+] rejects missing metrics, dropped work and interrupted work 15ms
+ [+] rejects slow delivery and missing delivery evidence 12ms
+ [+] rejects incomplete load and ledger differences 11ms
+Describing Phase 2 remote sampling retry
+WARNING: Temporary SSH connection failure while sampling the remote Phase 2 run; retrying: Remote Phase 2 operation 
+failed: ssh: connect to host 192.0.2.1 port 22: Connection timed out
+ [+] retries a transient SSH connection timeout and returns the next sample 66ms
+ [+] does not retry a remote command failure 10ms
+Tests completed in 917ms
+Passed: 11 Failed: 0 Skipped: 0 Pending: 0 Inconclusive: 0

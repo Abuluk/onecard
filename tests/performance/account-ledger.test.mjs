@@ -43,6 +43,7 @@ test('distributes the complete load and refund originals evenly across four site
     }, { context });
   });
   await module.evaluate();
+  assert.deepEqual(Array.from(module.namespace.options.thresholds.http_req_duration || []), ['p(95)<=1000']);
   const setup = module.namespace.setup();
   for (let iteration = 0; iteration < 96000; iteration++) {
     execution.scenario.iterationInTest = iteration;

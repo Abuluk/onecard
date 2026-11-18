@@ -1,0 +1,16 @@
+accounts	COUNT(*)
+accounts	480
+operations	2400
+journals	960
+journal_lines	1920
+outbox_pending	0
+outbox_published	2400
+outbox_manual_review	0
+balance_mismatches	0
+unbalanced_journals	0
+operation_type	COUNT(*)
+BIND_CARD	480
+CREATE_ACCOUNT	480
+CREDIT	480
+DEBIT	480
+REGISTER_CARD	480

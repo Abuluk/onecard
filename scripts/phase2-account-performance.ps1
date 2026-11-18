@@ -5,8 +5,10 @@ param(
     [string] $PerformanceData,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')]
     [string] $AccountContainer = "onecard-dev-account-perf-phase2",
+    [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')]
+    [string] $RelayContainer = "onecard-dev-account-phase2",
     [ValidateRange(1, 65535)]
-    [int] $ManagementPort = 8082,
+    [int] $ManagementPort = 9085,
     [ValidateRange(1, 100000)]
     [int] $RatePerMinute = 3200,
     [ValidateRange(1, 10000)]
@@ -132,6 +134,13 @@ SELECT operation_type, COUNT(*) FROM account_operation GROUP BY operation_type O
 
 try {
     New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
+    $accountJar = (Invoke-Remote "docker exec $AccountContainer sha256sum /app/app.jar").Split(' ')[0]
+    $relayJar = (Invoke-Remote "docker exec $RelayContainer sha256sum /app/app.jar").Split(' ')[0]
+    if ($accountJar -notmatch '^[a-f0-9]{64}$' -or $accountJar -ne $relayJar) {
+        throw "API and relay JARs differ; deploy the same artifact before testing."
+    }
+    @("account=$AccountContainer", "relay=$RelayContainer", "jar_sha256=$accountJar") |
+        Set-Content -LiteralPath (Join-Path $outputDirectory "runtime.txt")
     $archiveHash = (Get-FileHash -LiteralPath $k6Archive -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($archiveHash -ne $k6Sha256) {
         throw "The local k6 2.3.0 archive is absent or does not match the pinned SHA-256."
@@ -308,6 +317,9 @@ try {
     $remoteRunStarted = $true
 
     $resourceLog = Join-Path $outputDirectory "resource-samples.csv"
+    $outboxLog = Join-Path $outputDirectory "outbox-samples.csv"
+    $outboxSamples = [Collections.Generic.List[object]]::new()
+    $outboxQuery = "SELECT CONCAT(COUNT(*), ',', COALESCE(ROUND(TIMESTAMPDIFF(MICROSECOND, MIN(occurred_at), CURRENT_TIMESTAMP(6))/1000000, 3), 0)) FROM account_outbox WHERE delivery_status = 'PENDING'"
     "time,sample_started_at,host_load,host_memory,account,oceanbase,rocketmq,hikari_metrics,gc_metrics" |
         Set-Content -LiteralPath $resourceLog
     $exitCode = $null
@@ -316,7 +328,7 @@ try {
         Start-Sleep -Seconds 10
         $sampleStarted = [DateTimeOffset]::Now.ToString("o")
         $sample = Invoke-Phase2WithTransientSshRetry -Operation {
-            Invoke-Remote "printf 'state='; if [ -f '$remoteExit' ]; then cat '$remoteExit'; else echo running; fi; printf 'host='; uptime; printf 'memory='; LC_ALL=C free -m | grep '^Mem:'; docker stats --no-stream --format '{{.Name}},{{.CPUPerc}},{{.MemUsage}}' $AccountContainer onecard-dev-onecard-oceanbase-1 onecard-dev-onecard-rocketmq-broker-1; printf 'hikari='; docker exec $AccountContainer wget -T 5 -q -O - http://127.0.0.1:${ManagementPort}/actuator/prometheus | grep '^hikaricp_connections_' | paste -sd ';' -; printf 'gc='; docker exec $AccountContainer wget -T 5 -q -O - http://127.0.0.1:${ManagementPort}/actuator/prometheus | grep -E '^jvm_gc_pause_seconds_(count|sum|max)' | paste -sd ';' -"
+            Invoke-Remote "printf 'state='; if [ -f '$remoteExit' ]; then cat '$remoteExit'; else echo running; fi; printf 'host='; uptime; printf 'memory='; LC_ALL=C free -m | grep '^Mem:'; docker stats --no-stream --format '{{.Name}},{{.CPUPerc}},{{.MemUsage}}' $AccountContainer onecard-dev-onecard-oceanbase-1 onecard-dev-onecard-rocketmq-broker-1; printf 'hikari='; docker exec $AccountContainer wget -T 5 -q -O - http://127.0.0.1:${ManagementPort}/actuator/prometheus | grep '^hikaricp_connections_' | paste -sd ';' -; printf 'gc='; docker exec $AccountContainer wget -T 5 -q -O - http://127.0.0.1:${ManagementPort}/actuator/prometheus | grep -E '^jvm_gc_pause_seconds_(count|sum|max)' | paste -sd ';' -; printf 'outbox='; docker exec onecard-dev-onecard-oceanbase-1 obclient -h127.0.0.1 -u root@onecard -P2881 -N onecard_account_perf -e `"$outboxQuery`""
         }
         $lines = @($sample -split "`r?`n")
         $state = ($lines | Where-Object { $_ -like "state=*" } | Select-Object -First 1)
@@ -336,6 +348,17 @@ try {
             }
         }
         $timestamp = [DateTimeOffset]::Now.ToString("o")
+        $outboxLine = $lines | Where-Object { $_ -like "outbox=*" } | Select-Object -First 1
+        if ($outboxLine -notmatch '^outbox=(\d+),(\d+(?:\.\d+)?)$') {
+            throw "Missing or invalid outbox delivery evidence."
+        }
+        $outboxSample = [pscustomobject]@{
+            time = $timestamp
+            pending = [long]$Matches[1]
+            oldest_seconds = [double]::Parse($Matches[2], [Globalization.CultureInfo]::InvariantCulture)
+        }
+        $outboxSamples.Add($outboxSample)
+        $outboxSample | Export-Csv -LiteralPath $outboxLog -NoTypeInformation -Append
         [pscustomobject]@{
             time = $timestamp
             sample_started_at = $sampleStarted
@@ -409,16 +432,14 @@ try {
     $durationSeconds = [int]($Duration.Substring(0, $Duration.Length - 1)) *
         @{ s = 1; m = 60; h = 3600 }[$Duration.Substring($Duration.Length - 1)]
     $expectedRequests = [math]::Ceiling($RatePerMinute * $durationSeconds / 60)
-    # k6 may schedule an iteration at the duration boundary when the count is integral.
-    $maxExpectedRequests = [math]::Floor($RatePerMinute * $durationSeconds / 60) + 1
-    $accepted = $exitCode -eq 0 -and $businessIterations.count -ge $expectedRequests -and
-        $businessIterations.count -le $maxExpectedRequests -and
-        $failedRate -lt 0.01 -and $droppedIterations -eq 0 -and
-        $checkPasses -gt 0 -and ($checkFailures / [double]($checkPasses + $checkFailures)) -lt 0.01
+    $accepted = Test-Phase2PerformanceAcceptance -Summary $summary -ExpectedRequests $expectedRequests `
+        -ExitCode $exitCode -InterruptedIterations $interruptedIterations `
+        -OutboxSamples $outboxSamples.ToArray() -DatabaseStats $lastDatabaseStats
+    $oldestPending = ($outboxSamples | Measure-Object -Property oldest_seconds -Maximum).Maximum
     $report = @(
         "# Stage 2 Account Business Performance",
         "",
-        "- HTTP/load thresholds: $(if ($accepted) { 'PASS' } else { 'FAIL' }); this alone is not stage acceptance.",
+        "- Development load, latency, delivery and ledger thresholds: $(if ($accepted) { 'PASS' } else { 'FAIL' }).",
         "- Workload: $RatePerMinute requests/minute across four sites; target debit/credit/refund pattern is 92/7/1 per 100 iterations. Short or interrupted runs may differ.",
         "- k6 VUs: preallocated $PreallocatedVus; maximum $MaxVus.",
         "- Scheduled: $($RatePerMinute) business requests/minute for $Duration; completed: $($businessIterations.count).",
@@ -426,18 +447,19 @@ try {
         "- Latency: p50=$([math]::Round([double]$summary.metrics.http_req_duration.med, 1)) ms, p95=$([math]::Round([double]$summary.metrics.http_req_duration.'p(95)', 1)) ms, p99=$([math]::Round([double]$summary.metrics.http_req_duration.'p(99)', 1)) ms.",
         "- HTTP failure rate: $([math]::Round($failedRate * 100, 4))%; checks: $checkPasses passed, $checkFailures failed; dropped iterations: $droppedIterations.",
         "- Interrupted iterations: $interruptedIterations; interrupted requests may still commit on the server.",
+        "- Outbox: oldest pending maximum $oldestPending seconds (limit 10); samples in outbox-samples.csv.",
         "- Environment: remote Docker on 192.168.0.41; account container $AccountContainer, Java 25; OceanBase 4.4.2; RocketMQ 5.3.1; k6 2.3.0.",
         "- Container-local management port: $ManagementPort; missing resource samples do not imply zero wait or errors.",
         "- Dataset: $datasetAccountCount synthetic accounts/cards and $datasetRefundCount refund originals supplied by the selected fixture file.",
         "- Distribution: uniform by site and across the accounts supplied for each site; no read workload.",
         "- Database invariant and outbox samples are in database-before.txt and database-after.txt; container/host samples are in resource-samples.csv.",
-        "- OpenAPI/SLA note: latency is reported only; no p95/p99 development threshold or approved financial maximum exists.",
+        "- Approved development limits: HTTP failure <1%, zero dropped/interrupted iterations, p95 <=1000 ms, oldest pending <=10 s, zero ledger differences. Formal acceptance also requires 30 minutes at 3200/min and separate recovery evidence. Production capacity and future business consumers belong to later stages.",
         "- Run ID: $runId"
     )
     $report | Set-Content -LiteralPath (Join-Path $outputDirectory "report.md")
     Write-Output "Performance report: $(Join-Path $outputDirectory 'report.md')"
     if (-not $accepted) {
-        throw "The Stage 2 account k6 run did not meet the scheduled load or HTTP thresholds."
+        throw "The Stage 2 run did not meet the approved load, latency, delivery or ledger thresholds."
     }
 } finally {
     if ($tunnel -and -not $tunnel.HasExited) {

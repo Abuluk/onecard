@@ -1,0 +1,3 @@
+account=onecard-dev-account-pool60-mgmt-phase2
+relay=onecard-dev-account-phase2
+jar_sha256=17608b3252fb940120960765963e2d1bf3f7790f76d2d8fc0a7244169be48091

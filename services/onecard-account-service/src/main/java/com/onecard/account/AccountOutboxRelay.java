@@ -47,7 +47,7 @@ public class AccountOutboxRelay {
         this.manualReviewAfter = manualReviewAfter;
     }
 
-    @Scheduled(fixedDelayString = "${onecard.outbox.poll-delay-ms:1000}")
+    @Scheduled(fixedDelayString = "${onecard.outbox.poll-delay-ms:100}")
     public void publishPending() {
         List<AccountOutboxEventWithAttempts> events = jdbc.query(
                 "SELECT event_id, operation_id, event_type, schema_version, aggregate_type, aggregate_id, "
