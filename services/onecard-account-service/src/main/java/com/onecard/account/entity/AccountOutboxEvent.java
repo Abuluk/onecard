@@ -1,4 +1,4 @@
-package com.onecard.account.service;
+package com.onecard.account.entity;
 
 import java.time.Instant;
 

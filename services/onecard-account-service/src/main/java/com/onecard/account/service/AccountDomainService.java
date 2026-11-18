@@ -23,10 +23,16 @@ import com.onecard.account.api.dto.ReservationStatus;
 import com.onecard.account.api.dto.ReservationVO;
 import com.onecard.account.api.dto.ReverseFundsDTO;
 import com.onecard.account.api.dto.SettleReservationDTO;
+import com.onecard.account.mapper.AccountQueryMapper;
+import com.onecard.account.mapper.AccountLedgerMapper;
+import com.onecard.account.mapper.AccountOperationMapper;
+import com.onecard.account.mapper.AccountOperationMapper.ExistingOperation;
+import com.onecard.account.mapper.AccountDataMapper;
+import com.onecard.account.mapper.AccountDataMapper.LockedBalance;
+import com.onecard.account.mapper.AccountDataMapper.ReservationRecord;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -37,8 +43,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.math.BigDecimal;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.HexFormat;
@@ -51,17 +55,19 @@ public class AccountDomainService {
     private static final String TOP_UP_CLEARING = "10000000-0000-4000-8000-000000000001";
     private static final String MERCHANT_SETTLEMENT = "10000000-0000-4000-8000-000000000002";
     private static final String REFUND_SUSPENSE = "10000000-0000-4000-8000-000000000003";
-    private static final RowMapper<AccountOperationVO> OPERATION_MAPPER = AccountDomainService::operation;
-    private static final RowMapper<AccountVO> ACCOUNT_MAPPER = AccountDomainService::account;
-    private static final RowMapper<CardVO> CARD_MAPPER = AccountDomainService::card;
-
-    private final JdbcTemplate jdbc;
+    private final AccountQueryMapper accountQueryMapper;
+    private final AccountOperationMapper operationMapper;
+    private final AccountLedgerMapper ledgerMapper;
+    private final AccountDataMapper dataMapper;
     private final TransactionTemplate transaction;
     private final ObjectMapper objectMapper;
 
     public AccountDomainService(
             JdbcTemplate jdbc, PlatformTransactionManager transactionManager, ObjectMapper objectMapper) {
-        this.jdbc = jdbc;
+        this.accountQueryMapper = new AccountQueryMapper(jdbc);
+        this.operationMapper = new AccountOperationMapper(jdbc);
+        this.ledgerMapper = new AccountLedgerMapper(jdbc);
+        this.dataMapper = new AccountDataMapper(jdbc);
         this.transaction = new TransactionTemplate(transactionManager);
         this.objectMapper = objectMapper;
     }
@@ -70,10 +76,7 @@ public class AccountDomainService {
         return idempotent(request.operationId(), "CREATE_ACCOUNT", List.of(actor, request), null,
                 AccountVO.class, operationId -> {
             UUID accountId = UUID.randomUUID();
-            jdbc.update("INSERT INTO account_record (account_id, subject_source, subject_ref, currency, status) "
-                            + "VALUES (?, ?, ?, 'CNY', 'ACTIVE')",
-                    accountId.toString(), request.subjectSource(), request.subjectRef());
-            jdbc.update("INSERT INTO account_balance (account_id) VALUES (?)", accountId.toString());
+            dataMapper.createAccount(accountId, request);
             createCustomerLedgerAccounts(accountId);
             AccountVO result = new AccountVO(accountId, request.subjectSource(), request.subjectRef(),
                     AccountStatus.ACTIVE, CurrencyCode.CNY);
@@ -85,21 +88,11 @@ public class AccountDomainService {
     }
 
     public AccountVO getAccount(UUID accountId) {
-        return one("SELECT account_id, subject_source, subject_ref, status, currency "
-                        + "FROM account_record WHERE account_id = ?",
-                ACCOUNT_MAPPER, accountId.toString(), "Account was not found");
+        return accountQueryMapper.findAccount(accountId).orElseThrow(() -> notFound("Account was not found"));
     }
 
     public AccountBalanceVO getBalance(UUID accountId) {
-        return jdbc.query("SELECT a.account_id, a.currency, b.book_balance, b.available_balance, b.reserved_balance "
-                        + "FROM account_record a JOIN account_balance b ON b.account_id = a.account_id "
-                        + "WHERE a.account_id = ?",
-                (rs, rowNum) -> new AccountBalanceVO(
-                        UUID.fromString(rs.getString("account_id")), CurrencyCode.valueOf(rs.getString("currency")),
-                        AccountMoney.format(rs.getBigDecimal("book_balance")),
-                        AccountMoney.format(rs.getBigDecimal("available_balance")),
-                        AccountMoney.format(rs.getBigDecimal("reserved_balance"))), accountId.toString())
-                .stream().findFirst().orElseThrow(() -> notFound("Account was not found"));
+        return dataMapper.findBalance(accountId).orElseThrow(() -> notFound("Account was not found"));
     }
 
     public AccountVO changeAccountStatus(UUID accountId, ChangeAccountStatusDTO request, String actor) {
@@ -108,8 +101,7 @@ public class AccountDomainService {
             AccountStatus current = lockAccount(accountId);
             requireAllowed(accountStatusTransition(current, request.targetStatus()), "Account status transition is invalid");
             if (request.targetStatus() == AccountStatus.CLOSED) ensureClosable(accountId, operationId);
-            jdbc.update("UPDATE account_record SET status = ?, updated_at = CURRENT_TIMESTAMP(6) WHERE account_id = ?",
-                    request.targetStatus().name(), accountId.toString());
+            dataMapper.updateAccountStatus(accountId, request.targetStatus());
             AccountVO result = getAccount(accountId);
             audit(operationId, actor, "ACCOUNT_STATUS_CHANGED", "ACCOUNT", accountId, request.reason(), "SUCCESS");
             enqueue(operationId, "ACCOUNT_STATUS_CHANGED", "ACCOUNT", accountId.toString(),
@@ -122,8 +114,7 @@ public class AccountDomainService {
         return idempotent(request.operationId(), "REGISTER_CARD", List.of(actor, request), null,
                 CardVO.class, operationId -> {
             UUID cardId = UUID.randomUUID();
-            jdbc.update("INSERT INTO card_record (card_id, issuer, token_hash, status) VALUES (?, ?, ?, 'ACTIVE')",
-                    cardId.toString(), request.issuer(), sha256(request.cardToken()));
+            dataMapper.createCard(cardId, request.issuer(), sha256(request.cardToken()));
             CardVO result = new CardVO(cardId, request.issuer(), CardStatus.ACTIVE, null);
             audit(operationId, actor, "CARD_REGISTERED", "CARD", cardId, null, "SUCCESS");
             enqueue(operationId, "CARD_REGISTERED", "CARD", cardId.toString(), result);
@@ -136,8 +127,7 @@ public class AccountDomainService {
                 CardVO.class, operationId -> {
             CardVO current = lockCard(cardId);
             requireAllowed(cardStatusTransition(current.status(), request.targetStatus()), "Card status transition is invalid");
-            jdbc.update("UPDATE card_record SET status = ?, updated_at = CURRENT_TIMESTAMP(6) WHERE card_id = ?",
-                    request.targetStatus().name(), cardId.toString());
+            dataMapper.updateCardStatus(cardId, request.targetStatus());
             CardVO result = cardById(cardId);
             audit(operationId, actor, "CARD_STATUS_CHANGED", "CARD", cardId, request.reason(), "SUCCESS");
             enqueue(operationId, "CARD_STATUS_CHANGED", "CARD", cardId.toString(), result);
@@ -156,11 +146,10 @@ public class AccountDomainService {
             requireAllowed(accountStatus == AccountStatus.ACTIVE, "Account must be active to bind a card");
             CardVO card = lockCard(cardId);
             requireAllowed(card.status() == CardStatus.ACTIVE, "Card must be active to bind an account");
-            if (jdbc.queryForList("SELECT card_id FROM account_card WHERE card_id = ?", cardId.toString()).size() > 0) {
+            if (dataMapper.hasCardBinding(cardId)) {
                 throw conflict("Card is already bound to an account");
             }
-            jdbc.update("INSERT INTO account_card (card_id, account_id) VALUES (?, ?)",
-                    cardId.toString(), accountId.toString());
+            dataMapper.bindCard(accountId, cardId);
             CardVO result = new CardVO(cardId, card.issuer(), card.status(), accountId);
             audit(operationId, actor, "CARD_BOUND", "CARD", cardId, request.reason(), "SUCCESS");
             enqueue(operationId, "CARD_BOUND", "CARD", cardId.toString(), result);
@@ -173,8 +162,7 @@ public class AccountDomainService {
                 Boolean.class, id -> {
             lockAccount(accountId);
             lockCard(cardId);
-            int removed = jdbc.update("DELETE FROM account_card WHERE account_id = ? AND card_id = ?",
-                    accountId.toString(), cardId.toString());
+            int removed = dataMapper.unbindCard(accountId, cardId);
             if (removed != 1) throw notFound("Card binding was not found");
             audit(id, actor, "CARD_UNBOUND", "CARD", cardId, reason, "SUCCESS");
             enqueue(id, "CARD_UNBOUND", "CARD", cardId.toString(), new BindingEvent(accountId, cardId));
@@ -190,9 +178,7 @@ public class AccountDomainService {
                     requireAllowed(status != AccountStatus.CLOSED, "Closed accounts cannot receive ordinary credits");
                     UUID journalId = UUID.randomUUID();
                     ensureCapacity(request.accountId(), amount, true);
-                    jdbc.update("UPDATE account_balance SET book_balance = book_balance + ?, "
-                                    + "available_balance = available_balance + ?, updated_at = CURRENT_TIMESTAMP(6) "
-                                    + "WHERE account_id = ?", amount, amount, request.accountId().toString());
+                    dataMapper.creditBalance(request.accountId(), amount);
                     AccountOperationVO result = operationResult(request.operationId(), request.accountId(),
                             AccountOperationType.CREDIT, amount, journalId);
                     postJournal(journalId, request.operationId(), request.accountId(), "CREDIT", null, amount,
@@ -215,9 +201,7 @@ public class AccountDomainService {
                     UUID journalId = UUID.randomUUID();
                     BigDecimal available = lockBalance(request.accountId()).available();
                     requireAllowed(available.compareTo(amount) >= 0, "Account has insufficient available balance");
-                    jdbc.update("UPDATE account_balance SET book_balance = book_balance - ?, "
-                                    + "available_balance = available_balance - ?, updated_at = CURRENT_TIMESTAMP(6) "
-                                    + "WHERE account_id = ?", amount, amount, request.accountId().toString());
+                    dataMapper.debitBalance(request.accountId(), amount);
                     AccountOperationVO result = operationResult(request.operationId(), request.accountId(),
                             AccountOperationType.DEBIT, amount, journalId);
                     postJournal(journalId, request.operationId(), request.accountId(), "DEBIT", null, amount,
@@ -233,26 +217,20 @@ public class AccountDomainService {
         return postFunds(request.operationId(), "REVERSAL", request, request.accountId(), amount, request.sourceType(),
                 request.sourceRef(), request.originalOperationId(), actor, () -> {
                     AccountStatus status = lockAccount(request.accountId());
-                    AccountOperationVO original = one("SELECT operation_id, account_id, operation_type, status, amount, "
-                                    + "'CNY' AS currency, journal_id FROM account_operation WHERE operation_id = ? FOR UPDATE",
-                            OPERATION_MAPPER, request.originalOperationId(), "Original operation was not found");
+                    AccountOperationVO original = dataMapper.findOperation(request.originalOperationId(), false, true);
+                    if (original == null) throw notFound("Original operation was not found");
                     requireAllowed(original.operationType() == AccountOperationType.DEBIT
                                     && original.status() == OperationStatus.POSTED
                                     && original.accountId().equals(request.accountId()),
                             "Only a posted debit for this account can be reversed");
-                    BigDecimal reversed = jdbc.queryForObject(
-                            "SELECT COALESCE(SUM(amount), 0.00) FROM account_operation "
-                                    + "WHERE original_operation_id = ? AND status = 'POSTED'",
-                            BigDecimal.class, request.originalOperationId());
+                    BigDecimal reversed = dataMapper.reversedAmount(request.originalOperationId());
                     requireAllowed(reversed.add(amount).compareTo(new BigDecimal(original.amount())) <= 0,
                             "Cumulative reversals exceed the original debit");
                     UUID journalId = UUID.randomUUID();
                     boolean suspense = status == AccountStatus.CLOSED;
                     if (!suspense) {
                         ensureCapacity(request.accountId(), amount, true);
-                        jdbc.update("UPDATE account_balance SET book_balance = book_balance + ?, "
-                                        + "available_balance = available_balance + ?, updated_at = CURRENT_TIMESTAMP(6) "
-                                        + "WHERE account_id = ?", amount, amount, request.accountId().toString());
+                        dataMapper.creditBalance(request.accountId(), amount);
                     }
                     AccountOperationVO result = operationResult(request.operationId(), request.accountId(),
                             AccountOperationType.REVERSAL, amount, journalId);
@@ -267,9 +245,9 @@ public class AccountDomainService {
     }
 
     public AccountOperationVO getOperation(String operationId) {
-        return one("SELECT operation_id, account_id, operation_type, status, amount, 'CNY' AS currency, journal_id "
-                        + "FROM account_operation WHERE operation_id = ? AND account_id IS NOT NULL",
-                OPERATION_MAPPER, operationId, "Account operation was not found");
+        AccountOperationVO operation = dataMapper.findOperation(operationId, true, false);
+        if (operation == null) throw notFound("Account operation was not found");
+        return operation;
     }
 
     public ReservationVO createReservation(CreateReservationDTO request, String actor) {
@@ -285,15 +263,10 @@ public class AccountDomainService {
             BigDecimal available = lockBalance(request.accountId()).available();
             requireAllowed(available.compareTo(amount) >= 0, "Account has insufficient available balance");
             UUID reservationId = UUID.randomUUID();
-            jdbc.update("UPDATE account_balance SET available_balance = available_balance - ?, "
-                            + "reserved_balance = reserved_balance + ?, updated_at = CURRENT_TIMESTAMP(6) "
-                            + "WHERE account_id = ?", amount, amount, request.accountId().toString());
-            jdbc.update("INSERT INTO account_reservation (reservation_id, operation_id, account_id, card_id, "
-                            + "device_id, currency, total_amount, remaining_amount, token_version, expires_at, status) "
-                            + "VALUES (?, ?, ?, ?, ?, 'CNY', ?, ?, ?, ?, 'ACTIVE')",
-                    reservationId.toString(), operationId, request.accountId().toString(), request.cardId().toString(),
-                    request.deviceId(), amount, amount, request.tokenVersion(), Timestamp.from(request.expiresAt()));
-            jdbc.update("UPDATE account_operation SET amount = ? WHERE operation_id = ?", amount, operationId);
+            dataMapper.reserveBalance(request.accountId(), amount);
+            dataMapper.createReservation(reservationId, operationId, request.accountId(), request.cardId(),
+                    request.deviceId(), amount, request.tokenVersion(), Timestamp.from(request.expiresAt()));
+            dataMapper.updateOperationAmount(operationId, amount);
             UUID journalId = UUID.randomUUID();
             postJournal(journalId, operationId, request.accountId(), "RESERVATION", null, amount,
                     customerLedger(request.accountId(), "CUSTOMER_AVAILABLE"),
@@ -321,8 +294,7 @@ public class AccountDomainService {
                             || current.status() == ReservationStatus.NEED_REVIEW,
                     "Reservation is already complete");
             if (request.decision() == ReservationDecision.NEED_REVIEW) {
-                jdbc.update("UPDATE account_reservation SET status = 'NEED_REVIEW', updated_at = CURRENT_TIMESTAMP(6) "
-                                + "WHERE reservation_id = ?", reservationId.toString());
+                dataMapper.markReservationForReview(reservationId);
                 ReservationVO result = reservationById(reservationId);
                 audit(operationId, actor, "RESERVATION_REVIEW_REQUIRED", "RESERVATION", reservationId,
                         request.reason(), "NEED_REVIEW");
@@ -339,15 +311,9 @@ public class AccountDomainService {
                     ? (released.signum() > 0 ? ReservationStatus.PARTIALLY_CLOSED : ReservationStatus.SETTLED)
                     : (released.signum() > 0 ? ReservationStatus.PARTIALLY_CLOSED : ReservationStatus.ACTIVE);
             lockBalance(current.accountId());
-            jdbc.update("UPDATE account_balance SET book_balance = book_balance - ?, "
-                            + "reserved_balance = reserved_balance - ?, updated_at = CURRENT_TIMESTAMP(6) "
-                            + "WHERE account_id = ?", amount, amount, current.accountId().toString());
-            jdbc.update("UPDATE account_reservation SET settled_amount = settled_amount + ?, remaining_amount = ?, "
-                            + "status = ?, updated_at = CURRENT_TIMESTAMP(6) WHERE reservation_id = ?",
-                    amount, newRemaining, nextStatus.name(), reservationId.toString());
-            jdbc.update("UPDATE account_operation SET amount = ?, source_type = 'OFFLINE_SETTLEMENT', "
-                            + "source_ref = ? WHERE operation_id = ?",
-                    amount, request.sourceRef(), operationId);
+            dataMapper.debitReservedBalance(current.accountId(), amount);
+            dataMapper.settleReservation(reservationId, amount, newRemaining, nextStatus);
+            dataMapper.updateOperationSource(operationId, amount, request.sourceRef());
             UUID journalId = UUID.randomUUID();
             postJournal(journalId, operationId, current.accountId(), "RESERVATION_SETTLEMENT", null, amount,
                     customerLedger(current.accountId(), "CUSTOMER_RESERVED"), MERCHANT_SETTLEMENT);
@@ -381,13 +347,9 @@ public class AccountDomainService {
                             ? ReservationStatus.PARTIALLY_CLOSED : ReservationStatus.RELEASED)
                     : ReservationStatus.PARTIALLY_CLOSED;
             lockBalance(current.accountId());
-            jdbc.update("UPDATE account_balance SET available_balance = available_balance + ?, "
-                            + "reserved_balance = reserved_balance - ?, updated_at = CURRENT_TIMESTAMP(6) "
-                            + "WHERE account_id = ?", amount, amount, current.accountId().toString());
-            jdbc.update("UPDATE account_reservation SET released_amount = released_amount + ?, remaining_amount = ?, "
-                            + "status = ?, updated_at = CURRENT_TIMESTAMP(6) WHERE reservation_id = ?",
-                    amount, newRemaining, nextStatus.name(), reservationId.toString());
-            jdbc.update("UPDATE account_operation SET amount = ? WHERE operation_id = ?", amount, operationId);
+            dataMapper.releaseBalance(current.accountId(), amount);
+            dataMapper.releaseReservation(reservationId, amount, newRemaining, nextStatus);
+            dataMapper.updateOperationAmount(operationId, amount);
             UUID journalId = UUID.randomUUID();
             postJournal(journalId, operationId, current.accountId(), "RESERVATION_RELEASE", null, amount,
                     customerLedger(current.accountId(), "CUSTOMER_RESERVED"),
@@ -408,9 +370,7 @@ public class AccountDomainService {
             BigDecimal amount, String sourceType, String sourceRef, String originalOperationId, String actor,
             FundsPosting posting) {
         return idempotent(operationId, type, List.of(actor, request), accountId.toString(), AccountOperationVO.class, id -> {
-            jdbc.update("UPDATE account_operation SET amount = ?, original_operation_id = ?, source_type = ?, "
-                            + "source_ref = ? WHERE operation_id = ?",
-                    amount, originalOperationId, sourceType, sourceRef, id);
+            dataMapper.updateOperationForFunds(id, amount, originalOperationId, sourceType, sourceRef);
             AccountOperationVO result = posting.post();
             return new IdempotentResult<>(result, accountId, amount, result.journalId());
         }).value();
@@ -421,27 +381,22 @@ public class AccountDomainService {
         String digest = sha256(writeJson(List.of(type, request)));
         try {
             return transaction.execute(status -> {
-                ExistingOperation existing = findOperation(operationId);
+                ExistingOperation existing = operationMapper.find(operationId);
                 if (existing != null) {
                     if (!existing.requestHash().equals(digest) || !existing.operationType().equals(type)) {
                         throw conflict("Operation identifier is already bound to different request content");
                     }
                     return readResult(existing.resultPayload(), resultType);
                 }
-                jdbc.update("INSERT INTO account_operation (operation_id, operation_type, request_hash, account_id, "
-                                + "status, result_payload) VALUES (?, ?, ?, ?, 'PROCESSING', '{}')",
-                        operationId, type, digest, accountId);
+                operationMapper.begin(operationId, type, digest, accountId);
                 IdempotentResult<T> result = work.apply(operationId);
-                jdbc.update("UPDATE account_operation SET status = ?, result_payload = ?, account_id = ?, "
-                                + "amount = COALESCE(?, amount), journal_id = COALESCE(?, journal_id) "
-                                + "WHERE operation_id = ?",
-                        result.status(), writeJson(result.value()),
+                operationMapper.complete(operationId, result.status(), writeJson(result.value()),
                         result.accountId() == null ? accountId : result.accountId().toString(),
-                        result.amount(), result.journalId() == null ? null : result.journalId().toString(), operationId);
+                        result.amount(), result.journalId() == null ? null : result.journalId().toString());
                 return result;
             });
         } catch (DuplicateKeyException exception) {
-            ExistingOperation existing = findOperation(operationId);
+            ExistingOperation existing = operationMapper.find(operationId);
             if (existing != null) {
                 if (!existing.requestHash().equals(digest) || !existing.operationType().equals(type)) {
                     throw conflict("Operation identifier is already bound to different request content");
@@ -450,14 +405,6 @@ public class AccountDomainService {
             }
             throw conflict("A unique account source or state constraint was violated");
         }
-    }
-
-    private ExistingOperation findOperation(String operationId) {
-        return jdbc.query("SELECT operation_type, request_hash, result_payload FROM account_operation "
-                        + "WHERE operation_id = ?",
-                (rs, rowNum) -> new ExistingOperation(
-                        rs.getString("operation_type"), rs.getString("request_hash"), rs.getString("result_payload")),
-                operationId).stream().findFirst().orElse(null);
     }
 
     private <T> IdempotentResult<T> readResult(String payload, Class<T> resultType) {
@@ -470,20 +417,17 @@ public class AccountDomainService {
     }
 
     private AccountStatus lockAccount(UUID accountId) {
-        return one("SELECT status FROM account_record WHERE account_id = ? FOR UPDATE",
-                (rs, rowNum) -> AccountStatus.valueOf(rs.getString(1)), accountId.toString(), "Account was not found");
+        AccountStatus status = dataMapper.lockAccount(accountId);
+        if (status == null) throw notFound("Account was not found");
+        return status;
     }
 
     private CardVO lockCard(UUID cardId) {
-        return one("SELECT c.card_id, c.issuer, c.status, ac.account_id FROM card_record c "
-                        + "LEFT JOIN account_card ac ON ac.card_id = c.card_id WHERE c.card_id = ? FOR UPDATE",
-                CARD_MAPPER, cardId.toString(), "Card was not found");
+        return accountQueryMapper.findCard(cardId, true).orElseThrow(() -> notFound("Card was not found"));
     }
 
     private CardVO cardById(UUID cardId) {
-        return one("SELECT c.card_id, c.issuer, c.status, ac.account_id FROM card_record c "
-                        + "LEFT JOIN account_card ac ON ac.card_id = c.card_id WHERE c.card_id = ?",
-                CARD_MAPPER, cardId.toString(), "Card was not found");
+        return accountQueryMapper.findCard(cardId, false).orElseThrow(() -> notFound("Card was not found"));
     }
 
     private ReservationVO reservationById(UUID reservationId) {
@@ -495,46 +439,26 @@ public class AccountDomainService {
     }
 
     private ReservationRecord reservationRecord(UUID reservationId, boolean lock) {
-        String sql = "SELECT reservation_id, account_id, card_id, device_id, total_amount, settled_amount, "
-                + "released_amount, remaining_amount, currency, token_version, expires_at, status "
-                + "FROM account_reservation WHERE reservation_id = ?" + (lock ? " FOR UPDATE" : "");
-        return one(sql, (rs, rowNum) -> {
-            ReservationVO view = new ReservationVO(
-                    UUID.fromString(rs.getString("reservation_id")), UUID.fromString(rs.getString("account_id")),
-                    UUID.fromString(rs.getString("card_id")), rs.getString("device_id"),
-                    AccountMoney.format(rs.getBigDecimal("total_amount")),
-                    AccountMoney.format(rs.getBigDecimal("remaining_amount")),
-                    CurrencyCode.valueOf(rs.getString("currency")), rs.getLong("token_version"),
-                    rs.getTimestamp("expires_at").toInstant(), ReservationStatus.valueOf(rs.getString("status")));
-            return new ReservationRecord(view, rs.getBigDecimal("settled_amount"), rs.getBigDecimal("released_amount"));
-        }, reservationId.toString(), "Reservation was not found");
+        ReservationRecord record = dataMapper.findReservation(reservationId, lock);
+        if (record == null) throw notFound("Reservation was not found");
+        return record;
     }
 
     private void ensureClosable(UUID accountId, String currentOperationId) {
         LockedBalance balance = lockBalance(accountId);
         BigDecimal book = balance.book();
         BigDecimal reserved = balance.reserved();
-        int activeReservations = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM account_reservation WHERE account_id = ? AND remaining_amount > 0",
-                Integer.class, accountId.toString());
-        int boundCards = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM account_card ac JOIN card_record c ON c.card_id = ac.card_id "
-                        + "WHERE ac.account_id = ? AND (c.status = 'ACTIVE' OR c.status = 'LOST' OR c.status = 'FROZEN')",
-                Integer.class, accountId.toString());
-        int pendingOperations = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM account_operation WHERE account_id = ? "
-                        + "AND operation_id <> ? AND (status = 'PROCESSING' OR status = 'NEED_REVIEW')",
-                Integer.class, accountId.toString(), currentOperationId);
+        int activeReservations = dataMapper.activeReservations(accountId);
+        int boundCards = dataMapper.boundCards(accountId);
+        int pendingOperations = dataMapper.pendingOperations(accountId, currentOperationId);
         requireAllowed(book.signum() == 0 && reserved.signum() == 0 && activeReservations == 0
                 && boundCards == 0 && pendingOperations == 0, "Account does not satisfy closure conditions");
     }
 
     private LockedBalance lockBalance(UUID accountId) {
-        return one("SELECT book_balance, available_balance, reserved_balance FROM account_balance "
-                        + "WHERE account_id = ? FOR UPDATE",
-                (rs, rowNum) -> new LockedBalance(rs.getBigDecimal("book_balance"),
-                        rs.getBigDecimal("available_balance"), rs.getBigDecimal("reserved_balance")),
-                accountId.toString(), "Account balance was not found");
+        LockedBalance balance = dataMapper.lockBalance(accountId);
+        if (balance == null) throw notFound("Account balance was not found");
+        return balance;
     }
 
     private void ensureCapacity(UUID accountId, BigDecimal amount, boolean includeBookBalance) {
@@ -548,31 +472,19 @@ public class AccountDomainService {
     }
 
     private void createCustomerLedgerAccounts(UUID accountId) {
-        jdbc.update("INSERT INTO ledger_account (ledger_account_id, account_type, account_id, currency) "
-                        + "VALUES (?, 'CUSTOMER_AVAILABLE', ?, 'CNY')",
-                UUID.randomUUID().toString(), accountId.toString());
-        jdbc.update("INSERT INTO ledger_account (ledger_account_id, account_type, account_id, currency) "
-                        + "VALUES (?, 'CUSTOMER_RESERVED', ?, 'CNY')",
-                UUID.randomUUID().toString(), accountId.toString());
+        ledgerMapper.createCustomerAccounts(accountId);
     }
 
     private String customerLedger(UUID accountId, String type) {
-        return one("SELECT ledger_account_id FROM ledger_account WHERE account_id = ? AND account_type = ?",
-                (rs, rowNum) -> rs.getString(1), accountId.toString(), type, "Customer ledger account was not found");
+        String ledger = ledgerMapper.findCustomerLedger(accountId, type);
+        if (ledger == null) throw notFound("Customer ledger account was not found");
+        return ledger;
     }
 
     private void postJournal(UUID journalId, String operationId, UUID accountId, String type,
             String originalOperationId, BigDecimal amount, String debitLedger, String creditLedger) {
-        jdbc.update("INSERT INTO account_journal (journal_id, operation_id, account_id, operation_type, "
-                        + "original_operation_id, amount, currency) VALUES (?, ?, ?, ?, ?, ?, 'CNY')",
-                journalId.toString(), operationId, accountId.toString(), type, originalOperationId, amount);
-        jdbc.update("INSERT INTO account_journal_line (journal_id, line_no, ledger_account_id, debit_amount, credit_amount) "
-                        + "VALUES (?, 1, ?, ?, ?), (?, 2, ?, ?, ?)",
-                journalId.toString(), debitLedger, amount, BigDecimal.ZERO,
-                journalId.toString(), creditLedger, BigDecimal.ZERO, amount);
-    }
-
-    private record LockedBalance(BigDecimal book, BigDecimal available, BigDecimal reserved) {
+        ledgerMapper.postJournal(journalId, operationId, accountId, type, originalOperationId, amount,
+                debitLedger, creditLedger);
     }
 
     private AccountOperationVO operationResult(String operationId, UUID accountId,
@@ -583,16 +495,11 @@ public class AccountDomainService {
 
     private void audit(String operationId, String actor, String action, String entityType, UUID entityId,
             String reason, String outcome) {
-        jdbc.update("INSERT INTO account_audit (audit_id, operation_id, actor_service, action, entity_type, "
-                        + "entity_id, reason, outcome, trace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                UUID.randomUUID().toString(), operationId, actor, action, entityType, entityId.toString(), reason,
-                outcome, org.slf4j.MDC.get("traceId"));
+        ledgerMapper.audit(operationId, actor, action, entityType, entityId, reason, outcome, org.slf4j.MDC.get("traceId"));
     }
 
     private void enqueue(String operationId, String eventType, String aggregateType, String aggregateId, Object payload) {
-        jdbc.update("INSERT INTO account_outbox (event_id, operation_id, event_type, schema_version, "
-                        + "aggregate_type, aggregate_id, payload) VALUES (?, ?, ?, 1, ?, ?, ?)",
-                UUID.randomUUID().toString(), operationId, eventType, aggregateType, aggregateId, writeJson(payload));
+        ledgerMapper.enqueue(operationId, eventType, aggregateType, aggregateId, writeJson(payload));
     }
 
     private static boolean accountStatusTransition(AccountStatus current, AccountStatus target) {
@@ -620,20 +527,6 @@ public class AccountDomainService {
         if (!allowed) throw conflict(reason);
     }
 
-    private <T> T one(String sql, RowMapper<T> mapper, Object parameter, String missingMessage) {
-        return one(sql, mapper, new Object[] {parameter}, missingMessage);
-    }
-
-    private <T> T one(String sql, RowMapper<T> mapper, String first, String second, String missingMessage) {
-        return one(sql, mapper, new Object[] {first, second}, missingMessage);
-    }
-
-    private <T> T one(String sql, RowMapper<T> mapper, Object[] parameters, String missingMessage) {
-        List<T> rows = jdbc.query(sql, mapper, parameters);
-        if (rows.isEmpty()) throw notFound(missingMessage);
-        return rows.getFirst();
-    }
-
     private String writeJson(Object value) {
         try {
             return objectMapper.writeValueAsString(value);
@@ -651,26 +544,6 @@ public class AccountDomainService {
         }
     }
 
-    private static AccountVO account(ResultSet rs, int rowNum) throws SQLException {
-        return new AccountVO(UUID.fromString(rs.getString("account_id")), rs.getString("subject_source"),
-                rs.getString("subject_ref"), AccountStatus.valueOf(rs.getString("status")),
-                CurrencyCode.valueOf(rs.getString("currency")));
-    }
-
-    private static CardVO card(ResultSet rs, int rowNum) throws SQLException {
-        String accountId = rs.getString("account_id");
-        return new CardVO(UUID.fromString(rs.getString("card_id")), rs.getString("issuer"),
-                CardStatus.valueOf(rs.getString("status")), accountId == null ? null : UUID.fromString(accountId));
-    }
-
-    private static AccountOperationVO operation(ResultSet rs, int rowNum) throws SQLException {
-        String journalId = rs.getString("journal_id");
-        String amount = rs.getString("amount");
-        return new AccountOperationVO(rs.getString("operation_id"), UUID.fromString(rs.getString("account_id")),
-                AccountOperationType.valueOf(rs.getString("operation_type")),
-                OperationStatus.valueOf(rs.getString("status")), amount,
-                CurrencyCode.valueOf(rs.getString("currency")), journalId == null ? null : UUID.fromString(journalId));
-    }
 
     private static ResponseStatusException conflict(String message) {
         return new ResponseStatusException(HttpStatus.CONFLICT, message);
@@ -680,16 +553,10 @@ public class AccountDomainService {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, message);
     }
 
-    private record ExistingOperation(String operationType, String requestHash, String resultPayload) {
-    }
-
     private record IdempotentResult<T>(T value, UUID accountId, BigDecimal amount, UUID journalId, String status) {
         private IdempotentResult(T value, UUID accountId, BigDecimal amount, UUID journalId) {
             this(value, accountId, amount, journalId, "POSTED");
         }
-    }
-
-    private record ReservationRecord(ReservationVO view, BigDecimal settledAmount, BigDecimal releasedAmount) {
     }
 
     private record BindingEvent(UUID accountId, UUID cardId) {

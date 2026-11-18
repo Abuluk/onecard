@@ -1,7 +1,7 @@
 package com.onecard.account.config;
 
 import com.onecard.account.service.AccountEventPublisher;
-import com.onecard.account.service.AccountOutboxEvent;
+import com.onecard.account.entity.AccountOutboxEvent;
 
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
 import org.apache.rocketmq.client.producer.SendResult;
