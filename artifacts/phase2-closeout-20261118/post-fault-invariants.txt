@@ -1,5 +1,0 @@
-missing_event	0
-missing_journal	0
-unbalanced_journals	0
-balance_mismatches	0
-pending_or_review	0

@@ -1,5 +1,0 @@
-time="2026-11-15T17:12:31+08:00" level=warning msg="Insufficient VUs, reached 1000 active VUs and cannot initialize more" executor=constant-arrival-rate scenario=account_business_mix
-time="2026-11-15T17:13:26+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.8:8082/api/account/internal/v1/funds/debits\": request timeout"
-time="2026-11-15T17:13:42+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.8:8082/api/account/internal/v1/funds/debits\": request timeout"
-time="2026-11-15T17:13:46+08:00" level=warning msg="Request Failed" error="Post \"http://172.18.0.8:8082/api/account/internal/v1/funds/debits\": request timeout"
-time="2026-11-15T17:14:11+08:00" level=error msg="test run was aborted because k6 received a 'interrupt' signal"

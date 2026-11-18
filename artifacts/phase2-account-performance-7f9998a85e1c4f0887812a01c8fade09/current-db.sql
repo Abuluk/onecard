@@ -1,2 +1,0 @@
-SELECT COUNT(*) AS pending FROM onecard_account_perf.account_outbox WHERE delivery_status = 'PENDING';
-SELECT count(*) AS active, min(time) AS min_seconds, max(time) AS max_seconds FROM information_schema.processlist WHERE command = 'Query';

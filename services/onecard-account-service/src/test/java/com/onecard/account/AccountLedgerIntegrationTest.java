@@ -1,20 +1,25 @@
 package com.onecard.account;
 
-import com.onecard.account.api.AccountOperationVO;
-import com.onecard.account.api.AccountStatus;
-import com.onecard.account.api.BindCardDTO;
-import com.onecard.account.api.ChangeAccountStatusDTO;
-import com.onecard.account.api.CreateAccountDTO;
-import com.onecard.account.api.CreateReservationDTO;
-import com.onecard.account.api.CreditFundsDTO;
-import com.onecard.account.api.CurrencyCode;
-import com.onecard.account.api.DebitFundsDTO;
-import com.onecard.account.api.RegisterCardDTO;
-import com.onecard.account.api.ReleaseReservationDTO;
-import com.onecard.account.api.ReservationDecision;
-import com.onecard.account.api.ReservationStatus;
-import com.onecard.account.api.ReverseFundsDTO;
-import com.onecard.account.api.SettleReservationDTO;
+import com.onecard.account.service.AccountDomainService;
+import com.onecard.account.service.AccountLedgerReconciliationService;
+import com.onecard.account.service.AccountOutboxRelay;
+import com.onecard.account.service.AccountEventPublisher;
+
+import com.onecard.account.api.dto.AccountOperationVO;
+import com.onecard.account.api.dto.AccountStatus;
+import com.onecard.account.api.dto.BindCardDTO;
+import com.onecard.account.api.dto.ChangeAccountStatusDTO;
+import com.onecard.account.api.dto.CreateAccountDTO;
+import com.onecard.account.api.dto.CreateReservationDTO;
+import com.onecard.account.api.dto.CreditFundsDTO;
+import com.onecard.account.api.dto.CurrencyCode;
+import com.onecard.account.api.dto.DebitFundsDTO;
+import com.onecard.account.api.dto.RegisterCardDTO;
+import com.onecard.account.api.dto.ReleaseReservationDTO;
+import com.onecard.account.api.dto.ReservationDecision;
+import com.onecard.account.api.dto.ReservationStatus;
+import com.onecard.account.api.dto.ReverseFundsDTO;
+import com.onecard.account.api.dto.SettleReservationDTO;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -1048,7 +1053,7 @@ class AccountLedgerIntegrationTest {
         var reservation = accountService.createReservation(request, "transaction");
         assertThat(accountService.createReservation(request, "transaction")).isEqualTo(reservation);
         assertThat(accountService.getOperation("reserve-1").operationType())
-                .isEqualTo(com.onecard.account.api.AccountOperationType.RESERVATION);
+                .isEqualTo(com.onecard.account.api.dto.AccountOperationType.RESERVATION);
         assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("4.00");
         assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("6.00");
 
@@ -1056,7 +1061,7 @@ class AccountLedgerIntegrationTest {
                 "review-1", "offline-tx-1", ReservationDecision.NEED_REVIEW, "2.00", "Risk review"), "device");
         assertThat(reviewed.status()).isEqualTo(ReservationStatus.NEED_REVIEW);
         var reviewOperation = accountService.getOperation("review-1");
-        assertThat(reviewOperation.status()).isEqualTo(com.onecard.account.api.OperationStatus.NEED_REVIEW);
+        assertThat(reviewOperation.status()).isEqualTo(com.onecard.account.api.dto.OperationStatus.NEED_REVIEW);
         assertThat(reviewOperation.journalId()).isNull();
         assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("6.00");
 
@@ -1065,7 +1070,7 @@ class AccountLedgerIntegrationTest {
         var settled = accountService.settleReservation(reservation.reservationId(), new SettleReservationDTO(
                 "settle-1", "offline-tx-1", ReservationDecision.POSTED, "5.00", "Review approved"), "transaction");
         assertThat(accountService.getOperation("settle-1").operationType())
-                .isEqualTo(com.onecard.account.api.AccountOperationType.RESERVATION_SETTLEMENT);
+                .isEqualTo(com.onecard.account.api.dto.AccountOperationType.RESERVATION_SETTLEMENT);
 
         assertThat(settled.remainingAmount()).isEqualTo("0.00");
         assertThat(settled.status()).isEqualTo(ReservationStatus.PARTIALLY_CLOSED);
@@ -1128,13 +1133,13 @@ class AccountLedgerIntegrationTest {
         }
     }
 
-    private com.onecard.account.api.AccountVO createAccount() {
+    private com.onecard.account.api.dto.AccountVO createAccount() {
         String subject = "subject-" + UUID.randomUUID();
         return accountService.createAccount(new CreateAccountDTO(
                 "create-" + UUID.randomUUID(), "campus-directory", subject, CurrencyCode.CNY), "card-admin");
     }
 
-    private com.onecard.account.api.CardVO registerAndBind(UUID accountId) {
+    private com.onecard.account.api.dto.CardVO registerAndBind(UUID accountId) {
         var card = accountService.registerCard(new RegisterCardDTO(
                 "register-" + UUID.randomUUID(), "campus-issuer", "opaque-token-" + UUID.randomUUID()), "card-admin");
         return accountService.bindCard(accountId, card.cardId(),

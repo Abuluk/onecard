@@ -1,7 +1,9 @@
 package com.onecard.account;
 
-import com.onecard.account.api.CreateReservationDTO;
-import com.onecard.account.api.CurrencyCode;
+import com.onecard.account.service.AccountDomainService;
+
+import com.onecard.account.api.dto.CreateReservationDTO;
+import com.onecard.account.api.dto.CurrencyCode;
 import com.zaxxer.hikari.HikariDataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
