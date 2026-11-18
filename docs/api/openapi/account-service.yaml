@@ -15,6 +15,8 @@ tags:
     description: Idempotent stored-value posting and reversal operations.
   - name: Operations
     description: Resolve the durable result of an account operation.
+  - name: Development probes
+    description: Diagnostics available only under the dev profile and controlled by configuration.
 paths:
   /api/account/internal/v1/accounts:
     post:
@@ -1201,6 +1203,93 @@ paths:
           httpStatus: 409
           meaning: The release conflicts with the remaining reservation or account state.
           trigger: The amount exceeds remaining value or the account is closed.
+          retryable: false
+  /internal/dev/config-probe:
+    get:
+      operationId: readAccountConfigProbe
+      summary: Read the development configuration probe
+      description: Available without authentication only when the dev profile is active and onecard.dev.config-probe.enabled is true. Returns onecard.dev.config-probe.value, or unset when that value is not configured. When the probe is not enabled, the security policy denies access.
+      tags: [Development probes]
+      security: []
+      responses:
+        '200':
+          description: The current development configuration probe value.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [value]
+                properties:
+                  value:
+                    type: string
+                    description: Current configured probe value, or unset when no value is configured.
+              example:
+                value: unset
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation returns one configuration value and is not paginated.
+      x-onecard-idempotency:
+        mode: not_applicable
+        description: This diagnostic operation only reads configuration.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: The request was not authenticated.
+          trigger: The probe is disabled and no valid access token is supplied, or a supplied bearer token is invalid.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: Access to the probe is denied.
+          trigger: The probe is disabled and an authenticated caller requests it.
+          retryable: false
+  /internal/dev/service-auth-probe:
+    get:
+      operationId: verifyAccountServiceAuthentication
+      summary: Verify development service authentication
+      description: Available only when the dev profile is active and onecard.dev.service-auth-probe.enabled is true. Requires the balance.read scope and an approved balance-read caller. When the probe is not enabled, the security policy denies access.
+      tags: [Development probes]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.balance.read
+      responses:
+        '200':
+          description: The service caller passed authentication and authorization.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [authenticated]
+                    description: Confirmation that the service caller was authenticated and authorized.
+              example:
+                status: authenticated
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+      x-onecard-pagination:
+        applicable: false
+        description: This operation returns one authentication result and is not paginated.
+      x-onecard-idempotency:
+        mode: not_applicable
+        description: This diagnostic operation does not change account state.
+      x-onecard-error-codes:
+        - code: AUTHENTICATION_REQUIRED
+          httpStatus: 401
+          meaning: A valid service access token is required.
+          trigger: The request has no valid token for the account service audience.
+          retryable: false
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: The caller is not authorized to use the probe.
+          trigger: The probe is disabled, or the token lacks balance.read or an approved caller identity.
           retryable: false
 components:
   parameters:
