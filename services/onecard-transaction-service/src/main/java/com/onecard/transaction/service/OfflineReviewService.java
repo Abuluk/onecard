@@ -12,15 +12,19 @@ import com.onecard.risk.api.dto.RiskDecision;
 import com.onecard.risk.api.dto.RiskDecisionVO;
 import com.onecard.risk.api.dto.RiskTransactionMode;
 import com.onecard.transaction.dto.OfflineAcceptedDTO;
+import com.onecard.transaction.dto.OfflineReviewResultDTO;
 import com.onecard.transaction.entity.OfflineTransaction;
 import com.onecard.transaction.mapper.OfflineTransactionMapper;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Objects;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @Validated
@@ -59,6 +63,37 @@ public class OfflineReviewService {
             throw new BizException("VALIDATION_ERROR", "Invalid offline recovery cursor or batch size");
         }
         return mapper.pendingAfter(operationId, limit);
+    }
+
+    @Transactional
+    public OfflineTransaction applyReviewResult(@Valid @NotNull OfflineReviewResultDTO event) {
+        if ((event.decision() == OfflineReviewResultDTO.Decision.APPROVED) != (event.journalId() != null)) {
+            throw new BizException("VALIDATION_ERROR", "Review result journal does not match decision");
+        }
+        OfflineTransaction current = mapper.find(event.offlineOperationId(), true);
+        if (current == null) throw new BizException("NOT_FOUND", "Offline operation was not found");
+        if (!current.reservationId().equals(event.reservationId()) || current.amount().compareTo(event.amount()) != 0) {
+            throw new BizException("IDEMPOTENCY_CONFLICT", "Review result content conflict");
+        }
+        OfflineReviewResultDTO existing = mapper.findReviewResult(event.eventId());
+        if (existing != null) {
+            if (!sameReviewResult(existing, event)) throw new BizException("IDEMPOTENCY_CONFLICT", "Review event content conflict");
+            return current;
+        }
+        if (current.state() != OfflineTransaction.State.NEED_REVIEW) {
+            throw new BizException("REVIEW_NOT_READY", "Offline operation is not ready for review result");
+        }
+        mapper.insertReviewResult(event);
+        mapper.transition(current.operationId(), current.state(), event.decision() == OfflineReviewResultDTO.Decision.APPROVED
+                ? OfflineTransaction.State.POSTED : OfflineTransaction.State.COMPENSATING, current.riskReason());
+        return require(current.operationId());
+    }
+
+    private static boolean sameReviewResult(OfflineReviewResultDTO first, OfflineReviewResultDTO second) {
+        return first.eventId().equals(second.eventId()) && first.reviewOperationId().equals(second.reviewOperationId())
+                && first.offlineOperationId().equals(second.offlineOperationId()) && first.reservationId().equals(second.reservationId())
+                && first.amount().compareTo(second.amount()) == 0 && first.decision() == second.decision()
+                && Objects.equals(first.journalId(), second.journalId());
     }
 
     private void hold(OfflineTransaction current) {

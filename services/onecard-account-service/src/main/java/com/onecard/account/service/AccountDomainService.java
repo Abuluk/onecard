@@ -31,6 +31,10 @@ import com.onecard.account.mapper.AccountOperationMapper;
 import com.onecard.account.mapper.AccountOperationMapper.ExistingOperation;
 import com.onecard.account.mapper.AccountDataMapper;
 import com.onecard.account.mapper.AccountReviewHoldMapper;
+import com.onecard.account.dto.ReviewHoldDTO;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import com.onecard.account.mapper.AccountDataMapper.LockedBalance;
 import com.onecard.account.mapper.AccountDataMapper.ReservationRecord;
 import org.springframework.dao.DuplicateKeyException;
@@ -40,6 +44,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.validation.annotation.Validated;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -53,6 +58,7 @@ import java.util.List;
 import java.util.UUID;
 
 @Service
+@Validated
 public class AccountDomainService {
 
     private static final String TOP_UP_CLEARING = "10000000-0000-4000-8000-000000000001";
@@ -67,12 +73,13 @@ public class AccountDomainService {
     private final ObjectMapper objectMapper;
 
     public AccountDomainService(
-            JdbcTemplate jdbc, PlatformTransactionManager transactionManager, ObjectMapper objectMapper) {
+            JdbcTemplate jdbc, AccountReviewHoldMapper reviewHoldMapper,
+            PlatformTransactionManager transactionManager, ObjectMapper objectMapper) {
         this.accountQueryMapper = new AccountQueryMapper(jdbc);
         this.operationMapper = new AccountOperationMapper(jdbc);
         this.ledgerMapper = new AccountLedgerMapper(jdbc);
         this.dataMapper = new AccountDataMapper(jdbc);
-        this.reviewHoldMapper = new AccountReviewHoldMapper(jdbc);
+        this.reviewHoldMapper = reviewHoldMapper;
         this.transaction = new TransactionTemplate(transactionManager);
         this.objectMapper = objectMapper;
     }
@@ -381,6 +388,51 @@ public class AccountDomainService {
         }).value();
     }
 
+    public ReservationVO reviewHold(@Valid @NotNull ReviewHoldDTO request, @NotBlank String actor) {
+        return idempotent(request.operationId(), "RESERVATION_SETTLEMENT", List.of(actor, request), null,
+                ReservationVO.class, operationId -> {
+            var snapshot = reviewHoldMapper.find(request.holdOperationId(), false);
+            if (snapshot == null) throw notFound("Review allocation was not found");
+            ReservationVO reservation = reservationById(snapshot.reservationId());
+            AccountStatus accountStatus = lockAccount(reservation.accountId());
+            requireAllowed(accountStatus != AccountStatus.CLOSED, "Closed accounts cannot settle reservations");
+            ReservationRecord record = lockReservation(snapshot.reservationId());
+            var hold = reviewHoldMapper.find(request.holdOperationId(), true);
+            requireAllowed(hold != null && "PENDING".equals(hold.status()), "Review allocation is already resolved");
+            requireAllowed(record.view().status() == ReservationStatus.NEED_REVIEW, "Reservation is not awaiting review");
+            String decision = request.decision() == ReviewHoldDTO.Decision.APPROVE ? "APPROVED" : "COMPENSATING";
+            requireAllowed(reviewHoldMapper.resolve(request.holdOperationId(), operationId, decision) == 1,
+                    "Review allocation is already resolved");
+            if (request.decision() == ReviewHoldDTO.Decision.REJECT) {
+                ReservationVO result = reservationById(snapshot.reservationId());
+                audit(operationId, actor, "RESERVATION_REVIEW_REJECTED", "RESERVATION", snapshot.reservationId(),
+                        request.reason(), "COMPENSATING");
+                enqueue(operationId, "RESERVATION_REVIEW_REJECTED", "RESERVATION", snapshot.reservationId().toString(),
+                        new ReviewHoldEvent(request.holdOperationId(), snapshot.reservationId(), hold.amount(), decision, null));
+                return new IdempotentResult<>(result, reservation.accountId(), hold.amount(), null, "NEED_REVIEW");
+            }
+            BigDecimal remaining = new BigDecimal(record.view().remainingAmount()).subtract(hold.amount());
+            requireAllowed(remaining.signum() >= 0, "Review allocation exceeds remaining reservation");
+            BigDecimal unresolved = reviewHoldMapper.heldAmount(snapshot.reservationId());
+            ReservationStatus next = unresolved.signum() > 0 ? ReservationStatus.NEED_REVIEW
+                    : remaining.signum() == 0
+                            ? (record.releasedAmount().signum() > 0 ? ReservationStatus.PARTIALLY_CLOSED : ReservationStatus.SETTLED)
+                            : (record.releasedAmount().signum() > 0 ? ReservationStatus.PARTIALLY_CLOSED : ReservationStatus.ACTIVE);
+            lockBalance(reservation.accountId());
+            dataMapper.debitReservedBalance(reservation.accountId(), hold.amount());
+            dataMapper.settleReservation(snapshot.reservationId(), hold.amount(), remaining, next);
+            UUID journalId = UUID.randomUUID();
+            postJournal(journalId, operationId, reservation.accountId(), "RESERVATION_SETTLEMENT", null, hold.amount(),
+                    customerLedger(reservation.accountId(), "CUSTOMER_RESERVED"), MERCHANT_SETTLEMENT);
+            ReservationVO result = reservationById(snapshot.reservationId());
+            audit(operationId, actor, "RESERVATION_REVIEW_APPROVED", "RESERVATION", snapshot.reservationId(),
+                    request.reason(), "POSTED");
+            enqueue(operationId, "RESERVATION_REVIEW_APPROVED", "RESERVATION", snapshot.reservationId().toString(),
+                    new ReviewHoldEvent(request.holdOperationId(), snapshot.reservationId(), hold.amount(), decision, journalId));
+            return new IdempotentResult<>(result, reservation.accountId(), hold.amount(), journalId);
+        }).value();
+    }
+
     public ReservationVO releaseReservation(UUID reservationId, ReleaseReservationDTO request, String actor) {
         BigDecimal amount = AccountMoney.parsePositive(request.amount());
         return idempotent(request.operationId(), "RESERVATION_RELEASE", List.of(actor, reservationId, request), null,
@@ -610,6 +662,9 @@ public class AccountDomainService {
     private static ResponseStatusException notFound(String message) {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, message);
     }
+
+    private record ReviewHoldEvent(String holdOperationId, UUID reservationId, BigDecimal amount, String decision,
+            UUID journalId) { }
 
     private record IdempotentResult<T>(T value, UUID accountId, BigDecimal amount, UUID journalId, String status) {
         private IdempotentResult(T value, UUID accountId, BigDecimal amount, UUID journalId) {

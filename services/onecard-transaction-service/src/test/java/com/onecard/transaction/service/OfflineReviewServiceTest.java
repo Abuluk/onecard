@@ -17,6 +17,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.aop.framework.ProxyFactory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -45,7 +49,10 @@ class OfflineReviewServiceTest {
         account = mock(AccountServiceClient.class);
         risk = mock(TransactionRiskGate.class);
         mapper = new OfflineTransactionMapper(new JdbcTemplate(source));
-        service = new OfflineReviewService(mapper, account, risk);
+        var target = new OfflineReviewService(mapper, account, risk);
+        var proxy = new ProxyFactory(target);
+        proxy.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(source), new AnnotationTransactionAttributeSource()));
+        service = (OfflineReviewService) proxy.getProxy();
         request = new OfflineAcceptedDTO(UUID.randomUUID().toString(), "campus", UUID.randomUUID().toString(), 1L, UUID.randomUUID(),
                 UUID.randomUUID(), UUID.randomUUID(), "2.00", CurrencyCode.CNY, 3L,
                 Instant.parse("2026-11-19T02:00:00Z"));
@@ -129,6 +136,63 @@ class OfflineReviewServiceTest {
         assertThat(mapper.claimRecovery(request.operationId(), now, now.plusSeconds(30))).isFalse();
         assertThat(mapper.claimRecovery(request.operationId(), now.plusSeconds(31), now.plusSeconds(61))).isTrue();
         assertThat(mapper.completeRecovery(request.operationId(), now.plusSeconds(30), now)).isFalse();
+    }
+
+    @Test
+    void approvedAccountReviewIsRecordedOnceAndRejectsConflictingEvidence() {
+        service.register(request);
+        when(account.getReservation(request.reservationId())).thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.ACTIVE)));
+        when(account.settleReservation(eq(request.reservationId()), any()))
+                .thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.NEED_REVIEW)));
+        when(risk.evaluate(any())).thenReturn(Result.success(new RiskDecisionVO(request.operationId(),
+                RiskDecision.NEED_REVIEW, "DEVICE_EVIDENCE_UNVERIFIED", 1, request.occurredAt(), false)));
+        service.advance(request.operationId());
+        service.advance(request.operationId());
+        UUID journal = UUID.randomUUID();
+        var event = new com.onecard.transaction.dto.OfflineReviewResultDTO("event-1", "review-op-1",
+                request.operationId(), request.reservationId(), new java.math.BigDecimal(request.amount()),
+                com.onecard.transaction.dto.OfflineReviewResultDTO.Decision.APPROVED, journal);
+        assertThat(service.applyReviewResult(event).state()).isEqualTo(OfflineTransaction.State.POSTED);
+        assertThat(service.applyReviewResult(event).state()).isEqualTo(OfflineTransaction.State.POSTED);
+        var changed = new com.onecard.transaction.dto.OfflineReviewResultDTO("event-1", "review-op-1",
+                request.operationId(), request.reservationId(), new java.math.BigDecimal("3.00"),
+                com.onecard.transaction.dto.OfflineReviewResultDTO.Decision.APPROVED, journal);
+        assertThatThrownBy(() -> service.applyReviewResult(changed)).hasMessageContaining("conflict");
+    }
+
+    @Test
+    void reviewEventBeforeRiskDecisionIsRetriedWithoutBeingConsumed() {
+        service.register(request);
+        var event = new com.onecard.transaction.dto.OfflineReviewResultDTO("event-early", "review-op",
+                request.operationId(), request.reservationId(), new java.math.BigDecimal(request.amount()),
+                com.onecard.transaction.dto.OfflineReviewResultDTO.Decision.COMPENSATING, null);
+        assertThatThrownBy(() -> service.applyReviewResult(event)).hasMessageContaining("not ready");
+        assertThat(service.pendingAfter("", 1000)).extracting(OfflineTransaction::operationId).contains(request.operationId());
+    }
+
+    @Test
+    void concurrentDuplicateReviewEventsProduceOneResult() throws Exception {
+        service.register(request);
+        when(account.getReservation(request.reservationId())).thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.ACTIVE)));
+        when(account.settleReservation(eq(request.reservationId()), any()))
+                .thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.NEED_REVIEW)));
+        when(risk.evaluate(any())).thenReturn(Result.success(new RiskDecisionVO(request.operationId(),
+                RiskDecision.NEED_REVIEW, "DEVICE_EVIDENCE_UNVERIFIED", 1, request.occurredAt(), false)));
+        service.advance(request.operationId());
+        service.advance(request.operationId());
+        var event = new com.onecard.transaction.dto.OfflineReviewResultDTO("concurrent-event", "review-op",
+                request.operationId(), request.reservationId(), new java.math.BigDecimal(request.amount()),
+                com.onecard.transaction.dto.OfflineReviewResultDTO.Decision.COMPENSATING, null);
+        var ready = new java.util.concurrent.CountDownLatch(2);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> { ready.countDown(); start.await(); return service.applyReviewResult(event); });
+            var second = executor.submit(() -> { ready.countDown(); start.await(); return service.applyReviewResult(event); });
+            assertThat(ready.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            assertThat(first.get(20, java.util.concurrent.TimeUnit.SECONDS).state()).isEqualTo(OfflineTransaction.State.COMPENSATING);
+            assertThat(second.get(20, java.util.concurrent.TimeUnit.SECONDS).state()).isEqualTo(OfflineTransaction.State.COMPENSATING);
+        }
     }
 
     private ReservationVO reservation(UUID accountId, ReservationStatus status) {

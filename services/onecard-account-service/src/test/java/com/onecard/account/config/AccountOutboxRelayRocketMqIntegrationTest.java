@@ -71,7 +71,7 @@ class AccountOutboxRelayRocketMqIntegrationTest {
         Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load().migrate();
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var transactionManager = new DataSourceTransactionManager(dataSource);
-        AccountDomainService accountService = new AccountDomainService(jdbc,
+        AccountDomainService accountService = new AccountDomainService(jdbc, new com.onecard.account.mapper.AccountReviewHoldMapper(jdbc),
                 transactionManager, JsonMapper.builder().build());
 
         var account = accountService.createAccount(new CreateAccountDTO(
@@ -160,7 +160,7 @@ class AccountOutboxRelayRocketMqIntegrationTest {
         }
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         var transactionManager = new DataSourceTransactionManager(dataSource);
-        var accountService = new AccountDomainService(jdbc, transactionManager, JsonMapper.builder().build());
+        var accountService = new AccountDomainService(jdbc, new com.onecard.account.mapper.AccountReviewHoldMapper(jdbc), transactionManager, JsonMapper.builder().build());
         String accountOperationId = "fault-account-" + suffix;
         var account = accountService.createAccount(new CreateAccountDTO(accountOperationId,
                 "test-directory", "subject-" + suffix, CurrencyCode.CNY), "card-admin");

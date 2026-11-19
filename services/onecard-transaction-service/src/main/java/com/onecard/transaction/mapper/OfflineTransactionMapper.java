@@ -2,6 +2,7 @@ package com.onecard.transaction.mapper;
 
 import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.transaction.dto.OfflineAcceptedDTO;
+import com.onecard.transaction.dto.OfflineReviewResultDTO;
 import com.onecard.transaction.entity.OfflineTransaction;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -31,8 +32,13 @@ public class OfflineTransactionMapper {
     }
 
     public OfflineTransaction find(String operationId) {
+        return find(operationId, false);
+    }
+
+    public OfflineTransaction find(String operationId, boolean lock) {
         List<OfflineTransaction> rows = jdbc.query("SELECT " + COLUMNS
-                        + " FROM offline_transaction WHERE operation_id = ?", OfflineTransactionMapper::map, operationId);
+                        + " FROM offline_transaction WHERE operation_id = ?" + (lock ? " FOR UPDATE" : ""),
+                OfflineTransactionMapper::map, operationId);
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
@@ -53,6 +59,23 @@ public class OfflineTransactionMapper {
     public void transition(String operationId, OfflineTransaction.State expected, OfflineTransaction.State next, String reason) {
         jdbc.update("UPDATE offline_transaction SET state = ?, risk_reason = ?, update_time = CURRENT_TIMESTAMP(6) "
                         + "WHERE operation_id = ? AND state = ?", next.name(), reason, operationId, expected.name());
+    }
+
+    public OfflineReviewResultDTO findReviewResult(String eventId) {
+        List<OfflineReviewResultDTO> rows = jdbc.query("SELECT event_id, review_operation_id, offline_operation_id, "
+                        + "reservation_id, amount, decision, journal_id FROM offline_review_result WHERE event_id = ?",
+                (rs, row) -> new OfflineReviewResultDTO(rs.getString(1), rs.getString(2), rs.getString(3),
+                        UUID.fromString(rs.getString(4)), rs.getBigDecimal(5),
+                        OfflineReviewResultDTO.Decision.valueOf(rs.getString(6)),
+                        rs.getString(7) == null ? null : UUID.fromString(rs.getString(7))), eventId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    public void insertReviewResult(OfflineReviewResultDTO event) {
+        jdbc.update("INSERT INTO offline_review_result (event_id, review_operation_id, offline_operation_id, "
+                        + "reservation_id, amount, decision, journal_id) VALUES (?, ?, ?, ?, ?, ?, ?)", event.eventId(),
+                event.reviewOperationId(), event.offlineOperationId(), event.reservationId().toString(), event.amount(),
+                event.decision().name(), event.journalId() == null ? null : event.journalId().toString());
     }
 
     public String nextRecovery(Instant now) {

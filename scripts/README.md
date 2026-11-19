@@ -141,3 +141,26 @@ the run. Select one profile with `-Profiles business-data` or
 pwsh -File scripts/business-profiles-smoke.ps1 `
   -DockerHost "ssh://admin1@192.168.0.41"
 ```
+# Phase 3 Risk Identity Smoke
+
+Run `./scripts/phase3-risk-identity-smoke.ps1 -SshTarget <user@host>` from the repository root.
+The script creates an isolated Keycloak realm and account schema, checks the real
+`onecard-risk-to-account` client against the account service, and removes its
+temporary containers, credentials, and schema afterwards. It requires the existing
+development OceanBase, private Docker network, Keycloak image, and phase 2 account
+image. The test creates only synthetic account and card records. The account image
+version must be considered when interpreting the results; this smoke exercises
+account and card status reads rather than the full transaction workflow.
+
+# Phase 3 Review Message Smoke
+
+Run `./scripts/phase3-review-mq-smoke.ps1 -SshTarget <user@host>` from the
+repository root. The script starts an isolated RocketMQ nameserver and broker
+on the existing development network, forwards their ports over SSH, and removes
+the temporary resources afterward. An account test commits a review and sends
+its outbox event through the broker to the transaction consumer. A second test
+injects a transient consumer failure and sends a duplicate event, checking retry
+and a single persisted result. Both databases use H2 by default; `-OceanBase`
+creates and removes two isolated schemas on the development OceanBase using its
+local development administrator. Transaction-side account and risk calls are
+simulated. Broker authentication is not validated.

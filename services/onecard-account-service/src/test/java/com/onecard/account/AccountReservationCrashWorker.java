@@ -27,7 +27,7 @@ public class AccountReservationCrashWorker {
                 return rows;
             }
         };
-        var service = new AccountDomainService(jdbc, new DataSourceTransactionManager(dataSource),
+        var service = new AccountDomainService(jdbc, new com.onecard.account.mapper.AccountReviewHoldMapper(jdbc), new DataSourceTransactionManager(dataSource),
                 JsonMapper.builder().build());
         service.createReservation(new CreateReservationDTO(args[0], UUID.fromString(args[1]),
                 UUID.fromString(args[2]), "terminal-crash", "7.00", CurrencyCode.CNY, 1L,
