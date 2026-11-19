@@ -16,7 +16,7 @@ $schemasCreated = $false
 $tunnel = $null
 $environmentNames = @('ONECARD_REVIEW_MQ_IT_ENABLED', 'ONECARD_REVIEW_MQ_NAMESRV', 'ONECARD_REVIEW_MQ_TOPIC',
     'ONECARD_REVIEW_MQ_FIXTURE', 'ONECARD_REVIEW_ACCOUNT_DB_URL', 'ONECARD_REVIEW_TRANSACTION_DB_URL',
-    'ONECARD_REVIEW_DB_USER', 'ONECARD_REVIEW_DB_PASSWORD')
+    'ONECARD_REVIEW_DB_USER', 'ONECARD_REVIEW_DB_PASSWORD', 'ONECARD_REVIEW_MQ_PRIVATE_KEY', 'ONECARD_REVIEW_MQ_PUBLIC_KEY')
 $previousEnvironment = @{}
 foreach ($name in $environmentNames) {
     $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -30,6 +30,13 @@ function Invoke-Remote([string]$Command) {
 }
 
 try {
+    $privatePem = @(Invoke-Remote 'openssl genpkey -algorithm ED25519 2>/dev/null') -join "`n"
+    if (-not $privatePem) { throw 'Unable to generate the temporary review signing key.' }
+    $env:ONECARD_REVIEW_MQ_PRIVATE_KEY = ($privatePem | ssh -o BatchMode=yes $SshTarget 'openssl pkcs8 -topk8 -nocrypt -outform DER 2>/dev/null | base64 -w0')
+    if ($LASTEXITCODE -ne 0 -or -not $env:ONECARD_REVIEW_MQ_PRIVATE_KEY) { throw 'Unable to encode the temporary signing key.' }
+    $env:ONECARD_REVIEW_MQ_PUBLIC_KEY = ($privatePem | ssh -o BatchMode=yes $SshTarget 'openssl pkey -pubout -outform DER 2>/dev/null | base64 -w0')
+    if ($LASTEXITCODE -ne 0 -or -not $env:ONECARD_REVIEW_MQ_PUBLIC_KEY) { throw 'Unable to derive the temporary verification key.' }
+    $privatePem = $null
     Invoke-Remote "mkdir -m 700 '$remoteDir'" | Out-Null
     scp -q (Join-Path $PSScriptRoot '../tests/rocketmq/phase3-broker.conf') ("${SshTarget}:$remoteDir/broker.conf")
     if ($LASTEXITCODE -ne 0) { throw 'Unable to transfer isolated broker configuration.' }

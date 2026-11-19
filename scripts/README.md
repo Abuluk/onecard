@@ -164,3 +164,17 @@ and a single persisted result. Both databases use H2 by default; `-OceanBase`
 creates and removes two isolated schemas on the development OceanBase using its
 local development administrator. Transaction-side account and risk calls are
 simulated. Broker authentication is not validated.
+The script creates a one-run Ed25519 keypair and verifies the signed account
+outbox event through the real broker; the temporary private key is not retained.
+
+`phase3-review-user-identity-smoke.ps1 -SshTarget <user@host>` starts an
+isolated Keycloak realm with temporary users and runs the account service user
+authorization integration test. The realm enables direct grants only for this
+test fixture; it does not establish the production user login flow.
+
+`phase3-review-oceanbase-fault.ps1 -SshTarget <user@host>` stops and restarts
+the shared development OceanBase container after an isolated review transaction
+has written its journal and outbox but before commit. The test retries the same
+operation after recovery and checks the balance, journal, outbox, and ledger
+reconciliation. All other services using that development database experience
+an outage during the test. The script removes its isolated schema afterward.

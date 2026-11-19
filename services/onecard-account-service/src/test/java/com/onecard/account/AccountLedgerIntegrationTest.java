@@ -1248,6 +1248,56 @@ class AccountLedgerIntegrationTest {
         assertThat(accountService.reviewHold(request, "reviewer-1").remainingAmount()).isEqualTo("4.00");
     }
 
+    @Test
+    @EnabledIfEnvironmentVariable(named = "ONECARD_REVIEW_DB_FAULT_ENABLED", matches = "true")
+    void reviewRecoversAfterDatabaseStopsBeforeCommit() throws Exception {
+        Path coordination = Path.of(System.getenv("ONECARD_REVIEW_DB_FAULT_DIR"));
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("fault-review-credit", account.accountId(), "10.00", CurrencyCode.CNY,
+                "TOP_UP", "fault-review-source"), "fixture");
+        var reservation = accountService.createReservation(new CreateReservationDTO("fault-review-reserve", account.accountId(),
+                card.cardId(), "terminal-fault", "6.00", CurrencyCode.CNY, 1L, Instant.now().plusSeconds(3600)), "fixture");
+        accountService.settleReservation(reservation.reservationId(), new SettleReservationDTO("fault-review-hold",
+                "fault-review-hold", ReservationDecision.NEED_REVIEW, "2.00", "Review"), "fixture");
+        JdbcTemplate interruptedJdbc = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override
+            public int update(String sql, Object... parameters) {
+                int result = super.update(sql, parameters);
+                if (sql.startsWith("INSERT INTO account_outbox")) {
+                    try {
+                        java.nio.file.Files.createFile(coordination.resolve("before-commit"));
+                        awaitFaultMarker(coordination.resolve("database-stopped"));
+                    } catch (Exception exception) {
+                        throw new IllegalStateException("Fault coordination failed", exception);
+                    }
+                }
+                return result;
+            }
+        };
+        var interrupted = new AccountDomainService(interruptedJdbc, new AccountReviewHoldMapper(interruptedJdbc),
+                transactionManager, objectMapper);
+        var request = new ReviewHoldDTO("fault-review-decision", "fault-review-hold", ReviewHoldDTO.Decision.APPROVE, "Verified");
+        assertThatThrownBy(() -> interrupted.reviewHold(request, "reviewer-1")).isInstanceOf(RuntimeException.class);
+        java.nio.file.Files.createFile(coordination.resolve("commit-failed"));
+        awaitFaultMarker(coordination.resolve("database-ready"));
+        assertThat(accountService.reviewHold(request, "reviewer-1").remainingAmount()).isEqualTo("4.00");
+        assertThat(accountService.reviewHold(request, "reviewer-1").remainingAmount()).isEqualTo("4.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("4.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
+                Integer.class, request.operationId())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE operation_id = ?",
+                Integer.class, request.operationId())).isEqualTo(1);
+        assertThat(reconciliationService.reconcile().unbalancedJournalIds()).isEmpty();
+        assertThat(reconciliationService.reconcile().accountMismatches()).isEmpty();
+    }
+
+    private static void awaitFaultMarker(Path path) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(15);
+        while (!java.nio.file.Files.exists(path) && System.nanoTime() < deadline) Thread.sleep(100);
+        if (!java.nio.file.Files.exists(path)) throw new IllegalStateException("Database fault coordination timed out");
+    }
+
     private String attemptReviewDecision(String operationId, CountDownLatch ready, CountDownLatch start)
             throws InterruptedException {
         ready.countDown();

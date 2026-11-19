@@ -111,7 +111,7 @@ class AccountOutboxRelayRocketMqIntegrationTest {
                     "warmup".getBytes(StandardCharsets.UTF_8)));
             consumer.start();
             AccountEventPublisher publisher = new AccountOutboxConfiguration()
-                    .accountEventPublisher(producer, JsonMapper.builder().build(), topic);
+                    .accountEventPublisher(producer, JsonMapper.builder().build(), topic, "");
             AccountOutboxRelay recoveredRelay = new AccountOutboxRelay(jdbc, transactionManager, publisher, 10, 5);
             jdbc.update("UPDATE account_outbox SET next_attempt_at = TIMESTAMP '2000-01-01 00:00:00' "
                     + "WHERE event_id = ?", eventId);
@@ -245,7 +245,7 @@ class AccountOutboxRelayRocketMqIntegrationTest {
                     "warmup".getBytes(StandardCharsets.UTF_8)));
             consumer.start();
             var publisher = new AccountOutboxConfiguration().accountEventPublisher(producer,
-                    JsonMapper.builder().build(), topic);
+                    JsonMapper.builder().build(), topic, "");
             var relay = new AccountOutboxRelay(jdbc, transactionManager, publisher, 10, 20);
             Files.createFile(coordination.resolve("ready"));
             awaitMarker(coordination.resolve("broker-stopped"));

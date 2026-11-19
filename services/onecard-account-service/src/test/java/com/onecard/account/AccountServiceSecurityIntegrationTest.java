@@ -7,6 +7,9 @@ import com.onecard.account.api.dto.CreateAccountDTO;
 import com.onecard.account.api.dto.CreditFundsDTO;
 import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.account.api.dto.RegisterCardDTO;
+import com.onecard.account.api.dto.CreateReservationDTO;
+import com.onecard.account.api.dto.ReservationDecision;
+import com.onecard.account.api.dto.SettleReservationDTO;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -32,6 +35,8 @@ import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -106,6 +111,8 @@ class AccountServiceSecurityIntegrationTest {
     static void securityProperties(DynamicPropertyRegistry registry) {
         registry.add("onecard.security.issuer-uri", () -> ISSUER);
         registry.add("onecard.security.audience", () -> AUDIENCE);
+        registry.add("onecard.account.review.enabled", () -> true);
+        registry.add("onecard.account.review.allowed-clients", () -> "review-console");
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", JWKS_SERVER::uri);
         registry.add("spring.datasource.url", () -> DATABASE_URL);
         registry.add("spring.datasource.username", () -> DATABASE_USERNAME);
@@ -135,6 +142,44 @@ class AccountServiceSecurityIntegrationTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"))
                 .andExpect(jsonPath("$.message").value("Authentication is required"));
+    }
+
+    @Test
+    void reviewRequiresAnAuthorizedPersonAndRecordsTheirSubject() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        var account = accountService.createAccount(new CreateAccountDTO("review-account-" + suffix,
+                "test-directory", suffix, CurrencyCode.CNY), "fixture");
+        var card = accountService.registerCard(new RegisterCardDTO("review-card-" + suffix,
+                "test", "opaque-card-" + suffix), "fixture");
+        accountService.bindCard(account.accountId(), card.cardId(), new BindCardDTO("review-bind-" + suffix, "fixture"), "fixture");
+        accountService.credit(new CreditFundsDTO("review-credit-" + suffix, account.accountId(), "5.00",
+                CurrencyCode.CNY, "TOP_UP", "review-source-" + suffix), "fixture");
+        var reservation = accountService.createReservation(new CreateReservationDTO("review-reserve-" + suffix,
+                account.accountId(), card.cardId(), "test-terminal", "5.00", CurrencyCode.CNY, 1L,
+                Instant.now().plusSeconds(3600)), "fixture");
+        String hold = "review-hold-" + suffix;
+        accountService.settleReservation(reservation.reservationId(), new SettleReservationDTO(hold, hold,
+                ReservationDecision.NEED_REVIEW, "2.00", "fixture"), "fixture");
+        String operation = "review-decision-" + suffix;
+        String body = "{\"operationId\":\"" + operation + "\",\"holdOperationId\":\"" + hold
+                + "\",\"decision\":\"APPROVE\",\"reason\":\"Verified\"}";
+        mockMvc.perform(post("/api/account/reviews").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/account/reviews").header("Authorization", "Bearer " + token(SIGNING_KEY,
+                        ISSUER, AUDIENCE, "onecard.account.review", "review-console", Instant.now().plusSeconds(60)))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        String authorization = "Bearer " + reviewUserToken("reviewer-" + suffix);
+        mockMvc.perform(post("/api/account/reviews").header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.operationId").value(operation));
+        mockMvc.perform(post("/api/account/reviews").header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.operationId").value(operation));
+        assertThat(jdbc.queryForObject("SELECT actor_service FROM account_audit WHERE operation_id = ?",
+                String.class, operation)).isEqualTo("user:reviewer-" + suffix);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
+                Integer.class, operation)).isEqualTo(1);
     }
 
     @Test
@@ -527,6 +572,23 @@ class AccountServiceSecurityIntegrationTest {
 
     private static String token(KeyPair keyPair, String issuer, String audience, String scope, Instant expiresAt) {
         return token(keyPair, issuer, audience, scope, "onecard-transaction-to-account", expiresAt);
+    }
+
+    private static String reviewUserToken(String subject) {
+        try {
+            RSAKey signingJwk = new RSAKey.Builder((RSAPublicKey) SIGNING_KEY.getPublic())
+                    .privateKey(SIGNING_KEY.getPrivate()).keyID(KEY_ID).build();
+            JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(ISSUER).subject(subject).audience(AUDIENCE)
+                    .issueTime(Date.from(Instant.now())).expirationTime(Date.from(Instant.now().plusSeconds(60)))
+                    .claim("azp", "review-console").claim("sid", UUID.randomUUID().toString())
+                    .claim("typ", "Bearer").claim("scope", "onecard.account.review")
+                    .claim("realm_access", Map.of("roles", List.of("onecard-admin"))).build();
+            SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(KEY_ID).build(), claims);
+            jwt.sign(new RSASSASigner(signingJwk));
+            return jwt.serialize();
+        } catch (JOSEException exception) {
+            throw new IllegalStateException("Unable to sign test token", exception);
+        }
     }
 
     private static String token(

@@ -17,7 +17,45 @@ tags:
     description: Resolve the durable result of an account operation.
   - name: Development probes
     description: Diagnostics available only under the dev profile and controlled by configuration.
+  - name: Reviews
+    description: Authorized decisions on held offline transactions.
 paths:
+  /api/account/reviews:
+    post:
+      operationId: reviewOfflineHold
+      summary: Decide a held offline transaction
+      description: Requires the account review and gateway review switches, an allowed user client, account and gateway audiences, a signed user session identifier, review scope, and administrator role. Approval posts the held amount; rejection retains funds for compensation. The verified user subject is recorded in the audit. JWT revocation is not checked online.
+      tags: [Reviews]
+      security:
+        - reviewUserOAuth: [onecard.account.review]
+      requestBody:
+        required: true
+        description: Review decision, original hold operation, reason, and stable idempotency key.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReviewHoldDTO'}
+            example: {operationId: review-001, holdOperationId: offline-001, decision: APPROVE, reason: Evidence verified}
+      responses:
+        '200':
+          description: The committed review result or its original idempotent result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewHoldResultVO'}
+              example: {code: SUCCESS, message: success, data: {operationId: review-001, reservationId: 550e8400-e29b-41d4-a716-446655440000, reservationStatus: ACTIVE}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+      x-onecard-pagination: {applicable: false, description: One request decides one held transaction.}
+      x-onecard-idempotency: {mode: required, description: Reuse operationId with the same user and complete request; changed content or user conflicts.}
+      x-onecard-error-codes:
+        - {code: AUTHENTICATION_REQUIRED, httpStatus: 401, meaning: User authentication is required., trigger: The access token is absent or invalid., retryable: false}
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: The review is not authorized., trigger: The route is disabled or the user client role scope or session is not permitted., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: The hold was not found., trigger: The referenced hold does not exist., retryable: false}
+        - {code: CONFLICT, httpStatus: 409, meaning: The review conflicts with recorded state., trigger: The operation key or hold was already used for another decision., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: The review request is invalid., trigger: A required field or value is invalid., retryable: false}
   /api/account/internal/v1/accounts:
     post:
       operationId: createAccount
@@ -1617,6 +1655,15 @@ components:
             message: An unexpected error occurred
             data: null
   securitySchemes:
+    reviewUserOAuth:
+      type: oauth2
+      description: User access token issued to an allowed review client with account and gateway audiences and a verified administrator session.
+      flows:
+        authorizationCode:
+          authorizationUrl: https://identity.example.invalid/oauth/authorize
+          tokenUrl: https://identity.example.invalid/oauth/token
+          scopes:
+            onecard.account.review: Decide held offline transactions as an authorized administrator.
     accountServiceOAuth:
       type: oauth2
       description: Client credentials for a service explicitly allowed to invoke the operation scope.
@@ -1631,6 +1678,33 @@ components:
             onecard.account.funds.reverse: Post partial or full reversals.
             onecard.account.reserve.manage: Create, settle, and release account reservations.
   schemas:
+    ReviewHoldDTO:
+      type: object
+      description: Authorized decision for one held offline transaction.
+      required: [operationId, holdOperationId, decision, reason]
+      properties:
+        operationId: {type: string, minLength: 1, maxLength: 128, description: Stable unique idempotency key for this review., example: review-001}
+        holdOperationId: {type: string, minLength: 1, maxLength: 128, description: Original offline operation whose held amount is being reviewed., example: offline-001}
+        decision: {type: string, enum: [APPROVE, REJECT], description: APPROVE posts the hold; REJECT retains funds pending compensation., example: APPROVE}
+        reason: {type: string, minLength: 1, maxLength: 256, description: Non-sensitive reason preserved in the audit., example: Evidence verified}
+    ReviewHoldResultVO:
+      type: object
+      description: Standard result envelope containing the committed review status.
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Stable result code., example: SUCCESS}
+        message: {type: string, description: Human-readable result summary., example: success}
+        data:
+          description: Committed review operation and resulting reservation status.
+          $ref: '#/components/schemas/ReviewHoldVO'
+    ReviewHoldVO:
+      type: object
+      description: Review operation and associated reservation state.
+      required: [operationId, reservationId, reservationStatus]
+      properties:
+        operationId: {type: string, description: Stable operation identifier supplied for the review., example: review-001}
+        reservationId: {type: string, format: uuid, description: Identifier of the reservation containing the hold., example: 550e8400-e29b-41d4-a716-446655440000}
+        reservationStatus: {type: string, description: Reservation state after the decision; rejection retains NEED_REVIEW., example: ACTIVE}
     ResultVO:
       type: object
       description: Standard OneCard result envelope.

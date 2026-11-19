@@ -75,7 +75,7 @@ class AccountReviewOutboxRocketMqIntegrationTest {
         try {
             producer.start();
             var publisher = new AccountOutboxConfiguration().accountEventPublisher(producer, json,
-                    required("ONECARD_REVIEW_MQ_TOPIC"));
+                    required("ONECARD_REVIEW_MQ_TOPIC"), required("ONECARD_REVIEW_MQ_PRIVATE_KEY"));
             new AccountOutboxRelay(jdbc, transaction, publisher, 10, 5).publishPending();
             assertThat(jdbc.queryForObject("SELECT delivery_status FROM account_outbox WHERE event_id = ?",
                     String.class, eventId)).isEqualTo("PUBLISHED");

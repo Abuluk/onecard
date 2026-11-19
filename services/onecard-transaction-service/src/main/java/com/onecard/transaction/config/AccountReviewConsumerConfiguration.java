@@ -2,6 +2,7 @@ package com.onecard.transaction.config;
 
 import com.onecard.transaction.service.AccountReviewEventHandler;
 import com.onecard.transaction.service.AccountReviewMessageListener;
+import com.onecard.common.security.SignedEvent;
 import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
 import org.apache.rocketmq.client.exception.MQClientException;
 import org.apache.rocketmq.common.consumer.ConsumeFromWhere;
@@ -17,7 +18,8 @@ public class AccountReviewConsumerConfiguration {
     DefaultMQPushConsumer accountReviewConsumer(AccountReviewEventHandler handler,
             @Value("${onecard.transaction.review-consumer.namesrv-addr}") String namesrv,
             @Value("${onecard.transaction.review-consumer.consumer-group}") String group,
-            @Value("${onecard.transaction.review-consumer.topic:onecard-account-events}") String topic)
+            @Value("${onecard.transaction.review-consumer.topic:onecard-account-events}") String topic,
+            @Value("${onecard.transaction.review-consumer.verification-public-key}") String publicKey)
             throws MQClientException {
         DefaultMQPushConsumer consumer = new DefaultMQPushConsumer(group);
         consumer.setNamesrvAddr(namesrv);
@@ -25,7 +27,7 @@ public class AccountReviewConsumerConfiguration {
         consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
         consumer.setMaxReconsumeTimes(Integer.MAX_VALUE);
         consumer.subscribe(topic, "RESERVATION_REVIEW_APPROVED || RESERVATION_REVIEW_REJECTED");
-        consumer.registerMessageListener(new AccountReviewMessageListener(handler));
+        consumer.registerMessageListener(new AccountReviewMessageListener(handler, SignedEvent.validatePublicKey(publicKey)));
         return consumer;
     }
 }

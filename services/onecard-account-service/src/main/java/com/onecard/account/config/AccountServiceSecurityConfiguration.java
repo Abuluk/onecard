@@ -59,6 +59,9 @@ public class AccountServiceSecurityConfiguration {
             @Value("#{'${onecard.security.callers.funds-debit:onecard-transaction-to-account}'.split(',')}") List<String> fundsDebitCallers,
             @Value("#{'${onecard.security.callers.funds-reverse:onecard-transaction-to-account,onecard-payment-adapter-to-account,onecard-clearing-to-account}'.split(',')}") List<String> fundsReverseCallers,
             @Value("#{'${onecard.security.callers.reserve-manage:onecard-transaction-to-account,onecard-device-to-account}'.split(',')}") List<String> reserveManageCallers,
+            @Value("${onecard.account.review.enabled:false}") boolean reviewEnabled,
+            @Value("#{'${onecard.account.review.allowed-clients:}'.split(',')}") List<String> reviewClients,
+            @Value("${onecard.account.review.admin-role:onecard-admin}") String reviewRole,
             Environment environment) throws Exception {
         var authenticationEntryPoint = ServletSecurityErrorHandlers.authenticationEntryPoint(
                 "onecard-account-service", jsonMapper);
@@ -75,6 +78,12 @@ public class AccountServiceSecurityConfiguration {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 .authorizeHttpRequests(authorize -> {
+                    if (reviewEnabled) {
+                        var reviewAuthorization = new ReviewUserAuthorization(reviewClients, reviewRole);
+                        authorize.requestMatchers(HttpMethod.POST, "/api/account/reviews")
+                                .access((authentication, context) ->
+                                        new AuthorizationDecision(reviewAuthorization.isAllowed(authentication.get())));
+                    }
                     authorize.requestMatchers(HttpMethod.GET,
                             "/actuator/health", "/actuator/health/**", "/actuator/info", "/actuator/prometheus")
                             .permitAll();

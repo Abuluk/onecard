@@ -5,6 +5,7 @@ import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.account.api.dto.ReservationStatus;
 import com.onecard.account.api.dto.ReservationVO;
 import com.onecard.common.result.Result;
+import com.onecard.common.security.SignedEvent;
 import com.onecard.risk.api.dto.RiskDecision;
 import com.onecard.risk.api.dto.RiskDecisionVO;
 import com.onecard.transaction.dto.OfflineAcceptedDTO;
@@ -64,6 +65,7 @@ class AccountReviewRocketMqIntegrationTest {
         registry.add("onecard.transaction.review-consumer.namesrv-addr", () -> required("ONECARD_REVIEW_MQ_NAMESRV"));
         registry.add("onecard.transaction.review-consumer.topic", () -> required("ONECARD_REVIEW_MQ_TOPIC"));
         registry.add("onecard.transaction.review-consumer.consumer-group", () -> "review-it-" + UUID.randomUUID());
+        registry.add("onecard.transaction.review-consumer.verification-public-key", () -> required("ONECARD_REVIEW_MQ_PUBLIC_KEY"));
     }
 
     @Test
@@ -133,6 +135,8 @@ class AccountReviewRocketMqIntegrationTest {
             producer.start();
             Message message = new Message(required("ONECARD_REVIEW_MQ_TOPIC"), "RESERVATION_REVIEW_APPROVED", eventId,
                     body.getBytes(StandardCharsets.UTF_8));
+            message.putUserProperty(SignedEvent.SIGNATURE_PROPERTY, SignedEvent.sign(required("ONECARD_REVIEW_MQ_PRIVATE_KEY"),
+                    message.getTopic(), message.getTags(), message.getKeys(), message.getBody()));
             producer.send(message);
             producer.send(message);
             assertThat(delivered.await(90, TimeUnit.SECONDS)).isTrue();

@@ -56,7 +56,7 @@ class AccountOutboxRocketMqIntegrationTest {
             consumer.start();
             AccountOutboxConfiguration configuration = new AccountOutboxConfiguration();
             AccountEventPublisher publisher = configuration.accountEventPublisher(
-                    producer, JsonMapper.builder().build(), topic);
+                    producer, JsonMapper.builder().build(), topic, "");
             AccountOutboxEvent event = new AccountOutboxEvent(eventId, "operation-" + suffix, "FUNDS_CREDITED", 1,
                     "ACCOUNT", UUID.randomUUID().toString(), "{\"accountId\":\"opaque\"}", Instant.now());
 

@@ -2,6 +2,7 @@ package com.onecard.account.config;
 
 import com.onecard.account.service.AccountEventPublisher;
 import com.onecard.account.service.AccountOutboxRelay;
+import com.onecard.common.security.SignedEvent;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
 import org.apache.rocketmq.client.producer.SendStatus;
 import org.apache.rocketmq.common.message.Message;
@@ -28,11 +29,17 @@ public class AccountOutboxConfiguration {
     AccountEventPublisher accountEventPublisher(
             DefaultMQProducer producer,
             ObjectMapper objectMapper,
-            @Value("${onecard.outbox.topic:onecard-account-events}") String topic) {
+            @Value("${onecard.outbox.topic:onecard-account-events}") String topic,
+            @Value("${onecard.outbox.review-signing-private-key:}") String reviewPrivateKey) {
         return event -> {
             String body = objectMapper.writeValueAsString(event);
             Message message = new Message(topic, event.eventType(), event.eventId(), body.getBytes(StandardCharsets.UTF_8));
             message.setKeys(event.eventId());
+            if ("RESERVATION_REVIEW_APPROVED".equals(event.eventType())
+                    || "RESERVATION_REVIEW_REJECTED".equals(event.eventType())) {
+                message.putUserProperty(SignedEvent.SIGNATURE_PROPERTY, SignedEvent.sign(reviewPrivateKey,
+                        topic, event.eventType(), event.eventId(), message.getBody()));
+            }
             var result = producer.send(message);
             if (result == null || result.getSendStatus() != SendStatus.SEND_OK) {
                 throw new IllegalStateException("RocketMQ did not confirm the account event");

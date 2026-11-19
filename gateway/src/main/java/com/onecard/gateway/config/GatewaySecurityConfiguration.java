@@ -119,6 +119,7 @@ public class GatewaySecurityConfiguration {
             ServerHttpSecurity http,
             @Value("${management.server.port:9081}") int managementPort,
             @Value("${onecard.security.test-routes.enabled:false}") boolean testRoutePolicyConfigured,
+            @Value("${onecard.gateway.review.enabled:false}") boolean reviewEnabled,
             Environment environment,
             ReactiveJwtDecoder jwtDecoder,
             Converter<Jwt, Mono<AbstractAuthenticationToken>> jwtAuthenticationConverter,
@@ -142,6 +143,10 @@ public class GatewaySecurityConfiguration {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 .authorizeExchange(authorize -> {
+                    if (reviewEnabled) {
+                        authorize.pathMatchers(HttpMethod.POST, "/api/account/reviews").hasRole("ONECARD_ADMIN");
+                    }
+                    authorize.pathMatchers("/api/account/reviews", "/api/account/reviews/**").denyAll();
                     if (testRouteAuthorizationEnabled(environment, testRoutePolicyConfigured)) {
                         authorize.pathMatchers("/api/payments/callback/**", "/api/payments/callbacks/**").denyAll()
                                 .pathMatchers(HttpMethod.GET,

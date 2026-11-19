@@ -60,6 +60,7 @@ class GatewaySecurityIntegrationTest {
         registry.add("onecard.security.roles.user", () -> "onecard-user");
         registry.add("onecard.security.roles.admin", () -> "onecard-admin");
         registry.add("onecard.security.roles.auditor", () -> "onecard-auditor");
+        registry.add("onecard.gateway.review.enabled", () -> true);
         registry.add("spring.cloud.gateway.server.webflux.routes[0].uri", STUB_SERVER::uri);
         registry.add("spring.cloud.gateway.server.webflux.routes[0].predicates[0]", () -> "Path=/api/account/**");
         registry.add("spring.cloud.gateway.server.webflux.routes[1].id", () -> "test-clearing-upstream");
@@ -148,6 +149,18 @@ class GatewaySecurityIntegrationTest {
                 .jsonPath("$.code").isEqualTo("ACCESS_DENIED")
                 .jsonPath("$.message").isEqualTo("Access is denied");
         assertThat(STUB_SERVER.requestCount()).isEqualTo(requestCount);
+    }
+
+    @Test
+    void reviewRouteAcceptsOnlyAdministratorPost() {
+        String user = token(SIGNING_KEY, ISSUER, AUDIENCE, "onecard-user", Instant.now().plusSeconds(60));
+        String admin = token(SIGNING_KEY, ISSUER, AUDIENCE, "onecard-admin", Instant.now().plusSeconds(60));
+        client.post().uri("/api/account/reviews").headers(headers -> headers.setBearerAuth(user))
+                .exchange().expectStatus().isForbidden();
+        client.post().uri("/api/account/reviews").headers(headers -> headers.setBearerAuth(admin))
+                .exchange().expectStatus().isOk();
+        client.get().uri("/api/account/reviews").headers(headers -> headers.setBearerAuth(admin))
+                .exchange().expectStatus().isForbidden();
     }
 
     @Test

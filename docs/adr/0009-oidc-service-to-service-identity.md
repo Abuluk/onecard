@@ -13,7 +13,7 @@
 2. 每个调用服务使用专属 client registration。接收方验证签名、issuer、有效期、面向本服务的 audience，以及获准的服务调用 scope；不同服务或权限不得共用一个宽泛的 `onecard-internal` scope。
 3. Scope 采用 `onecard.<target-service>.<operation>` 命名，并由目标服务所有者维护调用方到 scope 的授权矩阵。服务调用凭据通过 Secret/环境注入，不进入代码、镜像、Nacos 配置或日志。
 4. Feign 客户端启用 Spring Cloud OpenFeign OAuth2 支持，并显式配置连接/读取超时。认证服务器不可用、令牌获取失败或下游拒绝时，请求失败可见；禁止无令牌重试或伪造成功的 fallback。
-5. Gateway 继续校验外部用户 Access Token。Gateway 调用服务时使用独立的 Gateway client credential；用户上下文如被业务需要，必须另行定义受信传播契约，不能把客户端提供的身份头当作已验证身份。
+5. Gateway 继续校验外部用户 Access Token。Gateway 调用服务时使用独立的 Gateway client credential；用户上下文如被业务需要，必须另行定义受信传播契约，不能把客户端提供的身份头当作已验证身份。复核入口的专用用户访问令牌及账户服务独立验证规则见 ADR-0003；该令牌表达用户授权，不作为服务身份凭据。
 6. `dev` 使用阶段 0 的 Keycloak `onecard-dev` realm 作为联合测试模板；生产身份提供方、客户端登记、密钥生命周期、audience/scope 映射仍须经目标环境评审。
 7. 服务仍无业务 Feign 契约，因此阶段 1 的首个认证验证使用测试专用端点/上游，不增加生产业务 API。实现覆盖合法调用、缺失/伪造 token、错误 issuer/audience、scope 不足、token endpoint 不可用和下游超时。
 
