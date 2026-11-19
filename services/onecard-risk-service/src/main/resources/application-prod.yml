@@ -1,8 +1,36 @@
 spring:
   config:
     import: nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
+  datasource:
+    url: ${RISK_DB_URL}
+    username: ${RISK_DB_USERNAME}
+    password: ${RISK_DB_PASSWORD}
+  flyway:
+    enabled: true
+    url: ${RISK_DB_MIGRATION_URL:${RISK_DB_URL}}
+    user: ${RISK_DB_MIGRATION_USERNAME}
+    password: ${RISK_DB_MIGRATION_PASSWORD}
+    schemas: ${RISK_DB_SCHEMA:onecard_risk}
+    default-schema: ${RISK_DB_SCHEMA:onecard_risk}
+    locations: classpath:db/migration
+    create-schemas: false
+    baseline-on-migrate: false
+    clean-disabled: true
+    out-of-order: false
+    validate-on-migrate: true
   security:
     oauth2:
+      client:
+        registration:
+          onecard-account-service:
+            provider: service-identity
+            client-id: ${RISK_ACCOUNT_CLIENT_ID}
+            client-secret: ${RISK_ACCOUNT_CLIENT_SECRET}
+            authorization-grant-type: client_credentials
+            scope: onecard.account.balance.read
+        provider:
+          service-identity:
+            token-uri: ${SERVICE_OIDC_TOKEN_URI}
       resourceserver:
         jwt:
           jwk-set-uri: ${OIDC_JWK_SET_URI}
@@ -11,3 +39,9 @@ onecard:
     issuer-uri: ${OIDC_ISSUER_URI}
     audience: ${OIDC_AUDIENCE}
     required-scope: onecard.risk.invoke
+    callers:
+      evaluate: ${RISK_EVALUATE_CLIENTS}
+      outcome: ${RISK_OUTCOME_CLIENTS}
+      rules-publish: ${RISK_RULES_PUBLISH_CLIENTS}
+  risk:
+    database-enabled: true

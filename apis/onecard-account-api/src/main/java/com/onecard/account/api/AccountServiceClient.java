@@ -30,7 +30,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 
-@FeignClient(name = "onecard-account-service", path = "/api/account/internal/v1")
+@FeignClient(name = "onecard-account-service", path = "/api/account/internal/v1", fallbackFactory = AccountServiceFallbackFactory.class)
 public interface AccountServiceClient {
 
     @PostMapping("/accounts")

@@ -19,7 +19,14 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import tools.jackson.databind.json.JsonMapper;
+import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
@@ -44,7 +51,11 @@ public class RiskServiceSecurityConfiguration {
     SecurityFilterChain riskServiceSecurityFilterChain(
             HttpSecurity http,
             JsonMapper jsonMapper,
-            @Value("${onecard.security.required-scope}") String requiredScope) throws Exception {
+            @Value("${onecard.security.required-scope}") String requiredScope,
+            @Value("#{'${onecard.security.callers.evaluate:onecard-transaction-to-risk}'.split(',')}") List<String> evaluateCallers,
+            @Value("#{'${onecard.security.callers.outcome:onecard-transaction-to-risk}'.split(',')}") List<String> outcomeCallers,
+            @Value("#{'${onecard.security.callers.rules-publish:}'.split(',')}") List<String> rulesCallers,
+            Environment environment) throws Exception {
         var authenticationEntryPoint = ServletSecurityErrorHandlers.authenticationEntryPoint(
                 "onecard-risk-service", jsonMapper);
         var accessDeniedHandler = ServletSecurityErrorHandlers.accessDeniedHandler(
@@ -63,12 +74,41 @@ public class RiskServiceSecurityConfiguration {
                         .permitAll()
                         .requestMatchers("/actuator/**")
                         .denyAll()
+                        .requestMatchers("/api/risk/internal/v1/**")
+                        .denyAll()
+                        .requestMatchers("/test/**")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                environment.acceptsProfiles(Profiles.of("test"))
+                                        && authentication.get().getAuthorities().stream()
+                                        .anyMatch(authority -> authority.getAuthority().equals("SCOPE_" + requiredScope))))
+                        .requestMatchers(HttpMethod.POST, "/api/risk/internal/v1/decisions")
+                        .access(servicePermission("onecard.risk.evaluate", evaluateCallers))
+                        .requestMatchers(HttpMethod.POST, "/api/risk/internal/v1/decisions/*/outcome")
+                        .access(servicePermission("onecard.risk.outcome", outcomeCallers))
+                        .requestMatchers(HttpMethod.POST, "/api/risk/internal/v1/rules/**",
+                                "/api/risk/internal/v1/blacklist/**", "/api/risk/internal/v1/blacklist")
+                        .access(servicePermission("onecard.risk.rules.manage", rulesCallers))
                         .anyRequest()
-                        .hasAuthority("SCOPE_" + requiredScope))
+                        .denyAll())
                 .oauth2ResourceServer(resourceServer -> resourceServer
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler)
                         .jwt(Customizer.withDefaults()))
                 .build();
+    }
+
+    private static AuthorizationManager<RequestAuthorizationContext> servicePermission(
+            String requiredScope, List<String> allowedCallers) {
+        return (authentication, context) -> {
+            var current = authentication.get();
+            if (!(current instanceof JwtAuthenticationToken jwtAuthentication)) {
+                return new AuthorizationDecision(false);
+            }
+            boolean hasScope = current.getAuthorities().stream()
+                    .anyMatch(authority -> authority.getAuthority().equals("SCOPE_" + requiredScope));
+            String caller = jwtAuthentication.getToken().getClaimAsString("azp");
+            boolean callerAllowed = caller != null && allowedCallers.stream().anyMatch(caller::equals);
+            return new AuthorizationDecision(hasScope && callerAllowed);
+        };
     }
 }

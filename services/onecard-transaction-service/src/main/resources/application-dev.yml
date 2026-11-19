@@ -48,7 +48,9 @@ spring:
             client-id: ${SERVICE_RISK_CLIENT_ID:onecard-transaction-to-risk}
             client-secret: ${SERVICE_RISK_CLIENT_SECRET:}
             authorization-grant-type: client_credentials
-            scope: onecard.risk.invoke
+            scope:
+              - onecard.risk.evaluate
+              - onecard.risk.outcome
         provider:
           service-identity:
             token-uri: ${SERVICE_OIDC_TOKEN_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/token}

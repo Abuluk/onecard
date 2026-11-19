@@ -1,0 +1,268 @@
+openapi: 3.1.0
+info:
+  title: OneCard Risk Service
+  version: 1.0.0
+  description: Draft private service-to-service contract. All risk business routes are currently disabled pending account-state integration and transaction safety validation.
+servers:
+  - url: /
+    description: Caller resolves the service through private service discovery.
+tags:
+  - name: Risk decisions
+    description: Idempotent online evaluation and downstream outcome confirmation.
+  - name: Risk rules
+    description: Single-operator versioned publication and rollback.
+paths:
+  /api/risk/internal/v1/decisions:
+    post:
+      operationId: evaluateRisk
+      summary: Evaluate a consumption request
+      description: Evaluates account and card limits and blacklist state. A PASS reserves in-flight usage until an outcome is confirmed. Missing rules or dependencies never pass.
+      tags: [Risk decisions]
+      security:
+        - riskServiceOAuth: [onecard.risk.evaluate]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EvaluateRiskDTO'}
+            example:
+              operationId: consume-20261119-0001
+              accountId: 550e8400-e29b-41d4-a716-446655440000
+              cardId: 550e8400-e29b-41d4-a716-446655440001
+              amount: '12.50'
+              mode: ONLINE
+              occurredAt: '2026-11-19T02:00:00Z'
+      responses:
+        '200':
+          description: Risk decision. Repeating the same operation and content returns the original decision.
+          content: {application/json: {schema: {$ref: '#/components/schemas/RiskDecisionResultVO'}}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+        '500': {$ref: '#/components/responses/ServerError'}
+  /api/risk/internal/v1/decisions/{operationId}/outcome:
+    post:
+      operationId: confirmRiskOutcome
+      summary: Confirm a downstream account outcome
+      description: Converts reserved usage to posted usage, releases it after a definite failure, or retains it for an unknown result. The operation identifier is reused for retries.
+      tags: [Risk decisions]
+      security:
+        - riskServiceOAuth: [onecard.risk.outcome]
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          description: Stable operation identifier returned by the evaluate request.
+          schema: {type: string, maxLength: 128}
+          example: consume-20261119-0001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConfirmRiskDTO'}
+      responses:
+        '200': {description: Updated durable decision, content: {application/json: {schema: {$ref: '#/components/schemas/RiskDecisionResultVO'}}}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/risk/internal/v1/rules:
+    post:
+      operationId: publishRiskRules
+      summary: Publish a risk rule version
+      description: Publishes a new immutable rule version and atomically switches the active head. One authorized operator may publish; previous versions remain available for rollback.
+      tags: [Risk rules]
+      security:
+        - riskServiceOAuth: [onecard.risk.rules.manage]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PublishRiskRulesDTO'}}}
+      responses:
+        '200': {description: Published active version, content: {application/json: {schema: {$ref: '#/components/schemas/RiskRuleVersionResultVO'}}}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/risk/internal/v1/rules/{versionId}/rollback:
+    post:
+      operationId: rollbackRiskRules
+      summary: Roll back by publishing a prior rule value
+      description: Creates a new immutable version containing the selected historical values and makes that new version active. Existing decisions retain their original rule version.
+      tags: [Risk rules]
+      security:
+        - riskServiceOAuth: [onecard.risk.rules.manage]
+      parameters:
+        - name: versionId
+          in: path
+          required: true
+          description: Historical rule version whose values should be copied into a new active version.
+          schema: {type: integer, format: int64, minimum: 1}
+          example: 3
+        - name: reason
+          in: query
+          required: true
+          description: Operator reason for the rollback; must not contain personal data.
+          schema: {type: string, minLength: 1, maxLength: 256}
+          example: Revert temporary lunch policy
+      responses:
+        '200': {description: New active rollback version, content: {application/json: {schema: {$ref: '#/components/schemas/RiskRuleVersionResultVO'}}}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/risk/internal/v1/blacklist:
+    post:
+      operationId: addRiskBlacklist
+      summary: Add a blacklist entry
+      description: Adds an auditable account or card blacklist entry. An active match rejects online requests and sends offline replays to review.
+      tags: [Risk rules]
+      security:
+        - riskServiceOAuth: [onecard.risk.rules.manage]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AddBlacklistDTO'}}}
+      responses:
+        '200': {description: Blacklist entry, content: {application/json: {schema: {$ref: '#/components/schemas/BlacklistEntryResultVO'}}}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /api/risk/internal/v1/blacklist/{entryId}/revoke:
+    post:
+      operationId: revokeRiskBlacklist
+      summary: Revoke a blacklist entry
+      description: Revokes an active blacklist entry and records the operator reason. Revocation is idempotent only for the first successful request.
+      tags: [Risk rules]
+      security:
+        - riskServiceOAuth: [onecard.risk.rules.manage]
+      parameters:
+        - name: entryId
+          in: path
+          required: true
+          description: UUID of the blacklist entry to revoke.
+          schema: {type: string, format: uuid}
+          example: 550e8400-e29b-41d4-a716-446655440010
+        - name: reason
+          in: query
+          required: true
+          description: Non-sensitive reason for revocation.
+          schema: {type: string, minLength: 1, maxLength: 256}
+          example: Card replacement completed
+      responses:
+        '200': {description: Revocation accepted, content: {application/json: {schema: {$ref: '#/components/schemas/VoidResult'}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+components:
+  securitySchemes:
+    riskServiceOAuth:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://identity.example.invalid/realms/onecard/protocol/openid-connect/token
+          scopes:
+            onecard.risk.evaluate: Evaluate consumption requests.
+            onecard.risk.outcome: Confirm account outcome.
+            onecard.risk.rules.manage: Publish or roll back rule versions.
+  schemas:
+    EvaluateRiskDTO:
+      type: object
+      required: [operationId, accountId, cardId, amount, mode, occurredAt]
+      properties:
+        operationId: {type: string, maxLength: 128, description: Stable idempotency key reused for every retry.}
+        accountId: {type: string, format: uuid, description: Account UUID owned by account service.}
+        cardId: {type: string, format: uuid, description: Card UUID owned by account service.}
+        amount: {type: string, pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$', description: Positive CNY amount with exactly two decimal places.}
+        mode: {type: string, enum: [ONLINE, OFFLINE_REPLAY], description: Online request or verified offline replay.}
+        occurredAt: {type: string, format: date-time, description: Trusted transaction timestamp used for the Asia/Shanghai business day.}
+    ConfirmRiskDTO:
+      type: object
+      required: [outcome]
+      properties:
+        outcome: {type: string, enum: [POSTED, FAILED, UNKNOWN], description: Account outcome; UNKNOWN retains usage reservation.}
+        reason: {type: string, maxLength: 256, description: Non-sensitive operator or downstream reason.}
+    AddBlacklistDTO:
+      type: object
+      required: [subjectType, subjectId, activeFrom, reason]
+      properties:
+        subjectType: {type: string, enum: [ACCOUNT, CARD], description: Whether the blacklist targets an account or card.}
+        subjectId: {type: string, format: uuid, description: UUID of the account or card target.}
+        activeFrom: {type: string, format: date-time, description: Inclusive activation time.}
+        activeUntil: {type: string, format: date-time, nullable: true, description: Exclusive expiry time; omitted means active until revoked.}
+        reason: {type: string, maxLength: 256, description: Auditable non-sensitive reason.}
+    PublishRiskRulesDTO:
+      type: object
+      required: [accountSingle, accountDaily, accountCount, cardSingle, cardDaily, cardCount, changeReason]
+      properties:
+        accountSingle: {type: number, format: decimal, minimum: 0, description: Account single-consumption CNY limit; zero rejects consumption.}
+        accountDaily: {type: number, format: decimal, minimum: 0, description: Account natural-day CNY limit in Asia/Shanghai.}
+        accountCount: {type: integer, format: int64, minimum: 0, description: Account natural-day transaction limit.}
+        cardSingle: {type: number, format: decimal, minimum: 0, description: Card single-consumption CNY limit; zero rejects consumption.}
+        cardDaily: {type: number, format: decimal, minimum: 0, description: Card natural-day CNY limit in Asia/Shanghai.}
+        cardCount: {type: integer, format: int64, minimum: 0, description: Card natural-day transaction limit.}
+        changeReason: {type: string, maxLength: 256, description: Auditable reason for the single-operator publication.}
+    RiskDecisionResultVO:
+      type: object
+      properties:
+        code: {type: string, description: Unified result code; SUCCESS means the decision was recorded.}
+        message: {type: string, description: Unified result message.}
+        data: {$ref: '#/components/schemas/RiskDecisionVO'}
+    RiskDecisionVO:
+      type: object
+      properties:
+        operationId: {type: string, description: Stable decision identifier.}
+        decision: {type: string, enum: [PASS, REJECT, NEED_REVIEW, UNAVAILABLE], description: Explainable risk outcome; UNAVAILABLE never means pass.}
+        reason: {type: string, description: Stable reason code for audit and caller behavior.}
+        ruleVersion: {type: integer, format: int64, description: Immutable rule version used; zero means no active rules.}
+        transactionTime: {type: string, format: date-time, description: Transaction time used for the business-day window.}
+        usageReserved: {type: boolean, description: Whether in-flight amount and count remain reserved.}
+    RiskRuleVersionResultVO:
+      type: object
+      properties:
+        code: {type: string, description: Unified result code.}
+        message: {type: string, description: Unified result message.}
+        data: {$ref: '#/components/schemas/RiskRuleVersionVO'}
+    BlacklistEntryResultVO:
+      type: object
+      properties:
+        code: {type: string, description: Unified result code.}
+        message: {type: string, description: Unified result message.}
+        data: {$ref: '#/components/schemas/BlacklistEntryVO'}
+    VoidResult:
+      type: object
+      properties:
+        code: {type: string, description: Unified result code.}
+        message: {type: string, description: Unified result message.}
+        data: {type: 'null', description: Successful void operation has no data.}
+    BlacklistEntryVO:
+      type: object
+      properties:
+        entryId: {type: string, format: uuid, description: Immutable blacklist entry UUID.}
+        subjectType: {type: string, enum: [ACCOUNT, CARD], description: Target type.}
+        subjectId: {type: string, format: uuid, description: Target UUID.}
+        activeFrom: {type: string, format: date-time, description: Activation time.}
+        activeUntil: {type: string, format: date-time, nullable: true, description: Expiry time.}
+        revokedAt: {type: string, format: date-time, nullable: true, description: Revocation time.}
+        actorId: {type: string, description: Authenticated operator client identifier.}
+        reason: {type: string, description: Auditable reason.}
+    RiskRuleVersionVO:
+      type: object
+      properties:
+        versionId: {type: integer, format: int64, description: Immutable rule version identifier.}
+        previousVersionId: {type: integer, format: int64, nullable: true, description: Version from which this version was published.}
+        accountSingle: {type: number, format: decimal, description: Active account single-consumption limit.}
+        accountDaily: {type: number, format: decimal, description: Active account natural-day amount limit.}
+        accountCount: {type: integer, format: int64, description: Active account natural-day count limit.}
+        cardSingle: {type: number, format: decimal, description: Active card single-consumption limit.}
+        cardDaily: {type: number, format: decimal, description: Active card natural-day amount limit.}
+        cardCount: {type: integer, format: int64, description: Active card natural-day count limit.}
+        actorId: {type: string, description: Authenticated operator client identifier.}
+        changeReason: {type: string, description: Auditable publication or rollback reason.}
+        createdAt: {type: string, format: date-time, description: Server creation time.}
+        active: {type: boolean, description: Whether this version is currently active.}
+  responses:
+    ValidationError: {description: Invalid input; returned as the unified Result error structure.}
+    Unauthorized: {description: Missing or invalid service identity; returned as the unified Result error structure.}
+    Forbidden: {description: Missing operation scope or unauthorized caller client; returned as the unified Result error structure.}
+    NotFound: {description: Referenced decision or rule version does not exist; returned as the unified Result error structure.}
+    IdempotencyConflict: {description: Operation identifier was reused with different content and is not retryable.}
+    ServerError: {description: Unexpected failure; no internal details are exposed.}

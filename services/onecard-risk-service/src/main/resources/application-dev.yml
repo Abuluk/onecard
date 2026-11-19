@@ -1,8 +1,35 @@
 spring:
   config:
     import: optional:nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
+  datasource:
+    url: ${RISK_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_risk}
+    username: ${RISK_DB_USERNAME:onecard_risk_app@onecard}
+    password: ${RISK_DB_PASSWORD:}
+  flyway:
+    enabled: ${RISK_DB_ENABLED:false}
+    url: ${RISK_DB_MIGRATION_URL:${RISK_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_risk}}
+    user: ${RISK_DB_MIGRATION_USERNAME:onecard_risk_migrator@onecard}
+    password: ${RISK_DB_MIGRATION_PASSWORD:}
+    schemas: ${RISK_DB_SCHEMA:onecard_risk}
+    default-schema: ${RISK_DB_SCHEMA:onecard_risk}
+    locations: classpath:db/migration
+    create-schemas: false
+    baseline-on-migrate: false
+    clean-disabled: true
+    validate-on-migrate: true
   security:
     oauth2:
+      client:
+        registration:
+          onecard-account-service:
+            provider: service-identity
+            client-id: ${RISK_ACCOUNT_CLIENT_ID:onecard-risk-to-account}
+            client-secret: ${RISK_ACCOUNT_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
+            scope: onecard.account.balance.read
+        provider:
+          service-identity:
+            token-uri: ${SERVICE_OIDC_TOKEN_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/token}
       resourceserver:
         jwt:
           jwk-set-uri: ${OIDC_JWK_SET_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
@@ -11,3 +38,9 @@ onecard:
     issuer-uri: ${OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
     audience: ${OIDC_AUDIENCE:onecard-risk-service}
     required-scope: onecard.risk.invoke
+    callers:
+      evaluate: ${RISK_EVALUATE_CLIENTS:onecard-transaction-to-risk,onecard-device-to-risk}
+      outcome: ${RISK_OUTCOME_CLIENTS:onecard-transaction-to-risk,onecard-device-to-risk}
+      rules-publish: ${RISK_RULES_PUBLISH_CLIENTS:}
+  risk:
+    database-enabled: ${RISK_DB_ENABLED:false}

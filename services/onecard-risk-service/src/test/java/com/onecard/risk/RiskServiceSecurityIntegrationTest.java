@@ -29,6 +29,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
@@ -82,11 +83,32 @@ class RiskServiceSecurityIntegrationTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void riskOperationsRequireOperationScopeAndAllowedCaller() throws Exception {
+        String body = "{\"operationId\":\"op-1\",\"accountId\":\"550e8400-e29b-41d4-a716-446655440000\","
+                + "\"cardId\":\"550e8400-e29b-41d4-a716-446655440001\",\"amount\":\"1.00\","
+                + "\"mode\":\"ONLINE\",\"occurredAt\":\"2026-11-19T02:00:00Z\"}";
+        mockMvc.perform(post("/api/risk/internal/v1/decisions").contentType("application/json").content(body))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/risk/internal/v1/decisions").contentType("application/json").content(body)
+                        .header("Authorization", "Bearer " + token(AUDIENCE, "onecard.risk.invoke", "other-client",
+                                Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/risk/internal/v1/decisions").contentType("application/json").content(body)
+                        .header("Authorization", "Bearer " + token(AUDIENCE, "onecard.risk.evaluate", "test-client",
+                                Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+    }
+
     private org.springframework.test.web.servlet.ResultActions requestWithToken(String token) throws Exception {
         return mockMvc.perform(get("/test/service-auth").header("Authorization", "Bearer " + token));
     }
 
     private static String token(String audience, String scope, Instant expiresAt) {
+        return token(audience, scope, "transaction-service", expiresAt);
+    }
+
+    private static String token(String audience, String scope, String azp, Instant expiresAt) {
         try {
             RSAKey signingJwk = new RSAKey.Builder((RSAPublicKey) SIGNING_KEY.getPublic())
                     .privateKey(SIGNING_KEY.getPrivate())
@@ -100,6 +122,7 @@ class RiskServiceSecurityIntegrationTest {
                     .issueTime(Date.from(now))
                     .expirationTime(Date.from(expiresAt))
                     .claim("scope", scope)
+                    .claim("azp", azp)
                     .build();
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(KEY_ID).build(), claims);
             jwt.sign(new RSASSASigner(signingJwk));

@@ -6,6 +6,16 @@ spring:
   profiles:
     default: dev
   cloud:
+    openfeign:
+      circuitbreaker:
+        enabled: true
+      oauth2:
+        enabled: true
+      client:
+        config:
+          onecard-account-service:
+            connect-timeout: 2000
+            read-timeout: 3000
     nacos:
       config:
         server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
