@@ -16,7 +16,7 @@ paths:
     post:
       operationId: evaluateRisk
       summary: Evaluate a consumption request
-      description: Evaluates account and card limits and blacklist state. A PASS reserves in-flight usage until an outcome is confirmed. Missing rules or dependencies never pass.
+      description: Evaluates account and card limits and blacklist state. A PASS reserves in-flight usage until an outcome is confirmed. Missing rules or dependencies never pass. An online UNAVAILABLE decision is re-evaluated on a same-key same-content retry; a final PASS or REJECT remains unchanged.
       tags: [Risk decisions]
       security:
         - riskServiceOAuth: [onecard.risk.evaluate]
@@ -34,7 +34,7 @@ paths:
               occurredAt: '2026-11-19T02:00:00Z'
       responses:
         '200':
-          description: Risk decision. Repeating the same operation and content returns the original decision.
+          description: Risk decision. Repeating the same operation and content returns its final decision, or retries evaluation when the previous online result was UNAVAILABLE.
           content: {application/json: {schema: {$ref: '#/components/schemas/RiskDecisionResultVO'}}}
         '400': {$ref: '#/components/responses/ValidationError'}
         '401': {$ref: '#/components/responses/Unauthorized'}

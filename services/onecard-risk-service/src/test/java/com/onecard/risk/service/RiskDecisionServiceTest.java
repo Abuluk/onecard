@@ -103,7 +103,7 @@ class RiskDecisionServiceTest {
         UUID account = UUID.randomUUID();
         UUID card = UUID.randomUUID();
         jdbc.update("INSERT INTO risk_blacklist (entry_id, subject_type, subject_id, active_from, actor_id, reason) "
-                + "VALUES (?, 'CARD', ?, ?, 'test-admin', 'test')", UUID.randomUUID(), card, Instant.parse("2026-11-19T01:00:00Z"));
+                + "VALUES (?, 'CARD', ?, ?, 'test-admin', 'test')", UUID.randomUUID().toString(), card.toString(), Instant.parse("2026-11-19T01:00:00Z"));
         service.publish(rules("100.00", "100.00", 5), "test-admin");
         assertThat(service.evaluate(request("operation-blacklisted", account, card, "1.00", RiskTransactionMode.ONLINE)).decision())
                 .isEqualTo(RiskDecision.REJECT);
@@ -131,11 +131,56 @@ class RiskDecisionServiceTest {
     }
 
     @Test
+    void sameKeyRecoversAfterAccountOrRulesBecomeAvailable() {
+        UUID account = UUID.randomUUID();
+        UUID card = UUID.randomUUID();
+        EvaluateRiskDTO accountRequest = request("retry-account", account, card, "1.00", RiskTransactionMode.ONLINE);
+        service.publish(rules("100.00", "100.00", 5), "test-admin");
+        when(accountStatusService.check(account, card)).thenReturn(AccountCardStatusService.Status.UNAVAILABLE,
+                AccountCardStatusService.Status.ACTIVE);
+        assertThat(service.evaluate(accountRequest).decision()).isEqualTo(RiskDecision.UNAVAILABLE);
+        assertThat(service.evaluate(accountRequest).decision()).isEqualTo(RiskDecision.PASS);
+        assertThatThrownBy(() -> service.evaluate(new EvaluateRiskDTO(accountRequest.operationId(), account, card,
+                "2.00", RiskTransactionMode.ONLINE, accountRequest.occurredAt()))).hasMessageContaining("differs");
+
+        jdbc.update("UPDATE risk_rule_head SET version_id = NULL WHERE head_id = 1");
+        EvaluateRiskDTO ruleRequest = request("retry-rules", UUID.randomUUID(), UUID.randomUUID(), "1.00", RiskTransactionMode.ONLINE);
+        assertThat(service.evaluate(ruleRequest).decision()).isEqualTo(RiskDecision.UNAVAILABLE);
+        service.publish(rules("100.00", "100.00", 5), "test-admin");
+        assertThat(service.evaluate(ruleRequest).decision()).isEqualTo(RiskDecision.PASS);
+    }
+
+    @Test
+    void concurrentRetriesAfterUnavailableReserveOnlyOnce() throws Exception {
+        service.publish(rules("100.00", "100.00", 5), "test-admin");
+        UUID account = UUID.randomUUID();
+        UUID card = UUID.randomUUID();
+        EvaluateRiskDTO request = request("retry-concurrent", account, card, "1.00", RiskTransactionMode.ONLINE);
+        when(accountStatusService.check(account, card)).thenReturn(AccountCardStatusService.Status.UNAVAILABLE);
+        assertThat(service.evaluate(request).decision()).isEqualTo(RiskDecision.UNAVAILABLE);
+        when(accountStatusService.check(account, card)).thenReturn(AccountCardStatusService.Status.ACTIVE);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<RiskDecision> first = executor.submit(() -> evaluateAfter(start, request));
+            Future<RiskDecision> second = executor.submit(() -> evaluateAfter(start, request));
+            start.countDown();
+            assertThat(first.get()).isEqualTo(RiskDecision.PASS);
+            assertThat(second.get()).isEqualTo(RiskDecision.PASS);
+            assertThat(jdbc.queryForObject("SELECT reserved_count FROM risk_usage_window WHERE subject_type = 'ACCOUNT' "
+                    + "AND subject_id = ?", Long.class, account.toString())).isEqualTo(1L);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     void offlineReplayRequiresReviewEvenWhenRulesPassWithoutVerifiedDeviceEvidence() {
         service.publish(rules("100.00", "100.00", 5), "test-admin");
         var decision = service.evaluate(request("offline-no-proof", UUID.randomUUID(), UUID.randomUUID(),
                 "1.00", RiskTransactionMode.OFFLINE_REPLAY));
         assertThat(decision.decision()).isEqualTo(RiskDecision.NEED_REVIEW);
+        assertThat(decision.reason()).isEqualTo("DEVICE_EVIDENCE_UNVERIFIED");
         assertThat(decision.usageReserved()).isFalse();
     }
 

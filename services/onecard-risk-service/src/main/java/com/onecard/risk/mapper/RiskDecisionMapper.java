@@ -23,15 +23,15 @@ public class RiskDecisionMapper {
             RiskDecision decision, String reason, Instant transactionTime, boolean reserved) {
         jdbc.update("INSERT INTO risk_decision (operation_id, request_hash, account_id, card_id, amount, mode, decision, reason, "
                 + "rule_version, transaction_time, usage_reserved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                request.operationId(), digest, request.accountId(), request.cardId(), amount, request.mode().name(),
+                request.operationId(), digest, request.accountId().toString(), request.cardId().toString(), amount, request.mode().name(),
                 decision.name(), reason, version, transactionTime, reserved);
     }
 
     public DecisionRow lock(String operationId) {
         List<DecisionRow> rows = jdbc.query("SELECT operation_id, request_hash, account_id, card_id, amount, decision, reason, "
                 + "rule_version, transaction_time, usage_reserved FROM risk_decision WHERE operation_id = ? FOR UPDATE",
-                (rs, n) -> new DecisionRow(rs.getString(1), rs.getString(2), rs.getObject(3, UUID.class),
-                        rs.getObject(4, UUID.class), rs.getBigDecimal(5), RiskDecision.valueOf(rs.getString(6)),
+                (rs, n) -> new DecisionRow(rs.getString(1), rs.getString(2), UUID.fromString(rs.getString(3)),
+                        UUID.fromString(rs.getString(4)), rs.getBigDecimal(5), RiskDecision.valueOf(rs.getString(6)),
                         rs.getString(7), rs.getObject(8, Long.class), rs.getTimestamp(9).toInstant(), rs.getBoolean(10)), operationId);
         return rows.isEmpty() ? null : rows.getFirst();
     }
@@ -39,6 +39,12 @@ public class RiskDecisionMapper {
     public void updateOutcome(String operationId, RiskDecision decision, String reason, boolean reserved) {
         jdbc.update("UPDATE risk_decision SET decision = ?, reason = ?, usage_reserved = ?, update_time = CURRENT_TIMESTAMP(6) "
                 + "WHERE operation_id = ?", decision.name(), reason, reserved, operationId);
+    }
+
+    public void replaceUnavailable(String operationId, Long version, RiskDecision decision, String reason, boolean reserved) {
+        jdbc.update("UPDATE risk_decision SET rule_version = ?, decision = ?, reason = ?, usage_reserved = ?, "
+                + "update_time = CURRENT_TIMESTAMP(6) WHERE operation_id = ? AND decision = 'UNAVAILABLE'",
+                version, decision.name(), reason, reserved, operationId);
     }
 
     public record DecisionRow(String operationId, String requestHash, UUID accountId, UUID cardId, BigDecimal amount,

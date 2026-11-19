@@ -62,12 +62,13 @@ public class RiskDecisionService {
         BigDecimal amount = parseAmount(request.amount());
         String digest = digest(request);
         RiskDecisionVO recorded = transaction.execute(status -> findDecision(request.operationId(), digest));
-        if (recorded != null) return recorded;
+        if (recorded != null && recorded.decision() != RiskDecision.UNAVAILABLE) return recorded;
         AccountCardStatusService.Status accountStatus = accountStatusService.check(request.accountId(), request.cardId());
         try {
             return transaction.execute(status -> {
             RiskDecisionVO existing = findDecision(request.operationId(), digest);
-            if (existing != null) return existing;
+            if (existing != null && existing.decision() != RiskDecision.UNAVAILABLE) return existing;
+            boolean retry = existing != null;
             RuleRow rules = ruleMapper.current();
             Instant transactionTime = request.occurredAt();
             if (accountStatus != AccountCardStatusService.Status.ACTIVE) {
@@ -76,13 +77,13 @@ public class RiskDecisionService {
                         : accountStatus == AccountCardStatusService.Status.REJECTED ? RiskDecision.REJECT : RiskDecision.UNAVAILABLE;
                 return saveDecision(request, digest, amount, rules == null ? null : rules.versionId(), decision,
                         accountStatus == AccountCardStatusService.Status.REJECTED ? "ACCOUNT_CARD_REJECTED" : "ACCOUNT_UNAVAILABLE",
-                        transactionTime, false);
+                        transactionTime, false, retry);
             }
             if (rules == null) {
                 return saveDecision(request, digest, amount, null,
                         request.mode() == RiskTransactionMode.OFFLINE_REPLAY ? RiskDecision.NEED_REVIEW : RiskDecision.UNAVAILABLE,
                         "RULE_UNAVAILABLE",
-                        transactionTime, false);
+                        transactionTime, false, retry);
             }
             LocalDate day = transactionTime.atZone(BUSINESS_ZONE).toLocalDate();
             UsageRow account = usageMapper.lock("ACCOUNT", request.accountId(), day);
@@ -100,7 +101,9 @@ public class RiskDecisionService {
                 usageMapper.incrementReserved("ACCOUNT", request.accountId(), day, amount);
                 usageMapper.incrementReserved("CARD", request.cardId(), day, amount);
             }
-            return saveDecision(request, digest, amount, rules.versionId(), decision, reason.name(), transactionTime, reserve);
+            String reasonCode = request.mode() == RiskTransactionMode.OFFLINE_REPLAY && reason == RiskRuleEvaluator.Reason.PASS
+                    ? "DEVICE_EVIDENCE_UNVERIFIED" : reason.name();
+            return saveDecision(request, digest, amount, rules.versionId(), decision, reasonCode, transactionTime, reserve, retry);
             });
         } catch (DuplicateKeyException exception) {
             RiskDecisionVO existing = transaction.execute(status -> findDecision(request.operationId(), digest));
@@ -199,8 +202,12 @@ public class RiskDecisionService {
     }
 
     private RiskDecisionVO saveDecision(EvaluateRiskDTO request, String digest, BigDecimal amount, Long version,
-            RiskDecision decision, String reason, Instant transactionTime, boolean reserved) {
-        decisionMapper.insert(request, digest, amount, version, decision, reason, transactionTime, reserved);
+            RiskDecision decision, String reason, Instant transactionTime, boolean reserved, boolean retry) {
+        if (retry) {
+            decisionMapper.replaceUnavailable(request.operationId(), version, decision, reason, reserved);
+        } else {
+            decisionMapper.insert(request, digest, amount, version, decision, reason, transactionTime, reserved);
+        }
         audit(request.operationId(), "risk-engine", "RISK_DECISION", "DECISION", request.operationId(), version,
                 reason, decision.name());
         return new RiskDecisionVO(request.operationId(), decision, reason, version == null ? 0 : version,
