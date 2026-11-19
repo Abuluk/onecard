@@ -749,6 +749,109 @@ paths:
           meaning: The request conflicts with account, card, or balance state.
           trigger: The account or card is not active, the available balance is insufficient, or the operation identifier conflicts.
           retryable: false
+  /api/account/internal/v1/funds/debit-commands:
+    post:
+      operationId: submitDebitCommand
+      summary: Submit a durable debit command
+      description: Atomically records the first posted or rejected result. An account, card, binding, or balance rejection is durable and cannot become a debit after a retry. A nonexistent account or card returns 404 without a durable result.
+      tags: [Funds]
+      security:
+        - accountServiceOAuth: [onecard.account.funds.debit]
+      requestBody:
+        $ref: '#/components/requestBodies/DebitFundsDTO'
+      responses:
+        '200':
+          description: Durable posted or rejected result for the supplied operation identifier.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebitCommandResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  operationId: op_01J8Z7Y9DEBIT
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  amount: '3.00'
+                  currency: CNY
+                  status: REJECTED
+                  reason: INSUFFICIENT_FUNDS
+                  journalId: null
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: One command produces one durable result and is not paginated.
+      x-onecard-idempotency:
+        mode: required
+        description: The operationId, authorized caller, source reference, and request content remain fixed across retries; conflicting content or source returns 409.
+      x-onecard-error-codes:
+        - {code: AUTHENTICATION_REQUIRED, httpStatus: 401, meaning: Authentication is required., trigger: The access token is absent or invalid., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: A command field is invalid., trigger: The command violates amount or identifier constraints., retryable: false}
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: The caller cannot debit funds., trigger: The debit scope or approved client identity is missing., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: The account or card does not exist., trigger: A referenced record is absent., retryable: false}
+        - {code: CONFLICT, httpStatus: 409, meaning: The command identity conflicts., trigger: The operation or source is already bound to different content., retryable: false}
+  /api/account/internal/v1/funds/debit-commands/{operationId}:
+    get:
+      operationId: getDebitCommand
+      summary: Read a durable debit command result
+      description: Returns the posted or rejected command result for recovery after an unknown response. A missing result does not prove that an in-flight command was not submitted.
+      tags: [Funds]
+      security:
+        - accountServiceOAuth: [onecard.account.funds.debit]
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          description: Stable caller-generated debit command identifier, at most 128 characters.
+          example: op_01J8Z7Y9DEBIT
+          schema: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200':
+          description: The durable command result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DebitCommandResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  operationId: op_01J8Z7Y9DEBIT
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  amount: '3.00'
+                  currency: CNY
+                  status: POSTED
+                  reason: null
+                  journalId: e836b4b4-f221-45f0-b7d0-24f5f62ba272
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+      x-onecard-pagination:
+        applicable: false
+        description: This read returns at most one command and is not paginated.
+      x-onecard-idempotency:
+        mode: not_applicable
+        description: The operation identifier selects a previously submitted command without changing it.
+      x-onecard-error-codes:
+        - {code: AUTHENTICATION_REQUIRED, httpStatus: 401, meaning: Authentication is required., trigger: The access token is absent or invalid., retryable: false}
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: The caller cannot read debit commands., trigger: The debit scope or approved client identity is missing., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: No command result is visible., trigger: The identifier is absent or has not committed., retryable: true}
   /api/account/internal/v1/funds/reversals:
     post:
       operationId: reverseAccountFunds
@@ -1038,7 +1141,7 @@ paths:
     post:
       operationId: settleAccountReservation
       summary: Settle or hold a reserved amount for review
-      description: Posts an approved partial or full reserved amount to merchant settlement, or marks the reservation NEED_REVIEW without releasing any funds.
+      description: Posts a partial or full amount from an active reservation to merchant settlement, or marks the reservation NEED_REVIEW without releasing funds. A reservation already in NEED_REVIEW cannot be posted through this ordinary endpoint; an independent review workflow is not yet available.
       tags: [Funds]
       security:
         - accountServiceOAuth:
@@ -1123,7 +1226,7 @@ paths:
     post:
       operationId: releaseAccountReservation
       summary: Release a reserved amount explicitly
-      description: Returns a partial or full unresolved reservation to available liability; release is explicit, idempotent, and audited with a reason.
+      description: Returns a partial or full active reservation to available liability; release is explicit, idempotent, and audited with a reason. A NEED_REVIEW reservation cannot be released through this ordinary endpoint while independent review and compensation remain unresolved.
       tags: [Funds]
       security:
         - accountServiceOAuth:
@@ -1620,6 +1723,36 @@ components:
           type: string
           pattern: '^\d{1,17}\.\d{2}$'
           description: Posted balance held for unresolved reservations, formatted to two decimals.
+    DebitCommandVO:
+      type: object
+      description: Durable outcome of an idempotent debit command.
+      required: [operationId, accountId, amount, currency, status, reason, journalId]
+      properties:
+        operationId: {type: string, description: Stable command identifier bound to the caller and request.}
+        accountId: {type: string, format: uuid, description: Identifier of the affected stored-value account.}
+        amount: {type: string, pattern: '^\d{1,17}\.\d{2}$', description: Positive CNY amount with exactly two decimal places.}
+        currency: {type: string, enum: [CNY], description: ISO 4217 currency of the requested debit.}
+        status: {type: string, enum: [POSTED, REJECTED], description: Posted means a journal committed; rejected means no debit occurred.}
+        reason:
+          description: Stable refusal reason for a rejected command; null for a posted command.
+          anyOf:
+            - {type: string, enum: [ACCOUNT_INACTIVE, CARD_INACTIVE, CARD_NOT_BOUND, INSUFFICIENT_FUNDS], description: Business reason for rejecting the debit.}
+            - {type: 'null', description: No rejection reason for a posted debit.}
+        journalId:
+          description: Immutable journal identifier for a posted command; null for a rejected command.
+          anyOf:
+            - {type: string, format: uuid, description: Identifier of the balanced debit journal.}
+            - {type: 'null', description: A rejected command has no journal.}
+    DebitCommandResultVO:
+      type: object
+      description: Standard result envelope containing the durable debit command result.
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Stable response code; success uses SUCCESS.}
+        message: {type: string, description: Human-readable result summary.}
+        data:
+          $ref: '#/components/schemas/DebitCommandVO'
+          description: Durable posted or rejected result for the debit command.
     AccountOperationVO:
       type: object
       description: Durable result of a credit, debit, reversal, reservation, reservation settlement, or release operation.

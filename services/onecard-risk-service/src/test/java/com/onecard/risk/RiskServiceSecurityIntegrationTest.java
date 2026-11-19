@@ -100,6 +100,16 @@ class RiskServiceSecurityIntegrationTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void managementV2RemainsClosedEvenForAnAuthorizedClient() throws Exception {
+        mockMvc.perform(post("/api/risk/internal/v2/rules")
+                        .header("Idempotency-Key", "management-test")
+                        .header("Authorization", "Bearer " + token(AUDIENCE, "onecard.risk.rules.manage", "test-admin",
+                                Instant.now().plusSeconds(60)))
+                        .contentType("application/json").content("{}"))
+                .andExpect(status().isForbidden());
+    }
+
     private org.springframework.test.web.servlet.ResultActions requestWithToken(String token) throws Exception {
         return mockMvc.perform(get("/test/service-auth").header("Authorization", "Bearer " + token));
     }

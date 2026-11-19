@@ -217,7 +217,10 @@ public class RiskDecisionService {
     private RiskDecisionVO findDecision(String operationId, String digest) {
         DecisionRow row = decision(operationId);
         if (row == null) return null;
-        if (!row.requestHash().equals(digest)) throw new BizException("IDEMPOTENCY_CONFLICT", "Operation content differs");
+        if (!row.requestHash().equals(digest)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT, "Operation content differs");
+        }
         return row.view();
     }
 

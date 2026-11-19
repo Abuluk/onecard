@@ -95,7 +95,10 @@ class RiskDecisionServiceTest {
                 + "AND subject_id = ? AND posted_count > 0", Long.class, account.toString())).isZero();
         assertThatThrownBy(() -> service.evaluate(new EvaluateRiskDTO(request.operationId(), account, card,
                 "4.00", RiskTransactionMode.OFFLINE_REPLAY, request.occurredAt())))
-                .hasMessageContaining("Operation content differs");
+                .hasMessageContaining("Operation content differs")
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .satisfies(error -> assertThat(((org.springframework.web.server.ResponseStatusException) error)
+                        .getStatusCode().value()).isEqualTo(409));
     }
 
     @Test

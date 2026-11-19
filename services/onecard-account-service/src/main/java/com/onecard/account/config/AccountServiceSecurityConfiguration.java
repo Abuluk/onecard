@@ -111,7 +111,10 @@ public class AccountServiceSecurityConfiguration {
                             .access(servicePermission("onecard.account.card.manage", cardManageCallers));
                     authorize.requestMatchers(HttpMethod.POST, "/api/account/internal/v1/funds/credits")
                             .access(servicePermission("onecard.account.funds.credit", fundsCreditCallers));
-                    authorize.requestMatchers(HttpMethod.POST, "/api/account/internal/v1/funds/debits")
+                    authorize.requestMatchers(HttpMethod.POST, "/api/account/internal/v1/funds/debits",
+                                    "/api/account/internal/v1/funds/debit-commands")
+                            .access(servicePermission("onecard.account.funds.debit", fundsDebitCallers));
+                    authorize.requestMatchers(HttpMethod.GET, "/api/account/internal/v1/funds/debit-commands/*")
                             .access(servicePermission("onecard.account.funds.debit", fundsDebitCallers));
                     authorize.requestMatchers(HttpMethod.POST, "/api/account/internal/v1/funds/reversals")
                             .access(servicePermission("onecard.account.funds.reverse", fundsReverseCallers));

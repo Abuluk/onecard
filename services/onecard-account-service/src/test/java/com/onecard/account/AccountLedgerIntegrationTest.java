@@ -96,6 +96,7 @@ class AccountLedgerIntegrationTest {
     void clearBusinessData() {
         jdbc.update("DELETE FROM account_outbox");
         jdbc.update("DELETE FROM account_audit");
+        jdbc.update("DELETE FROM account_review_hold");
         jdbc.update("DELETE FROM account_reservation");
         jdbc.update("DELETE FROM account_journal_line");
         jdbc.update("DELETE FROM account_journal");
@@ -619,6 +620,83 @@ class AccountLedgerIntegrationTest {
     }
 
     @Test
+    void debitCommandPersistsRejectionAcrossBalanceChangesAndRetries() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        var debit = new DebitFundsDTO("command-insufficient", account.accountId(), card.cardId(), "5.00",
+                CurrencyCode.CNY, "SALE", "command-insufficient-source");
+
+        var rejected = accountService.debitCommand(debit, "transaction");
+        assertThat(rejected.status().name()).isEqualTo("REJECTED");
+        assertThat(rejected.reason()).isEqualTo("INSUFFICIENT_FUNDS");
+        assertThat(accountService.getDebitCommand(debit.operationId())).isEqualTo(rejected);
+        accountService.credit(new CreditFundsDTO("command-top-up", account.accountId(), "10.00", CurrencyCode.CNY,
+                "TOP_UP", "command-top-up-source"), "payment-adapter");
+        assertThat(accountService.debitCommand(debit, "transaction")).isEqualTo(rejected);
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("10.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
+                Integer.class, debit.operationId())).isZero();
+        assertThatThrownBy(() -> accountService.debitCommand(new DebitFundsDTO(debit.operationId(),
+                debit.accountId(), debit.cardId(), "6.00", debit.currency(), debit.sourceType(), debit.sourceRef()),
+                "transaction")).isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void debitCommandPostsOnceAndIsQueryableAfterLostResponse() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("command-credit", account.accountId(), "10.00", CurrencyCode.CNY,
+                "TOP_UP", "command-credit-source"), "payment-adapter");
+        var debit = new DebitFundsDTO("command-posted", account.accountId(), card.cardId(), "5.00",
+                CurrencyCode.CNY, "SALE", "command-posted-source");
+        var posted = accountService.debitCommand(debit, "transaction");
+        assertThat(posted.status().name()).isEqualTo("POSTED");
+        assertThat(posted.journalId()).isNotNull();
+        assertThat(accountService.getDebitCommand(debit.operationId())).isEqualTo(posted);
+        assertThat(accountService.debitCommand(debit, "transaction")).isEqualTo(posted);
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("5.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
+                Integer.class, debit.operationId())).isEqualTo(1);
+        assertThat(accountService.getOperation(debit.operationId()).operationType().name()).isEqualTo("DEBIT");
+        accountService.reverse(reverse("command-reverse", account.accountId(), debit.operationId(), "5.00",
+                "command-reverse-source"), "transaction");
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("10.00");
+    }
+
+    @Test
+    void concurrentIdenticalDebitCommandsProduceOneJournal() throws Exception {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("command-race-credit", account.accountId(), "10.00", CurrencyCode.CNY,
+                "TOP_UP", "command-race-credit-source"), "payment-adapter");
+        var debit = new DebitFundsDTO("command-race", account.accountId(), card.cardId(), "5.00",
+                CurrencyCode.CNY, "SALE", "command-race-source");
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> { ready.countDown(); start.await(); return accountService.debitCommand(debit, "transaction"); });
+            var second = executor.submit(() -> { ready.countDown(); start.await(); return accountService.debitCommand(debit, "transaction"); });
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            assertThat(first.get(20, TimeUnit.SECONDS)).isEqualTo(second.get(20, TimeUnit.SECONDS));
+        }
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("5.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
+                Integer.class, debit.operationId())).isEqualTo(1);
+    }
+
+    @Test
+    void debitCommandForMissingAccountIsNotFoundAndLeavesNoOperation() {
+        var debit = new DebitFundsDTO("command-missing-account", UUID.randomUUID(), UUID.randomUUID(), "1.00",
+                CurrencyCode.CNY, "SALE", "command-missing-source");
+        assertThatThrownBy(() -> accountService.debitCommand(debit, "transaction"))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(error -> assertThat(((ResponseStatusException) error).getStatusCode().value()).isEqualTo(404));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_operation WHERE operation_id = ?",
+                Integer.class, debit.operationId())).isZero();
+    }
+
+    @Test
     void allowsFrozenAccountsToReceiveCreditsButRejectsNewDebits() {
         var account = createAccount();
         var card = registerAndBind(account.accountId());
@@ -1042,6 +1120,116 @@ class AccountLedgerIntegrationTest {
     }
 
     @Test
+    void concurrentOfflineReviewsCannotAllocateMoreThanTheReservation() throws Exception {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("review-limit-credit", account.accountId(), "10.00", CurrencyCode.CNY,
+                "TOP_UP", "review-limit-credit-source"), "payment-adapter");
+        var reservation = accountService.createReservation(new CreateReservationDTO("review-limit-reserve", account.accountId(),
+                card.cardId(), "terminal-1", "6.00", CurrencyCode.CNY, 1L, Instant.now().plusSeconds(3600)), "transaction");
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> attemptReview(reservation.reservationId(), "review-limit-1", ready, start));
+            var second = executor.submit(() -> attemptReview(reservation.reservationId(), "review-limit-2", ready, start));
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            assertThat(java.util.List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("NEED_REVIEW", "CONFLICT");
+        }
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("6.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_review_hold WHERE reservation_id = ?",
+                Integer.class, reservation.reservationId().toString())).isEqualTo(1);
+    }
+
+    @Test
+    void lostOfflineHoldResponseReturnsTheOriginalReviewWithoutDoubleAllocation() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("review-retry-credit", account.accountId(), "10.00", CurrencyCode.CNY,
+                "TOP_UP", "review-retry-credit-source"), "payment-adapter");
+        var reservation = accountService.createReservation(new CreateReservationDTO("review-retry-reserve", account.accountId(),
+                card.cardId(), "terminal-1", "6.00", CurrencyCode.CNY, 1L, Instant.now().plusSeconds(3600)), "transaction");
+        var hold = new SettleReservationDTO("review-retry-1", "offline-retry-1", ReservationDecision.NEED_REVIEW,
+                "4.00", "Offline review");
+        var first = accountService.settleReservation(reservation.reservationId(), hold, "device");
+        assertThat(accountService.settleReservation(reservation.reservationId(), hold, "device")).isEqualTo(first);
+        assertThat(jdbc.queryForObject("SELECT SUM(amount) FROM account_review_hold WHERE reservation_id = ?",
+                BigDecimal.class, reservation.reservationId().toString())).isEqualByComparingTo("4.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("6.00");
+    }
+
+    @Test
+    void offlineSourceCannotBeSettledAndHeldAsSeparateOperations() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("source-reuse-credit", account.accountId(), "10.00", CurrencyCode.CNY,
+                "TOP_UP", "source-reuse-credit-source"), "payment-adapter");
+        var first = accountService.createReservation(new CreateReservationDTO("source-reuse-first", account.accountId(),
+                card.cardId(), "terminal-1", "4.00", CurrencyCode.CNY, 1L, Instant.now().plusSeconds(3600)), "transaction");
+        var second = accountService.createReservation(new CreateReservationDTO("source-reuse-second", account.accountId(),
+                card.cardId(), "terminal-2", "4.00", CurrencyCode.CNY, 1L, Instant.now().plusSeconds(3600)), "transaction");
+        accountService.settleReservation(first.reservationId(), new SettleReservationDTO("source-reuse-posted",
+                "offline-shared-source", ReservationDecision.POSTED, "2.00", "Posted"), "transaction");
+        assertThatThrownBy(() -> accountService.settleReservation(second.reservationId(), new SettleReservationDTO(
+                "source-reuse-review", "offline-shared-source", ReservationDecision.NEED_REVIEW, "2.00", "Review"), "device"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(accountService.getReservation(second.reservationId()).status()).isEqualTo(ReservationStatus.ACTIVE);
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("6.00");
+    }
+
+    @Test
+    void legacyReviewWithoutAllocationsRemainsFrozenUntilReconciled() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("legacy-review-credit", account.accountId(), "5.00", CurrencyCode.CNY,
+                "TOP_UP", "legacy-review-credit-source"), "payment-adapter");
+        var reservation = accountService.createReservation(new CreateReservationDTO("legacy-review-reserve", account.accountId(),
+                card.cardId(), "terminal-1", "5.00", CurrencyCode.CNY, 1L, Instant.now().plusSeconds(3600)), "transaction");
+        jdbc.update("UPDATE account_reservation SET status = 'NEED_REVIEW' WHERE reservation_id = ?",
+                reservation.reservationId().toString());
+        assertThatThrownBy(() -> accountService.settleReservation(reservation.reservationId(), new SettleReservationDTO(
+                "legacy-review-new", "legacy-review-source", ReservationDecision.NEED_REVIEW, "1.00", "Review"), "device"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("5.00");
+    }
+
+    private String attemptReview(UUID reservationId, String operationId, CountDownLatch ready, CountDownLatch start)
+            throws InterruptedException {
+        ready.countDown();
+        start.await();
+        try {
+            accountService.settleReservation(reservationId, new SettleReservationDTO(operationId, operationId,
+                    ReservationDecision.NEED_REVIEW, "4.00", "Offline review"), "device");
+            return "NEED_REVIEW";
+        } catch (ResponseStatusException exception) {
+            if (exception.getStatusCode().value() == 409) return "CONFLICT";
+            throw exception;
+        }
+    }
+
+    @Test
+    void reviewRequiredReservationCannotBeReleasedOrSettledByOrdinaryCommands() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("review-hold-credit", account.accountId(), "10.00", CurrencyCode.CNY,
+                "TOP_UP", "review-hold-credit-source"), "payment-adapter");
+        var reservation = accountService.createReservation(new CreateReservationDTO("review-hold-reserve", account.accountId(),
+                card.cardId(), "terminal-1", "6.00", CurrencyCode.CNY, 1L, Instant.now().plusSeconds(3600)), "transaction");
+        accountService.settleReservation(reservation.reservationId(), new SettleReservationDTO("review-hold-mark",
+                "offline-review-hold", ReservationDecision.NEED_REVIEW, "2.00", "Risk review"), "device");
+        assertThatThrownBy(() -> accountService.releaseReservation(reservation.reservationId(), new ReleaseReservationDTO(
+                "review-hold-release", "1.00", "Attempt release"), "transaction"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> accountService.settleReservation(reservation.reservationId(), new SettleReservationDTO(
+                "review-hold-settle", "offline-review-hold", ReservationDecision.POSTED, "2.00", "Attempt settlement"), "device"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(accountService.getReservation(reservation.reservationId()).status()).isEqualTo(ReservationStatus.NEED_REVIEW);
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("4.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("6.00");
+    }
+
+    @Test
     void holdsReservationsThroughReviewAndBalancesPartialSettlementAndRelease() {
         var account = createAccount();
         var card = registerAndBind(account.accountId());
@@ -1065,29 +1253,41 @@ class AccountLedgerIntegrationTest {
         assertThat(reviewOperation.journalId()).isNull();
         assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("6.00");
 
-        accountService.releaseReservation(reservation.reservationId(), new ReleaseReservationDTO(
+        assertThatThrownBy(() -> accountService.releaseReservation(reservation.reservationId(), new ReleaseReservationDTO(
+                "review-release-blocked", "1.00", "Review unresolved"), "transaction"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("6.00");
+
+        var regularAccount = createAccount();
+        var regularCard = registerAndBind(regularAccount.accountId());
+        accountService.credit(new CreditFundsDTO("regular-reserve-credit", regularAccount.accountId(), "10.00", CurrencyCode.CNY,
+                "TOP_UP", "regular-reserve-credit-source"), "payment-adapter");
+        var regularReservation = accountService.createReservation(new CreateReservationDTO("regular-reserve",
+                regularAccount.accountId(), regularCard.cardId(), "terminal-2", "6.00", CurrencyCode.CNY, 1L,
+                Instant.now().plusSeconds(3600)), "transaction");
+        accountService.releaseReservation(regularReservation.reservationId(), new ReleaseReservationDTO(
                 "release-1", "1.00", "Risk rejected one unit"), "transaction");
-        var settled = accountService.settleReservation(reservation.reservationId(), new SettleReservationDTO(
-                "settle-1", "offline-tx-1", ReservationDecision.POSTED, "5.00", "Review approved"), "transaction");
+        var settled = accountService.settleReservation(regularReservation.reservationId(), new SettleReservationDTO(
+                "settle-1", "offline-tx-regular", ReservationDecision.POSTED, "5.00", "Approved settlement"), "transaction");
         assertThat(accountService.getOperation("settle-1").operationType())
                 .isEqualTo(com.onecard.account.api.dto.AccountOperationType.RESERVATION_SETTLEMENT);
 
         assertThat(settled.remainingAmount()).isEqualTo("0.00");
         assertThat(settled.status()).isEqualTo(ReservationStatus.PARTIALLY_CLOSED);
-        assertThat(accountService.getBalance(account.accountId()).bookBalance()).isEqualTo("5.00");
-        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("5.00");
-        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("0.00");
+        assertThat(accountService.getBalance(regularAccount.accountId()).bookBalance()).isEqualTo("5.00");
+        assertThat(accountService.getBalance(regularAccount.accountId()).availableBalance()).isEqualTo("5.00");
+        assertThat(accountService.getBalance(regularAccount.accountId()).reservedBalance()).isEqualTo("0.00");
         assertThat(jdbc.queryForObject(
                 "SELECT SUM(debit_amount - credit_amount) FROM account_journal_line l "
                         + "JOIN account_journal j ON j.journal_id = l.journal_id "
                         + "WHERE j.account_id = ?",
-                BigDecimal.class, account.accountId().toString())).isEqualByComparingTo("0.00");
+                BigDecimal.class, regularAccount.accountId().toString())).isEqualByComparingTo("0.00");
 
-        assertThatThrownBy(() -> accountService.settleReservation(reservation.reservationId(), new SettleReservationDTO(
+        assertThatThrownBy(() -> accountService.settleReservation(regularReservation.reservationId(), new SettleReservationDTO(
                 "review-after-terminal", "offline-tx-1", ReservationDecision.NEED_REVIEW, "1.00", "Reopen"),
                 "transaction"))
                 .isInstanceOf(ResponseStatusException.class);
-        assertThat(accountService.getReservation(reservation.reservationId()).status())
+        assertThat(accountService.getReservation(regularReservation.reservationId()).status())
                 .isEqualTo(ReservationStatus.PARTIALLY_CLOSED);
     }
 

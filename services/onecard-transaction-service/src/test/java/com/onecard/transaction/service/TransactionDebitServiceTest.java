@@ -1,11 +1,10 @@
 package com.onecard.transaction.service;
 
 import com.onecard.account.api.AccountServiceClient;
-import com.onecard.account.api.dto.AccountOperationType;
-import com.onecard.account.api.dto.AccountOperationVO;
+import com.onecard.account.api.dto.DebitCommandStatus;
+import com.onecard.account.api.dto.DebitCommandVO;
 import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.account.api.dto.DebitFundsDTO;
-import com.onecard.account.api.dto.OperationStatus;
 import com.onecard.common.result.Result;
 import com.onecard.risk.api.dto.RiskDecision;
 import com.onecard.risk.api.dto.RiskDecisionVO;
@@ -38,6 +37,7 @@ class TransactionDebitServiceTest {
     private TransactionRiskGate risk;
     private AccountServiceClient account;
     private TransactionDebitService service;
+    private JdbcTemplate jdbc;
     private DebitFundsDTO debit;
 
     @BeforeEach
@@ -50,7 +50,8 @@ class TransactionDebitServiceTest {
         Flyway.configure().dataSource(source).locations("classpath:db/migration").load().migrate();
         risk = mock(TransactionRiskGate.class);
         account = mock(AccountServiceClient.class);
-        service = new TransactionDebitService(new TransactionDebitMapper(new JdbcTemplate(source)), risk, account,
+        jdbc = new JdbcTemplate(source);
+        service = new TransactionDebitService(new TransactionDebitMapper(jdbc), risk, account,
                 Clock.fixed(NOW, ZoneOffset.UTC));
         String operationId = UUID.randomUUID().toString();
         debit = new DebitFundsDTO(operationId, UUID.randomUUID(), UUID.randomUUID(), "10.00",
@@ -67,15 +68,15 @@ class TransactionDebitServiceTest {
                 debit.currency(), debit.sourceType(), debit.sourceRef());
         assertThatThrownBy(() -> service.register(changed)).hasMessageContaining("conflict");
         verify(risk, never()).evaluate(any());
-        verify(account, never()).debit(any());
+        verify(account, never()).submitDebitCommand(any());
     }
 
     @Test
     void lostDebitResponseStaysUnknownAndRecoversUsingSameOperation() {
         service.register(debit);
         when(risk.evaluate(any())).thenReturn(Result.success(decision(RiskDecision.PASS)));
-        when(account.debit(debit)).thenReturn(Result.failure("ACCOUNT_UNAVAILABLE", "timeout"));
-        when(account.getOperation(debit.operationId())).thenReturn(Result.success(posted()));
+        when(account.submitDebitCommand(debit)).thenReturn(Result.failure("ACCOUNT_UNAVAILABLE", "timeout"));
+        when(account.getDebitCommand(debit.operationId())).thenReturn(Result.success(posted()));
         when(risk.confirm(eq(debit.operationId()), any())).thenReturn(Result.success(
                 new RiskDecisionVO(debit.operationId(), RiskDecision.PASS, "POSTED", 1, NOW, false)));
 
@@ -83,8 +84,8 @@ class TransactionDebitServiceTest {
         assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.DEBIT_UNKNOWN);
         assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.POSTED_PENDING_CONFIRMATION);
         assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.COMPLETED);
-        verify(account).debit(debit);
-        verify(account).getOperation(debit.operationId());
+        verify(account).submitDebitCommand(debit);
+        verify(account).getDebitCommand(debit.operationId());
     }
 
     @Test
@@ -94,7 +95,7 @@ class TransactionDebitServiceTest {
                 Result.success(decision(RiskDecision.PASS)));
         assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.RISK_PENDING);
         assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.DEBIT_PENDING);
-        when(account.debit(debit)).thenReturn(Result.success(posted()));
+        when(account.submitDebitCommand(debit)).thenReturn(Result.success(posted()));
         assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.POSTED_PENDING_CONFIRMATION);
         when(risk.confirm(eq(debit.operationId()), any())).thenReturn(Result.failure("RISK_UNAVAILABLE", "timeout"));
         assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.POSTED_PENDING_CONFIRMATION);
@@ -114,24 +115,51 @@ class TransactionDebitServiceTest {
     }
 
     @Test
-    void unknownOperationIsNotResentWhenLookupIsUnavailable() {
+    void commandCanBeResentWithSameIdentityWhenLookupIsUnavailable() {
         service.register(debit);
         when(risk.evaluate(any())).thenReturn(Result.success(decision(RiskDecision.PASS)));
-        when(account.debit(debit)).thenReturn(Result.failure("ACCOUNT_UNAVAILABLE", "timeout"));
-        when(account.getOperation(debit.operationId())).thenReturn(Result.failure("ACCOUNT_UNAVAILABLE", "timeout"));
+        when(account.submitDebitCommand(debit)).thenReturn(Result.failure("ACCOUNT_UNAVAILABLE", "timeout"), Result.success(posted()));
+        when(account.getDebitCommand(debit.operationId())).thenReturn(Result.failure("ACCOUNT_UNAVAILABLE", "timeout"));
         service.advance(debit.operationId());
         assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.DEBIT_UNKNOWN);
+        assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.POSTED_PENDING_CONFIRMATION);
+        verify(account, org.mockito.Mockito.times(2)).submitDebitCommand(debit);
+    }
+
+    @Test
+    void legacyUnknownOperationIsNeverResentAsANewCommand() {
+        service.register(debit);
+        jdbc.update("UPDATE transaction_debit SET account_protocol = 'LEGACY', state = 'DEBIT_UNKNOWN' WHERE operation_id = ?",
+                debit.operationId());
+        when(account.getOperation(debit.operationId())).thenReturn(Result.failure("ACCOUNT_UNAVAILABLE", "timeout"));
         assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.DEBIT_UNKNOWN);
-        verify(account).debit(debit);
+        verify(account, never()).submitDebitCommand(any());
+        verify(account, never()).debit(any());
+    }
+
+    @Test
+    void accountRejectionWaitsForRiskReleaseAndKeepsReason() {
+        service.register(debit);
+        when(risk.evaluate(any())).thenReturn(Result.success(decision(RiskDecision.PASS)));
+        when(account.submitDebitCommand(debit)).thenReturn(Result.success(new DebitCommandVO(debit.operationId(),
+                debit.accountId(), debit.amount(), debit.currency(), DebitCommandStatus.REJECTED, "INSUFFICIENT_FUNDS", null)));
+        when(risk.confirm(eq(debit.operationId()), any())).thenReturn(Result.failure("RISK_UNAVAILABLE", "timeout"),
+                Result.success(new RiskDecisionVO(debit.operationId(), RiskDecision.REJECT, "DOWNSTREAM_FAILED", 1, NOW, false)));
+        service.advance(debit.operationId());
+        TransactionDebit rejected = service.advance(debit.operationId());
+        assertThat(rejected.state()).isEqualTo(TransactionDebit.State.REJECTED_PENDING_CONFIRMATION);
+        assertThat(rejected.accountReason()).isEqualTo("INSUFFICIENT_FUNDS");
+        assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.REJECTED_PENDING_CONFIRMATION);
+        assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.REJECTED);
     }
 
     @Test
     void mismatchedAccountResponseRemainsUnknown() {
         service.register(debit);
         when(risk.evaluate(any())).thenReturn(Result.success(decision(RiskDecision.PASS)));
-        var wrong = new AccountOperationVO(debit.operationId(), UUID.randomUUID(), AccountOperationType.DEBIT,
-                OperationStatus.POSTED, debit.amount(), debit.currency(), UUID.randomUUID());
-        when(account.debit(debit)).thenReturn(Result.success(wrong));
+        var wrong = new DebitCommandVO(debit.operationId(), UUID.randomUUID(), debit.amount(), debit.currency(),
+                DebitCommandStatus.POSTED, null, UUID.randomUUID());
+        when(account.submitDebitCommand(debit)).thenReturn(Result.success(wrong));
         service.advance(debit.operationId());
         assertThat(service.advance(debit.operationId()).state()).isEqualTo(TransactionDebit.State.DEBIT_UNKNOWN);
         verify(risk, never()).confirm(any(), any());
@@ -144,12 +172,12 @@ class TransactionDebitServiceTest {
         service.advance(debit.operationId());
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        when(account.debit(debit)).thenAnswer(invocation -> {
+        when(account.submitDebitCommand(debit)).thenAnswer(invocation -> {
             entered.countDown();
             if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Timed out waiting for test");
             return Result.success(posted());
         });
-        when(account.getOperation(debit.operationId())).thenReturn(Result.success(posted()));
+        when(account.getDebitCommand(debit.operationId())).thenReturn(Result.success(posted()));
         when(risk.confirm(eq(debit.operationId()), any())).thenReturn(Result.success(
                 new RiskDecisionVO(debit.operationId(), RiskDecision.PASS, "POSTED", 1, NOW, false)));
         try (var executor = Executors.newSingleThreadExecutor()) {
@@ -168,8 +196,8 @@ class TransactionDebitServiceTest {
         return new RiskDecisionVO(debit.operationId(), value, "test", 1, NOW, value == RiskDecision.PASS);
     }
 
-    private AccountOperationVO posted() {
-        return new AccountOperationVO(debit.operationId(), debit.accountId(), AccountOperationType.DEBIT,
-                OperationStatus.POSTED, debit.amount(), debit.currency(), UUID.randomUUID());
+    private DebitCommandVO posted() {
+        return new DebitCommandVO(debit.operationId(), debit.accountId(), debit.amount(), debit.currency(),
+                DebitCommandStatus.POSTED, null, UUID.randomUUID());
     }
 }

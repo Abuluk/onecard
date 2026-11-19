@@ -12,6 +12,7 @@ import com.onecard.account.api.dto.CreateAccountDTO;
 import com.onecard.account.api.dto.CreateReservationDTO;
 import com.onecard.account.api.dto.CreditFundsDTO;
 import com.onecard.account.api.dto.DebitFundsDTO;
+import com.onecard.account.api.dto.DebitCommandVO;
 import com.onecard.account.api.dto.RegisterCardDTO;
 import com.onecard.account.api.dto.ReleaseReservationDTO;
 import com.onecard.account.api.dto.ReservationVO;
@@ -113,6 +114,16 @@ public class AccountInternalController {
     @PostMapping("/funds/debits")
     public Result<AccountOperationVO> debit(@Valid @RequestBody DebitFundsDTO request) {
         return Result.success(accountService.debit(request, caller()));
+    }
+
+    @PostMapping("/funds/debit-commands")
+    public Result<DebitCommandVO> submitDebitCommand(@Valid @RequestBody DebitFundsDTO request) {
+        return Result.success(accountService.debitCommand(request, caller()));
+    }
+
+    @GetMapping("/funds/debit-commands/{operationId}")
+    public Result<DebitCommandVO> getDebitCommand(@PathVariable @NotBlank @Size(max = 128) String operationId) {
+        return Result.success(accountService.getDebitCommand(operationId));
     }
 
     @PostMapping("/funds/reversals")

@@ -86,7 +86,9 @@ public class AccountDataMapper {
     public AccountOperationVO findOperation(String operationId, boolean requireAccount, boolean lock) {
         String accountClause = requireAccount ? " AND account_id IS NOT NULL" : "";
         return jdbc.query("SELECT operation_id, account_id, operation_type, status, amount, 'CNY' AS currency, journal_id "
-                        + "FROM account_operation WHERE operation_id = ?" + accountClause + (lock ? " FOR UPDATE" : ""),
+                        + "FROM account_operation WHERE operation_id = ? "
+                        + "AND (operation_type <> 'DEBIT_COMMAND' OR status = 'POSTED')"
+                        + accountClause + (lock ? " FOR UPDATE" : ""),
                 AccountDataMapper::operation, operationId).stream().findFirst().orElse(null);
     }
 
@@ -206,7 +208,8 @@ public class AccountDataMapper {
     private static AccountOperationVO operation(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
         String journalId = rs.getString("journal_id");
         return new AccountOperationVO(rs.getString("operation_id"), UUID.fromString(rs.getString("account_id")),
-                AccountOperationType.valueOf(rs.getString("operation_type")),
+                "DEBIT_COMMAND".equals(rs.getString("operation_type")) ? AccountOperationType.DEBIT
+                        : AccountOperationType.valueOf(rs.getString("operation_type")),
                 OperationStatus.valueOf(rs.getString("status")), rs.getString("amount"),
                 CurrencyCode.valueOf(rs.getString("currency")),
                 journalId == null ? null : UUID.fromString(journalId));

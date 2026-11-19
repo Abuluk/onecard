@@ -15,6 +15,8 @@ import com.onecard.account.api.dto.CreateReservationDTO;
 import com.onecard.account.api.dto.CreditFundsDTO;
 import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.account.api.dto.DebitFundsDTO;
+import com.onecard.account.api.dto.DebitCommandStatus;
+import com.onecard.account.api.dto.DebitCommandVO;
 import com.onecard.account.api.dto.OperationStatus;
 import com.onecard.account.api.dto.RegisterCardDTO;
 import com.onecard.account.api.dto.ReleaseReservationDTO;
@@ -28,6 +30,7 @@ import com.onecard.account.mapper.AccountLedgerMapper;
 import com.onecard.account.mapper.AccountOperationMapper;
 import com.onecard.account.mapper.AccountOperationMapper.ExistingOperation;
 import com.onecard.account.mapper.AccountDataMapper;
+import com.onecard.account.mapper.AccountReviewHoldMapper;
 import com.onecard.account.mapper.AccountDataMapper.LockedBalance;
 import com.onecard.account.mapper.AccountDataMapper.ReservationRecord;
 import org.springframework.dao.DuplicateKeyException;
@@ -59,6 +62,7 @@ public class AccountDomainService {
     private final AccountOperationMapper operationMapper;
     private final AccountLedgerMapper ledgerMapper;
     private final AccountDataMapper dataMapper;
+    private final AccountReviewHoldMapper reviewHoldMapper;
     private final TransactionTemplate transaction;
     private final ObjectMapper objectMapper;
 
@@ -68,6 +72,7 @@ public class AccountDomainService {
         this.operationMapper = new AccountOperationMapper(jdbc);
         this.ledgerMapper = new AccountLedgerMapper(jdbc);
         this.dataMapper = new AccountDataMapper(jdbc);
+        this.reviewHoldMapper = new AccountReviewHoldMapper(jdbc);
         this.transaction = new TransactionTemplate(transactionManager);
         this.objectMapper = objectMapper;
     }
@@ -212,6 +217,48 @@ public class AccountDomainService {
                 });
     }
 
+    public DebitCommandVO debitCommand(DebitFundsDTO request, String actor) {
+        BigDecimal amount = AccountMoney.parsePositive(request.amount());
+        return idempotent(request.operationId(), "DEBIT_COMMAND", List.of(actor, request), null,
+                DebitCommandVO.class, id -> {
+                    dataMapper.updateOperationForFunds(id, amount, null, request.sourceType(), request.sourceRef());
+                    AccountStatus status = lockAccount(request.accountId());
+                    String reason = null;
+                    if (status != AccountStatus.ACTIVE) {
+                        reason = "ACCOUNT_INACTIVE";
+                    } else {
+                        CardVO card = lockCard(request.cardId());
+                        if (card.status() != CardStatus.ACTIVE) reason = "CARD_INACTIVE";
+                        else if (!request.accountId().equals(card.accountId())) reason = "CARD_NOT_BOUND";
+                        else if (lockBalance(request.accountId()).available().compareTo(amount) < 0) reason = "INSUFFICIENT_FUNDS";
+                    }
+                    if (reason != null) {
+                        var result = new DebitCommandVO(id, request.accountId(), amount.toPlainString(), request.currency(),
+                                DebitCommandStatus.REJECTED, reason, null);
+                        audit(id, actor, "FUNDS_DEBIT_REJECTED", "ACCOUNT", request.accountId(), reason, "REJECTED");
+                        return new IdempotentResult<>(result, request.accountId(), amount, null, "REJECTED");
+                    }
+                    UUID journalId = UUID.randomUUID();
+                    dataMapper.debitBalance(request.accountId(), amount);
+                    postJournal(journalId, id, request.accountId(), "DEBIT", null, amount,
+                            customerLedger(request.accountId(), "CUSTOMER_AVAILABLE"), MERCHANT_SETTLEMENT);
+                    AccountOperationVO event = operationResult(id, request.accountId(), AccountOperationType.DEBIT, amount, journalId);
+                    audit(id, actor, "FUNDS_DEBITED", "ACCOUNT", request.accountId(), null, "SUCCESS");
+                    enqueue(id, "FUNDS_DEBITED", "ACCOUNT", request.accountId().toString(), event);
+                    var result = new DebitCommandVO(id, request.accountId(), amount.toPlainString(), request.currency(),
+                            DebitCommandStatus.POSTED, null, journalId);
+                    return new IdempotentResult<>(result, request.accountId(), amount, journalId);
+                }).value();
+    }
+
+    public DebitCommandVO getDebitCommand(String operationId) {
+        ExistingOperation existing = operationMapper.find(operationId);
+        if (existing == null || !"DEBIT_COMMAND".equals(existing.operationType())) {
+            throw notFound("Debit command was not found");
+        }
+        return readResult(existing.resultPayload(), DebitCommandVO.class).value();
+    }
+
     public AccountOperationVO reverse(ReverseFundsDTO request, String actor) {
         BigDecimal amount = AccountMoney.parsePositive(request.amount());
         return postFunds(request.operationId(), "REVERSAL", request, request.accountId(), amount, request.sourceType(),
@@ -294,6 +341,13 @@ public class AccountDomainService {
                             || current.status() == ReservationStatus.NEED_REVIEW,
                     "Reservation is already complete");
             if (request.decision() == ReservationDecision.NEED_REVIEW) {
+                BigDecimal heldAmount = reviewHoldMapper.heldAmount(reservationId);
+                requireAllowed(current.status() != ReservationStatus.NEED_REVIEW || heldAmount.signum() > 0,
+                        "Existing review allocations require reconciliation before accepting more entries");
+                requireAllowed(heldAmount.add(amount).compareTo(remaining) <= 0,
+                        "Offline review allocations exceed the remaining reservation");
+                dataMapper.updateOperationSource(operationId, amount, request.sourceRef());
+                reviewHoldMapper.insert(operationId, reservationId, request.sourceRef(), amount);
                 dataMapper.markReservationForReview(reservationId);
                 ReservationVO result = reservationById(reservationId);
                 audit(operationId, actor, "RESERVATION_REVIEW_REQUIRED", "RESERVATION", reservationId,
@@ -301,6 +355,8 @@ public class AccountDomainService {
                 enqueue(operationId, "RESERVATION_REVIEW_REQUIRED", "RESERVATION", reservationId.toString(), result);
                 return new IdempotentResult<>(result, current.accountId(), amount, null, "NEED_REVIEW");
             }
+            requireAllowed(current.status() != ReservationStatus.NEED_REVIEW,
+                    "Reservation requires an independent review before settlement");
             requireAllowed(current.status() == ReservationStatus.ACTIVE
                             || current.status() == ReservationStatus.PARTIALLY_CLOSED
                             || current.status() == ReservationStatus.NEED_REVIEW,
@@ -336,6 +392,8 @@ public class AccountDomainService {
             ReservationRecord record = lockReservation(reservationId);
             ReservationVO current = record.view();
             BigDecimal remaining = new BigDecimal(current.remainingAmount());
+            requireAllowed(current.status() != ReservationStatus.NEED_REVIEW,
+                    "Reservation requires an independent review before release");
             requireAllowed(remaining.compareTo(amount) >= 0, "Release exceeds the remaining reservation");
             requireAllowed(current.status() == ReservationStatus.ACTIVE
                             || current.status() == ReservationStatus.PARTIALLY_CLOSED

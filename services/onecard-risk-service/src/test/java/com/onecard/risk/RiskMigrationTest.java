@@ -16,7 +16,7 @@ class RiskMigrationTest {
         SingleConnectionDataSource dataSource = new SingleConnectionDataSource(url, "sa", "", true);
         try {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
             assertThatThrownBy(() -> jdbc.update("INSERT INTO risk_rule_version "

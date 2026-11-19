@@ -138,6 +138,57 @@ class AccountServiceSecurityIntegrationTest {
     }
 
     @Test
+    void debitCommandsRequireTheDebitScopeAndApprovedClient() throws Exception {
+        String path = "/api/account/internal/v1/funds/debit-commands/example";
+        mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(path).header("Authorization", "Bearer " + token(SIGNING_KEY, ISSUER, AUDIENCE,
+                        BALANCE_SCOPE, "onecard-transaction-to-account", Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).header("Authorization", "Bearer " + token(SIGNING_KEY, ISSUER, AUDIENCE,
+                        DEBIT_SCOPE, "onecard-risk-to-account", Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).header("Authorization", "Bearer " + token(SIGNING_KEY, ISSUER, AUDIENCE,
+                        DEBIT_SCOPE, "onecard-transaction-to-account", Instant.now().plusSeconds(60))))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/account/internal/v1/funds/debit-commands")
+                        .header("Authorization", "Bearer " + token(SIGNING_KEY, ISSUER, AUDIENCE,
+                                DEBIT_SCOPE, "onecard-transaction-to-account", Instant.now().plusSeconds(60)))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void debitCommandHttpRetryReturnsTheOriginalRejection() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        var account = accountService.createAccount(new CreateAccountDTO("command-http-account-" + suffix,
+                "test-directory", "subject-" + suffix, CurrencyCode.CNY), "card-admin");
+        var card = accountService.registerCard(new RegisterCardDTO("command-http-card-" + suffix,
+                "test-issuer", "opaque-token-" + suffix), "card-admin");
+        accountService.bindCard(account.accountId(), card.cardId(),
+                new BindCardDTO("command-http-bind-" + suffix, "HTTP test"), "card-admin");
+        String operation = "command-http-" + suffix;
+        String body = "{\"operationId\":\"" + operation + "\",\"accountId\":\"" + account.accountId()
+                + "\",\"cardId\":\"" + card.cardId() + "\",\"amount\":\"5.00\",\"currency\":\"CNY\","
+                + "\"sourceType\":\"SALE\",\"sourceRef\":\"" + operation + "\"}";
+        String authorization = "Bearer " + token(SIGNING_KEY, ISSUER, AUDIENCE, DEBIT_SCOPE,
+                "onecard-transaction-to-account", Instant.now().plusSeconds(60));
+        mockMvc.perform(post("/api/account/internal/v1/funds/debit-commands").header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("REJECTED"))
+                .andExpect(jsonPath("$.data.reason").value("INSUFFICIENT_FUNDS"));
+        accountService.credit(new CreditFundsDTO("command-http-credit-" + suffix, account.accountId(), "10.00",
+                CurrencyCode.CNY, "TOP_UP", "command-http-credit-" + suffix), "payment-adapter");
+        mockMvc.perform(post("/api/account/internal/v1/funds/debit-commands").header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("REJECTED"))
+                .andExpect(jsonPath("$.data.reason").value("INSUFFICIENT_FUNDS"));
+        mockMvc.perform(get("/api/account/internal/v1/funds/debit-commands/" + operation)
+                        .header("Authorization", authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("REJECTED"));
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("10.00");
+    }
+
+    @Test
     void acceptsOnlySignedTokensWithTheAccountAudienceAndScope() throws Exception {
         requestWithToken(token(SIGNING_KEY, ISSUER, AUDIENCE, SCOPE, Instant.now().plusSeconds(60)))
                 .andExpect(status().isOk());
@@ -305,6 +356,58 @@ class AccountServiceSecurityIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal_line WHERE journal_id = "
                         + "(SELECT journal_id FROM account_journal WHERE operation_id = ?)",
                 Integer.class, debitOperationId)).isEqualTo(2);
+    }
+
+    @Test
+    void lostRejectedCommandResponseCannotTurnIntoDebitAfterTopUp() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        String operation = "command-lost-" + suffix;
+        var account = accountService.createAccount(new CreateAccountDTO("command-lost-account-" + suffix,
+                "test-directory", "subject-" + suffix, CurrencyCode.CNY), "card-admin");
+        var card = accountService.registerCard(new RegisterCardDTO("command-lost-card-" + suffix,
+                "test-issuer", "opaque-token-" + suffix), "card-admin");
+        accountService.bindCard(account.accountId(), card.cardId(),
+                new BindCardDTO("command-lost-bind-" + suffix, "Response-loss test"), "card-admin");
+        String body = "{\"operationId\":\"" + operation + "\",\"accountId\":\"" + account.accountId()
+                + "\",\"cardId\":\"" + card.cardId() + "\",\"amount\":\"5.00\",\"currency\":\"CNY\","
+                + "\"sourceType\":\"SALE\",\"sourceRef\":\"" + operation + "\"}";
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        String bearer = token(SIGNING_KEY, ISSUER, AUDIENCE, DEBIT_SCOPE, "onecard-transaction-to-account",
+                Instant.now().plusSeconds(60));
+        HttpClient client = HttpClient.newHttpClient();
+        HttpRequest backend = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + serverPort
+                        + "/api/account/internal/v1/funds/debit-commands"))
+                .header("Authorization", "Bearer " + bearer).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(bytes)).build();
+        try (ServerSocket proxy = new ServerSocket()) {
+            proxy.bind(new InetSocketAddress("127.0.0.1", 0));
+            try (var executor = Executors.newSingleThreadExecutor()) {
+                var upstream = executor.submit(() -> {
+                    try (Socket downstream = proxy.accept()) {
+                        downstream.setSoLinger(true, 0);
+                        readRequestBody(downstream);
+                        return client.send(backend, HttpResponse.BodyHandlers.ofString());
+                    }
+                });
+                HttpRequest first = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + proxy.getLocalPort()
+                                + "/api/account/internal/v1/funds/debit-commands"))
+                        .header("Authorization", "Bearer " + bearer).header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(bytes)).build();
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> client.send(first, HttpResponse.BodyHandlers.ofString()))
+                        .isInstanceOf(IOException.class);
+                HttpResponse<String> discarded = upstream.get(10, TimeUnit.SECONDS);
+                assertThat(discarded.statusCode()).isEqualTo(200);
+                assertThat(discarded.body()).contains("\"status\":\"REJECTED\"");
+            }
+        }
+        accountService.credit(new CreditFundsDTO("command-lost-credit-" + suffix, account.accountId(), "10.00",
+                CurrencyCode.CNY, "TOP_UP", "command-lost-credit-" + suffix), "payment-adapter");
+        HttpResponse<String> retried = client.send(backend, HttpResponse.BodyHandlers.ofString());
+        assertThat(retried.statusCode()).isEqualTo(200);
+        assertThat(retried.body()).contains("\"status\":\"REJECTED\"").contains("INSUFFICIENT_FUNDS");
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("10.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
+                Integer.class, operation)).isZero();
     }
 
     @Test

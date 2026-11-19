@@ -7,8 +7,11 @@ import java.util.UUID;
 
 public record TransactionDebit(String operationId, UUID accountId, UUID cardId, BigDecimal amount,
         CurrencyCode currency, String sourceType, String sourceRef, Instant occurredAt, State state, UUID journalId,
-        String riskReason) {
+        String riskReason, AccountProtocol accountProtocol, String accountReason) {
+    public enum AccountProtocol { LEGACY, COMMAND }
+
     public enum State {
-        RISK_PENDING, DEBIT_PENDING, DEBIT_UNKNOWN, POSTED_PENDING_CONFIRMATION, COMPLETED, REJECTED, NEED_REVIEW
+        RISK_PENDING, DEBIT_PENDING, DEBIT_UNKNOWN, POSTED_PENDING_CONFIRMATION, REJECTED_PENDING_CONFIRMATION,
+        COMPLETED, REJECTED, NEED_REVIEW
     }
 }

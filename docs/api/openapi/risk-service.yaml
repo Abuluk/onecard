@@ -12,6 +12,142 @@ tags:
   - name: Risk rules
     description: Single-operator versioned publication and rollback.
 paths:
+  /api/risk/internal/v2/rules:
+    post:
+      operationId: publishRiskRulesV2
+      summary: Publish an idempotent risk rule version
+      description: Disabled by security configuration pending authorization validation. A stable command key and authenticated client bind the rule request to its original published version.
+      tags: [Risk rules]
+      security:
+        - riskServiceOAuth: [onecard.risk.rules.manage]
+      parameters:
+        - $ref: '#/components/parameters/ManagementIdempotencyKey'
+      requestBody:
+        required: true
+        description: Rule limits and audit reason to publish as one immutable version.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PublishRiskRulesDTO'}
+            example: {accountSingle: 100, accountDaily: 200, accountCount: 10, cardSingle: 100, cardDaily: 200, cardCount: 10, changeReason: Initial policy}
+      responses:
+        '200':
+          description: The original published version for the command key.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RiskRuleVersionResultVO'}
+              example: {code: SUCCESS, message: success, data: {versionId: 1, previousVersionId: null, accountSingle: 100, accountDaily: 200, accountCount: 10, cardSingle: 100, cardDaily: 200, cardCount: 10, actorId: admin-client, changeReason: Initial policy, createdAt: '2026-11-19T02:00:00Z', active: true}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+      x-onecard-pagination: {applicable: false, description: A command returns a single rule version.}
+      x-onecard-idempotency: {mode: required, description: Idempotency-Key binds the authenticated client and request content to the first result.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Management access is denied., trigger: The route is currently disabled., retryable: false}
+        - {code: CONFLICT, httpStatus: 409, meaning: Command content conflicts., trigger: The key was used by another request or client., retryable: false}
+  /api/risk/internal/v2/rules/{versionId}/rollback:
+    post:
+      operationId: rollbackRiskRulesV2
+      summary: Publish an idempotent rollback version
+      description: Disabled by security configuration pending authorization validation. Copies a historical rule version once per command key.
+      tags: [Risk rules]
+      security:
+        - riskServiceOAuth: [onecard.risk.rules.manage]
+      parameters:
+        - $ref: '#/components/parameters/ManagementIdempotencyKey'
+        - {name: versionId, in: path, required: true, description: Historical rule version to copy., schema: {type: integer, minimum: 1}, example: 1}
+      requestBody:
+        required: true
+        description: Non-sensitive reason for publishing the rollback version.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RiskChangeReasonDTO'}
+            example: {reason: Restore previous policy}
+      responses:
+        '200':
+          description: The original rollback version for the command key.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RiskRuleVersionResultVO'}
+              example: {code: SUCCESS, message: success, data: {versionId: 2, previousVersionId: 1, accountSingle: 100, accountDaily: 200, accountCount: 10, cardSingle: 100, cardDaily: 200, cardCount: 10, actorId: admin-client, changeReason: Restore previous policy, createdAt: '2026-11-19T02:00:00Z', active: true}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+      x-onecard-pagination: {applicable: false, description: A rollback returns one immutable rule version.}
+      x-onecard-idempotency: {mode: required, description: The command key binds the caller, target version, and reason to the first result.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Management access is denied., trigger: The route is currently disabled., retryable: false}
+        - {code: CONFLICT, httpStatus: 409, meaning: Command content conflicts., trigger: The key was used by another request or client., retryable: false}
+  /api/risk/internal/v2/blacklist:
+    post:
+      operationId: addRiskBlacklistV2
+      summary: Add an idempotent blacklist entry
+      description: Disabled by security configuration pending authorization validation. Creates one blacklist entry for a stable command key and caller.
+      tags: [Risk rules]
+      security:
+        - riskServiceOAuth: [onecard.risk.rules.manage]
+      parameters:
+        - $ref: '#/components/parameters/ManagementIdempotencyKey'
+      requestBody:
+        required: true
+        description: Blacklist target, activation interval, and audit reason.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AddBlacklistDTO'}
+            example: {subjectType: CARD, subjectId: 550e8400-e29b-41d4-a716-446655440001, activeFrom: '2026-11-19T02:00:00Z', reason: Lost card}
+      responses:
+        '200':
+          description: The original blacklist entry for the command key.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BlacklistEntryResultVO'}
+              example: {code: SUCCESS, message: success, data: {entryId: 550e8400-e29b-41d4-a716-446655440010, subjectType: CARD, subjectId: 550e8400-e29b-41d4-a716-446655440001, activeFrom: '2026-11-19T02:00:00Z', activeUntil: null, revokedAt: null, actorId: admin-client, reason: Lost card}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+      x-onecard-pagination: {applicable: false, description: A command returns one blacklist entry.}
+      x-onecard-idempotency: {mode: required, description: The command key binds the caller and target details to the first result.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Management access is denied., trigger: The route is currently disabled., retryable: false}
+        - {code: CONFLICT, httpStatus: 409, meaning: Command content conflicts., trigger: The key was used by another request or client., retryable: false}
+  /api/risk/internal/v2/blacklist/{entryId}/revoke:
+    post:
+      operationId: revokeRiskBlacklistV2
+      summary: Revoke a blacklist entry idempotently
+      description: Disabled by security configuration pending authorization validation. Repeated requests with the same key return the original success without repeating the audit event.
+      tags: [Risk rules]
+      security:
+        - riskServiceOAuth: [onecard.risk.rules.manage]
+      parameters:
+        - $ref: '#/components/parameters/ManagementIdempotencyKey'
+        - {name: entryId, in: path, required: true, description: UUID of the blacklist entry to revoke., schema: {type: string, format: uuid}, example: 550e8400-e29b-41d4-a716-446655440010}
+      requestBody:
+        required: true
+        description: Non-sensitive reason for revoking the blacklist entry.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RiskChangeReasonDTO'}
+            example: {reason: Card replaced}
+      responses:
+        '200':
+          description: The revocation was already recorded or committed now.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VoidResult'}
+              example: {code: SUCCESS, message: success, data: null}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/IdempotencyConflict'}
+      x-onecard-pagination: {applicable: false, description: This command revokes one identified entry.}
+      x-onecard-idempotency: {mode: required, description: The command key binds the caller, entry, and reason to the first result.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Management access is denied., trigger: The route is currently disabled., retryable: false}
+        - {code: CONFLICT, httpStatus: 409, meaning: Command content conflicts., trigger: The key was used by another request or client., retryable: false}
   /api/risk/internal/v1/decisions:
     post:
       operationId: evaluateRisk
@@ -22,6 +158,7 @@ paths:
         - riskServiceOAuth: [onecard.risk.evaluate]
       requestBody:
         required: true
+        description: Stable operation identifier and the transaction details to evaluate.
         content:
           application/json:
             schema: {$ref: '#/components/schemas/EvaluateRiskDTO'}
@@ -35,12 +172,20 @@ paths:
       responses:
         '200':
           description: Risk decision. Repeating the same operation and content returns its final decision, or retries evaluation when the previous online result was UNAVAILABLE.
-          content: {application/json: {schema: {$ref: '#/components/schemas/RiskDecisionResultVO'}}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RiskDecisionResultVO'}
+              example: {code: SUCCESS, message: success, data: {operationId: consume-20261119-0001, decision: PASS, reason: PASS, ruleVersion: 1, transactionTime: '2026-11-19T02:00:00Z', usageReserved: true}}
         '400': {$ref: '#/components/responses/ValidationError'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/IdempotencyConflict'}
         '500': {$ref: '#/components/responses/ServerError'}
+      x-onecard-pagination: {applicable: false, description: Evaluation returns one recorded decision.}
+      x-onecard-idempotency: {mode: required, description: The operationId and unchanged request content identify the decision; unavailable online decisions may be evaluated again.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Risk evaluation access is denied., trigger: The business route is currently disabled., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: The request is invalid., trigger: Required transaction data is malformed., retryable: false}
   /api/risk/internal/v1/decisions/{operationId}/outcome:
     post:
       operationId: confirmRiskOutcome
@@ -58,15 +203,27 @@ paths:
           example: consume-20261119-0001
       requestBody:
         required: true
+        description: The confirmed account outcome and an optional non-sensitive reason.
         content:
           application/json:
             schema: {$ref: '#/components/schemas/ConfirmRiskDTO'}
+            example: {outcome: POSTED, reason: Account operation committed}
       responses:
-        '200': {description: Updated durable decision, content: {application/json: {schema: {$ref: '#/components/schemas/RiskDecisionResultVO'}}}}
+        '200':
+          description: Updated durable decision.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RiskDecisionResultVO'}
+              example: {code: SUCCESS, message: success, data: {operationId: consume-20261119-0001, decision: PASS, reason: POSTED, ruleVersion: 1, transactionTime: '2026-11-19T02:00:00Z', usageReserved: false}}
         '400': {$ref: '#/components/responses/ValidationError'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: Confirmation returns one recorded decision.}
+      x-onecard-idempotency: {mode: required, description: Repeated matching final outcomes reuse the operationId; conflicting final outcomes are rejected.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Outcome confirmation access is denied., trigger: The business route is currently disabled., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: The outcome is invalid., trigger: The outcome value or identifier violates its constraints., retryable: false}
   /api/risk/internal/v1/rules:
     post:
       operationId: publishRiskRules
@@ -153,6 +310,14 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 components:
+  parameters:
+    ManagementIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Stable command identifier, unique across risk management operations and reused unchanged for every retry.
+      example: risk-policy-20261119-01
+      schema: {type: string, minLength: 1, maxLength: 128}
   securitySchemes:
     riskServiceOAuth:
       type: oauth2
@@ -164,6 +329,12 @@ components:
             onecard.risk.outcome: Confirm account outcome.
             onecard.risk.rules.manage: Publish or roll back rule versions.
   schemas:
+    RiskChangeReasonDTO:
+      type: object
+      description: Auditable reason for a rule rollback or blacklist revocation.
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 256, description: Non-sensitive explanation of the management change.}
     EvaluateRiskDTO:
       type: object
       required: [operationId, accountId, cardId, amount, mode, occurredAt]
@@ -187,7 +358,7 @@ components:
         subjectType: {type: string, enum: [ACCOUNT, CARD], description: Whether the blacklist targets an account or card.}
         subjectId: {type: string, format: uuid, description: UUID of the account or card target.}
         activeFrom: {type: string, format: date-time, description: Inclusive activation time.}
-        activeUntil: {type: string, format: date-time, nullable: true, description: Exclusive expiry time; omitted means active until revoked.}
+        activeUntil: {type: [string, 'null'], format: date-time, description: Exclusive expiry time; omitted means active until revoked.}
         reason: {type: string, maxLength: 256, description: Auditable non-sensitive reason.}
     PublishRiskRulesDTO:
       type: object
@@ -205,7 +376,7 @@ components:
       properties:
         code: {type: string, description: Unified result code; SUCCESS means the decision was recorded.}
         message: {type: string, description: Unified result message.}
-        data: {$ref: '#/components/schemas/RiskDecisionVO'}
+        data: {$ref: '#/components/schemas/RiskDecisionVO', description: Recorded decision and reserved usage state.}
     RiskDecisionVO:
       type: object
       properties:
@@ -220,13 +391,13 @@ components:
       properties:
         code: {type: string, description: Unified result code.}
         message: {type: string, description: Unified result message.}
-        data: {$ref: '#/components/schemas/RiskRuleVersionVO'}
+        data: {$ref: '#/components/schemas/RiskRuleVersionVO', description: Immutable rule version returned by the management command.}
     BlacklistEntryResultVO:
       type: object
       properties:
         code: {type: string, description: Unified result code.}
         message: {type: string, description: Unified result message.}
-        data: {$ref: '#/components/schemas/BlacklistEntryVO'}
+        data: {$ref: '#/components/schemas/BlacklistEntryVO', description: Blacklist entry recorded by the management command.}
     VoidResult:
       type: object
       properties:
@@ -240,15 +411,15 @@ components:
         subjectType: {type: string, enum: [ACCOUNT, CARD], description: Target type.}
         subjectId: {type: string, format: uuid, description: Target UUID.}
         activeFrom: {type: string, format: date-time, description: Activation time.}
-        activeUntil: {type: string, format: date-time, nullable: true, description: Expiry time.}
-        revokedAt: {type: string, format: date-time, nullable: true, description: Revocation time.}
+        activeUntil: {type: [string, 'null'], format: date-time, description: Expiry time or null for no expiry.}
+        revokedAt: {type: [string, 'null'], format: date-time, description: Revocation time or null while not revoked.}
         actorId: {type: string, description: Authenticated operator client identifier.}
         reason: {type: string, description: Auditable reason.}
     RiskRuleVersionVO:
       type: object
       properties:
         versionId: {type: integer, format: int64, description: Immutable rule version identifier.}
-        previousVersionId: {type: integer, format: int64, nullable: true, description: Version from which this version was published.}
+        previousVersionId: {type: [integer, 'null'], format: int64, description: 'Version from which this version was published, or null for the first version.'}
         accountSingle: {type: number, format: decimal, description: Active account single-consumption limit.}
         accountDaily: {type: number, format: decimal, description: Active account natural-day amount limit.}
         accountCount: {type: integer, format: int64, description: Active account natural-day count limit.}
@@ -259,10 +430,30 @@ components:
         changeReason: {type: string, description: Auditable publication or rollback reason.}
         createdAt: {type: string, format: date-time, description: Server creation time.}
         active: {type: boolean, description: Whether this version is currently active.}
+    ErrorResultVO:
+      type: object
+      description: Unified error response with no result data.
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Stable error code identifying the failure category.}
+        message: {type: string, description: Non-sensitive explanation of the failure.}
+        data: {type: 'null', description: Error responses do not include result data.}
   responses:
-    ValidationError: {description: Invalid input; returned as the unified Result error structure.}
-    Unauthorized: {description: Missing or invalid service identity; returned as the unified Result error structure.}
-    Forbidden: {description: Missing operation scope or unauthorized caller client; returned as the unified Result error structure.}
-    NotFound: {description: Referenced decision or rule version does not exist; returned as the unified Result error structure.}
-    IdempotencyConflict: {description: Operation identifier was reused with different content and is not retryable.}
-    ServerError: {description: Unexpected failure; no internal details are exposed.}
+    ValidationError:
+      description: The supplied request or management command is invalid.
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResultVO'}}}
+    Unauthorized:
+      description: A valid service identity is required.
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResultVO'}}}
+    Forbidden:
+      description: The route is disabled or the caller lacks authorization.
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResultVO'}}}
+    NotFound:
+      description: The referenced decision, rule version, or blacklist entry does not exist.
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResultVO'}}}
+    IdempotencyConflict:
+      description: The operation identifier is bound to different command content.
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResultVO'}}}
+    ServerError:
+      description: Unexpected failure with no internal details exposed.
+      content: {application/json: {schema: {$ref: '#/components/schemas/ErrorResultVO'}}}

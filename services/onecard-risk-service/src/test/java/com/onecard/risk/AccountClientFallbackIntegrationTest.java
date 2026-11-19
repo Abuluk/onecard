@@ -1,6 +1,8 @@
 package com.onecard.risk;
 
 import com.onecard.account.api.AccountServiceClient;
+import com.onecard.account.api.dto.CurrencyCode;
+import com.onecard.account.api.dto.DebitFundsDTO;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -46,6 +48,16 @@ class AccountClientFallbackIntegrationTest {
         assertThat(client.getAccount(UUID.randomUUID()).code()).isEqualTo("ACCOUNT_UNAVAILABLE");
         DELAY.set(500);
         assertThat(client.getCard(UUID.randomUUID()).code()).isEqualTo("ACCOUNT_UNAVAILABLE");
+    }
+
+    @Test
+    void debitCommandErrorAndTimeoutRemainUnavailable() {
+        var debit = new DebitFundsDTO("fallback-command", UUID.randomUUID(), UUID.randomUUID(), "1.00",
+                CurrencyCode.CNY, "TERMINAL", "fallback-source");
+        DELAY.set(0);
+        assertThat(client.submitDebitCommand(debit).code()).isEqualTo("ACCOUNT_UNAVAILABLE");
+        DELAY.set(500);
+        assertThat(client.getDebitCommand(debit.operationId()).code()).isEqualTo("ACCOUNT_UNAVAILABLE");
     }
 
     private static HttpServer server() {

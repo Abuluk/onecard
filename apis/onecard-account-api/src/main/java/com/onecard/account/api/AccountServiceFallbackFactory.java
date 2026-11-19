@@ -21,6 +21,8 @@ public class AccountServiceFallbackFactory implements FallbackFactory<AccountSer
             public Result<Void> unbindCard(UUID accountId, UUID cardId, String operationId, String reason) { return unavailable(); }
             public Result<AccountOperationVO> credit(CreditFundsDTO request) { return unavailable(); }
             public Result<AccountOperationVO> debit(DebitFundsDTO request) { return unavailable(); }
+            public Result<DebitCommandVO> submitDebitCommand(DebitFundsDTO request) { return unavailable(); }
+            public Result<DebitCommandVO> getDebitCommand(String operationId) { return unavailable(); }
             public Result<AccountOperationVO> reverse(ReverseFundsDTO request) { return unavailable(); }
             public Result<AccountOperationVO> getOperation(String operationId) { return unavailable(); }
             public Result<ReservationVO> createReservation(CreateReservationDTO request) { return unavailable(); }
