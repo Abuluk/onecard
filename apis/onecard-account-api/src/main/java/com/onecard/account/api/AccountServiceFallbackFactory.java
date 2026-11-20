@@ -6,8 +6,12 @@ import java.util.UUID;
 import org.springframework.cloud.openfeign.FallbackFactory;
 
 public class AccountServiceFallbackFactory implements FallbackFactory<AccountServiceClient> {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AccountServiceFallbackFactory.class);
     @Override
     public AccountServiceClient create(Throwable cause) {
+        RuntimeException safeStack = new RuntimeException("Account service call failed");
+        safeStack.setStackTrace(cause.getStackTrace());
+        LOG.warn("Account service fallback exceptionType={}", cause.getClass().getName(), safeStack);
         return new AccountServiceClient() {
             private <T> Result<T> unavailable() { return Result.failure("ACCOUNT_UNAVAILABLE", "Account service is unavailable"); }
             public Result<AccountVO> createAccount(CreateAccountDTO request) { return unavailable(); }

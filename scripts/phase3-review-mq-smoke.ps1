@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$SshTarget,
     [string]$Network = 'onecard-dev_onecard-private',
-    [switch]$OceanBase
+    [switch]$OceanBase,
+    [switch]$Compensation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,7 +17,8 @@ $schemasCreated = $false
 $tunnel = $null
 $environmentNames = @('ONECARD_REVIEW_MQ_IT_ENABLED', 'ONECARD_REVIEW_MQ_NAMESRV', 'ONECARD_REVIEW_MQ_TOPIC',
     'ONECARD_REVIEW_MQ_FIXTURE', 'ONECARD_REVIEW_ACCOUNT_DB_URL', 'ONECARD_REVIEW_TRANSACTION_DB_URL',
-    'ONECARD_REVIEW_DB_USER', 'ONECARD_REVIEW_DB_PASSWORD', 'ONECARD_REVIEW_MQ_PRIVATE_KEY', 'ONECARD_REVIEW_MQ_PUBLIC_KEY')
+    'ONECARD_REVIEW_DB_USER', 'ONECARD_REVIEW_DB_PASSWORD', 'ONECARD_REVIEW_MQ_PRIVATE_KEY', 'ONECARD_REVIEW_MQ_PUBLIC_KEY',
+    'ONECARD_REVIEW_COMPENSATION_IT')
 $previousEnvironment = @{}
 foreach ($name in $environmentNames) {
     $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -75,6 +77,7 @@ try {
     $env:ONECARD_REVIEW_MQ_NAMESRV = '127.0.0.1:31976'
     $env:ONECARD_REVIEW_MQ_TOPIC = "onecard-review-it-$runId"
     $env:ONECARD_REVIEW_MQ_FIXTURE = $fixturePath
+    $env:ONECARD_REVIEW_COMPENSATION_IT = $Compensation.ToString().ToLowerInvariant()
     & (Join-Path $PSScriptRoot '../mvnw.cmd') -q -pl services/onecard-account-service -am '-Dtest=AccountReviewOutboxRocketMqIntegrationTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
     if ($LASTEXITCODE -ne 0) { throw 'Account review outbox integration test failed.' }
     & (Join-Path $PSScriptRoot '../mvnw.cmd') -q -pl services/onecard-transaction-service -am '-Dtest=AccountReviewRocketMqIntegrationTest' '-Dsurefire.failIfNoSpecifiedTests=false' test

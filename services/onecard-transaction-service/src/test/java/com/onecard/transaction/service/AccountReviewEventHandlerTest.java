@@ -31,6 +31,17 @@ class AccountReviewEventHandlerTest {
     }
 
     @Test
+    void parsesCompensationJournalWithoutTreatingItAsAnApprovedDebit() {
+        UUID journal = UUID.randomUUID();
+        handler.handle(event("RESERVATION_REVIEW_COMPENSATED", UUID.randomUUID(), "COMPENSATED", journal.toString())
+                .getBytes(StandardCharsets.UTF_8));
+        var capture = org.mockito.ArgumentCaptor.forClass(OfflineReviewResultDTO.class);
+        verify(review).applyReviewResult(capture.capture());
+        assertThat(capture.getValue().decision()).isEqualTo(OfflineReviewResultDTO.Decision.COMPENSATED);
+        assertThat(capture.getValue().journalId()).isEqualTo(journal);
+    }
+
+    @Test
     void rejectsMismatchedTypeAndDecisionBeforeMutation() {
         String body = event("RESERVATION_REVIEW_APPROVED", UUID.randomUUID(), "COMPENSATING", null);
         assertThatThrownBy(() -> handler.handle(body.getBytes(StandardCharsets.UTF_8)))

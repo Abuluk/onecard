@@ -195,6 +195,31 @@ class OfflineReviewServiceTest {
         }
     }
 
+    @Test
+    void compensationWaitsForRejectionThenClosesOnceWithoutErasingIt() {
+        service.register(request);
+        when(account.getReservation(request.reservationId())).thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.ACTIVE)));
+        when(account.settleReservation(eq(request.reservationId()), any()))
+                .thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.NEED_REVIEW)));
+        when(risk.evaluate(any())).thenReturn(Result.success(new RiskDecisionVO(request.operationId(),
+                RiskDecision.NEED_REVIEW, "DEVICE_EVIDENCE_UNVERIFIED", 1, request.occurredAt(), false)));
+        service.advance(request.operationId());
+        service.advance(request.operationId());
+        var compensation = new com.onecard.transaction.dto.OfflineReviewResultDTO("comp-event", "comp-op",
+                request.operationId(), request.reservationId(), new java.math.BigDecimal(request.amount()),
+                com.onecard.transaction.dto.OfflineReviewResultDTO.Decision.COMPENSATED, UUID.randomUUID());
+        assertThatThrownBy(() -> service.applyReviewResult(compensation)).hasMessageContaining("not ready");
+        var rejection = new com.onecard.transaction.dto.OfflineReviewResultDTO("reject-event", "reject-op",
+                request.operationId(), request.reservationId(), new java.math.BigDecimal(request.amount()),
+                com.onecard.transaction.dto.OfflineReviewResultDTO.Decision.COMPENSATING, null);
+        service.applyReviewResult(rejection);
+        assertThat(service.applyReviewResult(compensation).state()).isEqualTo(OfflineTransaction.State.COMPENSATED);
+        assertThat(service.applyReviewResult(compensation).state()).isEqualTo(OfflineTransaction.State.COMPENSATED);
+        assertThat(service.applyReviewResult(rejection).state()).isEqualTo(OfflineTransaction.State.COMPENSATED);
+        assertThat(mapper.findReviewResult("reject-event")).isEqualTo(rejection);
+        assertThat(mapper.findReviewResult("comp-event", true)).isEqualTo(compensation);
+    }
+
     private ReservationVO reservation(UUID accountId, ReservationStatus status) {
         return new ReservationVO(request.reservationId(), accountId, request.cardId(), request.terminalId(),
                 "6.00", "6.00", CurrencyCode.CNY, request.tokenVersion(), Instant.parse("2026-11-20T02:00:00Z"), status);

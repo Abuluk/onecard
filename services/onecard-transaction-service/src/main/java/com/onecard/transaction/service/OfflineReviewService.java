@@ -67,7 +67,7 @@ public class OfflineReviewService {
 
     @Transactional
     public OfflineTransaction applyReviewResult(@Valid @NotNull OfflineReviewResultDTO event) {
-        if ((event.decision() == OfflineReviewResultDTO.Decision.APPROVED) != (event.journalId() != null)) {
+        if ((event.decision() != OfflineReviewResultDTO.Decision.COMPENSATING) != (event.journalId() != null)) {
             throw new BizException("VALIDATION_ERROR", "Review result journal does not match decision");
         }
         OfflineTransaction current = mapper.find(event.offlineOperationId(), true);
@@ -75,16 +75,21 @@ public class OfflineReviewService {
         if (!current.reservationId().equals(event.reservationId()) || current.amount().compareTo(event.amount()) != 0) {
             throw new BizException("IDEMPOTENCY_CONFLICT", "Review result content conflict");
         }
-        OfflineReviewResultDTO existing = mapper.findReviewResult(event.eventId());
+        boolean compensation = event.decision() == OfflineReviewResultDTO.Decision.COMPENSATED;
+        if (mapper.findReviewResult(event.eventId(), !compensation) != null) {
+            throw new BizException("IDEMPOTENCY_CONFLICT", "Review event type conflict");
+        }
+        OfflineReviewResultDTO existing = mapper.findReviewResult(event.eventId(), compensation);
         if (existing != null) {
             if (!sameReviewResult(existing, event)) throw new BizException("IDEMPOTENCY_CONFLICT", "Review event content conflict");
             return current;
         }
-        if (current.state() != OfflineTransaction.State.NEED_REVIEW) {
+        if (current.state() != (compensation ? OfflineTransaction.State.COMPENSATING : OfflineTransaction.State.NEED_REVIEW)) {
             throw new BizException("REVIEW_NOT_READY", "Offline operation is not ready for review result");
         }
         mapper.insertReviewResult(event);
-        mapper.transition(current.operationId(), current.state(), event.decision() == OfflineReviewResultDTO.Decision.APPROVED
+        mapper.transition(current.operationId(), current.state(), compensation ? OfflineTransaction.State.COMPENSATED
+                : event.decision() == OfflineReviewResultDTO.Decision.APPROVED
                 ? OfflineTransaction.State.POSTED : OfflineTransaction.State.COMPENSATING, current.riskReason());
         return require(current.operationId());
     }

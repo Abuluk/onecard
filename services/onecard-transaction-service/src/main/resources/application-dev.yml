@@ -18,6 +18,10 @@ spring:
     clean-disabled: true
     out-of-order: false
     validate-on-migrate: true
+onecard:
+  transaction:
+    recovery:
+      scheduler-pool-size: ${TRANSACTION_RECOVERY_SCHEDULER_POOL_SIZE:8}
   config:
     import: optional:nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
   cloud:

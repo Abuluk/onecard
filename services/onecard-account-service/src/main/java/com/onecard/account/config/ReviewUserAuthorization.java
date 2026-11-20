@@ -9,10 +9,16 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 final class ReviewUserAuthorization {
     private final List<String> allowedClients;
     private final String adminRole;
+    private final String scope;
 
     ReviewUserAuthorization(List<String> allowedClients, String adminRole) {
+        this(allowedClients, adminRole, "onecard.account.review");
+    }
+
+    ReviewUserAuthorization(List<String> allowedClients, String adminRole, String scope) {
         this.allowedClients = allowedClients;
         this.adminRole = adminRole;
+        this.scope = scope;
     }
 
     boolean isAllowed(Authentication authentication) {
@@ -27,7 +33,7 @@ final class ReviewUserAuthorization {
                 || !(client instanceof String caller) || caller.isBlank() || !allowedClients.contains(caller)
                 || !(session instanceof String sessionId) || sessionId.isBlank()
                 || !"Bearer".equals(claims.get("typ"))
-                || !(scope instanceof String scopes) || !List.of(scopes.split("\\s+")).contains("onecard.account.review")
+                || !(scope instanceof String scopes) || !List.of(scopes.split("\\s+")).contains(this.scope)
                 || !(realm instanceof Map<?, ?> access) || !(access.get("roles") instanceof Collection<?> roles)) {
             return false;
         }

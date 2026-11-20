@@ -83,6 +83,9 @@ public class AccountServiceSecurityConfiguration {
                         authorize.requestMatchers(HttpMethod.POST, "/api/account/reviews")
                                 .access((authentication, context) ->
                                         new AuthorizationDecision(reviewAuthorization.isAllowed(authentication.get())));
+                        var compensation = new ReviewUserAuthorization(reviewClients, reviewRole, "onecard.account.compensate");
+                        authorize.requestMatchers(HttpMethod.POST, "/api/account/reviews/compensations")
+                                .access((authentication, context) -> new AuthorizationDecision(compensation.isAllowed(authentication.get())));
                     }
                     authorize.requestMatchers(HttpMethod.GET,
                             "/actuator/health", "/actuator/health/**", "/actuator/info", "/actuator/prometheus")

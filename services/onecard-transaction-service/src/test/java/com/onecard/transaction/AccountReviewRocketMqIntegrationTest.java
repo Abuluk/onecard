@@ -93,10 +93,16 @@ class AccountReviewRocketMqIntegrationTest {
         review.advance(request.operationId());
         review.advance(request.operationId());
         assertThat(delivered.await(90, TimeUnit.SECONDS)).isTrue();
-        assertThat(jdbc.queryForObject("SELECT journal_id FROM offline_review_result WHERE event_id = ?",
+        boolean compensated = "COMPENSATED".equals(fixture.get("state").asString());
+        String table = compensated ? "offline_compensation_result" : "offline_review_result";
+        assertThat(jdbc.queryForObject("SELECT journal_id FROM " + table + " WHERE event_id = ?",
                 String.class, eventId)).isEqualTo(fixture.get("journalId").asString());
         assertThat(jdbc.queryForObject("SELECT state FROM offline_transaction WHERE operation_id = ?",
-                String.class, request.operationId())).isEqualTo("POSTED");
+                String.class, request.operationId())).isEqualTo(fixture.get("state").asString());
+        if (compensated) {
+            assertThat(jdbc.queryForObject("SELECT decision FROM offline_review_result WHERE offline_operation_id = ?",
+                    String.class, request.operationId())).isEqualTo("COMPENSATING");
+        }
     }
 
     @Test

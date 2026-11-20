@@ -5,6 +5,7 @@ import com.onecard.account.service.AccountLedgerReconciliationService;
 import com.onecard.account.service.AccountOutboxRelay;
 import com.onecard.account.service.AccountEventPublisher;
 import com.onecard.account.dto.ReviewHoldDTO;
+import com.onecard.account.dto.CompensateHoldDTO;
 import com.onecard.account.mapper.AccountReviewHoldMapper;
 
 import com.onecard.account.api.dto.AccountOperationVO;
@@ -43,6 +44,7 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -1296,6 +1298,106 @@ class AccountLedgerIntegrationTest {
         long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(15);
         while (!java.nio.file.Files.exists(path) && System.nanoTime() < deadline) Thread.sleep(100);
         if (!java.nio.file.Files.exists(path)) throw new IllegalStateException("Database fault coordination timed out");
+    }
+
+    @Test
+    void compensationNeedsARejectionAndReleasesOnlyTheDocumentedHoldOnce() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("comp-credit", account.accountId(), "10.00", CurrencyCode.CNY,
+                "TOP_UP", "comp-credit"), "fixture");
+        var reservation = accountService.createReservation(new CreateReservationDTO("comp-reserve", account.accountId(),
+                card.cardId(), "terminal-comp", "6.00", CurrencyCode.CNY, 1L, Instant.now().plusSeconds(3600)), "fixture");
+        accountService.settleReservation(reservation.reservationId(), new SettleReservationDTO("comp-hold", "comp-hold",
+                ReservationDecision.NEED_REVIEW, "2.00", "Review"), "fixture");
+        accountService.settleReservation(reservation.reservationId(), new SettleReservationDTO("comp-other", "comp-other",
+                ReservationDecision.NEED_REVIEW, "1.00", "Review"), "fixture");
+        var request = new CompensateHoldDTO("comp-decision", "comp-hold", CompensateHoldDTO.EvidenceOutcome.NO_EXTERNAL_EFFECT_CONFIRMED,
+                "reconciliation-001", "a".repeat(64), "Merchant obligation voided and reconciled");
+        assertThatThrownBy(() -> accountService.compensateHold(request, "user:operator"))
+                .isInstanceOf(ResponseStatusException.class);
+        accountService.reviewHold(new ReviewHoldDTO("comp-reject", "comp-hold", ReviewHoldDTO.Decision.REJECT, "Rejected"), "user:operator");
+        var result = accountService.compensateHold(request, "user:operator");
+        assertThat(result.status()).isEqualTo(ReservationStatus.NEED_REVIEW);
+        assertThat(result.remainingAmount()).isEqualTo("4.00");
+        assertThat(accountService.compensateHold(request, "user:operator")).isEqualTo(result);
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("4.00");
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("6.00");
+        assertThat(accountService.getBalance(account.accountId()).bookBalance()).isEqualTo("10.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = 'comp-decision'", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT compensation_evidence_ref FROM account_review_hold WHERE operation_id = 'comp-hold'",
+                String.class)).isEqualTo("reconciliation-001");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_outbox WHERE operation_id = 'comp-decision' AND event_type='RESERVATION_REVIEW_COMPENSATED'", Integer.class)).isEqualTo(1);
+        assertThatThrownBy(() -> accountService.compensateHold(request, "user:other"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(reconciliationService.reconcile().accountMismatches()).isEmpty();
+        assertThat(reconciliationService.reconcile().unbalancedJournalIds()).isEmpty();
+    }
+
+    @Test
+    void compensationRollsBackEvidenceBalanceAndJournalWhenOutboxFails() {
+        var request = prepareRejectedCompensation();
+        JdbcTemplate failingJdbc = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override
+            public int update(String sql, Object... parameters) {
+                if (sql.startsWith("INSERT INTO account_outbox")) throw new TransientDataAccessResourceException("injected failure");
+                return super.update(sql, parameters);
+            }
+        };
+        var failing = new AccountDomainService(failingJdbc, new AccountReviewHoldMapper(failingJdbc), transactionManager, objectMapper);
+        assertThatThrownBy(() -> failing.compensateHold(request, "user:operator"))
+                .isInstanceOf(TransientDataAccessResourceException.class);
+        assertThat(jdbc.queryForObject("SELECT review_status FROM account_review_hold WHERE operation_id = ?",
+                String.class, request.holdOperationId())).isEqualTo("COMPENSATING");
+        assertThat(jdbc.queryForObject("SELECT compensation_operation_id FROM account_review_hold WHERE operation_id = ?",
+                String.class, request.holdOperationId())).isNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
+                Integer.class, request.operationId())).isZero();
+        assertThat(accountService.compensateHold(request, "user:operator").remainingAmount()).isEqualTo("4.00");
+        assertThat(reconciliationService.reconcile().accountMismatches()).isEmpty();
+    }
+
+    @Test
+    void competingCompensationOperationsReleaseTheHoldOnlyOnce() throws Exception {
+        var request = prepareRejectedCompensation();
+        var other = new CompensateHoldDTO("competing-compensation", request.holdOperationId(), request.outcome(),
+                request.evidenceRef(), request.evidenceSha256(), request.reason());
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> attemptCompensation(request, start));
+            var second = executor.submit(() -> attemptCompensation(other, start));
+            start.countDown();
+            assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("COMPENSATED", "CONFLICT");
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id IN (?, ?)",
+                Integer.class, request.operationId(), other.operationId())).isEqualTo(1);
+        assertThat(reconciliationService.reconcile().accountMismatches()).isEmpty();
+    }
+
+    private String attemptCompensation(CompensateHoldDTO request, CountDownLatch start) throws Exception {
+        start.await();
+        try {
+            accountService.compensateHold(request, "user:operator");
+            return "COMPENSATED";
+        } catch (ResponseStatusException conflict) {
+            if (conflict.getStatusCode().value() == 409) return "CONFLICT";
+            throw conflict;
+        }
+    }
+
+    private CompensateHoldDTO prepareRejectedCompensation() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("comp-setup-credit", account.accountId(), "10.00", CurrencyCode.CNY,
+                "TOP_UP", "comp-setup-credit"), "fixture");
+        var reservation = accountService.createReservation(new CreateReservationDTO("comp-setup-reserve", account.accountId(),
+                card.cardId(), "terminal-comp", "6.00", CurrencyCode.CNY, 1L, Instant.now().plusSeconds(3600)), "fixture");
+        accountService.settleReservation(reservation.reservationId(), new SettleReservationDTO("comp-setup-hold", "comp-setup-hold",
+                ReservationDecision.NEED_REVIEW, "2.00", "Review"), "fixture");
+        accountService.reviewHold(new ReviewHoldDTO("comp-setup-reject", "comp-setup-hold", ReviewHoldDTO.Decision.REJECT, "Rejected"), "user:operator");
+        return new CompensateHoldDTO("comp-setup-decision", "comp-setup-hold", CompensateHoldDTO.EvidenceOutcome.NO_EXTERNAL_EFFECT_CONFIRMED,
+                "reconciliation-001", "a".repeat(64), "Merchant obligation voided and reconciled");
     }
 
     private String attemptReviewDecision(String operationId, CountDownLatch ready, CountDownLatch start)

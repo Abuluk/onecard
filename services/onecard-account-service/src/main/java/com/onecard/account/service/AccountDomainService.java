@@ -32,6 +32,7 @@ import com.onecard.account.mapper.AccountOperationMapper.ExistingOperation;
 import com.onecard.account.mapper.AccountDataMapper;
 import com.onecard.account.mapper.AccountReviewHoldMapper;
 import com.onecard.account.dto.ReviewHoldDTO;
+import com.onecard.account.dto.CompensateHoldDTO;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -430,6 +431,41 @@ public class AccountDomainService {
             enqueue(operationId, "RESERVATION_REVIEW_APPROVED", "RESERVATION", snapshot.reservationId().toString(),
                     new ReviewHoldEvent(request.holdOperationId(), snapshot.reservationId(), hold.amount(), decision, journalId));
             return new IdempotentResult<>(result, reservation.accountId(), hold.amount(), journalId);
+        }).value();
+    }
+
+    public ReservationVO compensateHold(@Valid @NotNull CompensateHoldDTO request, @NotBlank String actor) {
+        return idempotent(request.operationId(), "RESERVATION_RELEASE", List.of(actor, request), null,
+                ReservationVO.class, operationId -> {
+            var snapshot = reviewHoldMapper.find(request.holdOperationId(), false);
+            if (snapshot == null) throw notFound("Review allocation was not found");
+            ReservationVO reservation = reservationById(snapshot.reservationId());
+            lockAccount(reservation.accountId());
+            ReservationRecord record = lockReservation(snapshot.reservationId());
+            var hold = reviewHoldMapper.find(request.holdOperationId(), true);
+            requireAllowed(hold != null && "COMPENSATING".equals(hold.status()), "Hold is not awaiting compensation");
+            requireAllowed(record.view().status() == ReservationStatus.NEED_REVIEW, "Reservation is not awaiting review");
+            BigDecimal remaining = new BigDecimal(record.view().remainingAmount()).subtract(hold.amount());
+            requireAllowed(remaining.signum() >= 0, "Compensation exceeds remaining reservation");
+            requireAllowed(reviewHoldMapper.compensate(request.holdOperationId(), operationId,
+                    request.evidenceRef(), request.evidenceSha256()) == 1, "Hold is already compensated");
+            BigDecimal unresolved = reviewHoldMapper.heldAmount(snapshot.reservationId());
+            ReservationStatus next = unresolved.signum() > 0 ? ReservationStatus.NEED_REVIEW
+                    : remaining.signum() == 0
+                            ? (record.settledAmount().signum() > 0 ? ReservationStatus.PARTIALLY_CLOSED : ReservationStatus.RELEASED)
+                            : ReservationStatus.PARTIALLY_CLOSED;
+            lockBalance(reservation.accountId());
+            dataMapper.releaseBalance(reservation.accountId(), hold.amount());
+            dataMapper.releaseReservation(snapshot.reservationId(), hold.amount(), remaining, next);
+            UUID journalId = UUID.randomUUID();
+            postJournal(journalId, operationId, reservation.accountId(), "RESERVATION_RELEASE", request.holdOperationId(),
+                    hold.amount(), customerLedger(reservation.accountId(), "CUSTOMER_RESERVED"),
+                    customerLedger(reservation.accountId(), "CUSTOMER_AVAILABLE"));
+            audit(operationId, actor, "RESERVATION_REVIEW_COMPENSATED", "RESERVATION", snapshot.reservationId(),
+                    request.reason(), "COMPENSATED");
+            enqueue(operationId, "RESERVATION_REVIEW_COMPENSATED", "RESERVATION", snapshot.reservationId().toString(),
+                    new ReviewHoldEvent(request.holdOperationId(), snapshot.reservationId(), hold.amount(), "COMPENSATED", journalId));
+            return new IdempotentResult<>(reservationById(snapshot.reservationId()), reservation.accountId(), hold.amount(), journalId);
         }).value();
     }
 

@@ -27,6 +27,11 @@ class ReviewUserAuthorizationTest {
                 "onecard.account.review", List.of("onecard-auditor")))).isFalse();
         assertThat(authorization.isAllowed(token("review-console", "", "session-1", "Bearer",
                 "onecard.account.review", List.of("onecard-admin")))).isFalse();
+        var compensation = new ReviewUserAuthorization(List.of("review-console"), "onecard-admin", "onecard.account.compensate");
+        assertThat(compensation.isAllowed(token("review-console", "person-1", "session-1", "Bearer",
+                "onecard.account.review", List.of("onecard-admin")))).isFalse();
+        assertThat(compensation.isAllowed(token("review-console", "person-1", "session-1", "Bearer",
+                "onecard.account.compensate", List.of("onecard-admin")))).isTrue();
     }
 
     private static JwtAuthenticationToken token(String client, String subject, String session, String type,

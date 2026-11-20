@@ -23,6 +23,7 @@ public class AccountReviewEventHandler {
         String expectedDecision = switch (type) {
             case "RESERVATION_REVIEW_APPROVED" -> "APPROVED";
             case "RESERVATION_REVIEW_REJECTED" -> "COMPENSATING";
+            case "RESERVATION_REVIEW_COMPENSATED" -> "COMPENSATED";
             default -> throw new IllegalArgumentException("Unsupported account review event type");
         };
         if (event.path("schemaVersion").asInt() != 1 || !"RESERVATION".equals(text(event, "aggregateType"))) {

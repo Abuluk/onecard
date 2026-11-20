@@ -62,6 +62,17 @@ public class TransactionDebitService {
         return require(request.operationId());
     }
 
+    public TransactionDebit submit(@Valid DebitFundsDTO request) {
+        register(request);
+        advance(request.operationId());
+        advance(request.operationId());
+        return advance(request.operationId());
+    }
+
+    public TransactionDebit get(String operationId) {
+        return require(operationId);
+    }
+
     public TransactionDebit advance(String operationId) {
         TransactionDebit current = require(operationId);
         switch (current.state()) {

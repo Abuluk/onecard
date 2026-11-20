@@ -52,6 +52,7 @@ public class RiskServiceSecurityConfiguration {
             HttpSecurity http,
             JsonMapper jsonMapper,
             @Value("${onecard.security.required-scope}") String requiredScope,
+            @Value("${onecard.risk.api.enabled:false}") boolean apiEnabled,
             @Value("#{'${onecard.security.callers.evaluate:onecard-transaction-to-risk}'.split(',')}") List<String> evaluateCallers,
             @Value("#{'${onecard.security.callers.outcome:onecard-transaction-to-risk}'.split(',')}") List<String> outcomeCallers,
             @Value("#{'${onecard.security.callers.rules-publish:}'.split(',')}") List<String> rulesCallers,
@@ -68,7 +69,14 @@ public class RiskServiceSecurityConfiguration {
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
-                .authorizeHttpRequests(authorize -> authorize
+                .authorizeHttpRequests(authorize -> {
+                    if (apiEnabled) {
+                        authorize.requestMatchers(HttpMethod.POST, "/api/risk/internal/v1/decisions")
+                                .access(servicePermission("onecard.risk.evaluate", evaluateCallers));
+                        authorize.requestMatchers(HttpMethod.POST, "/api/risk/internal/v1/decisions/*/outcome")
+                                .access(servicePermission("onecard.risk.outcome", outcomeCallers));
+                    }
+                    authorize
                         .requestMatchers(HttpMethod.GET,
                                 "/actuator/health", "/actuator/health/**", "/actuator/info", "/actuator/prometheus")
                         .permitAll()
@@ -89,7 +97,8 @@ public class RiskServiceSecurityConfiguration {
                                 "/api/risk/internal/v1/blacklist/**", "/api/risk/internal/v1/blacklist")
                         .access(servicePermission("onecard.risk.rules.manage", rulesCallers))
                         .anyRequest()
-                        .denyAll())
+                        .denyAll();
+                })
                 .oauth2ResourceServer(resourceServer -> resourceServer
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler)

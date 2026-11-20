@@ -36,7 +36,8 @@ public class AccountOutboxConfiguration {
             Message message = new Message(topic, event.eventType(), event.eventId(), body.getBytes(StandardCharsets.UTF_8));
             message.setKeys(event.eventId());
             if ("RESERVATION_REVIEW_APPROVED".equals(event.eventType())
-                    || "RESERVATION_REVIEW_REJECTED".equals(event.eventType())) {
+                    || "RESERVATION_REVIEW_REJECTED".equals(event.eventType())
+                    || "RESERVATION_REVIEW_COMPENSATED".equals(event.eventType())) {
                 message.putUserProperty(SignedEvent.SIGNATURE_PROPERTY, SignedEvent.sign(reviewPrivateKey,
                         topic, event.eventType(), event.eventId(), message.getBody()));
             }

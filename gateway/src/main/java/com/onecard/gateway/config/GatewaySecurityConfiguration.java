@@ -144,7 +144,8 @@ public class GatewaySecurityConfiguration {
                         .accessDeniedHandler(accessDeniedHandler))
                 .authorizeExchange(authorize -> {
                     if (reviewEnabled) {
-                        authorize.pathMatchers(HttpMethod.POST, "/api/account/reviews").hasRole("ONECARD_ADMIN");
+                        authorize.pathMatchers(HttpMethod.POST, "/api/account/reviews", "/api/account/reviews/compensations")
+                                .hasRole("ONECARD_ADMIN");
                     }
                     authorize.pathMatchers("/api/account/reviews", "/api/account/reviews/**").denyAll();
                     if (testRouteAuthorizationEnabled(environment, testRoutePolicyConfigured)) {

@@ -1,6 +1,7 @@
 package com.onecard.account.controller;
 
 import com.onecard.account.dto.ReviewHoldDTO;
+import com.onecard.account.dto.CompensateHoldDTO;
 import com.onecard.account.service.AccountDomainService;
 import com.onecard.account.vo.ReviewHoldVO;
 import com.onecard.common.result.Result;
@@ -25,6 +26,12 @@ public class AccountReviewController {
     @PostMapping
     public Result<ReviewHoldVO> review(@Valid @RequestBody ReviewHoldDTO request, JwtAuthenticationToken authentication) {
         var reservation = account.reviewHold(request, "user:" + authentication.getToken().getSubject());
+        return Result.success(new ReviewHoldVO(request.operationId(), reservation.reservationId(), reservation.status().name()));
+    }
+
+    @PostMapping("/compensations")
+    public Result<ReviewHoldVO> compensate(@Valid @RequestBody CompensateHoldDTO request, JwtAuthenticationToken authentication) {
+        var reservation = account.compensateHold(request, "user:" + authentication.getToken().getSubject());
         return Result.success(new ReviewHoldVO(request.operationId(), reservation.reservationId(), reservation.status().name()));
     }
 }

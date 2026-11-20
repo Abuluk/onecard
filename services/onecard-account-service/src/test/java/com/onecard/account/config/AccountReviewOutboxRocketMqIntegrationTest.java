@@ -9,6 +9,7 @@ import com.onecard.account.api.dto.RegisterCardDTO;
 import com.onecard.account.api.dto.ReservationDecision;
 import com.onecard.account.api.dto.SettleReservationDTO;
 import com.onecard.account.dto.ReviewHoldDTO;
+import com.onecard.account.dto.CompensateHoldDTO;
 import com.onecard.account.mapper.AccountReviewHoldMapper;
 import com.onecard.account.service.AccountDomainService;
 import com.onecard.account.service.AccountOutboxRelay;
@@ -63,13 +64,21 @@ class AccountReviewOutboxRocketMqIntegrationTest {
         accountService.settleReservation(reservation.reservationId(), new SettleReservationDTO(offlineOperation,
                 offlineOperation, ReservationDecision.NEED_REVIEW, "2.00", "fixture"), "fixture");
         String reviewOperation = "review-" + suffix;
+        boolean compensation = "true".equals(System.getenv("ONECARD_REVIEW_COMPENSATION_IT"));
         accountService.reviewHold(new ReviewHoldDTO(reviewOperation, offlineOperation,
-                ReviewHoldDTO.Decision.APPROVE, "fixture"), "reviewer");
+                compensation ? ReviewHoldDTO.Decision.REJECT : ReviewHoldDTO.Decision.APPROVE, "fixture"), "reviewer");
+        String rejectionOperation = reviewOperation;
+        if (compensation) {
+            reviewOperation = "compensate-" + suffix;
+            accountService.compensateHold(new CompensateHoldDTO(reviewOperation, offlineOperation,
+                    CompensateHoldDTO.EvidenceOutcome.NO_EXTERNAL_EFFECT_CONFIRMED, "proof-" + suffix,
+                    "a".repeat(64), "Reconciled"), "reviewer");
+        }
         String eventId = jdbc.queryForObject("SELECT event_id FROM account_outbox WHERE operation_id = ?",
                 String.class, reviewOperation);
         String journalId = jdbc.queryForObject("SELECT journal_id FROM account_journal WHERE operation_id = ?",
                 String.class, reviewOperation);
-        jdbc.update("UPDATE account_outbox SET delivery_status = 'PUBLISHED' WHERE operation_id <> ?", reviewOperation);
+        jdbc.update("UPDATE account_outbox SET delivery_status = 'PUBLISHED' WHERE operation_id NOT IN (?, ?)", reviewOperation, rejectionOperation);
         var producer = new DefaultMQProducer("review-account-it-" + suffix);
         producer.setNamesrvAddr(required("ONECARD_REVIEW_MQ_NAMESRV"));
         try {
@@ -81,7 +90,7 @@ class AccountReviewOutboxRocketMqIntegrationTest {
                     String.class, eventId)).isEqualTo("PUBLISHED");
             Files.writeString(Path.of(required("ONECARD_REVIEW_MQ_FIXTURE")), json.writeValueAsString(
                     new Fixture(eventId, journalId, offlineOperation, terminalId, account.accountId(), card.cardId(),
-                            reservation.reservationId())));
+                            reservation.reservationId(), compensation ? "COMPENSATED" : "POSTED")));
         } finally {
             producer.shutdown();
         }
@@ -94,5 +103,5 @@ class AccountReviewOutboxRocketMqIntegrationTest {
     }
 
     private record Fixture(String eventId, String journalId, String offlineOperation, String terminalId,
-            UUID accountId, UUID cardId, UUID reservationId) { }
+            UUID accountId, UUID cardId, UUID reservationId, String state) { }
 }

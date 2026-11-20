@@ -180,6 +180,20 @@ class AccountServiceSecurityIntegrationTest {
                 String.class, operation)).isEqualTo("user:reviewer-" + suffix);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
                 Integer.class, operation)).isEqualTo(1);
+        mvcCompensationPermissions();
+    }
+
+    private void mvcCompensationPermissions() throws Exception {
+        mockMvc.perform(post("/api/account/reviews/compensations").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/account/reviews/compensations")
+                        .header("Authorization", "Bearer " + reviewUserToken("reviewer"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/account/reviews/compensations")
+                        .header("Authorization", "Bearer " + reviewUserToken("reviewer", "onecard.account.compensate"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -575,13 +589,17 @@ class AccountServiceSecurityIntegrationTest {
     }
 
     private static String reviewUserToken(String subject) {
+        return reviewUserToken(subject, "onecard.account.review");
+    }
+
+    private static String reviewUserToken(String subject, String scope) {
         try {
             RSAKey signingJwk = new RSAKey.Builder((RSAPublicKey) SIGNING_KEY.getPublic())
                     .privateKey(SIGNING_KEY.getPrivate()).keyID(KEY_ID).build();
             JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(ISSUER).subject(subject).audience(AUDIENCE)
                     .issueTime(Date.from(Instant.now())).expirationTime(Date.from(Instant.now().plusSeconds(60)))
                     .claim("azp", "review-console").claim("sid", UUID.randomUUID().toString())
-                    .claim("typ", "Bearer").claim("scope", "onecard.account.review")
+                    .claim("typ", "Bearer").claim("scope", scope)
                     .claim("realm_access", Map.of("roles", List.of("onecard-admin"))).build();
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(KEY_ID).build(), claims);
             jwt.sign(new RSASSASigner(signingJwk));

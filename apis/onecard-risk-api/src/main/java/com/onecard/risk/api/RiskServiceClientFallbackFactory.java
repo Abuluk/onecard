@@ -9,8 +9,12 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class RiskServiceClientFallbackFactory implements FallbackFactory<RiskServiceClient> {
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(RiskServiceClientFallbackFactory.class);
     @Override
     public RiskServiceClient create(Throwable cause) {
+        RuntimeException safeStack = new RuntimeException("Risk service call failed");
+        safeStack.setStackTrace(cause.getStackTrace());
+        LOG.warn("Risk service fallback exceptionType={}", cause.getClass().getName(), safeStack);
         return new RiskServiceClient() {
             @Override
             public Result<RiskDecisionVO> evaluate(EvaluateRiskDTO request) {

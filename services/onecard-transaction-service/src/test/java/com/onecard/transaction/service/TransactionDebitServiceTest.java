@@ -59,6 +59,20 @@ class TransactionDebitServiceTest {
     }
 
     @Test
+    void submitCompletesOnlyAfterAccountAndRiskConfirmAndQueryIsReadOnly() {
+        var committed = posted();
+        when(risk.evaluate(any())).thenReturn(Result.success(decision(RiskDecision.PASS)));
+        when(account.submitDebitCommand(debit)).thenReturn(Result.success(committed));
+        when(risk.confirm(eq(debit.operationId()), any())).thenReturn(Result.success(
+                new RiskDecisionVO(debit.operationId(), RiskDecision.PASS, "POSTED", 1, NOW, false)));
+        assertThat(service.submit(debit).state()).isEqualTo(TransactionDebit.State.COMPLETED);
+        assertThat(service.get(debit.operationId()).journalId()).isEqualTo(committed.journalId());
+        assertThat(service.submit(debit).state()).isEqualTo(TransactionDebit.State.COMPLETED);
+        verify(account).submitDebitCommand(debit);
+        assertThatThrownBy(() -> service.get("missing")).hasMessageContaining("not found");
+    }
+
+    @Test
     void persistsIdentityBeforeCallingDownstreamAndRejectsChangedContent() {
         TransactionDebit first = service.register(debit);
         assertThat(first.state()).isEqualTo(TransactionDebit.State.RISK_PENDING);

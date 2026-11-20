@@ -26,7 +26,7 @@ public class AccountReviewConsumerConfiguration {
         consumer.setConsumeMessageBatchMaxSize(1);
         consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
         consumer.setMaxReconsumeTimes(Integer.MAX_VALUE);
-        consumer.subscribe(topic, "RESERVATION_REVIEW_APPROVED || RESERVATION_REVIEW_REJECTED");
+        consumer.subscribe(topic, "RESERVATION_REVIEW_APPROVED || RESERVATION_REVIEW_REJECTED || RESERVATION_REVIEW_COMPENSATED");
         consumer.registerMessageListener(new AccountReviewMessageListener(handler, SignedEvent.validatePublicKey(publicKey)));
         return consumer;
     }

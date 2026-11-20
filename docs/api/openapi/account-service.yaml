@@ -20,6 +20,41 @@ tags:
   - name: Reviews
     description: Authorized decisions on held offline transactions.
 paths:
+  /api/account/reviews/compensations:
+    post:
+      operationId: compensateOfflineHold
+      summary: Close a rejected offline hold after manual reconciliation
+      description: Uses the same enabled user review boundary, but additionally requires onecard.account.compensate. An authorized administrator attests that merchant and channel obligations have been voided or otherwise reconciled with no remaining external effect, and supplies the evidence reference and SHA-256 digest. The system records this manual attestation; it does not verify a provider receipt. Only a COMPENSATING hold can be released. The original rejection remains immutable, and a separate release journal and signed event close the case.
+      tags: [Reviews]
+      security: [{reviewUserOAuth: [onecard.account.compensate]}]
+      requestBody:
+        required: true
+        description: Stable compensation intent and attributable reconciliation evidence.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CompensateHoldDTO'}
+            example: {operationId: compensate-001, holdOperationId: offline-001, outcome: NO_EXTERNAL_EFFECT_CONFIRMED, evidenceRef: reconciliation-001, evidenceSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, reason: Merchant obligation voided and reconciled}
+      responses:
+        '200':
+          description: Original or newly committed compensation operation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReviewHoldResultVO'}
+              example: {code: SUCCESS, message: success, data: {operationId: compensate-001, reservationId: 550e8400-e29b-41d4-a716-446655440000, reservationStatus: RELEASED}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+      x-onecard-pagination: {applicable: false, description: One rejected hold is closed per operation.}
+      x-onecard-idempotency: {mode: required, description: operationId binds the verified user and complete evidence; retries return the original result and changed evidence conflicts.}
+      x-onecard-error-codes:
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: Evidence request invalid., trigger: A required field or digest format is invalid., retryable: false}
+        - {code: AUTHENTICATION_REQUIRED, httpStatus: 401, meaning: User authentication required., trigger: Invalid or missing access token., retryable: false}
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Compensation permission required., trigger: Missing compensation scope or review user authorization., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: Hold not found., trigger: The original hold does not exist., retryable: false}
+        - {code: CONFLICT, httpStatus: 409, meaning: Hold or intent conflict., trigger: Hold not rejected or already compensated or operation evidence differs., retryable: false}
   /api/account/reviews:
     post:
       operationId: reviewOfflineHold
@@ -1664,6 +1699,7 @@ components:
           tokenUrl: https://identity.example.invalid/oauth/token
           scopes:
             onecard.account.review: Decide held offline transactions as an authorized administrator.
+            onecard.account.compensate: Attest reconciled external effects and release a rejected hold.
     accountServiceOAuth:
       type: oauth2
       description: Client credentials for a service explicitly allowed to invoke the operation scope.
@@ -1678,6 +1714,17 @@ components:
             onecard.account.funds.reverse: Post partial or full reversals.
             onecard.account.reserve.manage: Create, settle, and release account reservations.
   schemas:
+    CompensateHoldDTO:
+      type: object
+      description: Accountable manual reconciliation attestation for a rejected hold.
+      required: [operationId, holdOperationId, outcome, evidenceRef, evidenceSha256, reason]
+      properties:
+        operationId: {type: string, minLength: 1, maxLength: 128, description: Stable compensation idempotency key.}
+        holdOperationId: {type: string, minLength: 1, maxLength: 128, description: Original rejected offline operation.}
+        outcome: {type: string, enum: [NO_EXTERNAL_EFFECT_CONFIRMED], description: Operator confirms no outstanding merchant or channel financial effect remains; unresolved effects cannot be closed.}
+        evidenceRef: {type: string, minLength: 1, maxLength: 128, description: Non-sensitive identifier of retained reconciliation proof in the operational evidence register.}
+        evidenceSha256: {type: string, pattern: '^[a-f0-9]{64}$', description: Lowercase SHA-256 digest identifying the retained proof; no proof contents are logged.}
+        reason: {type: string, minLength: 1, maxLength: 256, description: Non-sensitive reconciliation explanation preserved in audit.}
     ReviewHoldDTO:
       type: object
       description: Authorized decision for one held offline transaction.

@@ -1,0 +1,117 @@
+openapi: 3.1.0
+info:
+  title: OneCard Transaction Service
+  version: 1.0.0
+  description: Private idempotent campus debit orchestration with durable unknown outcomes.
+servers:
+  - url: /
+    description: Private service address resolved from deployment configuration.
+tags:
+  - name: Debits
+    description: Durable debit acceptance and result lookup.
+paths:
+  /api/transactions/internal/v1/debits:
+    post:
+      operationId: submitTransactionDebit
+      summary: Accept or resume a debit
+      description: Enabled only by onecard.transaction.api.enabled and an explicit allowed-clients list. The caller needs transaction audience, scope and approved azp. Stores intent before downstream calls. SUCCESS means the request was handled; only data.state COMPLETED confirms posting and risk confirmation. Pending states remain unresolved and must never trigger offline success.
+      tags: [Debits]
+      security: [{transactionOAuth: [onecard.transaction.debit]}]
+      requestBody:
+        required: true
+        description: Stable debit intent; every retry reuses all fields including operationId.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DebitFundsDTO'}
+            example: {operationId: debit-001, accountId: 550e8400-e29b-41d4-a716-446655440000, cardId: 550e8400-e29b-41d4-a716-446655440001, amount: '1.00', currency: CNY, sourceType: SALE, sourceRef: terminal-sale-001}
+      responses:
+        '200': {$ref: '#/components/responses/DebitResult'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: One stable debit intent per request.}
+      x-onecard-idempotency: {mode: required, description: operationId and source identity are unique; changed content conflicts and identical retries resume the original state.}
+      x-onecard-error-codes:
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 400, meaning: The intent conflicts., trigger: An operation or source identity is reused with different content., retryable: false}
+        - {code: AUTHENTICATION_REQUIRED, httpStatus: 401, meaning: Authentication failed., trigger: Missing invalid or expired token., retryable: false}
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Caller lacks permission., trigger: Disabled route or incorrect scope or azp., retryable: false}
+  /api/transactions/internal/v1/debits/{operationId}:
+    get:
+      operationId: getTransactionDebit
+      summary: Read the persisted debit result
+      description: Requires the same scope and allowed service clients as debit submission. Reads durable state without advancing or changing the transaction.
+      tags: [Debits]
+      security: [{transactionOAuth: [onecard.transaction.debit]}]
+      parameters:
+        - {name: operationId, in: path, required: true, description: Original stable debit intent identifier., schema: {type: string, minLength: 1, maxLength: 128}, example: debit-001}
+      responses:
+        '200': {$ref: '#/components/responses/DebitResult'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: Reads exactly one debit intent.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only lookup does not change the transaction.}
+      x-onecard-error-codes:
+        - {code: NOT_FOUND, httpStatus: 400, meaning: Intent not found., trigger: No durable transaction matches operationId., retryable: false}
+components:
+  securitySchemes:
+    transactionOAuth:
+      type: oauth2
+      description: Dedicated service client with transaction audience and approved azp.
+      flows:
+        clientCredentials:
+          tokenUrl: https://identity.example.invalid/oauth/token
+          scopes: {onecard.transaction.debit: Submit and query debit intents.}
+  responses:
+    DebitResult:
+      description: Durable transaction state; pending is not financial success.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/TransactionDebitResultVO'}
+          example: {code: SUCCESS, message: success, data: {operationId: debit-001, state: RISK_PENDING, journalId: null, riskReason: null, accountReason: null}}
+    Error:
+      description: Uniform Result error with null data. Invalid input is VALIDATION_ERROR; authentication is AUTHENTICATION_REQUIRED; authorization is ACCESS_DENIED; missing intent is NOT_FOUND with HTTP 400 under the current business-exception mapping; conflicts are IDEMPOTENCY_CONFLICT; unexpected failures are INTERNAL_ERROR.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResultVO'}
+          example: {code: ACCESS_DENIED, message: Access is denied, data: null}
+  schemas:
+    DebitFundsDTO:
+      type: object
+      description: Stable CNY debit intent passed to account command processing.
+      required: [operationId, accountId, cardId, amount, currency, sourceType, sourceRef]
+      properties:
+        operationId: {type: string, minLength: 1, maxLength: 128, description: Unique idempotency key retained for all retries.}
+        accountId: {type: string, format: uuid, description: Account to debit.}
+        cardId: {type: string, format: uuid, description: Card bound to the account.}
+        amount: {type: string, pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$', description: Positive exact CNY amount with two decimal places; no rounding.}
+        currency: {type: string, enum: [CNY], description: Stored-value currency.}
+        sourceType: {type: string, minLength: 1, maxLength: 64, description: Non-sensitive source category.}
+        sourceRef: {type: string, minLength: 1, maxLength: 128, description: Stable unique source reference for the sale.}
+    TransactionDebitResultVO:
+      type: object
+      description: Standard result containing durable debit state.
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: SUCCESS for a handled request.}
+        message: {type: string, description: Safe human readable summary.}
+        data: {description: Durable debit result., $ref: '#/components/schemas/TransactionDebitVO'}
+    TransactionDebitVO:
+      type: object
+      description: Debit status and original journal association.
+      required: [operationId, state, journalId, riskReason, accountReason]
+      properties:
+        operationId: {type: string, description: Original intent identifier.}
+        state: {type: string, enum: [RISK_PENDING, DEBIT_PENDING, DEBIT_UNKNOWN, POSTED_PENDING_CONFIRMATION, REJECTED_PENDING_CONFIRMATION, COMPLETED, REJECTED, NEED_REVIEW], description: Only COMPLETED confirms posting and risk confirmation; other pending states remain unresolved.}
+        journalId: {type: [string, 'null'], format: uuid, description: Confirmed account journal when known.}
+        riskReason: {type: [string, 'null'], description: Stable risk reason code when recorded.}
+        accountReason: {type: [string, 'null'], description: Stable account rejection code when recorded.}
+    ErrorResultVO:
+      type: object
+      description: Uniform safe error envelope.
+      properties:
+        code: {type: string, description: Stable error code.}
+        message: {type: string, description: Safe error description.}
+        data: {type: 'null', description: No result on error.}

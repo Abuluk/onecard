@@ -15,7 +15,7 @@ public class AccountReviewHoldMapper {
 
     public BigDecimal heldAmount(UUID reservationId) {
         return jdbc.query("SELECT amount FROM account_review_hold WHERE reservation_id = ? "
-                        + "AND review_status <> 'APPROVED' FOR UPDATE",
+                        + "AND review_status IN ('PENDING', 'COMPENSATING') FOR UPDATE",
                         (rs, row) -> rs.getBigDecimal(1), reservationId.toString()).stream()
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
@@ -36,6 +36,13 @@ public class AccountReviewHoldMapper {
         return jdbc.update("UPDATE account_review_hold SET review_status = ?, resolution_operation_id = ?, "
                         + "update_time = CURRENT_TIMESTAMP(6) WHERE operation_id = ? AND review_status = 'PENDING'",
                 status, resolutionId, operationId);
+    }
+
+    public int compensate(String holdOperationId, String operationId, String evidenceRef, String evidenceSha256) {
+        return jdbc.update("UPDATE account_review_hold SET review_status = 'COMPENSATED', compensation_operation_id = ?, "
+                        + "compensation_evidence_ref = ?, compensation_evidence_sha256 = ?, update_time = CURRENT_TIMESTAMP(6) "
+                        + "WHERE operation_id = ? AND review_status = 'COMPENSATING'",
+                operationId, evidenceRef, evidenceSha256, holdOperationId);
     }
 
     public record ReviewHold(UUID reservationId, BigDecimal amount, String status) { }

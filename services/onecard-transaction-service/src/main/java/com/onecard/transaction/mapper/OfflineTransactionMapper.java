@@ -62,8 +62,13 @@ public class OfflineTransactionMapper {
     }
 
     public OfflineReviewResultDTO findReviewResult(String eventId) {
+        return findReviewResult(eventId, false);
+    }
+
+    public OfflineReviewResultDTO findReviewResult(String eventId, boolean compensation) {
+        String table = compensation ? "offline_compensation_result" : "offline_review_result";
         List<OfflineReviewResultDTO> rows = jdbc.query("SELECT event_id, review_operation_id, offline_operation_id, "
-                        + "reservation_id, amount, decision, journal_id FROM offline_review_result WHERE event_id = ?",
+                        + "reservation_id, amount, decision, journal_id FROM " + table + " WHERE event_id = ?",
                 (rs, row) -> new OfflineReviewResultDTO(rs.getString(1), rs.getString(2), rs.getString(3),
                         UUID.fromString(rs.getString(4)), rs.getBigDecimal(5),
                         OfflineReviewResultDTO.Decision.valueOf(rs.getString(6)),
@@ -72,7 +77,9 @@ public class OfflineTransactionMapper {
     }
 
     public void insertReviewResult(OfflineReviewResultDTO event) {
-        jdbc.update("INSERT INTO offline_review_result (event_id, review_operation_id, offline_operation_id, "
+        String table = event.decision() == OfflineReviewResultDTO.Decision.COMPENSATED
+                ? "offline_compensation_result" : "offline_review_result";
+        jdbc.update("INSERT INTO " + table + " (event_id, review_operation_id, offline_operation_id, "
                         + "reservation_id, amount, decision, journal_id) VALUES (?, ?, ?, ?, ?, ?, ?)", event.eventId(),
                 event.reviewOperationId(), event.offlineOperationId(), event.reservationId().toString(), event.amount(),
                 event.decision().name(), event.journalId() == null ? null : event.journalId().toString());

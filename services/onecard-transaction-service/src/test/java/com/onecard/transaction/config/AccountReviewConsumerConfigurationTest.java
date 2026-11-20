@@ -20,7 +20,7 @@ class AccountReviewConsumerConfigurationTest {
         assertThat(consumer.getConsumeMessageBatchMaxSize()).isEqualTo(1);
         assertThat(consumer.getMaxReconsumeTimes()).isEqualTo(Integer.MAX_VALUE);
         assertThat(consumer.getDefaultMQPushConsumerImpl().getSubscriptionInner().get("test-account-events").getSubString())
-                .isEqualTo("RESERVATION_REVIEW_APPROVED || RESERVATION_REVIEW_REJECTED");
+                .isEqualTo("RESERVATION_REVIEW_APPROVED || RESERVATION_REVIEW_REJECTED || RESERVATION_REVIEW_COMPENSATED");
     }
 
     @Test
