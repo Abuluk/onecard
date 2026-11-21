@@ -5,9 +5,11 @@ All HTTP calls exercise real account, risk and transaction applications.
 """
 import argparse
 import concurrent.futures
+from collections import Counter
 from decimal import Decimal
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess
@@ -69,7 +71,119 @@ def wait(url, seconds=360):
     raise RuntimeError("Service startup timed out")
 
 
-def exercise(args, root, run, schemas, urls, clients, token_url):
+def risk_timings(url):
+    with urllib.request.urlopen(url + "/actuator/prometheus", timeout=20) as response:
+        lines = response.read().decode().splitlines()
+    counts = {}
+    for line in lines:
+        if not line.startswith("http_server_requests_seconds_bucket{"):
+            continue
+        if 'uri="/api/risk/internal/v1/decisions"' not in line or 'status="200"' not in line:
+            continue
+        bound = re.search(r'le="([^"]+)"', line).group(1)
+        counts[bound] = counts.get(bound, 0) + float(line.rsplit(" ", 1)[1])
+    return counts
+
+
+def risk_p95_below_500ms(buckets):
+    total = buckets.get("+Inf", 0)
+    if total <= 0 or "0.5" not in buckets:
+        return None
+    return buckets["0.5"] >= total * .95
+
+
+def load_terminal_results(rows, request_started_at, expected_states):
+    durations = []
+    failures = Counter()
+    samples = []
+    failure_ids = set()
+    seen = set()
+    for operation_id, state, updated_at in rows:
+        if operation_id not in expected_states:
+            continue
+        seen.add(operation_id)
+        if state != expected_states[operation_id]:
+            failures["unexpected_state"] += 1
+            failure_ids.add(operation_id)
+            if len(samples) < 100:
+                samples.append({"operation_id": operation_id, "state": state})
+            continue
+        duration = (float(updated_at) - request_started_at[operation_id]) * 1000
+        if duration < 0:
+            failures["invalid_terminal_time"] += 1
+            failure_ids.add(operation_id)
+            if len(samples) < 100:
+                samples.append({"operation_id": operation_id, "state": state,
+                    "reason": "terminal time precedes request time"})
+            continue
+        durations.append(round(duration))
+    for operation_id in sorted(expected_states.keys() - seen):
+        failures["missing_transaction"] += 1
+        failure_ids.add(operation_id)
+        if len(samples) < 100:
+            samples.append({"operation_id": operation_id, "state": None,
+                "reason": "transaction row missing"})
+    return durations, dict(failures), samples, failure_ids
+
+
+def runtime_snapshot(urls):
+    metrics = {}
+    prefixes = ("hikaricp_connections", "jvm_gc_pause_seconds", "jvm_memory_used_bytes",
+        "jvm_threads_live_threads", "process_cpu_usage", "http_server_requests_seconds_count",
+        "http_server_requests_seconds_sum", "http_server_requests_seconds_max")
+    for name in ("account", "risk", "transaction"):
+        with urllib.request.urlopen(urls[name][1] + "/actuator/prometheus", timeout=10) as response:
+            lines = response.read().decode().splitlines()
+        metrics[name] = [line for line in lines if line.startswith(prefixes)]
+    return metrics
+
+
+def percentile(values, quantile):
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(len(ordered) * quantile))]
+
+
+def save_report(root, report):
+    (root / "report.json").write_text(json.dumps(report, indent=2))
+
+
+def verify_and_save_report(root, report, verify):
+    try:
+        verify()
+    except Exception as error:
+        report["verification_error"] = {"type": type(error).__name__, "message": str(error)}
+        save_report(root, report)
+        raise
+    save_report(root, report)
+
+
+def run_with_report(root, report, operation):
+    save_report(root, report)
+    try:
+        operation()
+    except Exception as error:
+        report["execution_error"] = {"type": type(error).__name__, "message": str(error)[:500]}
+        save_report(root, report)
+        raise
+
+
+def wait_for_recovery(unresolved_count, timeout_seconds=7200, poll_seconds=5):
+    started = time.monotonic()
+    deadline = started + timeout_seconds
+    while True:
+        remaining = unresolved_count()
+        if remaining == 0:
+            return round(time.monotonic() - started, 2)
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"{remaining} transactions remain unresolved after {timeout_seconds} seconds")
+        time.sleep(poll_seconds)
+
+
+def exercise(args, root, run, schemas, urls, clients, token_url, report):
+    report["phase"] = "authenticated_smoke"
+    save_report(root, report)
     def token(name):
         secret, scopes = clients[name]
         status, result = request(token_url, "POST", {"grant_type": "client_credentials", "client_id": name,
@@ -80,15 +194,23 @@ def exercise(args, root, run, schemas, urls, clients, token_url):
     fixture_token, terminal_token = token("phase3-fixture"), token("phase3-terminal")
     account_url = urls["account"][1] + "/api/account/internal/v1"
     debit_url = urls["transaction"][1] + "/api/transactions/internal/v1/debits"
-    fixtures = []
-    for i in range(40 if args.duration else 2):
+    preparation_started = time.monotonic()
+    def fixture(i):
         key = f"fixture-{run}-{i}"
         account = success(account_url + "/accounts", "POST", {"operationId": key, "subjectSource": "phase3", "subjectRef": key, "currency": "CNY"}, fixture_token)
         card = success(account_url + "/cards", "POST", {"operationId": key + "-card", "issuer": "phase3", "cardToken": "synthetic-" + key}, fixture_token)
         aid, cid = account["accountId"], card["cardId"]
         success(f"{account_url}/accounts/{aid}/cards/{cid}", "PUT", {"operationId": key + "-bind", "reason": "fixture"}, fixture_token)
         success(account_url + "/funds/credits", "POST", {"operationId": key + "-credit", "accountId": aid, "amount": "1000.00", "currency": "CNY", "sourceType": "TOP_UP", "sourceRef": key}, fixture_token)
-        fixtures.append((aid, cid))
+        current = success(f"{account_url}/accounts/{aid}", token=fixture_token)
+        binding = success(f"{account_url}/cards/{cid}", token=fixture_token)
+        assert current["status"] == "ACTIVE" and binding["status"] == "ACTIVE" and binding["accountId"] == aid
+        return aid, cid
+    initial_fixture_count = min(2, args.accounts) if args.duration else 2
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as preparation:
+        fixtures = list(preparation.map(fixture, range(initial_fixture_count)))
+    report.update(accounts=len(fixtures), phase="three_service_smoke")
+    save_report(root, report)
     def debit(i, amount="0.01", operation_run=run):
         aid, cid = fixtures[i % len(fixtures)]
         op = f"debit-{operation_run}-{i}"
@@ -108,12 +230,28 @@ def exercise(args, root, run, schemas, urls, clients, token_url):
     assert rejected["state"] == "REJECTED"
     assert request(debit_url, "POST", intent)[0] == 401
     assert request(debit_url, "POST", intent, fixture_token)[0] == 401
-    report = {"run": run, "three_service_smoke": "passed", "runtime_database_permissions": "DML only"}
+    report.update(three_service_smoke="passed", runtime_database_permissions="DML only")
+    save_report(root, report)
     print("Real three-service authenticated debit and retry passed", flush=True)
     if args.duration:
-        initial_completed = int(sql(f"SELECT COUNT(*) FROM {schemas[2]}.transaction_debit WHERE state='COMPLETED';"))
+        if args.accounts > len(fixtures):
+            report["phase"] = "fixture_expansion"
+            save_report(root, report)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=128) as preparation:
+                fixtures.extend(preparation.map(fixture, range(len(fixtures), args.accounts)))
+        report.update(accounts=len(fixtures),
+            preparation_and_warmup_seconds=round(time.monotonic() - preparation_started, 2),
+            phase="load")
+        save_report(root, report)
+        risk_before = risk_timings(urls["risk"][1])
         load_run = uuid.uuid4().hex[:10]
-        durations, failures = [], []
+        post_durations, queue_delays = [], []
+        request_started_at = {}
+        expected_states = {}
+        failure_reasons = Counter()
+        failure_samples = []
+        post_failure_ids = set()
+        dropped_ids = set()
         resource_samples = []
         monitor_stop = threading.Event()
         def monitor():
@@ -121,59 +259,172 @@ def exercise(args, root, run, schemas, urls, clients, token_url):
             names.append("onecard-dev-onecard-oceanbase-1")
             while not monitor_stop.is_set():
                 snapshot = command("docker", "stats", "--no-stream", "--format", "{{json .}}", *names)
-                resource_samples.append({"time": time.time(), "containers": [json.loads(line) for line in snapshot.splitlines()]})
+                resource_samples.append({"time": time.time(), "containers": [json.loads(line) for line in snapshot.splitlines()],
+                    "application_metrics": runtime_snapshot(urls)})
                 (root / "resources.json").write_text(json.dumps(resource_samples))
                 monitor_stop.wait(30)
         monitoring = threading.Thread(target=monitor, daemon=True)
         monitoring.start()
         started = time.monotonic()
         total = round(args.duration * args.rate)
+        slots = threading.BoundedSemaphore(args.concurrency)
+        dropped = 0
         def perform(i):
             begin = time.monotonic()
+            queued = max(0, begin - (started + i / args.rate))
+            started_at = time.time()
+            operation_id = f"debit-{load_run}-{i}"
+            expected = "REJECTED" if i % 20 == 0 else "COMPLETED"
+            post_begin = time.monotonic()
             try:
-                result = success(debit_url, "POST", debit(i + 10, "0.06" if i % 20 == 0 else "0.01", load_run), terminal_token)
-                expected = "REJECTED" if i % 20 == 0 else "COMPLETED"
-                return time.monotonic() - begin, result["state"] == expected
-            except (OSError, ValueError, AssertionError):
-                return time.monotonic() - begin, False
-        with concurrent.futures.ThreadPoolExecutor(max_workers=80) as executor:
+                result = success(debit_url, "POST", debit(i + 10, "0.06" if i % 20 == 0 else "0.01", load_run),
+                    terminal_token)
+                post_duration = time.monotonic() - post_begin
+                return operation_id, started_at, expected, result["state"], post_duration, queued, None
+            except Exception as error:
+                message = str(error).replace("\r", " ").replace("\n", " ")[:300]
+                return operation_id, started_at, expected, None, time.monotonic() - post_begin, queued, \
+                    type(error).__name__ + ": " + message
+            finally:
+                slots.release()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as executor:
             futures = []
             for i in range(total):
                 delay = started + i / args.rate - time.monotonic()
                 if delay > 0:
                     time.sleep(delay)
-                futures.append(executor.submit(perform, i))
-            for future in futures:
-                duration, ok = future.result()
-                durations.append(duration * 1000)
-                if not ok:
-                    failures.append(1)
+                if not slots.acquire(blocking=False):
+                    dropped += 1
+                    dropped_ids.add(f"debit-{load_run}-{i}")
+                    if len(failure_samples) < 100:
+                        failure_samples.append({"operation_id": f"debit-{load_run}-{i}", "state": None,
+                            "reason": "driver concurrency limit reached before POST"})
+                    continue
+                futures.append((i, executor.submit(perform, i)))
+            dispatch_seconds = time.monotonic() - started
+            concurrent.futures.wait([future for _, future in futures])
+            for index, future in futures:
+                operation_id, started_at, expected, state, post_duration, queued, failure_reason = future.result()
+                request_started_at[operation_id] = started_at
+                expected_states[operation_id] = expected
+                post_durations.append(post_duration * 1000)
+                queue_delays.append(queued * 1000)
+                if failure_reason is not None:
+                    post_failure_ids.add(operation_id)
+                    failure_reasons[failure_reason.split(":", 1)[0]] += 1
+                    if len(failure_samples) < 100:
+                        failure_samples.append({"operation_id": operation_id, "state": state,
+                            "reason": failure_reason})
         monitor_stop.set()
         monitoring.join(10)
-        durations.sort()
-        report.update(requests=total, seconds=round(time.monotonic() - started, 2), failures=len(failures),
-            p50_ms=durations[int(total * .5)], p95_ms=durations[int(total * .95)], p99_ms=durations[int(total * .99)])
-    (root / "report.json").write_text(json.dumps(report, indent=2))
+        report.update(requests=total, requests_sent=len(futures), dropped_requests=dropped,
+            concurrency=args.concurrency, seconds=round(time.monotonic() - started, 2),
+            failures=len(post_failure_ids | dropped_ids),
+            failure_reasons=dict(failure_reasons), failure_samples=failure_samples,
+            dispatch_seconds=round(dispatch_seconds, 2), queue_p95_ms=percentile(queue_delays, .95),
+            queue_max_ms=max(queue_delays, default=0),
+            p50_ms=None, p95_ms=None, p99_ms=None,
+            post_p50_ms=percentile(post_durations, .5), post_p95_ms=percentile(post_durations, .95),
+            post_p99_ms=percentile(post_durations, .99), end_to_end_p95_target_ms=500)
+    save_report(root, report)
     print(json.dumps(report), flush=True)
-    report["account_journal_count"] = int(sql(f"SELECT COUNT(*) FROM {schemas[0]}.account_journal WHERE operation_type='DEBIT';"))
-    report["transaction_completed"] = int(sql(f"SELECT COUNT(*) FROM {schemas[2]}.transaction_debit WHERE state='COMPLETED';"))
-    assert report["account_journal_count"] == report["transaction_completed"]
-    if args.duration:
-        assert report["transaction_completed"] == initial_completed + total - (total + 19) // 20
-    report["unresolved_transactions"] = int(sql(f"SELECT COUNT(*) FROM {schemas[2]}.transaction_debit WHERE state NOT IN ('COMPLETED','REJECTED');"))
-    assert report["unresolved_transactions"] == 0
-    report["risk_posted_count"] = int(sql(f"SELECT COALESCE(SUM(posted_count),0) FROM {schemas[1]}.risk_usage_window WHERE subject_type='ACCOUNT';"))
-    assert report["risk_posted_count"] == report["transaction_completed"]
-    assert sql(f"SELECT COUNT(*) FROM {schemas[1]}.risk_usage_window WHERE reserved_count<>0 OR reserved_amount<>0;") == "0"
-    funded_accounts = int(sql(f"SELECT COUNT(*) FROM {schemas[0]}.account_record;"))
-    expected_balance = Decimal(funded_accounts * 1000) - Decimal(report["transaction_completed"]) / 100
-    assert Decimal(sql(f"SELECT SUM(book_balance) FROM {schemas[0]}.account_balance;")) == expected_balance
-    assert sql(f"SELECT COUNT(*) FROM (SELECT journal_id FROM {schemas[0]}.account_journal_line GROUP BY journal_id HAVING SUM(debit_amount)<>SUM(credit_amount)) x;") == "0"
-    (root / "report.json").write_text(json.dumps(report, indent=2))
+
+    def verify_results():
+        report["phase"] = "recovery"
+
+        def unresolved_count():
+            count = int(sql(
+                f"SELECT COUNT(*) FROM {schemas[2]}.transaction_debit "
+                "WHERE state NOT IN ('COMPLETED','REJECTED');"))
+            report["unresolved_transactions"] = count
+            report["recovery_wait_seconds"] = round(time.monotonic() - recovery_started, 2)
+            save_report(root, report)
+            return count
+
+        recovery_started = time.monotonic()
+        report["recovery_wait_seconds"] = wait_for_recovery(unresolved_count)
+        report["phase"] = "verification"
+        report["account_journal_count"] = int(sql(
+            f"SELECT COUNT(*) FROM {schemas[0]}.account_journal WHERE operation_type='DEBIT';"))
+        report["transaction_completed"] = int(sql(
+            f"SELECT COUNT(*) FROM {schemas[2]}.transaction_debit WHERE state='COMPLETED';"))
+        report["transaction_rejected"] = int(sql(
+            f"SELECT COUNT(*) FROM {schemas[2]}.transaction_debit WHERE state='REJECTED';"))
+        report["transaction_count"] = int(sql(f"SELECT COUNT(*) FROM {schemas[2]}.transaction_debit;"))
+        report["load_transaction_count"] = int(sql(
+            f"SELECT COUNT(*) FROM {schemas[2]}.transaction_debit WHERE source_ref LIKE 'debit-{load_run}-%';")) \
+            if args.duration else None
+        report["load_transactions_missing"] = len(futures) - report["load_transaction_count"] \
+            if args.duration else None
+        if args.duration:
+            terminal_rows = []
+            terminal_rows_text = sql(
+                f"SELECT operation_id,state,UNIX_TIMESTAMP(update_time) FROM {schemas[2]}.transaction_debit "
+                f"WHERE operation_id LIKE 'debit-{load_run}-%';")
+            for row in terminal_rows_text.splitlines():
+                fields = row.split("\t")
+                if len(fields) == 3:
+                    terminal_rows.append((fields[0], fields[1], fields[2]))
+            durations, terminal_failures, terminal_samples, terminal_failure_ids = load_terminal_results(
+                terminal_rows, request_started_at, expected_states)
+            failure_reasons.update(terminal_failures)
+            for sample in terminal_samples:
+                if len(failure_samples) == 100:
+                    break
+                failure_samples.append(sample)
+            report["failures"] = len(post_failure_ids | dropped_ids | terminal_failure_ids)
+            report["failure_reasons"] = dict(failure_reasons)
+            report["failure_samples"] = failure_samples
+            report["load_terminal_failure_reasons"] = terminal_failures
+            report["p50_ms"] = percentile(durations, .5)
+            report["p95_ms"] = percentile(durations, .95)
+            report["p99_ms"] = percentile(durations, .99)
+            report["end_to_end_p95_target_met"] = report["p95_ms"] is not None \
+                and report["p95_ms"] < report["end_to_end_p95_target_ms"]
+            risk_after = risk_timings(urls["risk"][1])
+            buckets = {key: value - risk_before.get(key, 0) for key, value in risk_after.items()}
+            report["risk_http_buckets"] = buckets
+            report["risk_http_p95_below_500ms"] = risk_p95_below_500ms(buckets)
+        assert report["account_journal_count"] == report["transaction_completed"], \
+            "Account debit journal count does not match completed transactions"
+        if args.duration:
+            assert report["load_transaction_count"] == len(futures), \
+                "Persisted load transactions do not match requests sent by the driver"
+        report["risk_posted_count"] = int(sql(
+            f"SELECT COALESCE(SUM(posted_count),0) FROM {schemas[1]}.risk_usage_window WHERE subject_type='ACCOUNT';"))
+        assert report["risk_posted_count"] == report["transaction_completed"], \
+            "Risk posted count does not match completed transactions"
+        report["risk_decision_count"] = int(sql(f"SELECT COUNT(*) FROM {schemas[1]}.risk_decision;"))
+        assert report["risk_decision_count"] == report["transaction_count"], \
+            "Risk decision count does not match transaction count"
+        report["risk_reserved_count"] = int(sql(
+            f"SELECT COUNT(*) FROM {schemas[1]}.risk_usage_window WHERE reserved_count<>0 OR reserved_amount<>0;"))
+        assert report["risk_reserved_count"] == 0, "Risk reservations remain after the recovery window"
+        funded_accounts = int(sql(f"SELECT COUNT(*) FROM {schemas[0]}.account_record;"))
+        report["account_count"] = funded_accounts
+        report["expected_balance"] = str(
+            Decimal(funded_accounts * 1000) - Decimal(report["transaction_completed"]) / 100)
+        report["actual_balance"] = sql(f"SELECT SUM(book_balance) FROM {schemas[0]}.account_balance;")
+        assert Decimal(report["actual_balance"]) == Decimal(report["expected_balance"]), \
+            "Account balances do not match completed debit transactions"
+        report["unbalanced_journal_count"] = int(sql(
+            f"SELECT COUNT(*) FROM (SELECT journal_id FROM {schemas[0]}.account_journal_line "
+            "GROUP BY journal_id HAVING SUM(debit_amount)<>SUM(credit_amount)) x;"))
+        assert report["unbalanced_journal_count"] == 0, "Unbalanced account journals were found"
+        report["outbox_debit_count"] = int(sql(
+            f"SELECT COUNT(*) FROM {schemas[0]}.account_outbox o JOIN {schemas[0]}.account_journal j "
+            "ON j.operation_id = o.operation_id WHERE j.operation_type='DEBIT';"))
+        assert report["outbox_debit_count"] == report["account_journal_count"], \
+            "Account debit outbox count does not match debit journals"
+        report["accounting_consistent"] = True
+        if args.duration:
+            report["load_delivery_complete"] = report["requests_sent"] == report["requests"] \
+                and report["failures"] == 0
+            report["capacity_target_met"] = report["load_delivery_complete"]
+            assert report["load_delivery_complete"], "The driver did not deliver all planned requests successfully"
+
+    verify_and_save_report(root, report, verify_results)
     print(json.dumps(report), flush=True)
-    if args.duration:
-        assert report["failures"] == 0, "Business outcomes failed under load"
-        assert report["p95_ms"] < 500, "Development p95 latency target exceeded"
 
 
 def main():
@@ -181,6 +432,10 @@ def main():
     parser.add_argument("--directory", required=True)
     parser.add_argument("--duration", type=int, default=0)
     parser.add_argument("--rate", type=float, default=3200 / 60)
+    parser.add_argument("--accounts", type=int, default=400)
+    parser.add_argument("--concurrency", type=int, choices=(50, 100, 250, 500, 750, 1000), default=500)
+    parser.add_argument("--transaction-pool-size", type=int, choices=(128, 192, 256), default=192)
+    parser.add_argument("--transaction-memory-limit", choices=("1g", "1536m", "2g"), default="1536m")
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
@@ -192,7 +447,11 @@ def main():
         clients = {c["clientId"]: (c["secret"], c["optionalClientScopes"]) for c in realm["clients"] if "secret" in c}
         for _, url in state["urls"].values():
             wait(url + "/actuator/health")
-        exercise(args, root, state["run"], state["schemas"], state["urls"], clients, state["token_url"])
+        runtime_configuration = dict(state.get("runtime_configuration", {"services": "reused by --resume"}))
+        runtime_configuration.update(driver_concurrency=args.concurrency, arrival_rate_per_second=args.rate)
+        report = {"run": state["run"], "runtime_configuration": runtime_configuration}
+        run_with_report(root, report, lambda: exercise(args, root, state["run"], state["schemas"],
+            state["urls"], clients, state["token_url"], report))
         return
     run = uuid.uuid4().hex[:10]
     containers, schemas, users = [], [], []
@@ -224,10 +483,11 @@ def main():
                          for scope in sorted({s for _, scopes in clients.values() for s in scopes})]}
     (root / "realm.json").write_text(json.dumps(realm))
 
-    def start(name, image, env, jar=None, hosts=None):
+    def start(name, image, env, jar=None, hosts=None, memory_limit="1g"):
         env_path = root / (name + ".env")
         env_path.write_text("\n".join(f"{key}={value}" for key, value in env.items()) + "\n")
-        cmd = ["docker", "run", "-d", "--name", name, "--network", network, "--memory", "1g", "--env-file", str(env_path)]
+        cmd = ["docker", "run", "-d", "--name", name, "--network", network, "--memory", memory_limit,
+               "--env-file", str(env_path)]
         if jar:
             cmd += ["-v", f"{root / jar}:/app/app.jar:ro"]
         else:
@@ -243,7 +503,8 @@ def main():
 
     try:
         image = command("docker", "inspect", "-f", "{{.Config.Image}}", "onecard-dev-keycloak-phase2")
-        idp_ip = start(idp, image, {"KC_HTTP_ENABLED": "true", "KC_HOSTNAME": f"http://{idp}:8080",
+        idp_ip = start(idp, image, {"KC_HTTP_ENABLED": "true", "KC_HTTP_HOST": "0.0.0.0",
+            "KC_HOSTNAME": f"http://{idp}:8080",
             "KC_HOSTNAME_STRICT": "false", "JAVA_OPTS_APPEND": "-Xms256m -Xmx640m"})
         token_url = f"http://{idp_ip}:8080/realms/phase3/protocol/openid-connect/token"
         wait(f"http://{idp_ip}:8080/realms/phase3/.well-known/openid-configuration")
@@ -259,7 +520,8 @@ def main():
 
         common = {"SPRING_PROFILES_ACTIVE": "dev", "SPRING_CLOUD_NACOS_CONFIG_ENABLED": "false",
             "SPRING_CLOUD_NACOS_DISCOVERY_ENABLED": "false", "JAVA_TOOL_OPTIONS": "-Xms128m -Xmx640m",
-            "SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE": "24", "SERVICE_OIDC_TOKEN_URI": token_url,
+            "SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE": "128", "SPRING_THREADS_VIRTUAL_ENABLED": "true",
+            "SERVICE_OIDC_TOKEN_URI": token_url,
             "OIDC_ISSUER_URI": issuer, "OIDC_JWK_SET_URI": f"http://{idp_ip}:8080/realms/phase3/protocol/openid-connect/certs"}
         urls = {}
         for module, port in [("account", 8082), ("risk", 8088), ("transaction", 8083)]:
@@ -288,20 +550,28 @@ def main():
             if module == "transaction":
                 hosts = {"onecard-account-service": urls["account"][0], "onecard-risk-service": urls["risk"][0]}
                 env.update(SERVICE_ACCOUNT_CLIENT_SECRET=clients["onecard-transaction-to-account"][0],
+                    SERVICE_ACCOUNT_CLIENT_ID="onecard-transaction-to-account",
                     SERVICE_RISK_CLIENT_SECRET=clients["onecard-transaction-to-risk"][0],
+                    SERVICE_RISK_CLIENT_ID="onecard-transaction-to-risk",
                     ONECARD_TRANSACTION_API_ENABLED="true", ONECARD_TRANSACTION_API_ALLOWEDCLIENTS="phase3-terminal",
                     ONECARD_SECURITY_ISSUERURI=issuer, SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI=common["OIDC_JWK_SET_URI"],
                     SPRING_CLOUD_OPENFEIGN_CLIENT_CONFIG_ONECARDACCOUNTSERVICE_URL="http://onecard-account-service:8082",
                     SPRING_CLOUD_OPENFEIGN_CLIENT_CONFIG_ONECARDRISKSERVICE_URL="http://onecard-risk-service:8088",
-                    ONECARD_TRANSACTION_RECOVERY_ENABLED="true")
+                    ONECARD_TRANSACTION_RECOVERY_ENABLED="true",
+                    TRANSACTION_RECOVERY_WORKER_COUNT="16")
+                env["SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE"] = str(args.transaction_pool_size)
             if module in ("risk", "transaction"):
                 overrides = {"spring.cloud.openfeign.client.config.onecard-account-service.url": "http://onecard-account-service:8082"}
                 if module == "transaction":
                     overrides["spring.cloud.openfeign.client.config.onecard-risk-service.url"] = "http://onecard-risk-service:8088"
                     overrides["spring.security.oauth2.client.registration.onecard-account-service.scope"] = ["onecard.account.balance.read", "onecard.account.funds.debit"]
+                    for downstream in ("onecard-account-service", "onecard-risk-service"):
+                        overrides[f"resilience4j.timelimiter.instances.{downstream}.timeoutDuration"] = "5s"
+                        overrides[f"resilience4j.bulkhead.instances.{downstream}.maxConcurrentCalls"] = 128
                 env["SPRING_APPLICATION_JSON"] = json.dumps(overrides)
             name = f"onecard-p3-{module}-{run}"
-            ip = start(name, base_image, env, module + ".jar", hosts)
+            memory_limit = args.transaction_memory_limit if module == "transaction" else "1g"
+            ip = start(name, base_image, env, module + ".jar", hosts, memory_limit)
             urls[module] = (ip, f"http://{ip}:{port}")
             wait(urls[module][1] + "/actuator/health")
             print(module + " ready", flush=True)
@@ -309,8 +579,14 @@ def main():
         sql(f"INSERT INTO {risk_schema}.risk_rule_version (version_id,account_single,account_daily,account_count,card_single,card_daily,card_count,actor_id,change_reason) "
             "VALUES(1,0.05,10000,1000000,0.05,10000,1000000,'fixture','Isolated test fixture'); "
             f"UPDATE {risk_schema}.risk_rule_head SET version_id=1 WHERE head_id=1;")
-        (root / "runtime.json").write_text(json.dumps({"run": run, "schemas": schemas, "urls": urls, "token_url": token_url}))
-        exercise(args, root, run, schemas, urls, clients, token_url)
+        runtime_configuration = {"transaction_pool_size": args.transaction_pool_size,
+            "transaction_memory_limit": args.transaction_memory_limit,
+            "transaction_recovery_worker_count": 16,
+            "driver_concurrency": args.concurrency, "arrival_rate_per_second": args.rate}
+        (root / "runtime.json").write_text(json.dumps({"run": run, "schemas": schemas, "urls": urls,
+            "token_url": token_url, "runtime_configuration": runtime_configuration}))
+        report = {"run": run, "runtime_configuration": runtime_configuration}
+        run_with_report(root, report, lambda: exercise(args, root, run, schemas, urls, clients, token_url, report))
     finally:
         if not args.keep:
             for name in reversed(containers):

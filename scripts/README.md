@@ -169,7 +169,11 @@ outbox event through the real broker; the temporary private key is not retained.
 
 `phase3-review-user-identity-smoke.ps1 -SshTarget <user@host>` starts an
 isolated Keycloak realm with temporary users and runs the account service user
-authorization integration test. The realm enables direct grants only for this
+authorization and risk management user integration tests. With `-OceanBase`,
+the risk test uses an isolated OceanBase schema with a DML-only runtime user
+and a separate migration identity. It checks personal audit, idempotent rule
+publication and rollback, conflicting reuse, and rejection of an ordinary user.
+The account review identity test still uses H2. The realm enables direct grants only for this
 test fixture; it does not establish the production user login flow.
 
 `phase3-review-oceanbase-fault.ps1 -SshTarget <user@host>` stops and restarts
@@ -178,3 +182,40 @@ has written its journal and outbox but before commit. The test retries the same
 operation after recovery and checks the balance, journal, outbox, and ledger
 reconciliation. All other services using that development database experience
 an outage during the test. The script removes its isolated schema afterward.
+
+`phase3-three-service.py --directory <private-directory> --duration 1800
+--accounts 8000 --concurrency 750 --transaction-pool-size 192
+--transaction-memory-limit 1536m` runs **on the development Docker host**. Put the current
+account, risk and transaction executable jars in that private directory as
+`account.jar`, `risk.jar` and `transaction.jar`. The runner starts isolated
+identity and application containers, separate OceanBase schemas and DML users,
+then sends real authenticated debit requests at 3,200/minute. Five percent hit
+the configured single-transaction limit. It records POST latencies, driver queue
+delays, risk HTTP buckets when enabled, container resources and financial invariants.
+The bounded driver slot covers only the POST request. Terminal latency is measured
+after recovery from the persisted transaction update time, so status polling does not
+prevent new planned requests from being submitted. `--resume` reuses the directory's
+runtime state. The end-to-end 500ms p95 is reported as an effort target. Capacity
+acceptance requires all planned requests to be sent without driver failures and all
+financial invariants to reconcile. Failed runs still preserve their request failures,
+latency, database counts and assertion error in `report.json`. Before final
+reconciliation, the runner waits up to 120 minutes for persisted transactions to reach
+a terminal state and records the recovery backlog while it drains.
+
+`--keep` preserves temporary credentials and resources for diagnosis. Without it,
+the runner removes its containers, schemas, users, realm and env files after the run.
+Keep retained directories private. They must never be committed or copied into a report.
+
+`phase3-three-service-fault.py --directory <private-directory>` runs on the same
+host after a retained load has fully converged. It kills and restarts the shared
+development OceanBase while account calls are in flight, retries registrations
+lost before commit with their original keys, waits for registered transactions
+to recover automatically, and verifies one journal and outbox per operation,
+balanced entries, risk reservations, preserved success results and exact balances.
+It does not prove multi-node failover or physical disk loss recovery.
+
+`phase3-retry-pending.py --directory <private-directory>` is a diagnostic cleanup
+for a retained run. It reads unresolved operation fields and retries each original
+operation through the authenticated transaction POST endpoint with a bounded client
+pool. It never updates business tables directly. Its results are client-assisted
+recovery evidence and cannot be used as automatic recovery or capacity acceptance.

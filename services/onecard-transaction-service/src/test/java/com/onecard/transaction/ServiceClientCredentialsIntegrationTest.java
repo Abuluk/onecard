@@ -65,6 +65,9 @@ class ServiceClientCredentialsIntegrationTest {
     private BulkheadProbeClient bulkheadClient;
 
     @Autowired
+    private SaturationRecoveryProbeClient saturationClient;
+
+    @Autowired
     private MockMvc mockMvc;
 
     @DynamicPropertySource
@@ -240,6 +243,31 @@ class ServiceClientCredentialsIntegrationTest {
         mockMvc.perform(get("/api/transactions/commands")).andExpect(status().isForbidden());
     }
 
+    @Test
+    void localSaturationDoesNotBlockHealthyCallsAfterCapacityReturns() throws Exception {
+        var release = new CountDownLatch(1);
+        SERVICE_SERVER.responseGate = release;
+        try (var executor = Executors.newFixedThreadPool(32)) {
+            List<Future<String>> active = new ArrayList<>();
+            for (int i = 0; i < 32; i++) active.add(executor.submit(saturationClient::probe));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (SERVICE_SERVER.requestCount() < 32 && System.nanoTime() < deadline) Thread.sleep(5);
+            assertThat(SERVICE_SERVER.requestCount()).isEqualTo(32);
+            for (int i = 0; i < 5; i++) {
+                assertThatExceptionOfType(NoFallbackAvailableException.class).isThrownBy(saturationClient::probe)
+                        .satisfies(error -> assertThat(error.getCause())
+                                .isInstanceOf(io.github.resilience4j.bulkhead.BulkheadFullException.class));
+            }
+            release.countDown();
+            for (Future<String> call : active) assertThat(call.get(5, TimeUnit.SECONDS)).isEqualTo("authenticated service call");
+            assertThat(saturationClient.probe()).isEqualTo("authenticated service call");
+            assertThat(SERVICE_SERVER.requestCount()).isEqualTo(33);
+        } finally {
+            release.countDown();
+            SERVICE_SERVER.responseGate = null;
+        }
+    }
+
     private static void assertDownstreamFailureMapped(Throwable exception, int status, String code) {
         var response = new TransactionDownstreamExceptionHandler()
                 .handleNoFallbackAvailable((NoFallbackAvailableException) exception);
@@ -296,6 +324,7 @@ class ServiceClientCredentialsIntegrationTest {
         private final AtomicInteger activeRequests = new AtomicInteger();
         private final AtomicInteger maximumConcurrentRequests = new AtomicInteger();
         private final AtomicLong responseDelayMillis = new AtomicLong();
+        private volatile CountDownLatch responseGate;
 
         private StubServer(boolean tokenEndpoint) {
             this.tokenEndpoint = tokenEndpoint;
@@ -317,6 +346,15 @@ class ServiceClientCredentialsIntegrationTest {
                         authorizationHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
                         traceparent.set(exchange.getRequestHeaders().getFirst("traceparent"));
                         long delay = responseDelayMillis.get();
+                        CountDownLatch gate = responseGate;
+                        if (gate != null) {
+                            try {
+                                gate.await(5, TimeUnit.SECONDS);
+                            } catch (InterruptedException exception) {
+                                Thread.currentThread().interrupt();
+                                return;
+                            }
+                        }
                         if (delay > 0) {
                             try {
                                 Thread.sleep(delay);

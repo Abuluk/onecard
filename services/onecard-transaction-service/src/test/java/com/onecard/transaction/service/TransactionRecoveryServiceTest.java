@@ -2,11 +2,15 @@ package com.onecard.transaction.service;
 
 import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.account.api.dto.DebitFundsDTO;
+import com.onecard.transaction.entity.TransactionDebit;
+import com.onecard.transaction.entity.TransactionDebit.State;
 import com.onecard.transaction.mapper.TransactionDebitMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.ArrayList;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -45,17 +49,64 @@ class TransactionRecoveryServiceTest {
         recovery = new TransactionRecoveryService(mapper, debitService, Clock.fixed(NOW, ZoneOffset.UTC));
         operationId = UUID.randomUUID().toString();
         mapper.insert(new DebitFundsDTO(operationId, UUID.randomUUID(), UUID.randomUUID(), "1.00",
-                CurrencyCode.CNY, "TERMINAL", operationId), NOW);
+                CurrencyCode.CNY, "TERMINAL", operationId), NOW.minusSeconds(30));
     }
 
     @Test
     void unresolvedOperationIsDelayedAndBecomesEligibleAfterRetryTime() {
+        when(debitService.get(operationId)).thenReturn(transaction(State.RISK_PENDING));
         recovery.recoverNext();
         recovery.recoverNext();
         verify(debitService, times(1)).advance(operationId);
         var later = new TransactionRecoveryService(mapper, debitService, Clock.fixed(NOW.plusSeconds(6), ZoneOffset.UTC));
         later.recoverNext();
         verify(debitService, times(2)).advance(operationId);
+    }
+
+    @Test
+    void oneLeaseAdvancesThroughConsecutiveStatesWithoutWaitingForTheNextPoll() {
+        when(debitService.get(operationId)).thenReturn(transaction(State.RISK_PENDING));
+        when(debitService.advance(operationId)).thenReturn(transaction(State.DEBIT_PENDING),
+                transaction(State.POSTED_PENDING_CONFIRMATION), transaction(State.COMPLETED));
+
+        recovery.recoverNext();
+
+        verify(debitService, times(3)).advance(operationId);
+    }
+
+    @Test
+    void onePollSubmitsMultipleEligibleOperations() {
+        var tasks = new ArrayList<Runnable>();
+        var asynchronous = new TransactionRecoveryService(mapper, debitService,
+                Clock.fixed(NOW, ZoneOffset.UTC), tasks::add);
+        String second = UUID.randomUUID().toString();
+        mapper.insert(new DebitFundsDTO(second, UUID.randomUUID(), UUID.randomUUID(), "1.00",
+                CurrencyCode.CNY, "TERMINAL", second), NOW.minusSeconds(30));
+        when(debitService.get(operationId)).thenReturn(transaction(State.RISK_PENDING));
+        when(debitService.get(second)).thenReturn(transaction(second, State.RISK_PENDING));
+
+        asynchronous.recoverNext();
+
+        assertThat(tasks).hasSize(2);
+    }
+
+    @Test
+    void anUnchangedStateEndsTheCurrentRecoveryAttempt() {
+        when(debitService.get(operationId)).thenReturn(transaction(State.POSTED_PENDING_CONFIRMATION));
+        when(debitService.advance(operationId)).thenReturn(transaction(State.POSTED_PENDING_CONFIRMATION));
+
+        recovery.recoverNext();
+
+        verify(debitService).advance(operationId);
+    }
+
+    @Test
+    void aTerminalStateIsNotAdvancedAgain() {
+        when(debitService.get(operationId)).thenReturn(transaction(State.COMPLETED));
+
+        recovery.recoverNext();
+
+        verify(debitService, org.mockito.Mockito.never()).advance(operationId);
     }
 
     @Test
@@ -81,9 +132,57 @@ class TransactionRecoveryServiceTest {
 
     @Test
     void failedAttemptIsDelayedAndFailureRemainsVisible() {
+        when(debitService.get(operationId)).thenReturn(transaction(State.RISK_PENDING));
         when(debitService.advance(operationId)).thenThrow(new IllegalStateException("downstream failed"));
         assertThatThrownBy(recovery::recoverNext).hasMessageContaining("downstream failed");
         recovery.recoverNext();
         verify(debitService, times(1)).advance(operationId);
+    }
+
+    @Test
+    void dispatchKeepsLeaseUntilWorkerFinishesAndDoesNotBlockScheduler() {
+        var tasks = new ArrayList<Runnable>();
+        var asynchronous = new TransactionRecoveryService(mapper, debitService,
+                Clock.fixed(NOW, ZoneOffset.UTC), tasks::add);
+        when(debitService.get(operationId)).thenReturn(transaction(State.RISK_PENDING));
+        asynchronous.recoverNext();
+        asynchronous.recoverNext();
+        assertThat(tasks).hasSize(1);
+        assertThat(mapper.claimRecovery(operationId, NOW, NOW.plusSeconds(30))).isFalse();
+        tasks.getFirst().run();
+        verify(debitService).advance(operationId);
+        assertThat(mapper.claimRecovery(operationId, NOW.plusSeconds(6), NOW.plusSeconds(36))).isTrue();
+    }
+
+    @Test
+    void saturatedWorkerReleasesLeaseForRetry() {
+        var saturated = new TransactionRecoveryService(mapper, debitService,
+                Clock.fixed(NOW, ZoneOffset.UTC), task -> { throw new RejectedExecutionException("full"); });
+        assertThatThrownBy(saturated::recoverNext).isInstanceOf(RejectedExecutionException.class);
+        assertThat(mapper.claimRecovery(operationId, NOW.plusSeconds(6), NOW.plusSeconds(36))).isTrue();
+    }
+
+    @Test
+    void aNewSubmissionGetsAHeadStartBeforeRecoveryCanClaimIt() {
+        assertThat(mapper.claimRecovery(operationId, NOW, NOW.plusSeconds(60))).isTrue();
+        String fresh = UUID.randomUUID().toString();
+        mapper.insert(new DebitFundsDTO(fresh, UUID.randomUUID(), UUID.randomUUID(), "1.00",
+                CurrencyCode.CNY, "TERMINAL", fresh), NOW);
+        assertThat(mapper.nextRecovery(NOW)).isNull();
+        assertThat(mapper.claimRecovery(fresh, NOW, NOW.plusSeconds(30))).isFalse();
+        assertThat(mapper.claimRecovery(fresh, NOW.plusSeconds(29), NOW.plusSeconds(59))).isFalse();
+        assertThat(mapper.nextRecovery(NOW.plusSeconds(30))).isEqualTo(fresh);
+        assertThat(mapper.claimRecovery(fresh, NOW.plusSeconds(30), NOW.plusSeconds(60))).isTrue();
+    }
+
+    private TransactionDebit transaction(State state) {
+        return transaction(operationId, state);
+    }
+
+    private TransactionDebit transaction(String id, State state) {
+        TransactionDebit stored = mapper.find(id);
+        return new TransactionDebit(stored.operationId(), stored.accountId(), stored.cardId(), stored.amount(),
+                stored.currency(), stored.sourceType(), stored.sourceRef(), stored.occurredAt(), state,
+                stored.journalId(), stored.riskReason(), stored.accountProtocol(), stored.accountReason());
     }
 }

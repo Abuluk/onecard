@@ -53,6 +53,9 @@ public class RiskServiceSecurityConfiguration {
             JsonMapper jsonMapper,
             @Value("${onecard.security.required-scope}") String requiredScope,
             @Value("${onecard.risk.api.enabled:false}") boolean apiEnabled,
+            @Value("${onecard.risk.management.enabled:false}") boolean managementEnabled,
+            @Value("#{'${onecard.risk.management.allowed-clients:}'.split(',')}") List<String> managementClients,
+            @Value("${onecard.risk.management.admin-role:onecard-admin}") String managementRole,
             @Value("#{'${onecard.security.callers.evaluate:onecard-transaction-to-risk}'.split(',')}") List<String> evaluateCallers,
             @Value("#{'${onecard.security.callers.outcome:onecard-transaction-to-risk}'.split(',')}") List<String> outcomeCallers,
             @Value("#{'${onecard.security.callers.rules-publish:}'.split(',')}") List<String> rulesCallers,
@@ -70,6 +73,14 @@ public class RiskServiceSecurityConfiguration {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 .authorizeHttpRequests(authorize -> {
+                    if (managementEnabled) {
+                        var management = new RiskManagementUserAuthorization(managementClients, managementRole);
+                        authorize.requestMatchers(HttpMethod.POST, "/api/risk/internal/v2/rules",
+                                        "/api/risk/internal/v2/rules/*/rollback", "/api/risk/internal/v2/blacklist",
+                                        "/api/risk/internal/v2/blacklist/*/revoke")
+                                .access((authentication, context) ->
+                                        new AuthorizationDecision(management.isAllowed(authentication.get())));
+                    }
                     if (apiEnabled) {
                         authorize.requestMatchers(HttpMethod.POST, "/api/risk/internal/v1/decisions")
                                 .access(servicePermission("onecard.risk.evaluate", evaluateCallers));

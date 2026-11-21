@@ -23,11 +23,12 @@ public class TransactionDebitMapper {
 
     public void insert(DebitFundsDTO debit, Instant now) {
         jdbc.update("INSERT INTO transaction_debit (operation_id, account_id, card_id, amount, currency, source_type, "
-                        + "source_ref, occurred_at, state, account_protocol, create_time, update_time) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMMAND', ?, ?)",
+                        + "source_ref, occurred_at, state, account_protocol, create_time, update_time, recovery_after) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMMAND', ?, ?, ?)",
                 debit.operationId(), debit.accountId().toString(), debit.cardId().toString(), new BigDecimal(debit.amount()),
                 debit.currency().name(), debit.sourceType(), debit.sourceRef(), Timestamp.from(now),
-                TransactionDebit.State.RISK_PENDING.name(), Timestamp.from(now), Timestamp.from(now));
+                TransactionDebit.State.RISK_PENDING.name(), Timestamp.from(now), Timestamp.from(now),
+                Timestamp.from(now.plusSeconds(30)));
     }
 
     public TransactionDebit find(String operationId) {

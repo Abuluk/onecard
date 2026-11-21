@@ -41,7 +41,7 @@ class RiskManagementControllerTest {
 
     @BeforeEach
     void authenticate() {
-        Jwt jwt = Jwt.withTokenValue("test").header("alg", "none").claim("azp", "admin-client").build();
+        Jwt jwt = Jwt.withTokenValue("test").header("alg", "none").subject("operator-1").claim("azp", "admin-client").build();
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));
     }
 
@@ -53,15 +53,16 @@ class RiskManagementControllerTest {
     @Test
     void bindsManagementKeyAndAuthenticatedClient() throws Exception {
         var result = new RiskRuleVersionVO(1L, null, new BigDecimal("10.00"), new BigDecimal("100.00"), 10,
-                new BigDecimal("10.00"), new BigDecimal("100.00"), 10, "admin-client", "test", Instant.EPOCH, true);
-        when(service.publish(eq("command-1"), any(), eq("admin-client"))).thenReturn(result);
+                new BigDecimal("10.00"), new BigDecimal("100.00"), 10, "user:operator-1", "test", Instant.EPOCH, true);
+        when(service.publish(eq("command-1"), any(), eq("user:operator-1"))).thenReturn(result);
         mvc.perform(post("/api/risk/internal/v2/rules").header("Idempotency-Key", "command-1")
                         .contentType(MediaType.APPLICATION_JSON).content("""
                                 {"accountSingle":10.00,"accountDaily":100.00,"accountCount":10,
                                  "cardSingle":10.00,"cardDaily":100.00,"cardCount":10,"changeReason":"test"}
                                 """))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.versionId").value(1));
-        verify(service).publish(eq("command-1"), any(), eq("admin-client"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.versionId").value(1))
+                .andExpect(jsonPath("$.data.actorId").value("user:operator-1"));
+        verify(service).publish(eq("command-1"), any(), eq("user:operator-1"));
     }
 
     @Test

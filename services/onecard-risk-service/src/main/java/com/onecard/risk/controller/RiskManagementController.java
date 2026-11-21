@@ -61,9 +61,9 @@ public class RiskManagementController {
     private static String caller() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication instanceof JwtAuthenticationToken jwt) {
-            String caller = jwt.getToken().getClaimAsString("azp");
-            if (caller != null && !caller.isBlank()) return caller;
+            String subject = jwt.getToken().getSubject();
+            if (subject != null && !subject.isBlank()) return "user:" + subject;
         }
-        throw new IllegalStateException("Authenticated service caller is missing from the request context");
+        throw new IllegalStateException("Authenticated management user is missing from the request context");
     }
 }

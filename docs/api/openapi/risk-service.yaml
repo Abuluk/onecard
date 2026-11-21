@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: OneCard Risk Service
   version: 1.0.0
-  description: Draft private service-to-service contract. All risk business routes are currently disabled pending account-state integration and transaction safety validation.
+  description: Private risk evaluation and user management contracts. Evaluation requires onecard.risk.api.enabled; user management requires onecard.risk.management.enabled and an explicit allowed client list. Both default to false.
 servers:
   - url: /
     description: Caller resolves the service through private service discovery.
@@ -16,10 +16,10 @@ paths:
     post:
       operationId: publishRiskRulesV2
       summary: Publish an idempotent risk rule version
-      description: Disabled by security configuration pending authorization validation. A stable command key and authenticated client bind the rule request to its original published version.
+      description: Enabled only when onecard.risk.management.enabled=true. Requires an allowed user client, a signed user session, the management scope and onecard-admin role; service identities are denied. A stable command key and authenticated operator identity bind the rule request to its original published version.
       tags: [Risk rules]
       security:
-        - riskServiceOAuth: [onecard.risk.rules.manage]
+        - riskManagementUserOAuth: [onecard.risk.rules.manage]
       parameters:
         - $ref: '#/components/parameters/ManagementIdempotencyKey'
       requestBody:
@@ -35,13 +35,13 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RiskRuleVersionResultVO'}
-              example: {code: SUCCESS, message: success, data: {versionId: 1, previousVersionId: null, accountSingle: 100, accountDaily: 200, accountCount: 10, cardSingle: 100, cardDaily: 200, cardCount: 10, actorId: admin-client, changeReason: Initial policy, createdAt: '2026-11-19T02:00:00Z', active: true}}
+              example: {code: SUCCESS, message: success, data: {versionId: 1, previousVersionId: null, accountSingle: 100, accountDaily: 200, accountCount: 10, cardSingle: 100, cardDaily: 200, cardCount: 10, actorId: user:operator-1, changeReason: Initial policy, createdAt: '2026-11-19T02:00:00Z', active: true}}
         '400': {$ref: '#/components/responses/ValidationError'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '409': {$ref: '#/components/responses/IdempotencyConflict'}
       x-onecard-pagination: {applicable: false, description: A command returns a single rule version.}
-      x-onecard-idempotency: {mode: required, description: Idempotency-Key binds the authenticated client and request content to the first result.}
+      x-onecard-idempotency: {mode: required, description: Idempotency-Key binds the authenticated user subject and request content to the first result.}
       x-onecard-error-codes:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Management access is denied., trigger: The route is currently disabled., retryable: false}
         - {code: CONFLICT, httpStatus: 409, meaning: Command content conflicts., trigger: The key was used by another request or client., retryable: false}
@@ -49,10 +49,10 @@ paths:
     post:
       operationId: rollbackRiskRulesV2
       summary: Publish an idempotent rollback version
-      description: Disabled by security configuration pending authorization validation. Copies a historical rule version once per command key.
+      description: Enabled only when onecard.risk.management.enabled=true. Requires an allowed user client, a signed user session, the management scope and onecard-admin role; service identities are denied. Copies a historical rule version once per command key.
       tags: [Risk rules]
       security:
-        - riskServiceOAuth: [onecard.risk.rules.manage]
+        - riskManagementUserOAuth: [onecard.risk.rules.manage]
       parameters:
         - $ref: '#/components/parameters/ManagementIdempotencyKey'
         - {name: versionId, in: path, required: true, description: Historical rule version to copy., schema: {type: integer, minimum: 1}, example: 1}
@@ -69,7 +69,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/RiskRuleVersionResultVO'}
-              example: {code: SUCCESS, message: success, data: {versionId: 2, previousVersionId: 1, accountSingle: 100, accountDaily: 200, accountCount: 10, cardSingle: 100, cardDaily: 200, cardCount: 10, actorId: admin-client, changeReason: Restore previous policy, createdAt: '2026-11-19T02:00:00Z', active: true}}
+              example: {code: SUCCESS, message: success, data: {versionId: 2, previousVersionId: 1, accountSingle: 100, accountDaily: 200, accountCount: 10, cardSingle: 100, cardDaily: 200, cardCount: 10, actorId: user:operator-1, changeReason: Restore previous policy, createdAt: '2026-11-19T02:00:00Z', active: true}}
         '400': {$ref: '#/components/responses/ValidationError'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -84,10 +84,10 @@ paths:
     post:
       operationId: addRiskBlacklistV2
       summary: Add an idempotent blacklist entry
-      description: Disabled by security configuration pending authorization validation. Creates one blacklist entry for a stable command key and caller.
+      description: Enabled only when onecard.risk.management.enabled=true. Requires an allowed user client, a signed user session, the management scope and onecard-admin role; service identities are denied. Creates one blacklist entry for a stable command key and caller.
       tags: [Risk rules]
       security:
-        - riskServiceOAuth: [onecard.risk.rules.manage]
+        - riskManagementUserOAuth: [onecard.risk.rules.manage]
       parameters:
         - $ref: '#/components/parameters/ManagementIdempotencyKey'
       requestBody:
@@ -103,7 +103,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/BlacklistEntryResultVO'}
-              example: {code: SUCCESS, message: success, data: {entryId: 550e8400-e29b-41d4-a716-446655440010, subjectType: CARD, subjectId: 550e8400-e29b-41d4-a716-446655440001, activeFrom: '2026-11-19T02:00:00Z', activeUntil: null, revokedAt: null, actorId: admin-client, reason: Lost card}}
+              example: {code: SUCCESS, message: success, data: {entryId: 550e8400-e29b-41d4-a716-446655440010, subjectType: CARD, subjectId: 550e8400-e29b-41d4-a716-446655440001, activeFrom: '2026-11-19T02:00:00Z', activeUntil: null, revokedAt: null, actorId: user:operator-1, reason: Lost card}}
         '400': {$ref: '#/components/responses/ValidationError'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -117,10 +117,10 @@ paths:
     post:
       operationId: revokeRiskBlacklistV2
       summary: Revoke a blacklist entry idempotently
-      description: Disabled by security configuration pending authorization validation. Repeated requests with the same key return the original success without repeating the audit event.
+      description: Enabled only when onecard.risk.management.enabled=true. Requires an allowed user client, a signed user session, the management scope and onecard-admin role; service identities are denied. Repeated requests with the same key return the original success without repeating the audit event.
       tags: [Risk rules]
       security:
-        - riskServiceOAuth: [onecard.risk.rules.manage]
+        - riskManagementUserOAuth: [onecard.risk.rules.manage]
       parameters:
         - $ref: '#/components/parameters/ManagementIdempotencyKey'
         - {name: entryId, in: path, required: true, description: UUID of the blacklist entry to revoke., schema: {type: string, format: uuid}, example: 550e8400-e29b-41d4-a716-446655440010}
@@ -228,87 +228,290 @@ paths:
     post:
       operationId: publishRiskRules
       summary: Publish a risk rule version
-      description: Publishes a new immutable rule version and atomically switches the active head. One authorized operator may publish; previous versions remain available for rollback.
-      tags: [Risk rules]
+      description: This legacy management route is unconditionally denied by the security configuration. Use the idempotent v2
+        command. Publishes a new immutable rule version and atomically switches the active head. One authorized operator
+        may publish; previous versions remain available for rollback.
+      tags:
+        - Risk rules
       security:
-        - riskServiceOAuth: [onecard.risk.rules.manage]
+        - riskServiceOAuth:
+            - onecard.risk.rules.manage
       requestBody:
         required: true
-        content: {application/json: {schema: {$ref: '#/components/schemas/PublishRiskRulesDTO'}}}
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublishRiskRulesDTO"
+            example:
+              accountSingle: 100
+              accountDaily: 200
+              accountCount: 10
+              cardSingle: 100
+              cardDaily: 200
+              cardCount: 10
+              changeReason: Initial policy
+        description: Rule limits and audit reason to publish as one immutable version.
       responses:
-        '200': {description: Published active version, content: {application/json: {schema: {$ref: '#/components/schemas/RiskRuleVersionResultVO'}}}}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {$ref: '#/components/responses/Forbidden'}
+        "200":
+          description: Published active version
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RiskRuleVersionResultVO"
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  versionId: 1
+                  previousVersionId: null
+                  accountSingle: 100
+                  accountDaily: 200
+                  accountCount: 10
+                  cardSingle: 100
+                  cardDaily: 200
+                  cardCount: 10
+                  actorId: user:operator-1
+                  changeReason: Initial policy
+                  createdAt: 2026-11-19T02:00:00Z
+                  active: true
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      deprecated: true
+      x-onecard-pagination:
+        applicable: false
+        description: The disabled command identifies one rule version or blacklist entry.
+      x-onecard-idempotency:
+        mode: natural
+        description: Every request is rejected before executing a mutation; retries cannot change data. Use v2 for an authorized
+          idempotent write.
+      x-onecard-error-codes:
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: Legacy management is disabled.
+          trigger: The v1 management route is unconditionally denied.
+          retryable: false
   /api/risk/internal/v1/rules/{versionId}/rollback:
     post:
       operationId: rollbackRiskRules
       summary: Roll back by publishing a prior rule value
-      description: Creates a new immutable version containing the selected historical values and makes that new version active. Existing decisions retain their original rule version.
-      tags: [Risk rules]
+      description: This legacy management route is unconditionally denied by the security configuration. Use the idempotent v2
+        command. Creates a new immutable version containing the selected historical values and makes that new version
+        active. Existing decisions retain their original rule version.
+      tags:
+        - Risk rules
       security:
-        - riskServiceOAuth: [onecard.risk.rules.manage]
+        - riskServiceOAuth:
+            - onecard.risk.rules.manage
       parameters:
         - name: versionId
           in: path
           required: true
           description: Historical rule version whose values should be copied into a new active version.
-          schema: {type: integer, format: int64, minimum: 1}
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
           example: 3
         - name: reason
           in: query
           required: true
           description: Operator reason for the rollback; must not contain personal data.
-          schema: {type: string, minLength: 1, maxLength: 256}
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
           example: Revert temporary lunch policy
       responses:
-        '200': {description: New active rollback version, content: {application/json: {schema: {$ref: '#/components/schemas/RiskRuleVersionResultVO'}}}}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
+        "200":
+          description: New active rollback version
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RiskRuleVersionResultVO"
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  versionId: 2
+                  previousVersionId: 1
+                  accountSingle: 100
+                  accountDaily: 200
+                  accountCount: 10
+                  cardSingle: 100
+                  cardDaily: 200
+                  cardCount: 10
+                  actorId: user:operator-1
+                  changeReason: Restore previous policy
+                  createdAt: 2026-11-19T02:00:00Z
+                  active: true
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      deprecated: true
+      requestBody:
+        required: false
+        description: An optional body is ignored by this disabled legacy query-parameter command; use the v2 JSON command instead.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+            example: {}
+      x-onecard-pagination:
+        applicable: false
+        description: The disabled command identifies one rule version or blacklist entry.
+      x-onecard-idempotency:
+        mode: natural
+        description: Every request is rejected before executing a mutation; retries cannot change data. Use v2 for an authorized
+          idempotent write.
+      x-onecard-error-codes:
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: Legacy management is disabled.
+          trigger: The v1 management route is unconditionally denied.
+          retryable: false
   /api/risk/internal/v1/blacklist:
     post:
       operationId: addRiskBlacklist
       summary: Add a blacklist entry
-      description: Adds an auditable account or card blacklist entry. An active match rejects online requests and sends offline replays to review.
-      tags: [Risk rules]
+      description: This legacy management route is unconditionally denied by the security configuration. Use the idempotent v2
+        command. Adds an auditable account or card blacklist entry. An active match rejects online requests and sends
+        offline replays to review.
+      tags:
+        - Risk rules
       security:
-        - riskServiceOAuth: [onecard.risk.rules.manage]
+        - riskServiceOAuth:
+            - onecard.risk.rules.manage
       requestBody:
         required: true
-        content: {application/json: {schema: {$ref: '#/components/schemas/AddBlacklistDTO'}}}
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddBlacklistDTO"
+            example:
+              subjectType: CARD
+              subjectId: 550e8400-e29b-41d4-a716-446655440001
+              activeFrom: 2026-11-19T02:00:00Z
+              reason: Lost card
+        description: Blacklist target, activation interval, and audit reason.
       responses:
-        '200': {description: Blacklist entry, content: {application/json: {schema: {$ref: '#/components/schemas/BlacklistEntryResultVO'}}}}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {$ref: '#/components/responses/Forbidden'}
+        "200":
+          description: Blacklist entry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BlacklistEntryResultVO"
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  entryId: 550e8400-e29b-41d4-a716-446655440010
+                  subjectType: CARD
+                  subjectId: 550e8400-e29b-41d4-a716-446655440001
+                  activeFrom: 2026-11-19T02:00:00Z
+                  activeUntil: null
+                  revokedAt: null
+                  actorId: user:operator-1
+                  reason: Lost card
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+      deprecated: true
+      x-onecard-pagination:
+        applicable: false
+        description: The disabled command identifies one rule version or blacklist entry.
+      x-onecard-idempotency:
+        mode: natural
+        description: Every request is rejected before executing a mutation; retries cannot change data. Use v2 for an authorized
+          idempotent write.
+      x-onecard-error-codes:
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: Legacy management is disabled.
+          trigger: The v1 management route is unconditionally denied.
+          retryable: false
   /api/risk/internal/v1/blacklist/{entryId}/revoke:
     post:
       operationId: revokeRiskBlacklist
       summary: Revoke a blacklist entry
-      description: Revokes an active blacklist entry and records the operator reason. Revocation is idempotent only for the first successful request.
-      tags: [Risk rules]
+      description: This legacy management route is unconditionally denied by the security configuration. Use the idempotent v2
+        command. Revokes an active blacklist entry and records the operator reason. Revocation is idempotent only for the
+        first successful request.
+      tags:
+        - Risk rules
       security:
-        - riskServiceOAuth: [onecard.risk.rules.manage]
+        - riskServiceOAuth:
+            - onecard.risk.rules.manage
       parameters:
         - name: entryId
           in: path
           required: true
           description: UUID of the blacklist entry to revoke.
-          schema: {type: string, format: uuid}
+          schema:
+            type: string
+            format: uuid
           example: 550e8400-e29b-41d4-a716-446655440010
         - name: reason
           in: query
           required: true
           description: Non-sensitive reason for revocation.
-          schema: {type: string, minLength: 1, maxLength: 256}
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
           example: Card replacement completed
       responses:
-        '200': {description: Revocation accepted, content: {application/json: {schema: {$ref: '#/components/schemas/VoidResult'}}}}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
+        "200":
+          description: Revocation accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoidResult"
+              example:
+                code: SUCCESS
+                message: success
+                data: null
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+      deprecated: true
+      requestBody:
+        required: false
+        description: An optional body is ignored by this disabled legacy query-parameter command; use the v2 JSON command instead.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+            example: {}
+      x-onecard-pagination:
+        applicable: false
+        description: The disabled command identifies one rule version or blacklist entry.
+      x-onecard-idempotency:
+        mode: natural
+        description: Every request is rejected before executing a mutation; retries cannot change data. Use v2 for an authorized
+          idempotent write.
+      x-onecard-error-codes:
+        - code: ACCESS_DENIED
+          httpStatus: 403
+          meaning: Legacy management is disabled.
+          trigger: The v1 management route is unconditionally denied.
+          retryable: false
 components:
   parameters:
     ManagementIdempotencyKey:
@@ -319,6 +522,14 @@ components:
       example: risk-policy-20261119-01
       schema: {type: string, minLength: 1, maxLength: 128}
   securitySchemes:
+    riskManagementUserOAuth:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: https://identity.example.invalid/realms/onecard/protocol/openid-connect/auth
+          tokenUrl: https://identity.example.invalid/realms/onecard/protocol/openid-connect/token
+          scopes:
+            onecard.risk.rules.manage: Publish and roll back rules and manage blacklist entries as an authorized user.
     riskServiceOAuth:
       type: oauth2
       flows:
@@ -413,7 +624,7 @@ components:
         activeFrom: {type: string, format: date-time, description: Activation time.}
         activeUntil: {type: [string, 'null'], format: date-time, description: Expiry time or null for no expiry.}
         revokedAt: {type: [string, 'null'], format: date-time, description: Revocation time or null while not revoked.}
-        actorId: {type: string, description: Authenticated operator client identifier.}
+        actorId: {type: string, description: Authenticated operator as user:<sub>; historical service identities are retained in older records.}
         reason: {type: string, description: Auditable reason.}
     RiskRuleVersionVO:
       type: object
@@ -426,7 +637,7 @@ components:
         cardSingle: {type: number, format: decimal, description: Active card single-consumption limit.}
         cardDaily: {type: number, format: decimal, description: Active card natural-day amount limit.}
         cardCount: {type: integer, format: int64, description: Active card natural-day count limit.}
-        actorId: {type: string, description: Authenticated operator client identifier.}
+        actorId: {type: string, description: Authenticated operator as user:<sub>; historical service identities are retained in older records.}
         changeReason: {type: string, description: Auditable publication or rollback reason.}
         createdAt: {type: string, format: date-time, description: Server creation time.}
         active: {type: boolean, description: Whether this version is currently active.}
