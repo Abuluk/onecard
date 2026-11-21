@@ -35,9 +35,7 @@ public class TransactionRecoveryService {
     @Scheduled(fixedDelayString = "${onecard.transaction.recovery.poll-delay-ms:100}")
     public void recoverNext() {
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-        for (int submitted = 0; submitted < RECOVERY_SUBMISSION_BATCH; submitted++) {
-            String operationId = mapper.nextRecovery(now);
-            if (operationId == null) return;
+        for (String operationId : mapper.nextRecoveryBatch(now, RECOVERY_SUBMISSION_BATCH)) {
             Instant leaseUntil = now.plusSeconds(30);
             if (!mapper.claimRecovery(operationId, now, leaseUntil)) continue;
             try {

@@ -55,12 +55,17 @@ public class TransactionDebitMapper {
     }
 
     public String nextRecovery(Instant now) {
-        List<String> rows = jdbc.query("SELECT operation_id FROM transaction_debit WHERE state IN "
+        List<String> rows = nextRecoveryBatch(now, 1);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    public List<String> nextRecoveryBatch(Instant now, int limit) {
+        if (limit < 1 || limit > 128) throw new IllegalArgumentException("Recovery batch must be 1..128");
+        return jdbc.query("SELECT operation_id FROM transaction_debit WHERE state IN "
                         + "('RISK_PENDING', 'DEBIT_PENDING', 'DEBIT_UNKNOWN', 'POSTED_PENDING_CONFIRMATION', "
                         + "'REJECTED_PENDING_CONFIRMATION') AND (recovery_after IS NULL OR recovery_after <= ?) "
-                        + "ORDER BY update_time ASC, operation_id ASC LIMIT 1",
-                (rs, row) -> rs.getString(1), Timestamp.from(now));
-        return rows.isEmpty() ? null : rows.getFirst();
+                        + "ORDER BY update_time ASC, operation_id ASC LIMIT ?",
+                (rs, row) -> rs.getString(1), Timestamp.from(now), limit);
     }
 
     public boolean claimRecovery(String operationId, Instant now, Instant leaseUntil) {
