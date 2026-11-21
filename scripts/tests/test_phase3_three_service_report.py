@@ -13,6 +13,32 @@ SPEC.loader.exec_module(phase3)
 
 
 class ThreeServiceReportTest(unittest.TestCase):
+    def test_request_uses_configured_timeout(self):
+        with patch.object(phase3.urllib.request, "urlopen") as urlopen:
+            response = urlopen.return_value.__enter__.return_value
+            response.read.return_value = b'{"code":"SUCCESS","data":{}}'
+
+            phase3.request("http://service/debits", "POST", {}, timeout=90)
+
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], 90)
+
+    def test_load_request_uses_one_operation_id_for_request_and_expected_state(self):
+        def debit(index, amount, run):
+            operation_id = f"debit-{run}-{index}"
+            return {"operationId": operation_id, "amount": amount}
+
+        rejected, rejected_state = phase3.build_load_request(0, "run", debit)
+        approved, approved_state = phase3.build_load_request(1, "run", debit)
+
+        self.assertEqual(rejected["operationId"], "debit-run-0")
+        self.assertEqual(rejected_state, "REJECTED")
+        self.assertEqual(approved["operationId"], "debit-run-1")
+        self.assertEqual(approved_state, "COMPLETED")
+
+    def test_database_epoch_offset_is_read_from_database(self):
+        with patch.object(phase3, "sql", return_value="28800"):
+            self.assertEqual(phase3.database_epoch_offset(), 28800)
+
     def test_risk_histogram_without_buckets_is_unavailable(self):
         self.assertIsNone(phase3.risk_p95_below_500ms({}))
 

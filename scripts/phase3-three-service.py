@@ -33,7 +33,7 @@ def sql(statement):
                    "-u", "root@onecard", "-P", "2881", "-N", data=statement)
 
 
-def request(url, method="GET", body=None, token=None, form=False):
+def request(url, method="GET", body=None, token=None, form=False, timeout=20):
     headers = {}
     if token:
         headers["Authorization"] = "Bearer " + token
@@ -42,14 +42,14 @@ def request(url, method="GET", body=None, token=None, form=False):
         body = (urllib.parse.urlencode(body) if form else json.dumps(body)).encode()
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=20) as response:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             return response.status, json.load(response)
     except urllib.error.HTTPError as error:
         return error.code, json.loads(error.read())
 
 
-def success(url, method="GET", body=None, token=None):
-    status, result = request(url, method, body, token)
+def success(url, method="GET", body=None, token=None, timeout=20):
+    status, result = request(url, method, body, token, timeout=timeout)
     if status not in (200, 201) or result.get("code") != "SUCCESS":
         raise AssertionError(f"Business request failed: HTTP {status} code={result.get('code')}")
     return result["data"]
@@ -124,6 +124,17 @@ def load_terminal_results(rows, request_started_at, expected_states):
             samples.append({"operation_id": operation_id, "state": None,
                 "reason": "transaction row missing"})
     return durations, dict(failures), samples, failure_ids
+
+
+def build_load_request(index, run, debit):
+    amount = "0.06" if index % 20 == 0 else "0.01"
+    request_body = debit(index, amount, run)
+    expected_state = "REJECTED" if amount == "0.06" else "COMPLETED"
+    return request_body, expected_state
+
+
+def database_epoch_offset():
+    return int(sql("SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW());"))
 
 
 def runtime_snapshot(urls):
@@ -273,12 +284,11 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
             begin = time.monotonic()
             queued = max(0, begin - (started + i / args.rate))
             started_at = time.time()
-            operation_id = f"debit-{load_run}-{i}"
-            expected = "REJECTED" if i % 20 == 0 else "COMPLETED"
+            request_body, expected = build_load_request(i, load_run, debit)
+            operation_id = request_body["operationId"]
             post_begin = time.monotonic()
             try:
-                result = success(debit_url, "POST", debit(i + 10, "0.06" if i % 20 == 0 else "0.01", load_run),
-                    terminal_token)
+                result = success(debit_url, "POST", request_body, terminal_token, args.post_timeout_seconds)
                 post_duration = time.monotonic() - post_begin
                 return operation_id, started_at, expected, result["state"], post_duration, queued, None
             except Exception as error:
@@ -358,9 +368,11 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
             if args.duration else None
         if args.duration:
             terminal_rows = []
+            epoch_offset = database_epoch_offset()
             terminal_rows_text = sql(
-                f"SELECT operation_id,state,UNIX_TIMESTAMP(update_time) FROM {schemas[2]}.transaction_debit "
+                f"SELECT operation_id,state,UNIX_TIMESTAMP(update_time)+{epoch_offset} FROM {schemas[2]}.transaction_debit "
                 f"WHERE operation_id LIKE 'debit-{load_run}-%';")
+            report["database_epoch_offset_seconds"] = epoch_offset
             for row in terminal_rows_text.splitlines():
                 fields = row.split("\t")
                 if len(fields) == 3:
@@ -433,9 +445,13 @@ def main():
     parser.add_argument("--duration", type=int, default=0)
     parser.add_argument("--rate", type=float, default=3200 / 60)
     parser.add_argument("--accounts", type=int, default=400)
-    parser.add_argument("--concurrency", type=int, choices=(50, 100, 250, 500, 750, 1000), default=500)
-    parser.add_argument("--transaction-pool-size", type=int, choices=(128, 192, 256), default=192)
+    parser.add_argument("--concurrency", type=int, choices=(50, 100, 200, 250, 500, 750, 1000), default=500)
+    parser.add_argument("--application-pool-size", type=int, choices=(32, 64, 96, 128), default=64)
+    parser.add_argument("--transaction-pool-size", type=int, choices=(32, 64, 96, 128, 192, 256), default=64)
+    parser.add_argument("--transaction-recovery-workers", type=int, choices=(4, 8, 16, 24), default=8)
+    parser.add_argument("--downstream-concurrency", type=int, choices=(16, 32, 64), default=32)
     parser.add_argument("--transaction-memory-limit", choices=("1g", "1536m", "2g"), default="1536m")
+    parser.add_argument("--post-timeout-seconds", type=int, choices=(20, 30, 60, 90, 120), default=90)
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
@@ -448,7 +464,12 @@ def main():
         for _, url in state["urls"].values():
             wait(url + "/actuator/health")
         runtime_configuration = dict(state.get("runtime_configuration", {"services": "reused by --resume"}))
-        runtime_configuration.update(driver_concurrency=args.concurrency, arrival_rate_per_second=args.rate)
+        runtime_configuration.update(driver_concurrency=args.concurrency, arrival_rate_per_second=args.rate,
+            application_pool_size=args.application_pool_size,
+            transaction_pool_size=args.transaction_pool_size,
+            transaction_recovery_worker_count=args.transaction_recovery_workers,
+            downstream_concurrency=args.downstream_concurrency,
+            post_timeout_seconds=args.post_timeout_seconds)
         report = {"run": state["run"], "runtime_configuration": runtime_configuration}
         run_with_report(root, report, lambda: exercise(args, root, state["run"], state["schemas"],
             state["urls"], clients, state["token_url"], report))
@@ -520,7 +541,8 @@ def main():
 
         common = {"SPRING_PROFILES_ACTIVE": "dev", "SPRING_CLOUD_NACOS_CONFIG_ENABLED": "false",
             "SPRING_CLOUD_NACOS_DISCOVERY_ENABLED": "false", "JAVA_TOOL_OPTIONS": "-Xms128m -Xmx640m",
-            "SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE": "128", "SPRING_THREADS_VIRTUAL_ENABLED": "true",
+            "SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE": str(args.application_pool_size),
+            "SPRING_THREADS_VIRTUAL_ENABLED": "true",
             "SERVICE_OIDC_TOKEN_URI": token_url,
             "OIDC_ISSUER_URI": issuer, "OIDC_JWK_SET_URI": f"http://{idp_ip}:8080/realms/phase3/protocol/openid-connect/certs"}
         urls = {}
@@ -558,7 +580,7 @@ def main():
                     SPRING_CLOUD_OPENFEIGN_CLIENT_CONFIG_ONECARDACCOUNTSERVICE_URL="http://onecard-account-service:8082",
                     SPRING_CLOUD_OPENFEIGN_CLIENT_CONFIG_ONECARDRISKSERVICE_URL="http://onecard-risk-service:8088",
                     ONECARD_TRANSACTION_RECOVERY_ENABLED="true",
-                    TRANSACTION_RECOVERY_WORKER_COUNT="16")
+                    TRANSACTION_RECOVERY_WORKER_COUNT=str(args.transaction_recovery_workers))
                 env["SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE"] = str(args.transaction_pool_size)
             if module in ("risk", "transaction"):
                 overrides = {"spring.cloud.openfeign.client.config.onecard-account-service.url": "http://onecard-account-service:8082"}
@@ -567,7 +589,8 @@ def main():
                     overrides["spring.security.oauth2.client.registration.onecard-account-service.scope"] = ["onecard.account.balance.read", "onecard.account.funds.debit"]
                     for downstream in ("onecard-account-service", "onecard-risk-service"):
                         overrides[f"resilience4j.timelimiter.instances.{downstream}.timeoutDuration"] = "5s"
-                        overrides[f"resilience4j.bulkhead.instances.{downstream}.maxConcurrentCalls"] = 128
+                        overrides[f"resilience4j.bulkhead.instances.{downstream}.maxConcurrentCalls"] = \
+                            args.downstream_concurrency
                 env["SPRING_APPLICATION_JSON"] = json.dumps(overrides)
             name = f"onecard-p3-{module}-{run}"
             memory_limit = args.transaction_memory_limit if module == "transaction" else "1g"
@@ -579,10 +602,13 @@ def main():
         sql(f"INSERT INTO {risk_schema}.risk_rule_version (version_id,account_single,account_daily,account_count,card_single,card_daily,card_count,actor_id,change_reason) "
             "VALUES(1,0.05,10000,1000000,0.05,10000,1000000,'fixture','Isolated test fixture'); "
             f"UPDATE {risk_schema}.risk_rule_head SET version_id=1 WHERE head_id=1;")
-        runtime_configuration = {"transaction_pool_size": args.transaction_pool_size,
+        runtime_configuration = {"application_pool_size": args.application_pool_size,
+            "transaction_pool_size": args.transaction_pool_size,
             "transaction_memory_limit": args.transaction_memory_limit,
-            "transaction_recovery_worker_count": 16,
-            "driver_concurrency": args.concurrency, "arrival_rate_per_second": args.rate}
+            "transaction_recovery_worker_count": args.transaction_recovery_workers,
+            "downstream_concurrency": args.downstream_concurrency,
+            "driver_concurrency": args.concurrency, "arrival_rate_per_second": args.rate,
+            "post_timeout_seconds": args.post_timeout_seconds}
         (root / "runtime.json").write_text(json.dumps({"run": run, "schemas": schemas, "urls": urls,
             "token_url": token_url, "runtime_configuration": runtime_configuration}))
         report = {"run": run, "runtime_configuration": runtime_configuration}

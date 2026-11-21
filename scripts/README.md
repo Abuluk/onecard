@@ -184,7 +184,9 @@ reconciliation. All other services using that development database experience
 an outage during the test. The script removes its isolated schema afterward.
 
 `phase3-three-service.py --directory <private-directory> --duration 1800
---accounts 8000 --concurrency 750 --transaction-pool-size 192
+--accounts 8000 --concurrency 750 --application-pool-size 64
+--transaction-pool-size 64 --transaction-recovery-workers 8
+--downstream-concurrency 32 --post-timeout-seconds 90
 --transaction-memory-limit 1536m` runs **on the development Docker host**. Put the current
 account, risk and transaction executable jars in that private directory as
 `account.jar`, `risk.jar` and `transaction.jar`. The runner starts isolated
@@ -195,7 +197,9 @@ delays, risk HTTP buckets when enabled, container resources and financial invari
 The bounded driver slot covers only the POST request. Terminal latency is measured
 after recovery from the persisted transaction update time, so status polling does not
 prevent new planned requests from being submitted. `--resume` reuses the directory's
-runtime state. The end-to-end 500ms p95 is reported as an effort target. Capacity
+runtime state. Pool sizes, recovery workers, downstream bulkhead and POST timeout are
+recorded in the report and can be varied independently for bounded load steps. The
+end-to-end 500ms p95 is reported as an effort target. Capacity
 acceptance requires all planned requests to be sent without driver failures and all
 financial invariants to reconcile. Failed runs still preserve their request failures,
 latency, database counts and assertion error in `report.json`. Before final
