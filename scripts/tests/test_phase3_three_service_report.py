@@ -22,6 +22,14 @@ class ThreeServiceReportTest(unittest.TestCase):
 
         self.assertEqual(urlopen.call_args.kwargs["timeout"], 90)
 
+    def test_client_token_retries_until_identity_import_is_ready(self):
+        with patch.object(phase3, "request", side_effect=[(401, {}), (200, {"access_token": "token"})]), \
+             patch.object(phase3.time, "sleep") as sleep:
+            token = phase3.client_token("http://idp/token", "phase3-fixture", "secret", ["scope"])
+
+        self.assertEqual(token, "token")
+        sleep.assert_called_once_with(1)
+
     def test_load_request_uses_one_operation_id_for_request_and_expected_state(self):
         def debit(index, amount, run):
             operation_id = f"debit-{run}-{index}"

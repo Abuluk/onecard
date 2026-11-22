@@ -55,6 +55,18 @@ def success(url, method="GET", body=None, token=None, timeout=20):
     return result["data"]
 
 
+def client_token(token_url, name, secret, scopes, timeout_seconds=60):
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        status, result = request(token_url, "POST", {"grant_type": "client_credentials", "client_id": name,
+            "client_secret": secret, "scope": " ".join(scopes)}, form=True)
+        if status == 200:
+            return result["access_token"]
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Client credentials rejected for " + name)
+        time.sleep(1)
+
+
 def address(name):
     return command("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name)
 
@@ -197,11 +209,7 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
     save_report(root, report)
     def token(name):
         secret, scopes = clients[name]
-        status, result = request(token_url, "POST", {"grant_type": "client_credentials", "client_id": name,
-            "client_secret": secret, "scope": " ".join(scopes)}, form=True)
-        if status != 200:
-            raise RuntimeError("Client credentials rejected for " + name)
-        return result["access_token"]
+        return client_token(token_url, name, secret, scopes)
     fixture_token, terminal_token = token("phase3-fixture"), token("phase3-terminal")
     account_url = urls["account"][1] + "/api/account/internal/v1"
     debit_url = urls["transaction"][1] + "/api/transactions/internal/v1/debits"
@@ -533,11 +541,7 @@ def main():
 
         def token(name):
             secret, scopes = clients[name]
-            status, result = request(token_url, "POST", {"grant_type": "client_credentials", "client_id": name,
-                "client_secret": secret, "scope": " ".join(scopes)}, form=True)
-            if status != 200:
-                raise RuntimeError("Client credentials rejected for " + name)
-            return result["access_token"]
+            return client_token(token_url, name, secret, scopes)
 
         common = {"SPRING_PROFILES_ACTIVE": "dev", "SPRING_CLOUD_NACOS_CONFIG_ENABLED": "false",
             "SPRING_CLOUD_NACOS_DISCOVERY_ENABLED": "false", "JAVA_TOOL_OPTIONS": "-Xms128m -Xmx640m",
