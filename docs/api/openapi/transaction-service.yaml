@@ -9,6 +9,8 @@ servers:
 tags:
   - name: Debits
     description: Durable debit acceptance and result lookup.
+  - name: Credits
+    description: Credit intent tracking, account outcome recording, and result lookup.
 paths:
   /api/transactions/internal/v1/debits:
     post:
@@ -22,7 +24,7 @@ paths:
         description: Stable debit intent; every retry reuses all fields including operationId.
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/DebitFundsDTO'}
+            schema: {$ref: '#/components/schemas/TransactionDebitDTO'}
             example: {operationId: debit-001, accountId: 550e8400-e29b-41d4-a716-446655440000, cardId: 550e8400-e29b-41d4-a716-446655440001, amount: '1.00', currency: CNY, sourceType: SALE, sourceRef: terminal-sale-001}
       responses:
         '200': {$ref: '#/components/responses/DebitResult'}
@@ -55,6 +57,78 @@ paths:
       x-onecard-idempotency: {mode: not_applicable, description: Read-only lookup does not change the transaction.}
       x-onecard-error-codes:
         - {code: NOT_FOUND, httpStatus: 400, meaning: Intent not found., trigger: No durable transaction matches operationId., retryable: false}
+  /api/transactions/internal/v1/credits:
+    post:
+      operationId: submitTransactionCredit
+      summary: Register or resume a credit intent
+      description: Enabled only by onecard.transaction.api.enabled and an explicit onecard.transaction.credit.allowed-clients list. The caller needs transaction audience, onecard.transaction.credit scope and an approved azp. Stores the intent and never writes the account ledger. SUCCESS means the intent is tracked; only data.state COMPLETED confirms the account journal exists.
+      tags: [Credits]
+      security: [{transactionOAuth: [onecard.transaction.credit]}]
+      requestBody:
+        required: true
+        description: Stable credit intent. Every retry reuses all fields including operationId.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TransactionCreditDTO'}
+            example: {operationId: credit-001, accountId: 550e8400-e29b-41d4-a716-446655440000, amount: '10.00', currency: CNY, sourceType: AGGREGATOR, sourceRef: payment-001}
+      responses:
+        '200': {$ref: '#/components/responses/CreditResult'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: One stable credit intent per request.}
+      x-onecard-idempotency: {mode: required, description: operationId and source identity are unique; changed content conflicts and identical retries resume the original state.}
+      x-onecard-error-codes:
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 400, meaning: The intent conflicts., trigger: An operation or source identity is reused with different content., retryable: false}
+        - {code: AUTHENTICATION_REQUIRED, httpStatus: 401, meaning: Authentication failed., trigger: Missing invalid or expired token., retryable: false}
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Caller lacks credit confirmation permission., trigger: Disabled route or incorrect scope or azp., retryable: false}
+  /api/transactions/internal/v1/credits/{operationId}/outcome:
+    post:
+      operationId: recordTransactionCreditOutcome
+      summary: Record the account outcome for a credit intent
+      description: Accepts a result from the payment adapter after it has called the account service. The transaction service validates the operation identity and records POSTED, UNKNOWN, or REJECTED without calling the account service itself. Repeated identical outcomes are idempotent.
+      tags: [Credits]
+      security: [{transactionOAuth: [onecard.transaction.credit]}]
+      parameters:
+        - {name: operationId, in: path, required: true, description: Original stable credit intent identifier., schema: {type: string, minLength: 1, maxLength: 128}, example: credit-001}
+      requestBody:
+        required: true
+        description: Account outcome associated with the original intent.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TransactionCreditOutcomeDTO'}
+            example: {accountId: 550e8400-e29b-41d4-a716-446655440000, currency: CNY, outcome: POSTED, journalId: 550e8400-e29b-41d4-a716-446655440002, reason: null}
+      responses:
+        '200': {$ref: '#/components/responses/CreditResult'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: One outcome for one stable credit intent.}
+      x-onecard-idempotency: {mode: required, description: The operationId path key and outcome payload are retained; identical retries return the same terminal state.}
+      x-onecard-error-codes:
+        - {code: OUTCOME_CONFLICT, httpStatus: 409, meaning: The outcome conflicts with the intent or terminal state., trigger: Account identity, currency, journal, or terminal outcome differs., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: The outcome is invalid., trigger: POSTED has no journal or REJECTED has no reason., retryable: false}
+  /api/transactions/internal/v1/credits/{operationId}:
+    get:
+      operationId: getTransactionCredit
+      summary: Read the persisted credit result
+      description: Requires the dedicated credit scope and approved payment-source client. Reads durable state without advancing or changing the transaction.
+      tags: [Credits]
+      security: [{transactionOAuth: [onecard.transaction.credit]}]
+      parameters:
+        - {name: operationId, in: path, required: true, description: Original stable credit intent identifier., schema: {type: string, minLength: 1, maxLength: 128}, example: credit-001}
+      responses:
+        '200': {$ref: '#/components/responses/CreditResult'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: Reads exactly one credit intent.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only lookup does not change the transaction.}
+      x-onecard-error-codes:
+        - {code: NOT_FOUND, httpStatus: 400, meaning: Intent not found., trigger: No durable transaction matches operationId., retryable: false}
 components:
   securitySchemes:
     transactionOAuth:
@@ -63,7 +137,9 @@ components:
       flows:
         clientCredentials:
           tokenUrl: https://identity.example.invalid/oauth/token
-          scopes: {onecard.transaction.debit: Submit and query debit intents.}
+          scopes:
+            onecard.transaction.debit: Submit and query debit intents.
+            onecard.transaction.credit: Submit and query confirmed credit intents from the approved funding-source client.
   responses:
     DebitResult:
       description: Durable transaction state; pending is not financial success.
@@ -71,16 +147,22 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/TransactionDebitResultVO'}
           example: {code: SUCCESS, message: success, data: {operationId: debit-001, state: RISK_PENDING, journalId: null, riskReason: null, accountReason: null}}
+    CreditResult:
+      description: Durable credit state; only COMPLETED confirms the account journal exists.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/TransactionCreditResultVO'}
+          example: {code: SUCCESS, message: success, data: {operationId: credit-001, state: CREDIT_PENDING, journalId: null, accountReason: null}}
     Error:
-      description: Uniform Result error with null data. Invalid input is VALIDATION_ERROR; authentication is AUTHENTICATION_REQUIRED; authorization is ACCESS_DENIED; missing intent is NOT_FOUND with HTTP 400 under the current business-exception mapping; conflicts are IDEMPOTENCY_CONFLICT; unexpected failures are INTERNAL_ERROR.
+      description: Uniform Result error with null data. Invalid input is VALIDATION_ERROR; authentication is AUTHENTICATION_REQUIRED; authorization is ACCESS_DENIED; missing intent is NOT_FOUND with HTTP 400 under the current business-exception mapping; conflicts are IDEMPOTENCY_CONFLICT; downstream uncertainty may use TRANSACTION_UNAVAILABLE and must remain retryable; unexpected failures are INTERNAL_ERROR.
       content:
         application/json:
           schema: {$ref: '#/components/schemas/ErrorResultVO'}
           example: {code: ACCESS_DENIED, message: Access is denied, data: null}
   schemas:
-    DebitFundsDTO:
+    TransactionDebitDTO:
       type: object
-      description: Stable CNY debit intent passed to account command processing.
+      description: Stable CNY debit intent accepted by transaction orchestration and passed to account command processing.
       required: [operationId, accountId, cardId, amount, currency, sourceType, sourceRef]
       properties:
         operationId: {type: string, minLength: 1, maxLength: 128, description: Unique idempotency key retained for all retries.}
@@ -90,6 +172,44 @@ components:
         currency: {type: string, enum: [CNY], description: Stored-value currency.}
         sourceType: {type: string, minLength: 1, maxLength: 64, description: Non-sensitive source category.}
         sourceRef: {type: string, minLength: 1, maxLength: 128, description: Stable unique source reference for the sale.}
+    TransactionCreditDTO:
+      type: object
+      description: Stable credit intent tracked by transaction orchestration. The payment adapter confirms the funding source and calls the account service.
+      required: [operationId, accountId, amount, currency, sourceType, sourceRef]
+      properties:
+        operationId: {type: string, minLength: 1, maxLength: 128, description: Unique account-operation idempotency key retained for all retries.}
+        accountId: {type: string, format: uuid, description: Campus account receiving the confirmed credit.}
+        amount: {type: string, pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$', description: Positive exact CNY amount with two decimal places; no rounding.}
+        currency: {type: string, enum: [CNY], description: Stored-value currency.}
+        sourceType: {type: string, minLength: 1, maxLength: 64, description: 'Confirmed funding source category without credentials or personal data.'}
+        sourceRef: {type: string, minLength: 1, maxLength: 128, description: Stable unique reference for the confirmed funding event.}
+    TransactionCreditOutcomeDTO:
+      type: object
+      description: Result returned by the payment adapter after its account-service call.
+      required: [accountId, currency, outcome]
+      properties:
+        accountId: {type: string, format: uuid, description: Account identity checked against the stored credit intent.}
+        currency: {type: string, enum: [CNY], description: Currency checked against the stored credit intent.}
+        outcome: {type: string, enum: [POSTED, UNKNOWN, REJECTED], description: Account outcome. UNKNOWN keeps the credit pending for a same-key retry.}
+        journalId: {type: [string, 'null'], format: uuid, description: Account journal when outcome is POSTED.}
+        reason: {type: [string, 'null'], maxLength: 128, description: Safe account or dependency reason for UNKNOWN or REJECTED.}
+    TransactionCreditResultVO:
+      type: object
+      description: Standard result containing durable credit state.
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: SUCCESS for a handled request.}
+        message: {type: string, description: Safe human readable summary.}
+        data: {description: Durable credit result., $ref: '#/components/schemas/TransactionCreditVO'}
+    TransactionCreditVO:
+      type: object
+      description: Credit status and original journal association.
+      required: [operationId, state, journalId]
+      properties:
+        operationId: {type: string, description: Original intent identifier.}
+        state: {type: string, enum: [CREDIT_PENDING, CREDIT_UNKNOWN, COMPLETED, REJECTED], description: Only COMPLETED confirms posting; CREDIT_PENDING and CREDIT_UNKNOWN remain unresolved.}
+        journalId: {type: [string, 'null'], format: uuid, description: Account journal created by the confirmed credit when known.}
+        accountReason: {type: [string, 'null'], description: Safe account rejection or dependency reason when recorded.}
     TransactionDebitResultVO:
       type: object
       description: Standard result containing durable debit state.

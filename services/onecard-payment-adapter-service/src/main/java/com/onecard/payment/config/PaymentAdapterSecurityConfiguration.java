@@ -1,0 +1,70 @@
+package com.onecard.payment.config;
+
+import com.onecard.common.security.ServletSecurityErrorHandlers;
+import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.web.SecurityFilterChain;
+import tools.jackson.databind.json.JsonMapper;
+
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name = "onecard.payment.api.enabled", havingValue = "true")
+public class PaymentAdapterSecurityConfiguration {
+    @Bean
+    JwtDecoder paymentAdapterJwtDecoder(@Value("${onecard.security.issuer-uri}") String issuer,
+            @Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwks) {
+        var decoder = NimbusJwtDecoder.withJwkSetUri(jwks).build();
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(issuer),
+                jwt -> jwt.getAudience().contains("onecard-payment-adapter-service")
+                        ? OAuth2TokenValidatorResult.success()
+                        : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
+                                "Required audience is missing", null))));
+        return decoder;
+    }
+
+    @Bean
+    @Order(0)
+    SecurityFilterChain paymentAdapterSecurity(HttpSecurity http, JsonMapper json,
+            @Value("#{'${onecard.payment.api.allowed-clients:}'.split(',')}") List<String> clients) throws Exception {
+        var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-payment-adapter-service", json);
+        var denied = ServletSecurityErrorHandlers.accessDeniedHandler("onecard-payment-adapter-service", json);
+        return http.securityMatcher("/api/payment-adapter/internal/v1/**")
+                .csrf(AbstractHttpConfigurer::disable).formLogin(AbstractHttpConfigurer::disable)
+                .httpBasic(AbstractHttpConfigurer::disable).logout(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(requests -> requests
+                        .requestMatchers(HttpMethod.POST, "/api/payment-adapter/internal/v1/credits/confirmed")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                allowed(authentication.get(), clients)))
+                        .requestMatchers(HttpMethod.GET, "/api/payment-adapter/internal/v1/credits/*")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                allowed(authentication.get(), clients)))
+                        .anyRequest().denyAll())
+                .exceptionHandling(errors -> errors.authenticationEntryPoint(entry).accessDeniedHandler(denied))
+                .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(entry).accessDeniedHandler(denied)
+                        .jwt(jwt -> { }))
+                .build();
+    }
+
+    private static boolean allowed(org.springframework.security.core.Authentication authentication, List<String> clients) {
+        if (!(authentication instanceof JwtAuthenticationToken token)) return false;
+        String client = token.getToken().getClaimAsString("azp");
+        return client != null && !client.isBlank() && clients.contains(client) && token.getAuthorities().stream()
+                .anyMatch(authority -> "SCOPE_onecard.payment.credit.confirm".equals(authority.getAuthority()));
+    }
+}

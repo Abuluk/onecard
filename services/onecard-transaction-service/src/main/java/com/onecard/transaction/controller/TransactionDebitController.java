@@ -1,9 +1,12 @@
 package com.onecard.transaction.controller;
 
+import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.account.api.dto.DebitFundsDTO;
 import com.onecard.common.result.Result;
+import com.onecard.transaction.api.dto.TransactionDebitDTO;
+import com.onecard.transaction.api.dto.TransactionDebitVO;
+import com.onecard.transaction.entity.TransactionDebit;
 import com.onecard.transaction.service.TransactionDebitService;
-import com.onecard.transaction.vo.TransactionDebitVO;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -28,12 +31,22 @@ public class TransactionDebitController {
     }
 
     @PostMapping
-    public Result<TransactionDebitVO> submit(@Valid @RequestBody DebitFundsDTO request) {
-        return Result.success(TransactionDebitVO.from(transactions.submit(request)));
+    public Result<TransactionDebitVO> submit(@Valid @RequestBody TransactionDebitDTO request) {
+        return Result.success(toResponse(transactions.submit(toAccountRequest(request))));
     }
 
     @GetMapping("/{operationId}")
     public Result<TransactionDebitVO> get(@PathVariable @NotBlank @Size(max = 128) String operationId) {
-        return Result.success(TransactionDebitVO.from(transactions.get(operationId)));
+        return Result.success(toResponse(transactions.get(operationId)));
+    }
+
+    private static DebitFundsDTO toAccountRequest(TransactionDebitDTO request) {
+        return new DebitFundsDTO(request.operationId(), request.accountId(), request.cardId(), request.amount(),
+                CurrencyCode.valueOf(request.currency().name()), request.sourceType(), request.sourceRef());
+    }
+
+    private static TransactionDebitVO toResponse(TransactionDebit value) {
+        return new TransactionDebitVO(value.operationId(), value.state().name(), value.journalId(),
+                value.riskReason(), value.accountReason());
     }
 }

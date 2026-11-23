@@ -60,5 +60,7 @@ management:
       enabled: ${TRANSACTION_DB_ENABLED:false}
 onecard:
   transaction:
+    credit:
+      allowed-clients: ${TRANSACTION_CREDIT_ALLOWED_CLIENTS:onecard-payment-adapter-to-transaction}
     recovery:
       worker-count: ${TRANSACTION_RECOVERY_WORKER_COUNT:8}

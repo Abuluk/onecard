@@ -38,7 +38,8 @@ public class TransactionApiSecurityConfiguration {
     @Bean
     @Order(0)
     SecurityFilterChain transactionApiSecurity(HttpSecurity http, JsonMapper json,
-            @Value("#{'${onecard.transaction.api.allowed-clients:}'.split(',')}") List<String> clients) throws Exception {
+            @Value("#{'${onecard.transaction.api.allowed-clients:}'.split(',')}") List<String> debitClients,
+            @Value("#{'${onecard.transaction.credit.allowed-clients:}'.split(',')}") List<String> creditClients) throws Exception {
         var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-transaction-service", json);
         var denied = ServletSecurityErrorHandlers.accessDeniedHandler("onecard-transaction-service", json);
         return http.securityMatcher("/api/transactions/internal/v1/**")
@@ -47,19 +48,31 @@ public class TransactionApiSecurityConfiguration {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.POST, "/api/transactions/internal/v1/debits")
-                        .access((authentication, context) -> new AuthorizationDecision(allowed(authentication.get(), clients)))
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                allowed(authentication.get(), debitClients, "onecard.transaction.debit")))
                         .requestMatchers(HttpMethod.GET, "/api/transactions/internal/v1/debits/*")
-                        .access((authentication, context) -> new AuthorizationDecision(allowed(authentication.get(), clients)))
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                allowed(authentication.get(), debitClients, "onecard.transaction.debit")))
+                        .requestMatchers(HttpMethod.POST, "/api/transactions/internal/v1/credits")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                allowed(authentication.get(), creditClients, "onecard.transaction.credit")))
+                        .requestMatchers(HttpMethod.POST, "/api/transactions/internal/v1/credits/*/outcome")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                allowed(authentication.get(), creditClients, "onecard.transaction.credit")))
+                        .requestMatchers(HttpMethod.GET, "/api/transactions/internal/v1/credits/*")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                allowed(authentication.get(), creditClients, "onecard.transaction.credit")))
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(entry).accessDeniedHandler(denied))
                 .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(entry).accessDeniedHandler(denied).jwt(jwt -> { }))
                 .build();
     }
 
-    private static boolean allowed(org.springframework.security.core.Authentication authentication, List<String> clients) {
+    private static boolean allowed(org.springframework.security.core.Authentication authentication, List<String> clients,
+            String requiredScope) {
         if (!(authentication instanceof JwtAuthenticationToken token)) return false;
         String client = token.getToken().getClaimAsString("azp");
         return client != null && !client.isBlank() && clients.contains(client) && token.getAuthorities().stream()
-                .anyMatch(authority -> "SCOPE_onecard.transaction.debit".equals(authority.getAuthority()));
+                .anyMatch(authority -> ("SCOPE_" + requiredScope).equals(authority.getAuthority()));
     }
 }

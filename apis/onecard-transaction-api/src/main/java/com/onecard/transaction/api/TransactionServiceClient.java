@@ -1,0 +1,34 @@
+package com.onecard.transaction.api;
+
+import com.onecard.common.result.Result;
+import com.onecard.transaction.api.dto.TransactionDebitDTO;
+import com.onecard.transaction.api.dto.TransactionDebitVO;
+import com.onecard.transaction.api.dto.TransactionCreditDTO;
+import com.onecard.transaction.api.dto.TransactionCreditOutcomeDTO;
+import com.onecard.transaction.api.dto.TransactionCreditVO;
+import jakarta.validation.Valid;
+import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+
+@FeignClient(name = "onecard-transaction-service", path = "/api/transactions/internal/v1",
+        fallbackFactory = TransactionServiceClientFallbackFactory.class)
+public interface TransactionServiceClient {
+    @PostMapping("/debits")
+    Result<TransactionDebitVO> submitDebit(@Valid @RequestBody TransactionDebitDTO request);
+
+    @GetMapping("/debits/{operationId}")
+    Result<TransactionDebitVO> getDebit(@PathVariable String operationId);
+
+    @PostMapping("/credits")
+    Result<TransactionCreditVO> submitCredit(@Valid @RequestBody TransactionCreditDTO request);
+
+    @PostMapping("/credits/{operationId}/outcome")
+    Result<TransactionCreditVO> recordCreditOutcome(@PathVariable String operationId,
+            @Valid @RequestBody TransactionCreditOutcomeDTO request);
+
+    @GetMapping("/credits/{operationId}")
+    Result<TransactionCreditVO> getCredit(@PathVariable String operationId);
+}

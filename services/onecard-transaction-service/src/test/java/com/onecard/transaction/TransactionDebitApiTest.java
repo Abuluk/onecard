@@ -1,7 +1,9 @@
 package com.onecard.transaction;
 
 import com.onecard.account.api.dto.CurrencyCode;
+import com.onecard.transaction.entity.TransactionCredit;
 import com.onecard.transaction.entity.TransactionDebit;
+import com.onecard.transaction.service.TransactionCreditService;
 import com.onecard.transaction.service.TransactionDebitService;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -17,12 +19,14 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {"onecard.transaction.api.enabled=true", "onecard.transaction.api.allowed-clients=terminal-service",
+        "onecard.transaction.credit.allowed-clients=payment-adapter",
         "onecard.security.issuer-uri=http://issuer.test", "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:1/jwks",
         "service.auth-test-target-url=127.0.0.1:1"})
 @AutoConfigureMockMvc
@@ -30,6 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TransactionDebitApiTest {
     @Autowired private MockMvc mvc;
     @MockitoBean private TransactionDebitService service;
+    @MockitoBean private TransactionCreditService creditService;
     @MockitoBean private JwtDecoder transactionJwtDecoder;
 
     @Test
@@ -53,6 +58,45 @@ class TransactionDebitApiTest {
                 + pending.cardId() + "\",\"amount\":\"1.00\",\"currency\":\"CNY\",\"sourceType\":\"SALE\",\"sourceRef\":\"source-1\"}";
         mvc.perform(post(path).header("Authorization", "Bearer allowed").contentType("application/json").content(body))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.state").value("RISK_PENDING"));
+    }
+
+    @Test
+    void confirmedCreditRequiresDedicatedClientAndScope() throws Exception {
+        when(transactionJwtDecoder.decode("allowed-credit"))
+                .thenReturn(token("payment-adapter", "onecard.transaction.credit"));
+        when(transactionJwtDecoder.decode("debit-scope"))
+                .thenReturn(token("payment-adapter", "onecard.transaction.debit"));
+        when(transactionJwtDecoder.decode("wrong-credit-client"))
+                .thenReturn(token("terminal-service", "onecard.transaction.credit"));
+        var credit = new TransactionCredit("credit-1", UUID.randomUUID(), new BigDecimal("5.00"), CurrencyCode.CNY,
+                "AGGREGATOR", "payment-1", TransactionCredit.State.CREDIT_PENDING, null, null);
+        when(creditService.submit(any())).thenReturn(credit);
+        String path = "/api/transactions/internal/v1/credits";
+        String body = "{\"operationId\":\"credit-1\",\"accountId\":\"" + credit.accountId()
+                + "\",\"amount\":\"5.00\",\"currency\":\"CNY\",\"sourceType\":\"AGGREGATOR\",\"sourceRef\":\"payment-1\"}";
+
+        for (String bearer : new String[] {"debit-scope", "wrong-credit-client"}) {
+            mvc.perform(post(path).header("Authorization", "Bearer " + bearer).contentType("application/json").content(body))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(post(path).header("Authorization", "Bearer allowed-credit").contentType("application/json").content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.state").value("CREDIT_PENDING"));
+
+        UUID journalId = UUID.randomUUID();
+        when(creditService.recordOutcome(eq("credit-1"), any())).thenReturn(new TransactionCredit("credit-1",
+                credit.accountId(), credit.amount(), credit.currency(), credit.sourceType(), credit.sourceRef(),
+                TransactionCredit.State.COMPLETED, journalId, null));
+        String outcomePath = "/api/transactions/internal/v1/credits/credit-1/outcome";
+        String outcomeBody = "{\"accountId\":\"" + credit.accountId()
+                + "\",\"currency\":\"CNY\",\"outcome\":\"POSTED\",\"journalId\":\""
+                + journalId + "\"}";
+        for (String bearer : new String[] {"debit-scope", "wrong-credit-client"}) {
+            mvc.perform(post(outcomePath).header("Authorization", "Bearer " + bearer)
+                    .contentType("application/json").content(outcomeBody)).andExpect(status().isForbidden());
+        }
+        mvc.perform(post(outcomePath).header("Authorization", "Bearer allowed-credit")
+                .contentType("application/json").content(outcomeBody)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.state").value("COMPLETED"));
     }
 
     private static Jwt token(String client, String scope) {

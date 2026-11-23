@@ -52,3 +52,7 @@ spring:
         provider:
           service-identity:
             token-uri: ${SERVICE_OIDC_TOKEN_URI}
+onecard:
+  transaction:
+    credit:
+      allowed-clients: ${TRANSACTION_CREDIT_ALLOWED_CLIENTS}

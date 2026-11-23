@@ -1,3 +1,47 @@
 spring:
   config:
     import: nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
+  cloud:
+    openfeign:
+      oauth2:
+        enabled: true
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 3000
+  security:
+    oauth2:
+      client:
+        registration:
+          onecard-account-service:
+            provider: service-identity
+            client-id: ${SERVICE_ACCOUNT_CLIENT_ID}
+            client-secret: ${SERVICE_ACCOUNT_CLIENT_SECRET}
+            authorization-grant-type: client_credentials
+            scope:
+              - onecard.account.balance.read
+              - onecard.account.funds.credit
+          onecard-transaction-service:
+            provider: service-identity
+            client-id: ${SERVICE_TRANSACTION_CLIENT_ID}
+            client-secret: ${SERVICE_TRANSACTION_CLIENT_SECRET}
+            authorization-grant-type: client_credentials
+            scope:
+              - onecard.transaction.credit
+        provider:
+          service-identity:
+            token-uri: ${SERVICE_OIDC_TOKEN_URI}
+server:
+  port: ${SERVER_PORT:8084}
+onecard:
+  payment:
+    api:
+      enabled: ${PAYMENT_ADAPTER_API_ENABLED:false}
+      allowed-clients: ${PAYMENT_ADAPTER_API_ALLOWED_CLIENTS:}
+    recovery:
+      enabled: ${PAYMENT_ADAPTER_RECOVERY_ENABLED:false}
+      poll-delay-ms: ${PAYMENT_ADAPTER_RECOVERY_POLL_DELAY_MS:100}
+      worker-count: ${PAYMENT_ADAPTER_RECOVERY_WORKER_COUNT:8}
+  security:
+    issuer-uri: ${OIDC_ISSUER_URI}

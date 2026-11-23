@@ -33,7 +33,7 @@ onecard:
     issuer-uri: ${OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
     audience: ${OIDC_AUDIENCE:onecard-account-service}
     callers:
-      balance-read: ${ACCOUNT_BALANCE_READ_CLIENTS:onecard-transaction-to-account,onecard-risk-to-account}
+      balance-read: ${ACCOUNT_BALANCE_READ_CLIENTS:onecard-transaction-to-account,onecard-risk-to-account,onecard-payment-adapter-to-account}
       card-manage: ${ACCOUNT_CARD_MANAGE_CLIENTS:}
       funds-credit: ${ACCOUNT_FUNDS_CREDIT_CLIENTS:onecard-payment-adapter-to-account,onecard-clearing-to-account}
       funds-debit: ${ACCOUNT_FUNDS_DEBIT_CLIENTS:onecard-transaction-to-account}

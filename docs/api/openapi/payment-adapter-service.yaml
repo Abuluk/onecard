@@ -1,0 +1,116 @@
+openapi: 3.1.0
+info:
+  title: OneCard Payment Adapter Service
+  version: 1.0.0
+  description: Private payment confirmation boundary. The adapter calls the account service directly and reports the durable outcome to transaction service.
+servers:
+  - url: /
+    description: Private service address resolved from deployment configuration.
+tags:
+  - name: Credits
+    description: Confirmed payment credit execution and result lookup.
+paths:
+  /api/payment-adapter/internal/v1/credits/confirmed:
+    post:
+      operationId: confirmPaymentCredit
+      summary: Execute and track a confirmed payment credit
+      description: Enabled only by onecard.payment.api.enabled and an explicit allowed-client list. The caller needs payment audience, onecard.payment.credit.confirm scope, and an approved azp. The adapter first registers the transaction intent, then calls the account service with its own account-credit permission, and finally reports POSTED or UNKNOWN to transaction service. The same operationId is reused for all retries.
+      tags: [Credits]
+      security: [{paymentAdapterOAuth: [onecard.payment.credit.confirm]}]
+      requestBody:
+        required: true
+        description: Confirmed funding event without credentials or raw provider payload.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentCreditConfirmationDTO'}
+            example: {operationId: payment-001, accountId: 550e8400-e29b-41d4-a716-446655440000, amount: '10.00', currency: CNY, sourceType: AGGREGATOR, sourceRef: provider-payment-001}
+      responses:
+        '200': {$ref: '#/components/responses/CreditResult'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: One stable payment confirmation per request.}
+      x-onecard-idempotency: {mode: required, description: operationId and source identity are unique; identical retries resume account and transaction result tracking.}
+      x-onecard-error-codes:
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 400, meaning: The payment credit conflicts., trigger: An operation or source identity is reused with different content., retryable: false}
+        - {code: AUTHENTICATION_REQUIRED, httpStatus: 401, meaning: Authentication failed., trigger: Missing invalid or expired token., retryable: false}
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Caller lacks payment confirmation permission., trigger: Disabled route or incorrect scope or azp., retryable: false}
+  /api/payment-adapter/internal/v1/credits/{operationId}:
+    get:
+      operationId: getPaymentCredit
+      summary: Read the payment adapter credit result
+      description: Reads the durable adapter state. ACCOUNT_UNKNOWN and ACCOUNT_POSTED remain recoverable and do not imply a completed customer credit until transactionState is COMPLETED.
+      tags: [Credits]
+      security: [{paymentAdapterOAuth: [onecard.payment.credit.confirm]}]
+      parameters:
+        - {name: operationId, in: path, required: true, description: Original payment confirmation identifier., schema: {type: string, minLength: 1, maxLength: 128}, example: payment-001}
+      responses:
+        '200': {$ref: '#/components/responses/CreditResult'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: Reads exactly one payment credit confirmation.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only lookup does not change the payment or account state.}
+      x-onecard-error-codes:
+        - {code: NOT_FOUND, httpStatus: 400, meaning: Confirmation not found., trigger: No durable payment credit matches operationId., retryable: false}
+components:
+  securitySchemes:
+    paymentAdapterOAuth:
+      type: oauth2
+      description: Dedicated channel or provider client with payment confirmation audience and approved azp.
+      flows:
+        clientCredentials:
+          tokenUrl: https://identity.example.invalid/oauth/token
+          scopes:
+            onecard.payment.credit.confirm: Confirm an independently verified payment credit.
+  responses:
+    CreditResult:
+      description: Durable payment adapter state. Only transactionState COMPLETED confirms the tracked account credit.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/PaymentCreditResultEnvelope'}
+          example: {code: SUCCESS, message: success, data: {operationId: payment-001, state: COMPLETED, accountJournalId: 550e8400-e29b-41d4-a716-446655440002, transactionState: COMPLETED}}
+    Error:
+      description: Uniform Result error with null data.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResultVO'}
+          example: {code: ACCESS_DENIED, message: Access is denied, data: null}
+  schemas:
+    PaymentCreditConfirmationDTO:
+      type: object
+      description: Stable confirmed funding event accepted by the payment adapter.
+      required: [operationId, accountId, amount, currency, sourceType, sourceRef]
+      properties:
+        operationId: {type: string, minLength: 1, maxLength: 128, description: Stable idempotency key reused for account and transaction retries.}
+        accountId: {type: string, format: uuid, description: Campus account receiving the stored-value credit.}
+        amount: {type: string, pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$', description: Positive exact CNY amount with two decimal places; no rounding.}
+        currency: {type: string, enum: [CNY], description: Stored-value currency.}
+        sourceType: {type: string, minLength: 1, maxLength: 64, description: Provider-neutral funding source category without credentials.}
+        sourceRef: {type: string, minLength: 1, maxLength: 128, description: Stable provider payment reference used for idempotency and reconciliation.}
+    PaymentCreditResultEnvelope:
+      type: object
+      description: Standard Result envelope containing the adapter's durable state.
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: SUCCESS for a handled request.}
+        message: {type: string, description: Safe human readable summary.}
+        data: {description: Durable payment credit result., $ref: '#/components/schemas/PaymentCreditResultVO'}
+    PaymentCreditResultVO:
+      type: object
+      description: Account execution and transaction tracking state.
+      required: [operationId, state, accountJournalId, transactionState]
+      properties:
+        operationId: {type: string, description: Original payment confirmation identifier.}
+        state: {type: string, enum: [PENDING, TRANSACTION_UNKNOWN, ACCOUNT_UNKNOWN, ACCOUNT_POSTED, COMPLETED], description: Adapter state. Pending and unknown states are recoverable and do not confirm completion.}
+        accountJournalId: {type: [string, 'null'], format: uuid, description: Account journal when the account service has confirmed posting.}
+        transactionState: {type: [string, 'null'], enum: [CREDIT_PENDING, CREDIT_UNKNOWN, COMPLETED, REJECTED, 'null'], description: Last transaction service state known to the adapter.}
+    ErrorResultVO:
+      type: object
+      description: Uniform safe error envelope.
+      properties:
+        code: {type: string, description: Stable error code.}
+        message: {type: string, description: Safe error description.}
+        data: {type: 'null', description: No result on error.}

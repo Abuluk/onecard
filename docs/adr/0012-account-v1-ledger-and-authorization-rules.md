@@ -23,12 +23,14 @@
 
 | Scope | 调用服务 |
 |---|---|
-| `onecard.account.balance.read` | transaction、risk |
+| `onecard.account.balance.read` | transaction、risk、payment-adapter |
 | `onecard.account.card.manage` | 当前不分配服务 client；管理员 API 尚未开放 |
 | `onecard.account.funds.credit` | payment-adapter、clearing |
 | `onecard.account.funds.debit` | transaction |
 | `onecard.account.funds.reverse` | transaction、payment-adapter、clearing |
 | `onecard.account.reserve.manage` | transaction、device；生产离线消费仍关闭 |
+
+阶段 4 的充值编排边界由 [ADR-0014](0014-payment-adapter-account-credit-orchestration.md) 补充。支付适配器持有 `onecard.account.funds.credit`，交易服务只登记充值意图并接收账户结果，不直接调用账户入账接口。
 
 ## 后果
 

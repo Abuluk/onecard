@@ -1,7 +1,19 @@
 spring:
+  datasource:
+    url: jdbc:h2:mem:payment_adapter_test;MODE=MySQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+  flyway:
+    enabled: true
   cloud:
     nacos:
       config:
         enabled: false
       discovery:
         enabled: false
+onecard:
+  payment:
+    api:
+      enabled: false
+    recovery:
+      enabled: false
