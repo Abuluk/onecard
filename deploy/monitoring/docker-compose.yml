@@ -9,7 +9,7 @@ x-spring-service: &spring-service
 
 services:
   nacos:
-    image: nacos/nacos-server:v3.1.1@sha256:13e74786507abbacebe080fae2fc9c05aa2591eb99c97a0a78ff0e72beb21b13
+    image: docker.1panel.live/nacos/nacos-server@sha256:13e74786507abbacebe080fae2fc9c05aa2591eb99c97a0a78ff0e72beb21b13
     environment:
       MODE: standalone
       NACOS_AUTH_ENABLE: "false"
@@ -53,7 +53,7 @@ services:
     restart: unless-stopped
 
   valkey:
-    image: valkey/valkey:9.1.3-alpine3.24@sha256:bf09d58e96d6b4524a15396b65b242bbe18beebbcc15a04d8ee75ddac62fae0b
+    image: docker.1panel.live/valkey/valkey@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
     command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
     networks: [onecard-private]
     healthcheck:
@@ -338,6 +338,22 @@ services:
       timeout: 5s
       retries: 12
 
+  onecard-api-docs:
+    profiles: [api-docs]
+    image: onecard-dev/api-docs:openapi
+    build:
+      context: ../api-docs
+      dockerfile: Dockerfile
+    networks: [onecard-docs]
+    ports:
+      - "${API_DOCS_BIND_IP:-127.0.0.1}:8180:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
   categraf:
     image: flashcatcloud/categraf:v0.3.73-amd64
     environment:
@@ -382,3 +398,4 @@ networks:
   onecard-private:
     internal: true
   onecard-ingress: {}
+  onecard-docs: {}

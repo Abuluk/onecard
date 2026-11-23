@@ -17,6 +17,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -29,6 +30,11 @@ class PaymentCreditApiTest {
     @Autowired private MockMvc mvc;
     @MockitoBean private PaymentCreditService service;
     @MockitoBean private JwtDecoder paymentAdapterJwtDecoder;
+
+    @Test
+    void keepsActuatorHealthAvailableWhenTheInternalApiIsEnabled() throws Exception {
+        mvc.perform(get("/actuator/health")).andExpect(status().isOk());
+    }
 
     @Test
     void confirmationRequiresPaymentScopeAndAllowlistedClient() throws Exception {

@@ -12,7 +12,7 @@ $token = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]
   "NACOS_AUTH_IDENTITY_KEY=serverIdentity"
   "NACOS_AUTH_IDENTITY_VALUE=onecard-local"
 ) | Set-Content .env -Encoding ascii
-docker compose -f deploy/monitoring/docker-compose.yml up --build
+docker compose --env-file .env -f deploy/monitoring/docker-compose.yml up --build
 ```
 
 The default stack publishes only the API Gateway and monitoring endpoints to
@@ -20,7 +20,7 @@ the host, all bound to loopback. To connect to business services directly for
 local debugging, explicitly add the debug override:
 
 ```powershell
-docker compose -f deploy/monitoring/docker-compose.yml -f deploy/monitoring/docker-compose.debug.yml up --build
+docker compose --env-file .env -f deploy/monitoring/docker-compose.yml -f deploy/monitoring/docker-compose.debug.yml up --build
 ```
 
 The Compose file includes Nacos 3.1.1, all eight business services, the API
@@ -60,10 +60,10 @@ non-root UID before the broker starts. `docker compose stop` preserves these
 volumes; `docker compose down --volumes` removes them.
 
 ```powershell
-docker compose --profile business-data --profile business-messaging `
+docker compose --env-file .env --profile business-data --profile business-messaging `
   -f deploy/monitoring/docker-compose.yml up -d onecard-oceanbase onecard-rocketmq-broker
 
-docker compose --profile business-data --profile business-messaging `
+docker compose --env-file .env --profile business-data --profile business-messaging `
   -f deploy/monitoring/docker-compose.yml stop onecard-oceanbase onecard-rocketmq-broker
 ```
 
@@ -76,16 +76,15 @@ run `down --volumes` against this project during routine tests.
 ```powershell
 $env:DOCKER_HOST = 'ssh://admin1@192.168.0.41'
 $env:COMPOSE_PROJECT_NAME = 'onecard-dev'
-$env:NACOS_AUTH_TOKEN = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-docker compose --profile business-data --profile business-messaging `
+docker compose --env-file .env --profile business-data --profile business-messaging `
   -f deploy/monitoring/docker-compose.yml up -d --wait onecard-oceanbase onecard-rocketmq-broker
 ```
 
-The temporary `NACOS_AUTH_TOKEN` only satisfies Compose interpolation when the
-unselected Nacos service is present in the file; it is not written to disk or
-passed to the selected business services. SSH uses the workstation's configured
-key authentication. These services have no published host ports and remain on
-the private Docker network.
+The Nacos token from the ignored root `.env` only satisfies Compose
+interpolation when the unselected Nacos service is present in the file; it is
+not passed to the selected business services. SSH uses the workstation's
+configured key authentication. These services have no published host ports and
+remain on the private Docker network.
 
 Local application ports:
 
@@ -106,6 +105,29 @@ access requires the explicit debug override above. The modules currently expose
 their Actuator health and metrics endpoints. The account service's internal
 routes are documented in [the account OpenAPI contract](../../docs/api/openapi/account-service.yaml)
 and remain private to the Compose network.
+
+## API 文档站点
+
+Generate the read-only Redoc pages and start the application stack plus the
+documentation site on the shared development server:
+
+```powershell
+npm ci --prefix tools/apigen
+.\deploy\api-docs\build.ps1
+$env:DOCKER_HOST = 'ssh://admin1@192.168.0.41'
+$env:COMPOSE_PROJECT_NAME = 'onecard-dev'
+$env:API_DOCS_BIND_IP = '192.168.0.41'
+docker compose --env-file .env --profile api-docs -f deploy/monitoring/docker-compose.yml up -d --build --wait onecard-gateway onecard-api-docs
+```
+
+The docs site is available at `http://192.168.0.41:8180/`. Only the docs
+container binds to the server LAN address. The API Gateway remains loopback
+only, business services remain private, and the generated documentation UI
+does not send requests to APIs. Initialize the ignored root `.env` once using
+the setup command above and reuse its Nacos token for later Compose commands.
+Do not regenerate the token for each deployment because Compose would restart
+Nacos. The API bind address is supplied for each deployment command and is not
+stored in `.env`.
 
 The account outbox publisher is disabled by default in the development Compose
 profile. To exercise it, enable `business-data` and `business-messaging`, set
@@ -132,7 +154,7 @@ registration and Nacos restart recovery checks, and the k6 health smoke. Stop th
 stack while preserving its data with:
 
 ```powershell
-docker compose -f deploy/monitoring/docker-compose.yml down
+docker compose --env-file .env -f deploy/monitoring/docker-compose.yml down
 ```
 
 Use `down --volumes` only when intentionally deleting local Nacos, MySQL, and

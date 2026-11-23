@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>OneCard API 文档</title>
+  <style>
+    :root { color-scheme: light; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; color: #17252b; background: #f5f7f7; }
+    body { margin: 0; }
+    main { width: min(960px, calc(100% - 40px)); margin: 48px auto; }
+    h1 { margin: 0 0 8px; font-size: 28px; font-weight: 650; }
+    p { margin: 0 0 28px; color: #52636a; }
+    table { width: 100%; border-collapse: collapse; background: #fff; }
+    th, td { padding: 14px 16px; border-bottom: 1px solid #dce3e5; text-align: left; }
+    th { color: #52636a; font-size: 13px; font-weight: 600; }
+    td:first-child { width: 44%; }
+    a { color: #075b69; font-weight: 600; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    a + a { margin-left: 20px; }
+    footer { margin-top: 18px; color: #52636a; font-size: 13px; }
+    @media (max-width: 600px) {
+      main { width: calc(100% - 24px); margin: 24px auto; }
+      th, td { padding: 12px 8px; }
+      td:first-child { width: auto; }
+      a + a { margin: 8px 0 0; display: block; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>OneCard API 文档</h1>
+    <p>服务接口契约与 OpenAPI YAML</p>
+    <table>
+      <thead>
+        <tr><th>服务</th><th>文档</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>账户服务</td>
+          <td><a href="account.html">浏览</a><a href="openapi/account-service.yaml" download>下载 OpenAPI</a></td>
+        </tr>
+        <tr>
+          <td>交易服务</td>
+          <td><a href="transaction.html">浏览</a><a href="openapi/transaction-service.yaml" download>下载 OpenAPI</a></td>
+        </tr>
+        <tr>
+          <td>支付适配器服务</td>
+          <td><a href="payment-adapter.html">浏览</a><a href="openapi/payment-adapter-service.yaml" download>下载 OpenAPI</a></td>
+        </tr>
+        <tr>
+          <td>风控服务</td>
+          <td><a href="risk.html">浏览</a><a href="openapi/risk-service.yaml" download>下载 OpenAPI</a></td>
+        </tr>
+      </tbody>
+    </table>
+    <footer>接口以仓库中的 OpenAPI 3.x 契约为准。</footer>
+  </main>
+</body>
+</html>

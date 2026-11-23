@@ -38,6 +38,7 @@ build/
 !.env.example
 node_modules/
 /artifacts/
+/deploy/api-docs/site/
 
 ### Monitoring runtime data ###
 /deploy/monitoring/categraf/data/
