@@ -9,8 +9,8 @@
 - [x] 阶段 1 开发平台基线已完成，阶段 2 开发验收已完成，阶段 4 在线交易编排开发已完成。
 - [x] 阶段 0 的设备责任边界、在线优先和消息至少一次方向已有暂定方案。
 - [x] `onecard-device-api`、`onecard-device-service` 已纳入 Maven 聚合；登记管理首个垂直切片已实现。
-- [ ] 已有 ADR-0015 作为开发边界，但厂商协议、证书重叠窗口、生产网络入口和消息安全细节仍待真实环境评审冻结。
-- [ ] 设备 API/事件/命令完整契约尚未冻结；`device-service.yaml` 当前只覆盖登记管理和内部读取。
+- [x] ADR-0015 已冻结阶段 5 开发协议、身份/证书生命周期、入口矩阵、威胁模型、消息安全与默认关闭策略；真实硬件、生产 CA、厂商协议和站点网络仍是后续启用门禁。
+- [x] 设备 API/事件/命令完整契约已冻结；`device-service.yaml` 已覆盖登记管理、内部读取、设备事件、命令轮询和命令确认。
 - [ ] 设备协议适配、影子、命令、RocketMQ 消费者、模拟器及阶段 5 故障/性能测试尚未完成。
 
 ## 当前开发记录
@@ -22,14 +22,19 @@
 - 当前代码证据：`services/onecard-device-service`、`apis/onecard-device-api`、`docs/api/openapi/device-service.yaml`、`docs/adr/0015-device-protocol-and-identity.md`。
 - 最近验证：设备模块 22 项测试通过；全量 `mvnw.cmd --batch-mode --no-transfer-progress verify` 通过；`npm test --prefix tools/apigen` 4 项通过；`npm run api:lint --prefix tools/apigen` 的 5 份 OpenAPI 均通过；`git diff --check` 通过。
 - 全量 Maven 验证跳过 32 项通过环境变量启用的集成测试，覆盖 Valkey、真实数据库迁移/隔离、RocketMQ、Keycloak、故障注入和负载场景；相应 `ONECARD_*_ENABLED`/`*_TEST_ENABLED` 环境变量未配置，因此未验证这些真实依赖行为。
+- 任务 2 证据：`onecard-device-api` 契约测试 4 项通过，覆盖事件信封、命令版本/影子版本、确认结果和状态枚举；`npm run api:lint --prefix tools/apigen -- docs/api/openapi/device-service.yaml` 通过。设备协议端点仍未实现，当前默认没有路由。
 - 首个 `device-service.yaml` 尚无已提交旧版本可供兼容性 diff；当前工具只比较已提交合同的修改/删除，需在初始合同进入基线后执行后续兼容性 diff。
-- 尚未实现设备端 mTLS/签名/nonce/序号校验、证明后激活、旧证书重叠认证、连接/影子/命令、事件 outbox/inbox/RocketMQ、业务下游调用、监控告警、模拟器、故障与压力基线；因此任务 1 至 14 仍按各自完整验收标准保持未勾选。
+- 任务 0/1 证据：全阶段规划已链接本计划和清单；前序遗留映射见计划第 2.2 节，阶段 3 容量门禁保留在本清单末尾。2026-11-27 本地工作区基线干净，Compose 将设备服务放在 `onecard-private` 且不映射宿主端口，debug override 仅发布到 `127.0.0.1`。测试服务器当前容器镜像为 `onecard-dev-onecard-device-service`，容器创建时间 2026-11-23，未发布宿主端口，早于本轮代码，不能作为本轮实现验证。
+- ADR-0015 已固定开发入口矩阵、256 KiB 单事件请求上限、5 秒请求时限、mTLS + ES256 开发签名、±120 秒请求时钟偏差、10 分钟 nonce 保留和每设备 5 RPS/突发 20 的开发限流值；这些协议限制尚未进入运行配置，须在任务 4 落实后测试。生产证书算法、全局限流、站点网络和真实厂商协议仍未批准。
+- 已冻结事件、命令、确认信封与设备协议 OpenAPI；任务 4/6/7/8 仍负责协议实现、状态持久化和可靠投递，不把契约冻结误记为功能完成。
+- 任务 4 当前进度：已实现并测试独立的 ES256 JWS 校验器，覆盖方法/路径/租户/终端绑定、body SHA-256、±120 秒 issuedAt、128 bit nonce、messageId/localSeqNo 提取和非法算法拒绝；它尚未接入 HTTP listener、mTLS 证书链、nonce 持久化或序号数据库校验。
+- 尚未实现设备端 mTLS/签名/nonce/序号校验、证明后激活、旧证书重叠认证、连接/影子/命令、事件 outbox/inbox/RocketMQ、业务下游调用、监控告警、模拟器、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
 
 ## 开发任务
 
-- [ ] 任务 0：阶段准入和前序遗留项登记。输出阶段 5 证据索引、阶段 3 延期门禁和当前骨架盘点。
-- [ ] 任务 1：冻结设备协议、身份、证书生命周期、网络入口和消息安全 ADR。
-- [ ] 任务 2：冻结 `onecard-device-api`、设备外部 DTO/VO、事件/命令/确认状态和 `device-service.yaml`。
+- [x] 任务 0：阶段准入和前序遗留项登记。输出阶段 5 证据索引、阶段 3 延期门禁和当前骨架盘点。
+- [x] 任务 1：冻结设备协议、身份、证书生命周期、网络入口和消息安全 ADR。
+- [x] 任务 2：冻结 `onecard-device-api`、设备外部 DTO/VO、事件/命令/确认状态和 `device-service.yaml`。
 - [ ] 任务 3：实现设备登记、启停/吊销、证书指纹绑定、轮换和独立 schema/Flyway 迁移。
 - [ ] 任务 4：实现 HTTPS/JSON 协议适配器、mTLS/签名/时效/nonce/序号/摘要校验和畸形报文拒绝。
 - [ ] 任务 5：实现心跳、连接状态、重连和带版本条件的设备影子。
@@ -47,7 +52,7 @@
 
 ### 检查点 A：协议、身份和契约
 
-- [ ] 任务 0 至 2 完成。
+- [x] 任务 0 至 2 完成。
 - [ ] 设备协议入口、设备身份、证书生命周期和厂商网关边界有 ADR 和入口矩阵。
 - [ ] API 模块、外部 DTO/VO、错误/幂等/版本语义和 OpenAPI lint/diff 通过。
 - [ ] 普通用户 Gateway 路由无法访问设备入口，管理和服务间身份边界有负向测试。
