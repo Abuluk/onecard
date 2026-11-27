@@ -1,6 +1,6 @@
 # 阶段 5 任务清单
 
-**状态**：准入准备，尚未开始实现。阶段 3 容量出口按用户要求暂不纳入本阶段阻断，但仍保留为独立门禁。
+**状态**：开发进行中。已实现设备登记管理首个垂直切片；任务 0 至 14 尚未全部验收。阶段 3 容量出口按用户要求暂不纳入本阶段开发阻断，但仍保留为阶段 5 退出及生产启用的独立门禁。
 
 本清单与 [实施计划](phase5-plan.md) 一一对应。只有任务的代码、文档、测试和证据均完成后才能勾选。阶段 5 不开放真实设备、生产证书、真实离线额度或未经审批的设备公网入口。
 
@@ -8,10 +8,22 @@
 
 - [x] 阶段 1 开发平台基线已完成，阶段 2 开发验收已完成，阶段 4 在线交易编排开发已完成。
 - [x] 阶段 0 的设备责任边界、在线优先和消息至少一次方向已有暂定方案。
-- [x] `onecard-device-api`、`onecard-device-service` 已纳入 Maven 聚合，但当前只有骨架。
-- [ ] 设备协议、设备证书生命周期、设备网络入口和消息安全 ADR 尚未冻结。
-- [ ] 设备 API/事件/命令契约和 `device-service.yaml` 尚未落盘。
-- [ ] 设备实现、数据库迁移、RocketMQ 消费者、模拟器和阶段 5 测试尚未开始。
+- [x] `onecard-device-api`、`onecard-device-service` 已纳入 Maven 聚合；登记管理首个垂直切片已实现。
+- [ ] 已有 ADR-0015 作为开发边界，但厂商协议、证书重叠窗口、生产网络入口和消息安全细节仍待真实环境评审冻结。
+- [ ] 设备 API/事件/命令完整契约尚未冻结；`device-service.yaml` 当前只覆盖登记管理和内部读取。
+- [ ] 设备协议适配、影子、命令、RocketMQ 消费者、模拟器及阶段 5 故障/性能测试尚未完成。
+
+## 当前开发记录
+
+- 已实现设备登记和管理查询；新登记设备固定为 `REGISTERED`。证书指纹标准化为小写并全局唯一，登记自然键为 `tenantId + terminalId`，同内容重放返回原记录，不同内容返回冲突。
+- 管理和内部读取入口均默认关闭。开启后分别要求指定 scope、`azp` 调用方 allowlist、匹配的 `tenant_id`，并验证 JWT issuer、audience、签名和过期时间。
+- 已实现管理停用、吊销、证书历史和指纹轮换。所有管理写入要求 `Idempotency-Key`；数据库按设备锁定并持久化请求摘要与原结果，审计、证书历史和状态更新处于同一事务。指纹全局不可复用，吊销不可逆，轮换后的设备回到 `REGISTERED`。
+- 已新增设备注册、管理操作快照、审计表的 Flyway 初始迁移，当前仅通过 H2 MySQL 兼容模式验证，尚无 OceanBase/MySQL 环境验证证据。
+- 当前代码证据：`services/onecard-device-service`、`apis/onecard-device-api`、`docs/api/openapi/device-service.yaml`、`docs/adr/0015-device-protocol-and-identity.md`。
+- 最近验证：设备模块 22 项测试通过；全量 `mvnw.cmd --batch-mode --no-transfer-progress verify` 通过；`npm test --prefix tools/apigen` 4 项通过；`npm run api:lint --prefix tools/apigen` 的 5 份 OpenAPI 均通过；`git diff --check` 通过。
+- 全量 Maven 验证跳过 32 项通过环境变量启用的集成测试，覆盖 Valkey、真实数据库迁移/隔离、RocketMQ、Keycloak、故障注入和负载场景；相应 `ONECARD_*_ENABLED`/`*_TEST_ENABLED` 环境变量未配置，因此未验证这些真实依赖行为。
+- 首个 `device-service.yaml` 尚无已提交旧版本可供兼容性 diff；当前工具只比较已提交合同的修改/删除，需在初始合同进入基线后执行后续兼容性 diff。
+- 尚未实现设备端 mTLS/签名/nonce/序号校验、证明后激活、旧证书重叠认证、连接/影子/命令、事件 outbox/inbox/RocketMQ、业务下游调用、监控告警、模拟器、故障与压力基线；因此任务 1 至 14 仍按各自完整验收标准保持未勾选。
 
 ## 开发任务
 

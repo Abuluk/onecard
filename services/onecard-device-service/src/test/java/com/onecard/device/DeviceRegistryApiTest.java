@@ -1,0 +1,534 @@
+package com.onecard.device;
+
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import com.onecard.device.dto.RegisterDeviceDTO;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import com.sun.net.httpserver.HttpServer;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPublicKey;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class DeviceRegistryApiTest {
+
+    private static final String ISSUER = "http://issuer.test/realms/onecard-dev";
+    private static final String AUDIENCE = "onecard-device-service";
+    private static final String KEY_ID = "device-service-test-key";
+    private static final KeyPair SIGNING_KEY = generateKeyPair();
+    private static final KeyPair WRONG_SIGNING_KEY = generateKeyPair();
+    private static final JwksServer JWKS_SERVER = new JwksServer();
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Autowired
+    private com.onecard.device.service.DeviceRegistryService registryService;
+
+    @DynamicPropertySource
+    static void securityAndDatabaseProperties(DynamicPropertyRegistry registry) {
+        registry.add("onecard.security.issuer-uri", () -> ISSUER);
+        registry.add("onecard.security.audience", () -> AUDIENCE);
+        registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", JWKS_SERVER::uri);
+        registry.add("onecard.security.callers.registry-manage", () -> "device-provisioner");
+        registry.add("onecard.security.callers.registry-read", () -> "onecard-transaction-to-device");
+        registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", JWKS_SERVER::uri);
+        registry.add("spring.datasource.url", () -> "jdbc:h2:mem:device_registry_http;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        registry.add("spring.datasource.username", () -> "sa");
+        registry.add("spring.datasource.password", () -> "");
+        registry.add("spring.flyway.enabled", () -> true);
+        registry.add("spring.flyway.locations", () -> "classpath:db/migration");
+        registry.add("onecard.device.registry.enabled", () -> true);
+        registry.add("onecard.device.internal.registry-read.enabled", () -> true);
+    }
+
+    @AfterAll
+    static void closeJwksServer() {
+        JWKS_SERVER.close();
+    }
+
+    @BeforeEach
+    void clearRegistry() {
+        jdbc.update("DELETE FROM device_management_operation");
+        jdbc.update("DELETE FROM device_audit_event");
+        jdbc.update("DELETE FROM device_certificate");
+        jdbc.update("DELETE FROM device_registry");
+    }
+
+    @Test
+    void registrationRequiresAProvisioningTokenBoundToTheRequestedTenant() throws Exception {
+        String body = registration("terminal-unauthorized", fingerprint('a'));
+        String path = "/api/device/management/v1/tenants/school-a/devices";
+
+        mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
+        mockMvc.perform(post(path).header("Authorization", bearer(token("school-a", "other-client",
+                        "onecard.device.registry.manage")))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(path).header("Authorization", bearer(token("school-b", "device-provisioner",
+                        "onecard.device.registry.manage")))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(path).header("Authorization", bearer(token("school-a", "device-provisioner",
+                        "onecard.device.registry.read")))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void rejectsInvalidIssuerAudienceSignatureAndExpiredTokens() throws Exception {
+        String path = "/api/device/management/v1/tenants/school-a/devices";
+        String body = registration("terminal-invalid-token", fingerprint('f'));
+        String validToken = token("school-a", "device-provisioner", "onecard.device.registry.manage");
+        String wrongIssuer = token("school-a", "device-provisioner", "onecard.device.registry.manage",
+                "http://wrong-issuer.test", AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(60));
+        String wrongAudience = token("school-a", "device-provisioner", "onecard.device.registry.manage",
+                ISSUER, "different-service", SIGNING_KEY, Instant.now().plusSeconds(60));
+        String wrongSignature = token("school-a", "device-provisioner", "onecard.device.registry.manage",
+                ISSUER, AUDIENCE, WRONG_SIGNING_KEY, Instant.now().plusSeconds(60));
+        String expired = token("school-a", "device-provisioner", "onecard.device.registry.manage",
+                ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().minusSeconds(60));
+
+        for (String invalidToken : List.of(wrongIssuer, wrongAudience, wrongSignature, expired)) {
+            mockMvc.perform(post(path).header("Authorization", bearer(invalidToken))
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isUnauthorized());
+        }
+        mockMvc.perform(post(path).header("Authorization", bearer(validToken))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void createsAnInactiveDeviceAndReplaysAnIdenticalRegistration() throws Exception {
+        String path = "/api/device/management/v1/tenants/school-a/devices";
+        String body = registration("canteen-01-counter-03", fingerprint('b'));
+        String authorization = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+
+        mockMvc.perform(post(path).header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("REGISTERED"))
+                .andExpect(jsonPath("$.data.tenantId").value("school-a"))
+                .andExpect(jsonPath("$.data.certificateFingerprint").value(fingerprint('b')))
+                .andExpect(jsonPath("$.data.certificateSerialNumber").doesNotExist());
+
+        mockMvc.perform(post(path).header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REGISTERED"));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_registry", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event", Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void registrationIsConcurrentAndCanonicalAcrossFingerprintCaseAndDatabasePrecision() throws Exception {
+        RegisterDeviceDTO request = new RegisterDeviceDTO("terminal-race",
+                com.onecard.device.api.dto.DeviceType.CONSUMPTION,
+                com.onecard.device.api.dto.DeviceProtocol.HTTP_JSON,
+                fingerprint('a').toUpperCase(), "01A4F0", Instant.parse("2030-11-27T00:00:00.123456789Z"));
+        int attempts = 8;
+        CountDownLatch ready = new CountDownLatch(attempts);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(attempts)) {
+            var futures = java.util.stream.IntStream.range(0, attempts)
+                    .mapToObj(index -> executor.submit(() -> {
+                        ready.countDown();
+                        if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Start gate timed out");
+                        return registryService.register("school-race", request, "device-provisioner");
+                    }))
+                    .toList();
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            List<com.onecard.device.service.DeviceRegistrationOutcome> outcomes = new java.util.ArrayList<>();
+            for (var future : futures) outcomes.add(future.get(10, TimeUnit.SECONDS));
+            assertThat(outcomes.stream().filter(com.onecard.device.service.DeviceRegistrationOutcome::created)).hasSize(1);
+            assertThat(outcomes).allSatisfy(outcome ->
+                    assertThat(outcome.device().certificateFingerprint()).isEqualTo(fingerprint('a')));
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_registry", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event", Integer.class)).isEqualTo(attempts);
+    }
+
+    @Test
+    void rejectsChangedMetadataAndCertificateFingerprintReuse() throws Exception {
+        String path = "/api/device/management/v1/tenants/school-a/devices";
+        String authorization = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        register(path, authorization, registration("terminal-a", fingerprint('c'))).andExpect(status().isCreated());
+
+        register(path, authorization, registration("terminal-a", fingerprint('d')))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT"));
+        register(path, authorization, registration("terminal-b", fingerprint('c')))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_CREDENTIAL_CONFLICT"));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_registry", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void suspendsAndRevokesDevicesWithIdempotentManagementOperations() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration("terminal-lifecycle", fingerprint('1'))).andExpect(status().isCreated());
+        String devicePath = "/api/device/management/v1/tenants/school-a/devices/terminal-lifecycle";
+        String suspension = "{\"reasonCode\":\"SECURITY_CONCERN\"}";
+
+        MockHttpServletRequestBuilder suspend = post(devicePath + "/suspend")
+                .header("Authorization", managementToken)
+                .header("Idempotency-Key", "suspend-terminal-lifecycle-1")
+                .contentType(MediaType.APPLICATION_JSON).content(suspension);
+        mockMvc.perform(suspend).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUSPENDED"));
+        mockMvc.perform(suspend).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUSPENDED"));
+        assertThat(jdbc.queryForObject("SELECT lifecycle_status FROM device_certificate "
+                + "WHERE certificate_fingerprint = ?", String.class, fingerprint('1'))).isEqualTo("CURRENT");
+
+        mockMvc.perform(post(devicePath + "/certificate-rotation").header("Authorization", managementToken)
+                        .header("Idempotency-Key", "rotate-terminal-lifecycle-2")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"certificateFingerprint\":\"" + fingerprint('8')
+                                + "\",\"certificateSerialNumber\":\"02B5A1\","
+                                + "\"certificateNotAfter\":\"2031-11-27T00:00:00Z\","
+                                + "\"reasonCode\":\"MAINTENANCE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REGISTERED"));
+
+        mockMvc.perform(post(devicePath + "/revoke").header("Authorization", managementToken)
+                        .header("Idempotency-Key", "revoke-terminal-lifecycle-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reasonCode\":\"DEVICE_REPORTED_LOST\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REVOKED"));
+
+        mockMvc.perform(post(devicePath + "/suspend").header("Authorization", managementToken)
+                        .header("Idempotency-Key", "suspend-terminal-lifecycle-1")
+                        .contentType(MediaType.APPLICATION_JSON).content(suspension))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUSPENDED"))
+                .andExpect(jsonPath("$.data.certificateFingerprint").value(fingerprint('1')));
+
+        mockMvc.perform(post(devicePath + "/suspend").header("Authorization", managementToken)
+                        .header("Idempotency-Key", "suspend-terminal-lifecycle-2")
+                        .contentType(MediaType.APPLICATION_JSON).content(suspension))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_STATE_CONFLICT"));
+        mockMvc.perform(post(devicePath + "/certificate-rotation").header("Authorization", managementToken)
+                        .header("Idempotency-Key", "rotate-terminal-lifecycle-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"certificateFingerprint\":\"" + fingerprint('5')
+                                + "\",\"certificateSerialNumber\":\"03C6B2\","
+                                + "\"certificateNotAfter\":\"2031-11-27T00:00:00Z\","
+                                + "\"reasonCode\":\"MAINTENANCE\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_STATE_CONFLICT"));
+
+        assertThat(jdbc.queryForObject("SELECT status FROM device_registry WHERE tenant_id = ? AND terminal_id = ?",
+                String.class, "school-a", "terminal-lifecycle")).isEqualTo("REVOKED");
+        assertThat(jdbc.queryForObject("SELECT lifecycle_status FROM device_certificate WHERE certificate_fingerprint = ?",
+                String.class, fingerprint('1'))).isEqualTo("REVOKED");
+        assertThat(jdbc.queryForObject("SELECT lifecycle_status FROM device_certificate WHERE certificate_fingerprint = ?",
+                String.class, fingerprint('8'))).isEqualTo("REVOKED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event", Integer.class)).isEqualTo(4);
+    }
+
+    @Test
+    void managementIdempotencyKeyCannotBeReusedWithDifferentInput() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration("terminal-idempotency", fingerprint('2'))).andExpect(status().isCreated());
+        String devicePath = "/api/device/management/v1/tenants/school-a/devices/terminal-idempotency";
+
+        mockMvc.perform(post(devicePath + "/suspend").header("Authorization", managementToken)
+                        .header("Idempotency-Key", "management-key-reused")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reasonCode\":\"MAINTENANCE\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post(devicePath + "/revoke").header("Authorization", managementToken)
+                        .header("Idempotency-Key", "management-key-reused")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reasonCode\":\"MAINTENANCE\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT"));
+        mockMvc.perform(post(devicePath + "/suspend").header("Authorization", managementToken)
+                        .header("Idempotency-Key", "management-key-reused")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reasonCode\":\"SECURITY_CONCERN\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT"));
+    }
+
+    @Test
+    void rotatesCertificateFingerprintAndReplaysTheOriginalResult() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration("terminal-rotation", fingerprint('3'))).andExpect(status().isCreated());
+        String devicePath = "/api/device/management/v1/tenants/school-a/devices/terminal-rotation";
+        String rotation = "{\"certificateFingerprint\":\"" + fingerprint('4')
+                + "\",\"certificateSerialNumber\":\"02B5A1\","
+                + "\"certificateNotAfter\":\"2031-11-27T00:00:00Z\","
+                + "\"reasonCode\":\"MAINTENANCE\"}";
+        MockHttpServletRequestBuilder rotate = post(devicePath + "/certificate-rotation")
+                .header("Authorization", managementToken)
+                .header("Idempotency-Key", "rotate-terminal-rotation-1")
+                .contentType(MediaType.APPLICATION_JSON).content(rotation);
+
+        mockMvc.perform(rotate).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REGISTERED"))
+                .andExpect(jsonPath("$.data.certificateFingerprint").value(fingerprint('4')));
+        mockMvc.perform(rotate).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REGISTERED"))
+                .andExpect(jsonPath("$.data.certificateFingerprint").value(fingerprint('4')));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_registry WHERE certificate_fingerprint = ?",
+                Integer.class, fingerprint('3'))).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_registry WHERE certificate_fingerprint = ?",
+                Integer.class, fingerprint('4'))).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT lifecycle_status FROM device_certificate WHERE certificate_fingerprint = ?",
+                String.class, fingerprint('3'))).isEqualTo("REPLACED");
+        assertThat(jdbc.queryForObject("SELECT lifecycle_status FROM device_certificate WHERE certificate_fingerprint = ?",
+                String.class, fingerprint('4'))).isEqualTo("CURRENT");
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration("terminal-reuse-old-certificate", fingerprint('3')))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_CREDENTIAL_CONFLICT"));
+        mockMvc.perform(post(devicePath + "/certificate-rotation").header("Authorization", managementToken)
+                        .header("Idempotency-Key", "rotate-terminal-rotation-2")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"certificateFingerprint\":\"" + fingerprint('3')
+                                + "\",\"certificateSerialNumber\":\"01A4F0\","
+                                + "\"certificateNotAfter\":\"2030-11-27T00:00:00Z\","
+                                + "\"reasonCode\":\"MAINTENANCE\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_CREDENTIAL_CONFLICT"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event", Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void concurrentManagementRetriesCommitOneOperationAndAuditRecord() throws Exception {
+        RegisterDeviceDTO registration = new RegisterDeviceDTO("terminal-operation-race",
+                com.onecard.device.api.dto.DeviceType.CONSUMPTION,
+                com.onecard.device.api.dto.DeviceProtocol.HTTP_JSON,
+                fingerprint('6'), "01A4F0", Instant.parse("2030-11-27T00:00:00Z"));
+        registryService.register("school-race", registration, "device-provisioner");
+        int attempts = 6;
+        CountDownLatch ready = new CountDownLatch(attempts);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(attempts);
+        try {
+            var futures = java.util.stream.IntStream.range(0, attempts)
+                    .mapToObj(index -> executor.submit(() -> {
+                        ready.countDown();
+                        if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Start gate timed out");
+                        return registryService.suspend("school-race", "terminal-operation-race",
+                                "suspend-operation-race", new com.onecard.device.dto.DeviceLifecycleDTO(
+                                        com.onecard.device.dto.DeviceManagementReasonCode.MAINTENANCE),
+                                "device-provisioner");
+                    }))
+                    .toList();
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            for (var future : futures) {
+                assertThat(future.get(10, TimeUnit.SECONDS).status())
+                        .isEqualTo(com.onecard.device.api.dto.DeviceStatus.SUSPENDED);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_management_operation", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event", Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void validatesCertificateMetadataBeforeWriting() throws Exception {
+        String body = registration("terminal-invalid", "not-a-certificate-fingerprint");
+
+        mockMvc.perform(post("/api/device/management/v1/tenants/school-a/devices")
+                        .header("Authorization", bearer(token("school-a", "device-provisioner",
+                                "onecard.device.registry.manage")))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_registry", Integer.class)).isZero();
+    }
+
+    @Test
+    void internalLookupRequiresTheReadScopeAllowedCallerAndMatchingTenant() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration("terminal-read", fingerprint('e'))).andExpect(status().isCreated());
+        String path = "/api/device/internal/v1/tenants/school-a/devices/terminal-read";
+
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-a", "wrong-client",
+                        "onecard.device.registry.read"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-a", "onecard-transaction-to-device",
+                        "onecard.device.registry.manage"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-b", "onecard-transaction-to-device",
+                        "onecard.device.registry.read"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-a", "onecard-transaction-to-device",
+                        "onecard.device.registry.read"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.terminalId").value("terminal-read"));
+    }
+
+    @Test
+    void managementLookupRequiresTheProvisioningScopeAndMatchingTenant() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration("terminal-managed-read", fingerprint('7'))).andExpect(status().isCreated());
+        String path = "/api/device/management/v1/tenants/school-a/devices/terminal-managed-read";
+
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-a", "wrong-client",
+                        "onecard.device.registry.manage"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-b", "device-provisioner",
+                        "onecard.device.registry.manage"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).header("Authorization", managementToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.terminalId").value("terminal-managed-read"))
+                .andExpect(jsonPath("$.data.certificateSerialNumber").doesNotExist());
+    }
+
+    @Test
+    void returnsNotFoundForUnknownDeviceInAuthorizedTenant() throws Exception {
+        mockMvc.perform(get("/api/device/internal/v1/tenants/school-a/devices/missing")
+                        .header("Authorization", bearer(token("school-a", "onecard-transaction-to-device",
+                                "onecard.device.registry.read"))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions register(String path, String authorization, String body)
+            throws Exception {
+        MockHttpServletRequestBuilder request = post(path).header("Authorization", authorization)
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+        return mockMvc.perform(request);
+    }
+
+    private static String registration(String terminalId, String certificateFingerprint) {
+        return "{\"terminalId\":\"" + terminalId + "\",\"deviceType\":\"CONSUMPTION\","
+                + "\"protocol\":\"HTTP_JSON\",\"certificateFingerprint\":\"" + certificateFingerprint
+                + "\",\"certificateSerialNumber\":\"01A4F0\","
+                + "\"certificateNotAfter\":\"2030-11-27T00:00:00Z\"}";
+    }
+
+    private static String fingerprint(char value) {
+        return String.valueOf(value).repeat(64);
+    }
+
+    private static String bearer(String token) {
+        return "Bearer " + token;
+    }
+
+    private static String token(String tenantId, String clientId, String scope) {
+        return token(tenantId, clientId, scope, ISSUER, AUDIENCE, SIGNING_KEY, Instant.now().plusSeconds(60));
+    }
+
+    private static String token(String tenantId, String clientId, String scope, String issuer,
+            String audience, KeyPair keyPair, Instant expiresAt) {
+        try {
+            RSAKey signingJwk = new RSAKey.Builder((RSAPublicKey) keyPair.getPublic())
+                    .privateKey(keyPair.getPrivate()).keyID(KEY_ID).build();
+            Instant now = Instant.now();
+            JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(issuer).subject(clientId)
+                    .audience(audience).issueTime(Date.from(now)).expirationTime(Date.from(expiresAt))
+                    .claim("azp", clientId).claim("tenant_id", tenantId).claim("scope", scope).build();
+            SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(KEY_ID).build(), claims);
+            jwt.sign(new RSASSASigner(signingJwk));
+            return jwt.serialize();
+        } catch (JOSEException exception) {
+            throw new IllegalStateException("Unable to sign device registry test token", exception);
+        }
+    }
+
+    private static KeyPair generateKeyPair() {
+        try {
+            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+            generator.initialize(2048);
+            return generator.generateKeyPair();
+        } catch (Exception exception) {
+            throw new IllegalStateException("Unable to create device registry test key", exception);
+        }
+    }
+
+    private static final class JwksServer implements AutoCloseable {
+        private final HttpServer server;
+
+        private JwksServer() {
+            try {
+                server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+                RSAKey publicJwk = new RSAKey.Builder((RSAPublicKey) SIGNING_KEY.getPublic()).keyID(KEY_ID).build();
+                byte[] body = new JWKSet(publicJwk).toString().getBytes(StandardCharsets.UTF_8);
+                server.createContext("/jwks", exchange -> {
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, body.length);
+                    try (var response = exchange.getResponseBody()) {
+                        response.write(body);
+                    }
+                });
+                server.start();
+            } catch (IOException exception) {
+                throw new IllegalStateException("Unable to start device registry test JWKS endpoint", exception);
+            }
+        }
+
+        private String uri() {
+            return "http://127.0.0.1:" + server.getAddress().getPort() + "/jwks";
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+        }
+    }
+}

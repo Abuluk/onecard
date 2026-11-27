@@ -1,3 +1,42 @@
 spring:
   config:
     import: nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
+  datasource:
+    url: ${DEVICE_DB_URL}
+    username: ${DEVICE_DB_USERNAME}
+    password: ${DEVICE_DB_PASSWORD}
+  flyway:
+    enabled: true
+    url: ${DEVICE_DB_MIGRATION_URL:${DEVICE_DB_URL}}
+    user: ${DEVICE_DB_MIGRATION_USERNAME}
+    password: ${DEVICE_DB_MIGRATION_PASSWORD}
+    schemas: ${DEVICE_DB_SCHEMA:onecard_device}
+    default-schema: ${DEVICE_DB_SCHEMA:onecard_device}
+    locations: classpath:db/migration
+    create-schemas: false
+    baseline-on-migrate: false
+    clean-disabled: true
+    out-of-order: false
+    validate-on-migrate: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${OIDC_JWK_SET_URI}
+onecard:
+  security:
+    issuer-uri: ${OIDC_ISSUER_URI}
+    audience: ${OIDC_AUDIENCE}
+    callers:
+      registry-manage: ${DEVICE_REGISTRY_MANAGE_CLIENTS:}
+      registry-read: ${DEVICE_REGISTRY_READ_CLIENTS:}
+  device:
+    registry:
+      enabled: ${ONECARD_DEVICE_REGISTRY_ENABLED:false}
+    internal:
+      registry-read:
+        enabled: ${ONECARD_DEVICE_INTERNAL_REGISTRY_READ_ENABLED:false}
+management:
+  health:
+    db:
+      enabled: true

@@ -11,6 +11,11 @@ spring:
         server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
       discovery:
         server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${OIDC_JWK_SET_URI}
 management:
   tracing:
     propagation:
@@ -22,3 +27,19 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    db:
+      enabled: ${DEVICE_DB_ENABLED:false}
+onecard:
+  device:
+    registry:
+      enabled: false
+    internal:
+      registry-read:
+        enabled: false
+  security:
+    issuer-uri: ${OIDC_ISSUER_URI}
+    audience: ${OIDC_AUDIENCE}
+    callers:
+      registry-manage: ${DEVICE_REGISTRY_MANAGE_CLIENTS:}
+      registry-read: ${DEVICE_REGISTRY_READ_CLIENTS:}

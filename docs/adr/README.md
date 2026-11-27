@@ -18,3 +18,5 @@ file and include context, decision, and consequences.
 - [ADR-0011: Account database ownership and Flyway baseline](0011-account-database-ownership-and-flyway.md)
 - [ADR-0012: Account V1 amount, ledger, and authorization rules](0012-account-v1-ledger-and-authorization-rules.md)
 - [ADR-0013: Risk development rules](0013-risk-development-rules.md)
+- [ADR-0014: Payment adapter account credit orchestration](0014-payment-adapter-account-credit-orchestration.md)
+- [ADR-0015: Device protocol, identity, and registration boundary](0015-device-protocol-and-identity.md)

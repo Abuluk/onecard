@@ -1,3 +1,40 @@
 spring:
   config:
     import: optional:nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
+  datasource:
+    url: ${DEVICE_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_device}
+    username: ${DEVICE_DB_USERNAME:onecard_device_app@onecard}
+    password: ${DEVICE_DB_PASSWORD:}
+    hikari:
+      initialization-fail-timeout: -1
+  flyway:
+    enabled: ${DEVICE_DB_ENABLED:false}
+    url: ${DEVICE_DB_MIGRATION_URL:${DEVICE_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_device}}
+    user: ${DEVICE_DB_MIGRATION_USERNAME:onecard_device_migrator@onecard}
+    password: ${DEVICE_DB_MIGRATION_PASSWORD:}
+    schemas: ${DEVICE_DB_SCHEMA:onecard_device}
+    default-schema: ${DEVICE_DB_SCHEMA:onecard_device}
+    locations: classpath:db/migration
+    create-schemas: false
+    baseline-on-migrate: false
+    clean-disabled: true
+    out-of-order: false
+    validate-on-migrate: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${OIDC_JWK_SET_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
+onecard:
+  security:
+    issuer-uri: ${OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
+    audience: ${OIDC_AUDIENCE:onecard-device-service}
+    callers:
+      registry-manage: ${DEVICE_REGISTRY_MANAGE_CLIENTS:}
+      registry-read: ${DEVICE_REGISTRY_READ_CLIENTS:}
+  device:
+    registry:
+      enabled: ${ONECARD_DEVICE_REGISTRY_ENABLED:false}
+    internal:
+      registry-read:
+        enabled: ${ONECARD_DEVICE_INTERNAL_REGISTRY_READ_ENABLED:false}

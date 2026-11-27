@@ -1,0 +1,378 @@
+openapi: 3.1.0
+info:
+  title: OneCard Device Service
+  version: 1.0.0
+  description: Private device registration and internal registry lookup. Device registration is disabled by default and requires an explicitly allowed service caller, the registry management scope, and a tenant-bound token.
+servers:
+  - url: /
+    description: Callers resolve the service through the private service network.
+tags:
+  - name: Device registry management
+    description: Restricted service-to-service registration operations.
+  - name: Device registry internal
+    description: Read-only registry lookup for authorized business services.
+paths:
+  /api/device/management/v1/tenants/{tenantId}/devices:
+    post:
+      operationId: registerDevice
+      summary: Register a device credential
+      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. Registration records only certificate metadata, never a private key. The device remains REGISTERED until a separate proof-of-possession activation flow is implemented. Repeating the same tenant and terminal with identical metadata returns the original registry entry.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns this device. It must match the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+      requestBody:
+        required: true
+        description: Device type, protocol adapter, and public certificate metadata. The private key is generated and retained by the device security hardware and is never submitted.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RegisterDeviceDTO'}
+            example: {terminalId: canteen-01-counter-03, deviceType: CONSUMPTION, protocol: HTTP_JSON, certificateFingerprint: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, certificateSerialNumber: 01A4F0, certificateNotAfter: '2027-11-27T00:00:00Z'}
+      responses:
+        '201':
+          description: The device was registered and remains inactive pending proof of possession.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceRegistryResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, terminalId: canteen-01-counter-03, deviceType: CONSUMPTION, protocol: HTTP_JSON, certificateFingerprint: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, status: REGISTERED, registeredAt: '2026-11-27T02:00:00Z', updatedAt: '2026-11-27T02:00:00Z'}}
+        '200':
+          description: An identical registration already exists and its original result is returned.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceRegistryResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, terminalId: canteen-01-counter-03, deviceType: CONSUMPTION, protocol: HTTP_JSON, certificateFingerprint: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, status: REGISTERED, registeredAt: '2026-11-27T02:00:00Z', updatedAt: '2026-11-27T02:00:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: Registration returns one device registry entry.}
+      x-onecard-idempotency: {mode: natural, description: Tenant ID and terminal ID form the natural idempotency key. Identical metadata replays the original registry result; different metadata for the same key returns 409.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device registry management is not authorized., trigger: Feature disabled, caller not allowlisted, management scope missing, or token tenant differs from the path., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: The device identity is already bound to different registration metadata., trigger: The same tenant and terminal ID is submitted with different metadata., retryable: false}
+        - {code: DEVICE_CREDENTIAL_CONFLICT, httpStatus: 409, meaning: The certificate fingerprint is already bound to another device., trigger: A registered certificate fingerprint is reused for a different tenant or terminal., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}:
+    get:
+      operationId: getManagedDevice
+      summary: Read a managed device registry entry
+      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. Certificate private keys and serial numbers are never returned.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable identifier assigned to a terminal within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+      responses:
+        '200':
+          description: The device registry entry without secret key material.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceRegistryResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, terminalId: canteen-01-counter-03, deviceType: CONSUMPTION, protocol: HTTP_JSON, certificateFingerprint: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, status: REGISTERED, registeredAt: '2026-11-27T02:00:00Z', updatedAt: '2026-11-27T02:00:00Z'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: A registry lookup returns one device entry.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only lookup has no side effect.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device registry read is not authorized., trigger: Feature disabled, caller not allowlisted, required scope missing, or token tenant differs from the path., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: The device registry entry does not exist., trigger: No device matches the tenant and terminal identifiers., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/suspend:
+    post:
+      operationId: suspendDevice
+      summary: Suspend a registered device
+      description: Enabled only when onecard.device.registry.enabled=true. Requires the provisioning client, management scope, and matching tenant claim. The operation is idempotent by Idempotency-Key. Suspension blocks future device authentication when the protocol adapter is enabled.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable identifier assigned to a terminal within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Caller-generated key retained with the original operation result; reuse with different content returns 409.
+          schema: {type: string, minLength: 8, maxLength: 128}
+          example: suspend-canteen-01-counter-03-20261127
+      requestBody:
+        required: true
+        description: Approved operational reason code. Free-form personal or credential data is not accepted.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeviceLifecycleDTO'}
+            example: {reasonCode: SECURITY_CONCERN}
+      responses:
+        '200':
+          description: The device is suspended, or the original result is returned for an identical retry.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceRegistryResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, terminalId: canteen-01-counter-03, deviceType: CONSUMPTION, protocol: HTTP_JSON, certificateFingerprint: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, status: SUSPENDED, registeredAt: '2026-11-27T02:00:00Z', updatedAt: '2026-11-27T02:05:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: A lifecycle operation returns one device registry entry.}
+      x-onecard-idempotency: {mode: required, header: Idempotency-Key, description: The key is scoped to tenant and terminal. Identical action and reason replay the original result; any different request content returns 409.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device registry management is not authorized., trigger: Feature disabled, caller not allowlisted, management scope missing, or tenant mismatch., retryable: false}
+        - {code: DEVICE_STATE_CONFLICT, httpStatus: 409, meaning: The requested transition is not allowed from the current device state., trigger: Attempt to suspend a revoked device., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key was already used with different operation content., trigger: Key reused for another action or reason., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/revoke:
+    post:
+      operationId: revokeDevice
+      summary: Revoke a device credential
+      description: Enabled only when onecard.device.registry.enabled=true. Requires the provisioning client, management scope, and matching tenant claim. Revocation is terminal and cannot be undone. The operation is idempotent by Idempotency-Key.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable identifier assigned to a terminal within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Caller-generated key retained with the original operation result; reuse with different content returns 409.
+          schema: {type: string, minLength: 8, maxLength: 128}
+          example: revoke-canteen-01-counter-03-20261127
+      requestBody:
+        required: true
+        description: Approved revocation reason code. Free-form personal or credential data is not accepted.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeviceLifecycleDTO'}
+            example: {reasonCode: DEVICE_REPORTED_LOST}
+      responses:
+        '200':
+          description: The device credential is revoked, or the original result is returned for an identical retry.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceRegistryResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, terminalId: canteen-01-counter-03, deviceType: CONSUMPTION, protocol: HTTP_JSON, certificateFingerprint: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, status: REVOKED, registeredAt: '2026-11-27T02:00:00Z', updatedAt: '2026-11-27T02:05:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: A lifecycle operation returns one device registry entry.}
+      x-onecard-idempotency: {mode: required, header: Idempotency-Key, description: The key is scoped to tenant and terminal. Identical action and reason replay the original result; any different request content returns 409.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device registry management is not authorized., trigger: Feature disabled, caller not allowlisted, management scope missing, or tenant mismatch., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key was already used with different operation content., trigger: Key reused for another action or reason., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/certificate-rotation:
+    post:
+      operationId: rotateDeviceCertificate
+      summary: Replace a registered device certificate
+      description: Enabled only when onecard.device.registry.enabled=true. Requires the provisioning client, management scope, and matching tenant claim. The old fingerprint immediately stops being current, remains reserved in certificate history, and cannot be rebound. The device returns to REGISTERED until a future proof-of-possession flow activates the replacement certificate. The operation is idempotent by Idempotency-Key.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable identifier assigned to a terminal within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Caller-generated key retained with the original operation result; reuse with different content returns 409.
+          schema: {type: string, minLength: 8, maxLength: 128}
+          example: rotate-canteen-01-counter-03-20261127
+      requestBody:
+        required: true
+        description: Public replacement certificate metadata and an approved operational reason. The private key is never submitted.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RotateDeviceCertificateDTO'}
+            example: {certificateFingerprint: 1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, certificateSerialNumber: 02B5A1, certificateNotAfter: '2028-11-27T00:00:00Z', reasonCode: MAINTENANCE}
+      responses:
+        '200':
+          description: The replacement certificate metadata is registered and awaits device proof of possession.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceRegistryResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, terminalId: canteen-01-counter-03, deviceType: CONSUMPTION, protocol: HTTP_JSON, certificateFingerprint: 1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, status: REGISTERED, registeredAt: '2026-11-27T02:00:00Z', updatedAt: '2026-11-27T02:05:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: Certificate rotation returns one device registry entry.}
+      x-onecard-idempotency: {mode: required, header: Idempotency-Key, description: Identical normalized certificate metadata and reason replay the original result; different content with the same key returns 409.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device registry management is not authorized., trigger: Feature disabled, caller not allowlisted, management scope missing, or tenant mismatch., retryable: false}
+        - {code: DEVICE_CREDENTIAL_CONFLICT, httpStatus: 409, meaning: Replacement certificate fingerprint has already been used by a device., trigger: Fingerprint is current, replaced, revoked, or unchanged from the current certificate., retryable: false}
+        - {code: DEVICE_STATE_CONFLICT, httpStatus: 409, meaning: A revoked device cannot rotate its certificate., trigger: Device registry state is REVOKED., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key was already used with different operation content., trigger: Key reused for another action or request., retryable: false}
+  /api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}:
+    get:
+      operationId: getDeviceRegistryInternal
+      summary: Read a device registry entry for an authorized business service
+      description: Requires an explicitly allowed service azp, scope onecard.device.registry.read, and a tenant_id claim matching the path. Device services do not return private key material or decide transaction and access policy.
+      tags: [Device registry internal]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated service token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable identifier assigned to a terminal within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+      responses:
+        '200':
+          description: The device registry entry needed by an authorized internal caller.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceRegistryResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, terminalId: canteen-01-counter-03, deviceType: CONSUMPTION, protocol: HTTP_JSON, certificateFingerprint: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, status: REGISTERED, registeredAt: '2026-11-27T02:00:00Z', updatedAt: '2026-11-27T02:00:00Z'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: A registry lookup returns one device entry.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only lookup has no side effect.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device registry read is not authorized., trigger: Caller azp or scope is not allowed, or its tenant claim does not match the path., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: The device registry entry does not exist., trigger: No device matches the tenant and terminal identifiers., retryable: false}
+components:
+  securitySchemes:
+    deviceServiceBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: OAuth 2.0 service access token. Routes additionally require the documented scope, allowed azp, and matching tenant_id claim.
+  schemas:
+    RegisterDeviceDTO:
+      type: object
+      additionalProperties: false
+      required: [terminalId, deviceType, protocol, certificateFingerprint, certificateSerialNumber, certificateNotAfter]
+      properties:
+        terminalId: {type: string, minLength: 1, maxLength: 128, description: Stable terminal identifier unique within the tenant.}
+        deviceType: {type: string, enum: [CONSUMPTION, ACCESS, VERIFICATION], description: Business device category.}
+        protocol: {type: string, enum: [HTTP_JSON, VENDOR_GATEWAY], description: Approved protocol adapter selected for this device.}
+        certificateFingerprint: {type: string, pattern: '^[A-Fa-f0-9]{64}$', description: SHA-256 fingerprint of the public device certificate in hexadecimal. Private keys must never be submitted.}
+        certificateSerialNumber: {type: string, minLength: 1, maxLength: 128, description: Serial number read from the public device certificate by the provisioning authority.}
+        certificateNotAfter: {type: string, format: date-time, description: Expiration instant of the public device certificate in RFC 3339 format.}
+    DeviceLifecycleDTO:
+      type: object
+      additionalProperties: false
+      required: [reasonCode]
+      properties:
+        reasonCode: {type: string, enum: [MAINTENANCE, SECURITY_CONCERN, DEVICE_REPORTED_LOST, DECOMMISSIONED, OTHER], description: Fixed operational reason code recorded in the management audit trail.}
+    RotateDeviceCertificateDTO:
+      type: object
+      additionalProperties: false
+      required: [certificateFingerprint, certificateSerialNumber, certificateNotAfter, reasonCode]
+      properties:
+        certificateFingerprint: {type: string, pattern: '^[A-Fa-f0-9]{64}$', description: SHA-256 fingerprint of the replacement public certificate. The private key is never submitted.}
+        certificateSerialNumber: {type: string, minLength: 1, maxLength: 128, description: Serial number read from the replacement public certificate by the provisioning authority.}
+        certificateNotAfter: {type: string, format: date-time, description: Expiration instant of the replacement public certificate in RFC 3339 format and later than the current time.}
+        reasonCode: {type: string, enum: [MAINTENANCE, SECURITY_CONCERN, DEVICE_REPORTED_LOST, DECOMMISSIONED, OTHER], description: Fixed operational reason code recorded in the management audit trail.}
+    DeviceRegistryVO:
+      type: object
+      required: [tenantId, terminalId, deviceType, protocol, certificateFingerprint, status, registeredAt, updatedAt]
+      properties:
+        tenantId: {type: string, description: Tenant namespace owning the device.}
+        terminalId: {type: string, description: Stable terminal identifier within the tenant.}
+        deviceType: {type: string, enum: [CONSUMPTION, ACCESS, VERIFICATION], description: Registered business device category.}
+        protocol: {type: string, enum: [HTTP_JSON, VENDOR_GATEWAY], description: Registered protocol adapter.}
+        certificateFingerprint: {type: string, description: SHA-256 fingerprint of the registered public certificate.}
+        status: {type: string, enum: [REGISTERED, ACTIVE, SUSPENDED, REVOKED], description: Registry lifecycle state. New records remain REGISTERED until proof of possession is verified.}
+        registeredAt: {type: string, format: date-time, description: Time the registry record was first created.}
+        updatedAt: {type: string, format: date-time, description: Time the registry record was last changed.}
+    DeviceRegistryResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the requested registry operation completed.}
+        message: {type: string, description: Human-readable result message without internal details.}
+        data: {$ref: '#/components/schemas/DeviceRegistryVO', description: Device registry result data.}
+    ResultError:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Stable machine-readable error code.}
+        message: {type: string, description: Safe error message with no internal stack or credential data.}
+        data: {type: 'null', description: Error responses do not include result data.}
+  responses:
+    ValidationError:
+      description: Request path or JSON fields failed validation.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ResultError'}
+          example: {code: VALIDATION_ERROR, message: Request validation failed, data: null}
+    Unauthorized:
+      description: The bearer token is missing, expired, or invalid.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ResultError'}
+          example: {code: AUTHENTICATION_REQUIRED, message: Authentication is required, data: null}
+    Forbidden:
+      description: The authenticated caller, scope, or tenant claim is not authorized.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ResultError'}
+          example: {code: ACCESS_DENIED, message: Access is denied, data: null}
+    Conflict:
+      description: The tenant/terminal natural key or certificate fingerprint conflicts with different registration data.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ResultError'}
+          example: {code: IDEMPOTENCY_CONFLICT, message: Device registration conflicts with existing data, data: null}
+    NotFound:
+      description: No device is registered for the requested tenant and terminal identifiers.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ResultError'}
+          example: {code: NOT_FOUND, message: Device registry entry was not found, data: null}
