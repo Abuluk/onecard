@@ -1,0 +1,111 @@
+package com.onecard.device.service;
+
+import com.onecard.common.exception.BizException;
+import com.onecard.device.api.dto.DeviceEventDTO;
+import com.onecard.device.dto.SubmitDeviceEventDTO;
+import com.onecard.device.entity.StoredDeviceEvent;
+import com.onecard.device.mapper.DeviceEventMapper;
+import com.onecard.device.security.DeviceMessageVerificationService;
+import com.onecard.device.security.VerifiedDeviceMessage;
+import com.onecard.device.vo.DeviceEventReceiptStatus;
+import com.onecard.device.vo.DeviceEventReceiptVO;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.nio.charset.StandardCharsets;
+import java.security.cert.X509Certificate;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+
+@Service
+public class DeviceEventService {
+
+    private final DeviceEventMapper eventMapper;
+    private final DeviceMessageVerificationService messageVerifier;
+    private final Clock clock;
+
+    public DeviceEventService(DeviceEventMapper eventMapper, DeviceMessageVerificationService messageVerifier,
+            Clock clock) {
+        this.eventMapper = eventMapper;
+        this.messageVerifier = messageVerifier;
+        this.clock = clock;
+    }
+
+    @Transactional
+    public DeviceEventReceiptVO submit(String tenantId, String terminalId, SubmitDeviceEventDTO event,
+            byte[] rawBody, String nonce, String compactJws, X509Certificate certificate) {
+        String fingerprint = certificateFingerprint(certificate);
+        if (!eventMapper.currentCertificateMatches(tenantId, terminalId, fingerprint)) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device certificate is not active for this terminal");
+        }
+        VerifiedDeviceMessage verified = messageVerifier.verify("POST",
+                "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId + "/events", tenantId, terminalId,
+                rawBody, nonce, compactJws, certificate.getPublicKey() instanceof java.security.interfaces.ECPublicKey key
+                        ? key : throwUnsupportedCertificate());
+        if (!verified.messageId().equals(event.messageId()) || verified.localSeqNo() != event.localSeqNo()) {
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Signed event identity differs from the request body");
+        }
+
+        StoredDeviceEvent existing = eventMapper.findByMessage(tenantId, terminalId, event.messageId());
+        if (existing != null) {
+            if (sameEvent(existing, event)) return receipt(existing, DeviceEventReceiptStatus.DUPLICATE,
+                    currentNextExpected(tenantId, terminalId));
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Message identity was reused with different content");
+        }
+        if (eventMapper.findBySequence(tenantId, terminalId, event.localSeqNo()) != null) {
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Local sequence was already used by another message");
+        }
+
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        eventMapper.ensureSequence(tenantId, terminalId, now);
+        long nextExpected = eventMapper.findNextExpectedForUpdate(tenantId, terminalId);
+        StoredDeviceEvent stored = new StoredDeviceEvent(tenantId, terminalId, event.messageId(), event.localSeqNo(),
+                event.schemaVersion(), event.payloadDigest(), event.eventType(), event.issuedAt(), event.occurredAt(),
+                new String(rawBody, StandardCharsets.UTF_8), now);
+        try {
+            eventMapper.insert(stored);
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            StoredDeviceEvent raced = eventMapper.findByMessage(tenantId, terminalId, event.messageId());
+            if (raced != null && sameEvent(raced, event)) {
+                return receipt(raced, DeviceEventReceiptStatus.DUPLICATE, currentNextExpected(tenantId, terminalId));
+            }
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Device event identity conflicts with stored data");
+        }
+        if (event.localSeqNo() == nextExpected) eventMapper.advanceNextExpected(tenantId, terminalId,
+                nextExpected + 1, now);
+        return receipt(stored, DeviceEventReceiptStatus.ACCEPTED, currentNextExpected(tenantId, terminalId));
+    }
+
+    private long currentNextExpected(String tenantId, String terminalId) {
+        return eventMapper.findNextExpectedForUpdate(tenantId, terminalId);
+    }
+
+    private boolean sameEvent(StoredDeviceEvent stored, SubmitDeviceEventDTO event) {
+        return stored.localSeqNo() == event.localSeqNo()
+                && stored.schemaVersion() == event.schemaVersion()
+                && stored.payloadDigest().equals(event.payloadDigest())
+                && stored.eventType() == event.eventType()
+                && stored.issuedAt().equals(event.issuedAt().truncatedTo(ChronoUnit.MICROS))
+                && stored.occurredAt().equals(event.occurredAt().truncatedTo(ChronoUnit.MICROS));
+    }
+
+    private static DeviceEventReceiptVO receipt(StoredDeviceEvent event, DeviceEventReceiptStatus status,
+            long nextExpected) {
+        return new DeviceEventReceiptVO(event.messageId(), event.localSeqNo(), status, nextExpected,
+                event.receivedAt());
+    }
+
+    private static String certificateFingerprint(X509Certificate certificate) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(certificate.getEncoded()));
+        } catch (Exception exception) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device certificate cannot be fingerprinted");
+        }
+    }
+
+    private static java.security.interfaces.ECPublicKey throwUnsupportedCertificate() {
+        throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device certificate must use an EC public key");
+    }
+}

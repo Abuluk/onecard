@@ -36,6 +36,8 @@ class DeviceRegistryMigrationTest {
 
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_registry", Integer.class)).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_certificate", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_inbox", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_event_sequence", Integer.class)).isZero();
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event", Integer.class)).isZero();
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_management_operation", Integer.class)).isZero();
         } finally {

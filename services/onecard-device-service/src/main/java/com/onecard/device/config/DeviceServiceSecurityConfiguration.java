@@ -52,6 +52,7 @@ public class DeviceServiceSecurityConfiguration {
             JsonMapper jsonMapper,
             @Value("${onecard.device.registry.enabled:false}") boolean registryEnabled,
             @Value("${onecard.device.internal.registry-read.enabled:false}") boolean internalReadEnabled,
+            @Value("${onecard.device.protocol.enabled:false}") boolean protocolEnabled,
             @Value("${onecard.security.callers.registry-manage:}") List<String> registryManagers,
             @Value("${onecard.security.callers.registry-read:}") List<String> registryReaders) throws Exception {
         var authenticationEntryPoint = ServletSecurityErrorHandlers.authenticationEntryPoint(
@@ -89,6 +90,11 @@ public class DeviceServiceSecurityConfiguration {
                         authorize.requestMatchers(HttpMethod.GET,
                                         "/api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}")
                                 .access(servicePermission("onecard.device.registry.read", registryReaders));
+                    }
+                    if (protocolEnabled) {
+                        authorize.requestMatchers(HttpMethod.POST,
+                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/events")
+                                .permitAll();
                     }
                     authorize.anyRequest().denyAll();
                 })

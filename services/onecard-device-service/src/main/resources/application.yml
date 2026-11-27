@@ -32,6 +32,9 @@ management:
       enabled: ${DEVICE_DB_ENABLED:false}
 onecard:
   device:
+    protocol:
+      enabled: false
+      clock-skew-seconds: 120
     registry:
       enabled: false
     internal:

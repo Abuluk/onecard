@@ -17,9 +17,12 @@ public class DeviceApiExceptionHandler {
     public ResponseEntity<Result<Void>> businessException(BizException exception) {
         HttpStatus status = switch (exception.getCode()) {
             case "NOT_FOUND" -> HttpStatus.NOT_FOUND;
-            case "IDEMPOTENCY_CONFLICT", "DEVICE_CREDENTIAL_CONFLICT", "DEVICE_STATE_CONFLICT" ->
+            case "IDEMPOTENCY_CONFLICT", "DEVICE_CREDENTIAL_CONFLICT", "DEVICE_STATE_CONFLICT",
+                    "DEVICE_EVENT_CONFLICT" ->
                     HttpStatus.CONFLICT;
             case "ACCESS_DENIED" -> HttpStatus.FORBIDDEN;
+            case "DEVICE_AUTHENTICATION_FAILED" -> HttpStatus.UNAUTHORIZED;
+            case "PAYLOAD_TOO_LARGE" -> HttpStatus.PAYLOAD_TOO_LARGE;
             default -> HttpStatus.BAD_REQUEST;
         };
         return ResponseEntity.status(status).body(Result.failure(exception.getCode(), exception.getMessage()));

@@ -18,16 +18,17 @@
 - 已实现设备登记和管理查询；新登记设备固定为 `REGISTERED`。证书指纹标准化为小写并全局唯一，登记自然键为 `tenantId + terminalId`，同内容重放返回原记录，不同内容返回冲突。
 - 管理和内部读取入口均默认关闭。开启后分别要求指定 scope、`azp` 调用方 allowlist、匹配的 `tenant_id`，并验证 JWT issuer、audience、签名和过期时间。
 - 已实现管理停用、吊销、证书历史和指纹轮换。所有管理写入要求 `Idempotency-Key`；数据库按设备锁定并持久化请求摘要与原结果，审计、证书历史和状态更新处于同一事务。指纹全局不可复用，吊销不可逆，轮换后的设备回到 `REGISTERED`。
-- 已新增设备注册、管理操作快照、审计表的 Flyway 初始迁移，当前仅通过 H2 MySQL 兼容模式验证，尚无 OceanBase/MySQL 环境验证证据。
+- 已新增设备注册、管理操作快照、审计、证书历史、事件 inbox 和序号游标的 Flyway 初始迁移，当前仅通过 H2 MySQL 兼容模式验证，尚无 OceanBase/MySQL 环境验证证据。
 - 当前代码证据：`services/onecard-device-service`、`apis/onecard-device-api`、`docs/api/openapi/device-service.yaml`、`docs/adr/0015-device-protocol-and-identity.md`。
-- 最近验证：设备模块 22 项测试通过；全量 `mvnw.cmd --batch-mode --no-transfer-progress verify` 通过；`npm test --prefix tools/apigen` 4 项通过；`npm run api:lint --prefix tools/apigen` 的 5 份 OpenAPI 均通过；`git diff --check` 通过。
+- 最近验证：设备模块 27 项测试通过；全量 `mvnw.cmd --batch-mode --no-transfer-progress verify` 通过；`npm test --prefix tools/apigen` 4 项通过；`npm run api:lint --prefix tools/apigen` 的 5 份 OpenAPI 均通过；`git diff --check` 通过。
 - 全量 Maven 验证跳过 32 项通过环境变量启用的集成测试，覆盖 Valkey、真实数据库迁移/隔离、RocketMQ、Keycloak、故障注入和负载场景；相应 `ONECARD_*_ENABLED`/`*_TEST_ENABLED` 环境变量未配置，因此未验证这些真实依赖行为。
-- 任务 2 证据：`onecard-device-api` 契约测试 4 项通过，覆盖事件信封、命令版本/影子版本、确认结果和状态枚举；`npm run api:lint --prefix tools/apigen -- docs/api/openapi/device-service.yaml` 通过。设备协议端点仍未实现，当前默认没有路由。
+- 任务 2 证据：`onecard-device-api` 契约测试 4 项通过，覆盖事件信封、命令版本/影子版本、确认结果和状态枚举；`npm run api:lint --prefix tools/apigen -- docs/api/openapi/device-service.yaml` 通过。
 - 首个 `device-service.yaml` 尚无已提交旧版本可供兼容性 diff；当前工具只比较已提交合同的修改/删除，需在初始合同进入基线后执行后续兼容性 diff。
 - 任务 0/1 证据：全阶段规划已链接本计划和清单；前序遗留映射见计划第 2.2 节，阶段 3 容量门禁保留在本清单末尾。2026-11-27 本地工作区基线干净，Compose 将设备服务放在 `onecard-private` 且不映射宿主端口，debug override 仅发布到 `127.0.0.1`。测试服务器当前容器镜像为 `onecard-dev-onecard-device-service`，容器创建时间 2026-11-23，未发布宿主端口，早于本轮代码，不能作为本轮实现验证。
 - ADR-0015 已固定开发入口矩阵、256 KiB 单事件请求上限、5 秒请求时限、mTLS + ES256 开发签名、±120 秒请求时钟偏差、10 分钟 nonce 保留和每设备 5 RPS/突发 20 的开发限流值；这些协议限制尚未进入运行配置，须在任务 4 落实后测试。生产证书算法、全局限流、站点网络和真实厂商协议仍未批准。
 - 已冻结事件、命令、确认信封与设备协议 OpenAPI；任务 4/6/7/8 仍负责协议实现、状态持久化和可靠投递，不把契约冻结误记为功能完成。
 - 任务 4 当前进度：已实现并测试独立的 ES256 JWS 校验器，覆盖方法/路径/租户/终端绑定、body SHA-256、±120 秒 issuedAt、128 bit nonce、messageId/localSeqNo 提取和非法算法拒绝；它尚未接入 HTTP listener、mTLS 证书链、nonce 持久化或序号数据库校验。
+- 任务 4 又完成协议入口首个可运行切片：协议 flag 默认关闭，开启测试 flag 后使用客户端 X509 证书指纹匹配 `ACTIVE` 设备，事件写入 `device_inbox`，本地序号游标写入 `device_event_sequence`，同消息重复返回原 receipt，异内容/异消息同序号返回 409，缺少证书返回 401，序号缺口保持可见。当前仍未完成真实 TLS listener、证书链/CA 校验、nonce 持久化、防重放窗口、签名算法生产配置和下游可靠投递。
 - 尚未实现设备端 mTLS/签名/nonce/序号校验、证明后激活、旧证书重叠认证、连接/影子/命令、事件 outbox/inbox/RocketMQ、业务下游调用、监控告警、模拟器、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
 
 ## 开发任务
