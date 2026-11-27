@@ -19,6 +19,16 @@ try {
         throw "Local port 8082 is already in use. Stop that process before running local CI."
     }
 
+    Write-Host "=== Java resource lifecycle checks (offline) ===" -ForegroundColor Cyan
+    py -3 scripts/tests/test_resource_lifecycle_check.py
+    if ($LASTEXITCODE -ne 0) {
+        throw "Java resource lifecycle checker tests failed."
+    }
+    py -3 scripts/check_resource_lifecycle.py
+    if ($LASTEXITCODE -ne 0) {
+        throw "Java resource lifecycle check failed."
+    }
+
     Write-Host "=== Maven clean verify ===" -ForegroundColor Cyan
     .\mvnw.cmd --batch-mode --no-transfer-progress clean verify
     if ($LASTEXITCODE -ne 0) {

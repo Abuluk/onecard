@@ -27,6 +27,7 @@ import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -110,6 +111,22 @@ class AccountLedgerIntegrationTest {
         jdbc.update("DELETE FROM ledger_account WHERE account_id IS NOT NULL");
         jdbc.update("DELETE FROM card_record");
         jdbc.update("DELETE FROM account_record");
+    }
+
+    @Test
+    void returnsConnectionsToThePoolAfterSuccessfulAndFailedQueries() {
+        assertThat(jdbc.getDataSource()).isInstanceOf(HikariDataSource.class);
+        var pool = ((HikariDataSource) jdbc.getDataSource()).getHikariPoolMXBean();
+        int activeConnectionsBefore = pool.getActiveConnections();
+
+        var account = createAccount();
+        accountService.getBalance(account.accountId());
+        assertThatThrownBy(() -> jdbc.queryForObject(
+                "SELECT id FROM connection_leak_probe_missing_table", Integer.class))
+                .isInstanceOf(DataAccessException.class);
+
+        assertThat(pool.getActiveConnections()).isEqualTo(activeConnectionsBefore);
+        assertThat(pool.getThreadsAwaitingConnection()).isZero();
     }
 
     @Test

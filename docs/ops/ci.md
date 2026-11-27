@@ -8,6 +8,27 @@ repository access and does not receive image-publishing credentials. Surefire
 XML reports are retained as a workflow artifact for 14 days, including when
 the build fails. Both the default local Compose manifest and its opt-in debug
 override are parsed on every run with a non-secret validation-only Nacos token.
+Before Maven verification, CI runs an offline resource-lifecycle checker and its
+standard-library tests. The checker rejects direct JDBC connection, statement,
+and result-set acquisition outside try-with-resources, plus manually created
+Hikari data sources without try-with-resources or an `@AfterEach` close hook.
+The account ledger integration suite also verifies that successful and failed
+queries return connections to the Hikari pool without leaving active or pending
+connections. Run the fully offline Python checks locally with:
+
+```powershell
+py -3 scripts/tests/test_resource_lifecycle_check.py
+py -3 scripts/check_resource_lifecycle.py
+```
+
+They use only the Python standard library and do not access the network. The
+pool test can run offline when its Maven dependencies are cached:
+
+```powershell
+.\mvnw.cmd --offline -pl services/onecard-account-service -am `
+  '-Dtest=AccountLedgerIntegrationTest' `
+  '-Dsurefire.failIfNoSpecifiedTests=false' test
+```
 After Maven verification, CI builds all nine application images and blocks on
 Trivy HIGH/CRITICAL OS or library vulnerabilities, including unfixed findings.
 It then starts the already-built account image with Nacos, queries the Nacos

@@ -20,6 +20,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Test Java resource lifecycle check
+        run: python3 scripts/tests/test_resource_lifecycle_check.py
+
+      - name: Check Java resource lifecycles
+        run: python3 scripts/check_resource_lifecycle.py
+
       - name: Set up Node.js for OpenAPI checks
         uses: actions/setup-node@v6
         with:
