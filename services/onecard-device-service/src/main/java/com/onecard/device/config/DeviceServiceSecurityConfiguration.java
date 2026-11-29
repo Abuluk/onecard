@@ -78,7 +78,8 @@ public class DeviceServiceSecurityConfiguration {
                                         "/api/device/management/v1/tenants/{tenantId}/devices")
                                 .access(servicePermission("onecard.device.registry.manage", registryManagers));
                         authorize.requestMatchers(HttpMethod.GET,
-                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}")
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}",
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/connection")
                                 .access(servicePermission("onecard.device.registry.manage", registryManagers));
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/suspend",
@@ -96,7 +97,8 @@ public class DeviceServiceSecurityConfiguration {
                     }
                     if (protocolEnabled) {
                         authorize.requestMatchers(HttpMethod.POST,
-                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/events")
+                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/events",
+                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/heartbeat")
                                 .permitAll();
                     }
                     authorize.anyRequest().denyAll();

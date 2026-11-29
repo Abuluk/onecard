@@ -154,6 +154,108 @@ paths:
         - {code: DEVICE_SHADOW_UNAVAILABLE, httpStatus: 409, meaning: Shadow-based command preconditions are not available yet., trigger: expectedShadowVersion is supplied before the shadow implementation is enabled., retryable: false}
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key already belongs to a different command request., trigger: The same key is reused with different content., retryable: false}
         - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Command payload exceeds 256 KiB., trigger: Serialized payload is larger than the current bound., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/connection:
+    get:
+      operationId: getManagedDeviceConnection
+      summary: Read device connection status
+      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. ONLINE is derived from an authenticated heartbeat received within the configured timeout; it is not proof that the device remains reachable at response time.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable terminal identifier whose latest authenticated heartbeat is queried.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+      responses:
+        '200':
+          description: The latest device lifecycle and connection snapshot, without heartbeat payload data.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceConnectionResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, terminalId: canteen-01-counter-03, deviceStatus: ACTIVE, connectionStatus: ONLINE, protocolVersion: HTTP_JSON_V1, firmwareVersion: sim-1.0, lastLocalSeqNo: 42, lastHeartbeatAt: '2026-11-29T10:00:00Z', checkedAt: '2026-11-29T10:00:10Z'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: One connection snapshot is returned for the requested device.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only connection lookup has no side effect.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device connection read is not authorized., trigger: Feature disabled, caller not allowlisted, scope missing, or token tenant differs from the path., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: The device registry entry does not exist., trigger: No device matches the tenant and terminal identifiers., retryable: false}
+  /api/device/v1/tenants/{tenantId}/devices/{terminalId}/heartbeat:
+    post:
+      operationId: submitDeviceHeartbeat
+      summary: Submit an authenticated device heartbeat
+      description: Disabled until onecard.device.protocol.enabled=true. Requires mutual TLS and an ES256 JWS signature bound to the exact body, method, canonical path, nonce, freshness window, tenant and terminal. The heartbeat only updates connectivity and protocol/firmware versions. Repeated message identity with the same body digest is idempotent; older sequence numbers are persisted as STALE without regressing the connection snapshot. JSON body is limited to 256 KiB.
+      tags: [Device protocol]
+      security:
+        - deviceMutualTLS: []
+          deviceMessageSignature: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant identity bound to the registered device certificate.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable terminal identity bound to the registered device certificate.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: X-Device-Nonce
+          in: header
+          required: true
+          description: At least 128 bits of cryptographically random base64url data, unique per HTTP attempt and retained for replay detection.
+          schema: {type: string, minLength: 22, maxLength: 128}
+          example: u9JY4f7D6w2La1b8Q3s5V0mN
+        - name: X-Device-Signature
+          in: header
+          required: true
+          description: Compact ES256 JWS binding method, canonical path, nonce, issuedAt, body digest, messageId and localSeqNo.
+          schema: {type: string, minLength: 32, maxLength: 8192}
+          example: eyJhbGciOiJFUzI1NiJ9.device-heartbeat-signature
+      requestBody:
+        required: true
+        description: Bounded transport sequence, supported heartbeat schema and device software versions.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeviceHeartbeatDTO'}
+            example: {messageId: 681f0091-0c5e-4339-ac0d-8c115a284fe9, schemaVersion: 1, localSeqNo: 42, protocolVersion: HTTP_JSON_V1, firmwareVersion: sim-1.0}
+      responses:
+        '200':
+          description: An identical retry was deduplicated, or an older sequence was persisted without updating the latest connection snapshot.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceHeartbeatResult'}
+              example: {code: SUCCESS, message: success, data: {messageId: 681f0091-0c5e-4339-ac0d-8c115a284fe9, localSeqNo: 42, receiptStatus: DUPLICATE, connectionStatus: ONLINE, lastLocalSeqNo: 42, lastHeartbeatAt: '2026-11-29T10:00:00Z'}}
+        '202':
+          description: The heartbeat was durably recorded and the connection snapshot was advanced.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceHeartbeatResult'}
+              example: {code: SUCCESS, message: success, data: {messageId: 681f0091-0c5e-4339-ac0d-8c115a284fe9, localSeqNo: 42, receiptStatus: ACCEPTED, connectionStatus: ONLINE, lastLocalSeqNo: 42, lastHeartbeatAt: '2026-11-29T10:00:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/DeviceAuthenticationError'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+      x-onecard-pagination: {applicable: false, description: One heartbeat receipt is returned for each request.}
+      x-onecard-idempotency: {mode: natural, description: Tenant, terminal, messageId and body digest identify a logical heartbeat. Same identity and digest returns the original receipt; identity or sequence reuse with different content returns 409.}
+      x-onecard-error-codes:
+        - {code: DEVICE_AUTHENTICATION_FAILED, httpStatus: 401, meaning: Device certificate, signature, nonce, freshness, or ACTIVE registry state is invalid., trigger: Certificate is unknown, expired, replaced past its overlap deadline, revoked, or the signed request check fails., retryable: false}
+        - {code: DEVICE_REPLAY_DETECTED, httpStatus: 409, meaning: The device nonce was already used within the replay protection window., trigger: Same tenant, terminal, and nonce is submitted again before expiry., retryable: false}
+        - {code: DEVICE_HEARTBEAT_CONFLICT, httpStatus: 409, meaning: Heartbeat identity or sequence conflicts with a stored heartbeat., trigger: Same messageId or localSeqNo is reused with different content or signed identity., retryable: false}
+        - {code: DEVICE_SCHEMA_UNSUPPORTED, httpStatus: 400, meaning: The heartbeat schema version is not supported., trigger: schemaVersion differs from the implemented version., retryable: false}
   /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/suspend:
     post:
       operationId: suspendDevice
@@ -350,7 +452,7 @@ paths:
     post:
       operationId: submitDeviceEvent
       summary: Submit a device event
-      description: Disabled until onecard.device.protocol.enabled=true is implemented and approved. Requires mutual TLS, a CURRENT certificate bound to the tenant and terminal path, and a valid ES256 JWS signature over the method, canonical path, nonce, timestamp, and exact request body. JSON body is limited to 256 KiB. Same message identity and digest returns the original receipt. No transaction, access, or verification business decision is performed here.
+      description: Disabled until onecard.device.protocol.enabled=true is implemented and approved. Requires mutual TLS, a CURRENT certificate or an unexpired REPLACED certificate inside its configured overlap window, an ACTIVE device bound to the tenant and terminal path, and a valid ES256 JWS signature over the method, canonical path, nonce, timestamp, and exact request body. JSON body is limited to 256 KiB. Same message identity and digest returns the original receipt. No transaction, access, or verification business decision is performed here.
       tags: [Device protocol]
       security:
         - deviceMutualTLS: []
@@ -634,6 +736,53 @@ components:
         expectedShadowVersion: {type: integer, format: int64, minimum: 0, description: Optional non-negative shadow version precondition. Supplying it currently returns DEVICE_SHADOW_UNAVAILABLE until task 5 is implemented.}
         expiresAt: {type: string, format: date-time, description: Future command deadline in RFC 3339 format.}
         payload: {type: object, description: Opaque command-specific JSON object of at most 256 KiB. It must not contain payment or access decisions.}
+    DeviceHeartbeatDTO:
+      type: object
+      additionalProperties: false
+      required: [messageId, schemaVersion, localSeqNo, protocolVersion, firmwareVersion]
+      properties:
+        messageId: {type: string, format: uuid, description: Stable transport identity reused when retrying this heartbeat.}
+        schemaVersion: {type: integer, enum: [1], description: Heartbeat payload schema version supported by this protocol endpoint.}
+        localSeqNo: {type: integer, format: int64, minimum: 1, description: Monotonic heartbeat sequence for one tenant and terminal; an older sequence never replaces a newer connection snapshot.}
+        protocolVersion: {type: string, minLength: 1, maxLength: 32, description: Device adapter protocol version reported by the terminal.}
+        firmwareVersion: {type: string, minLength: 1, maxLength: 64, description: Bounded firmware release identifier without hardware secrets or personal data.}
+    DeviceHeartbeatReceiptVO:
+      type: object
+      required: [messageId, localSeqNo, receiptStatus, connectionStatus, lastLocalSeqNo]
+      properties:
+        messageId: {type: string, format: uuid, description: Accepted or deduplicated heartbeat identity.}
+        localSeqNo: {type: integer, format: int64, minimum: 1, description: Sequence carried by this heartbeat message.}
+        receiptStatus: {type: string, enum: [ACCEPTED, DUPLICATE, STALE], description: Durable heartbeat processing result.}
+        connectionStatus: {type: string, enum: [UNKNOWN, ONLINE, OFFLINE], description: Connection status derived from the last authenticated heartbeat and configured timeout.}
+        lastLocalSeqNo: {type: integer, format: int64, minimum: 0, description: Sequence currently stored in the connection snapshot.}
+        lastHeartbeatAt: {type: [string, 'null'], format: date-time, description: Server receipt time of the latest accepted heartbeat.}
+    DeviceConnectionVO:
+      type: object
+      required: [tenantId, terminalId, deviceStatus, connectionStatus, lastLocalSeqNo, checkedAt]
+      properties:
+        tenantId: {type: string, description: Tenant namespace owning the registered device.}
+        terminalId: {type: string, description: Stable device identifier within the tenant.}
+        deviceStatus: {type: string, enum: [REGISTERED, ACTIVE, SUSPENDED, REVOKED], description: 'Registry lifecycle state, independent of transport connection status.'}
+        connectionStatus: {type: string, enum: [UNKNOWN, ONLINE, OFFLINE], description: ONLINE is derived from an authenticated heartbeat within the configured timeout.}
+        protocolVersion: {type: [string, 'null'], description: Protocol version from the latest accepted heartbeat.}
+        firmwareVersion: {type: [string, 'null'], description: Firmware version from the latest accepted heartbeat.}
+        lastLocalSeqNo: {type: integer, format: int64, minimum: 0, description: Latest heartbeat sequence that advanced the connection snapshot.}
+        lastHeartbeatAt: {type: [string, 'null'], format: date-time, description: Server receipt time of the latest accepted heartbeat.}
+        checkedAt: {type: string, format: date-time, description: Server time used to derive the returned online/offline status.}
+    DeviceHeartbeatResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates heartbeat receipt processing completed.}
+        message: {type: string, description: Human-readable result message without internal details.}
+        data: {$ref: '#/components/schemas/DeviceHeartbeatReceiptVO', description: Heartbeat receipt and latest connection cursor.}
+    DeviceConnectionResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates a connection snapshot was returned.}
+        message: {type: string, description: Human-readable result message without internal details.}
+        data: {$ref: '#/components/schemas/DeviceConnectionVO', description: Device lifecycle and derived connection state.}
     DeviceCommandManagementVO:
       type: object
       required: [commandId, tenantId, terminalId, commandType, commandVersion, expiresAt, payloadDigest, status, createdAt, updatedAt]

@@ -34,6 +34,7 @@ import java.util.UUID;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(properties = {
         "onecard.device.protocol.enabled=true",
@@ -63,6 +64,8 @@ class DeviceProtocolApiTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        jdbc.update("DELETE FROM device_heartbeat");
+        jdbc.update("DELETE FROM device_connection_state");
         jdbc.update("DELETE FROM device_inbox");
         jdbc.update("DELETE FROM device_event_sequence");
         jdbc.update("DELETE FROM device_nonce");
@@ -144,6 +147,71 @@ class DeviceProtocolApiTest {
     }
 
     @Test
+    void acceptsSignedHeartbeatsAndIgnoresOutOfOrderStateRegression() throws Exception {
+        String heartbeatPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/heartbeat";
+        String firstBody = heartbeatBody(1, "heartbeat-1", "firmware-1");
+        String firstNonce = nonce("heartbeat-first");
+        UUID firstId = messageId("heartbeat-1");
+        mockMvc.perform(post(heartbeatPath).contentType(MediaType.APPLICATION_JSON).content(firstBody)
+                        .header("X-Device-Nonce", firstNonce)
+                        .header("X-Device-Signature", sign(heartbeatPath, firstBody, firstNonce, firstId, 1))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.receiptStatus").value("ACCEPTED"))
+                .andExpect(jsonPath("$.data.connectionStatus").value("ONLINE"))
+                .andExpect(jsonPath("$.data.lastLocalSeqNo").value(1));
+
+        String retryNonce = nonce("heartbeat-retry");
+        mockMvc.perform(post(heartbeatPath).contentType(MediaType.APPLICATION_JSON).content(firstBody)
+                        .header("X-Device-Nonce", retryNonce)
+                        .header("X-Device-Signature", sign(heartbeatPath, firstBody, retryNonce, firstId, 1))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.receiptStatus").value("DUPLICATE"));
+
+        String newestBody = heartbeatBody(3, "heartbeat-3", "firmware-3");
+        String newestNonce = nonce("heartbeat-newest");
+        mockMvc.perform(post(heartbeatPath).contentType(MediaType.APPLICATION_JSON).content(newestBody)
+                        .header("X-Device-Nonce", newestNonce)
+                        .header("X-Device-Signature", sign(heartbeatPath, newestBody, newestNonce,
+                                messageId("heartbeat-3"), 3))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.lastLocalSeqNo").value(3));
+
+        String staleBody = heartbeatBody(2, "heartbeat-2", "firmware-2");
+        String staleNonce = nonce("heartbeat-stale");
+        mockMvc.perform(post(heartbeatPath).contentType(MediaType.APPLICATION_JSON).content(staleBody)
+                        .header("X-Device-Nonce", staleNonce)
+                        .header("X-Device-Signature", sign(heartbeatPath, staleBody, staleNonce,
+                                messageId("heartbeat-2"), 2))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.receiptStatus").value("STALE"))
+                .andExpect(jsonPath("$.data.lastLocalSeqNo").value(3));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_heartbeat WHERE tenant_id = ? AND terminal_id = ?",
+                Integer.class, TENANT_ID, TERMINAL_ID)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT firmware_version FROM device_connection_state "
+                + "WHERE tenant_id = ? AND terminal_id = ?", String.class, TENANT_ID, TERMINAL_ID))
+                .isEqualTo("firmware-3");
+    }
+
+    @Test
+    void rejectsHeartbeatWithoutMutualTlsCertificate() throws Exception {
+        String heartbeatPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/heartbeat";
+        String body = heartbeatBody(1, "heartbeat-without-cert", "firmware-1");
+        String nonce = nonce("heartbeat-no-cert");
+
+        mockMvc.perform(post(heartbeatPath).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", nonce)
+                        .header("X-Device-Signature", sign(heartbeatPath, body, nonce,
+                                messageId("heartbeat-without-cert"), 1)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("DEVICE_AUTHENTICATION_FAILED"));
+    }
+
+    @Test
     void acceptsTheReplacedCertificateOnlyUntilItsOverlapDeadline() throws Exception {
         Instant now = Instant.now();
         String currentFingerprint = "f".repeat(64);
@@ -192,9 +260,19 @@ class DeviceProtocolApiTest {
                 + "\"eventType\":\"CONSUMPTION\",\"payload\":{\"marker\":\"" + marker + "\"}}";
     }
 
+    private String heartbeatBody(long localSeqNo, String marker, String firmwareVersion) {
+        return "{\"messageId\":\"" + messageId(marker) + "\",\"schemaVersion\":1,\"localSeqNo\":"
+                + localSeqNo + ",\"protocolVersion\":\"HTTP_JSON_V1\",\"firmwareVersion\":\""
+                + firmwareVersion + "\"}";
+    }
+
     private String sign(String body, String nonce, UUID messageId, long localSeqNo) throws Exception {
+        return sign(PATH, body, nonce, messageId, localSeqNo);
+    }
+
+    private String sign(String path, String body, String nonce, UUID messageId, long localSeqNo) throws Exception {
         String bodyDigest = fingerprint(body.getBytes(StandardCharsets.UTF_8));
-        JWTClaimsSet claims = new JWTClaimsSet.Builder().claim("method", "POST").claim("path", PATH)
+        JWTClaimsSet claims = new JWTClaimsSet.Builder().claim("method", "POST").claim("path", path)
                 .claim("tenantId", TENANT_ID).claim("terminalId", TERMINAL_ID)
                 .claim("messageId", messageId.toString()).claim("localSeqNo", localSeqNo)
                 .claim("issuedAt", Instant.now().toString()).claim("nonce", nonce).claim("bodyDigest", bodyDigest).build();

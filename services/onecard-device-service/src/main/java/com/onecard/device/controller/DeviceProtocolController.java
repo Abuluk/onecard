@@ -2,9 +2,13 @@ package com.onecard.device.controller;
 
 import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
+import com.onecard.device.dto.DeviceHeartbeatDTO;
 import com.onecard.device.dto.SubmitDeviceEventDTO;
 import com.onecard.device.security.DeviceMessageVerificationException;
 import com.onecard.device.service.DeviceEventService;
+import com.onecard.device.service.DeviceHeartbeatService;
+import com.onecard.device.vo.DeviceHeartbeatReceiptStatus;
+import com.onecard.device.vo.DeviceHeartbeatReceiptVO;
 import com.onecard.device.vo.DeviceEventReceiptStatus;
 import com.onecard.device.vo.DeviceEventReceiptVO;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,11 +39,14 @@ public class DeviceProtocolController {
     private static final int MAX_BODY_BYTES = 256 * 1024;
 
     private final DeviceEventService eventService;
+    private final DeviceHeartbeatService heartbeatService;
     private final JsonMapper jsonMapper;
     private final Validator validator;
 
-    public DeviceProtocolController(DeviceEventService eventService, JsonMapper jsonMapper, Validator validator) {
+    public DeviceProtocolController(DeviceEventService eventService, DeviceHeartbeatService heartbeatService,
+            JsonMapper jsonMapper, Validator validator) {
         this.eventService = eventService;
+        this.heartbeatService = heartbeatService;
         this.jsonMapper = jsonMapper;
         this.validator = validator;
     }
@@ -57,7 +64,7 @@ public class DeviceProtocolController {
         if (rawBody.length > MAX_BODY_BYTES) {
             throw new BizException("PAYLOAD_TOO_LARGE", "Device event payload is too large");
         }
-        SubmitDeviceEventDTO event = parseAndValidate(rawBody);
+        SubmitDeviceEventDTO event = parseAndValidate(rawBody, SubmitDeviceEventDTO.class);
         X509Certificate certificate = requestCertificate(request);
         try {
             DeviceEventReceiptVO receipt = eventService.submit(tenantId, terminalId, event, rawBody, nonce,
@@ -70,12 +77,38 @@ public class DeviceProtocolController {
         }
     }
 
-    private SubmitDeviceEventDTO parseAndValidate(byte[] rawBody) {
+    @PostMapping("/heartbeat")
+    public ResponseEntity<Result<DeviceHeartbeatReceiptVO>> submitHeartbeat(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @RequestHeader("X-Device-Nonce") @NotBlank @Size(min = 22, max = 128) String nonce,
+            @RequestHeader("X-Device-Signature") @NotBlank @Size(min = 32, max = 8192) String signature,
+            @Valid @RequestBody byte[] rawBody,
+            HttpServletRequest request) {
+        if (rawBody.length > MAX_BODY_BYTES) {
+            throw new BizException("PAYLOAD_TOO_LARGE", "Device heartbeat payload is too large");
+        }
+        DeviceHeartbeatDTO heartbeat = parseAndValidate(rawBody, DeviceHeartbeatDTO.class);
+        X509Certificate certificate = requestCertificate(request);
         try {
-            SubmitDeviceEventDTO event = jsonMapper.readValue(rawBody, SubmitDeviceEventDTO.class);
-            var violations = validator.validate(event);
+            DeviceHeartbeatReceiptVO receipt = heartbeatService.submit(tenantId, terminalId, heartbeat, rawBody,
+                    nonce, signature, certificate);
+            HttpStatus status = receipt.receiptStatus() == DeviceHeartbeatReceiptStatus.ACCEPTED
+                    ? HttpStatus.ACCEPTED : HttpStatus.OK;
+            return ResponseEntity.status(status).body(Result.success(receipt));
+        } catch (DeviceMessageVerificationException exception) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
+        }
+    }
+
+    private <T> T parseAndValidate(byte[] rawBody, Class<T> requestType) {
+        try {
+            T value = jsonMapper.readValue(rawBody, requestType);
+            var violations = validator.validate(value);
             if (!violations.isEmpty()) throw new ConstraintViolationException(violations);
-            return event;
+            return value;
         } catch (ConstraintViolationException exception) {
             throw exception;
         } catch (Exception exception) {

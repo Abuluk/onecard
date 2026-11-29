@@ -38,6 +38,8 @@ onecard:
     registry:
       enabled: false
       certificate-overlap-seconds: ${DEVICE_CERTIFICATE_OVERLAP_SECONDS:300}
+    connection:
+      online-timeout-seconds: ${DEVICE_ONLINE_TIMEOUT_SECONDS:90}
     internal:
       registry-read:
         enabled: false

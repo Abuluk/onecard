@@ -67,17 +67,6 @@ public class DeviceEventMapper {
                 nextExpected, Timestamp.from(now), tenantId, terminalId);
     }
 
-    public boolean currentCertificateMatches(String tenantId, String terminalId, String fingerprint, Instant now) {
-        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM device_registry r "
-                        + "JOIN device_certificate c ON c.tenant_id = r.tenant_id AND c.terminal_id = r.terminal_id "
-                        + "WHERE r.tenant_id = ? AND r.terminal_id = ? AND r.status = 'ACTIVE' "
-                        + "AND c.certificate_fingerprint = ? AND c.certificate_not_after > ? "
-                        + "AND ((c.lifecycle_status = 'CURRENT' AND r.certificate_fingerprint = c.certificate_fingerprint) "
-                        + "OR (c.lifecycle_status = 'REPLACED' AND c.overlap_until > ?))",
-                Integer.class, tenantId, terminalId, fingerprint, Timestamp.from(now), Timestamp.from(now));
-        return count != null && count == 1;
-    }
-
     private StoredDeviceEvent query(String sql, Object... parameters) {
         List<StoredDeviceEvent> events = jdbc.query(sql, (resultSet, rowNumber) -> new StoredDeviceEvent(
                 resultSet.getString("tenant_id"), resultSet.getString("terminal_id"),

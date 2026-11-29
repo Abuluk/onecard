@@ -514,6 +514,25 @@ class DeviceRegistryApiTest {
                 .andExpect(jsonPath("$.code").value("DEVICE_SHADOW_UNAVAILABLE"));
     }
 
+    @Test
+    void connectionLookupRequiresTheManagementScopeAndTenantBinding() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration("terminal-connection-read", fingerprint('7'))).andExpect(status().isCreated());
+        String path = "/api/device/management/v1/tenants/school-a/devices/terminal-connection-read/connection";
+
+        mockMvc.perform(get(path).header("Authorization", managementToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deviceStatus").value("REGISTERED"))
+                .andExpect(jsonPath("$.data.connectionStatus").value("UNKNOWN"));
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-a", "device-provisioner",
+                        "onecard.device.registry.read"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-b", "device-provisioner",
+                        "onecard.device.registry.manage"))))
+                .andExpect(status().isForbidden());
+    }
+
     private org.springframework.test.web.servlet.ResultActions register(String path, String authorization, String body)
             throws Exception {
         MockHttpServletRequestBuilder request = post(path).header("Authorization", authorization)

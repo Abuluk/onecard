@@ -18,9 +18,9 @@
 - 已实现设备登记和管理查询；新登记设备固定为 `REGISTERED`。证书指纹标准化为小写并全局唯一，登记自然键为 `tenantId + terminalId`，同内容重放返回原记录，不同内容返回冲突。
 - 管理和内部读取入口均默认关闭。开启后分别要求指定 scope、`azp` 调用方 allowlist、匹配的 `tenant_id`，并验证 JWT issuer、audience、签名和过期时间。
 - 已实现管理停用、吊销、证书历史和指纹轮换。所有管理写入要求 `Idempotency-Key`；数据库按设备锁定并持久化请求摘要与原结果，审计、证书历史和状态更新处于同一事务。指纹全局不可复用，吊销不可逆；ACTIVE 设备轮换时新证书立即成为当前凭证，旧证书最多保留 300 秒认证重叠并受旧证书有效期约束，停用/吊销立即撤销重叠凭证。V3 迁移和 H2 空库/重跑测试已通过，OceanBase 实际迁移验证仍待完成。
-- 已新增设备注册、管理操作快照、审计、证书历史、事件 inbox 和序号游标的 Flyway 初始迁移，当前仅通过 H2 MySQL 兼容模式验证，尚无 OceanBase/MySQL 环境验证证据。
+- 已新增设备注册、管理操作快照、审计、证书历史、事件/心跳 inbox、序号游标和连接快照的 Flyway V1–V4 迁移，当前通过 H2 MySQL 兼容模式验证，尚无 OceanBase/MySQL 环境验证证据。
 - 当前代码证据：`services/onecard-device-service`、`apis/onecard-device-api`、`docs/api/openapi/device-service.yaml`、`docs/adr/0015-device-protocol-and-identity.md`。
-- 最近验证：设备模块 27 项测试通过；全量 `mvnw.cmd --batch-mode --no-transfer-progress verify` 通过；`npm test --prefix tools/apigen` 4 项通过；`npm run api:lint --prefix tools/apigen` 的 5 份 OpenAPI 均通过；`git diff --check` 通过。
+- 首轮登记管理切片验证基线：设备模块 27 项测试通过；全量 Maven `verify` 通过；apigen 4 项测试通过，5 份 OpenAPI lint 通过，`git diff --check` 通过。该基线不包含后续命令和心跳代码。
 - 全量 Maven 验证跳过 32 项通过环境变量启用的集成测试，覆盖 Valkey、真实数据库迁移/隔离、RocketMQ、Keycloak、故障注入和负载场景；相应 `ONECARD_*_ENABLED`/`*_TEST_ENABLED` 环境变量未配置，因此未验证这些真实依赖行为。
 - 任务 2 证据：`onecard-device-api` 契约测试 4 项通过，覆盖事件信封、命令版本/影子版本、确认结果和状态枚举；`npm run api:lint --prefix tools/apigen -- docs/api/openapi/device-service.yaml` 通过。
 - 首个 `device-service.yaml` 尚无已提交旧版本可供兼容性 diff；当前工具只比较已提交合同的修改/删除，需在初始合同进入基线后执行后续兼容性 diff。
@@ -29,9 +29,11 @@
 - 已冻结事件、命令、确认信封与设备协议 OpenAPI；任务 4/6/7/8 仍负责协议实现、状态持久化和可靠投递，不把契约冻结误记为功能完成。
 - 任务 4 当前进度：已实现并测试独立的 ES256 JWS 校验器，覆盖方法/路径/租户/终端绑定、body SHA-256、±120 秒 issuedAt、128 bit nonce、messageId/localSeqNo 提取和非法算法拒绝；它尚未接入 HTTP listener、mTLS 证书链、nonce 持久化或序号数据库校验。
 - 任务 4 又完成协议入口首个可运行切片：协议 flag 默认关闭，开启测试 flag 后使用客户端 X509 证书指纹匹配 `ACTIVE` 设备，事件写入 `device_inbox`，本地序号游标写入 `device_event_sequence`，同消息重复返回原 receipt，异内容/异消息同序号返回 409，缺少证书返回 401，序号缺口保持可见。当前仍未完成真实 TLS listener、证书链/CA 校验、nonce 持久化、防重放窗口、签名算法生产配置和下游可靠投递。
+- 任务 5 已实现心跳首个切片：heartbeat 与事件共用设备证书、ES256 JWS、时钟、nonce 和 tenant/terminal 校验；独立 inbox 对重复消息和重复序号去重，较旧序号以 STALE 持久化但不会回退连接快照，ONLINE/OFFLINE 按 90 秒默认窗口派生，管理入口可查询设备和连接状态。影子期望/上报状态、版本条件更新及其审计仍未实现。
 - 已补充 `device_nonce` 过期窗口表和唯一约束；同租户/终端 nonce 重放返回 `DEVICE_REPLAY_DETECTED`，过期 nonce 会在新请求到达时清理。协议集成测试已覆盖重复 nonce。
 - 任务 6 已完成命令创建首个切片：管理 API 仅在 registry flag 开启并通过 provisioning caller、scope 和租户匹配后可用；命令只接受 ACTIVE 设备，按设备行锁和版本游标事务化分配递增版本，以独立请求摘要实现同键重放/冲突，持久化命令和创建审计。新命令以 PENDING 状态落库，payload 限制 256 KiB 且响应只返回摘要。当前影子版本前置条件明确返回 `DEVICE_SHADOW_UNAVAILABLE`；命令轮询/投递、确认、超时、取消、重试和跨实例恢复尚未实现。
-- 尚未实现设备端真实 mTLS listener/证书链、证明后激活、旧证书重叠认证、连接/影子、命令投递与确认生命周期、事件 outbox/RocketMQ、业务下游调用、监控告警、模拟器、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
+- 最近验证：`.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service -am verify` 通过，47 项测试通过；OpenAPI lint 的 5 份文档通过，apigen 4 项测试通过，`git diff --check` 通过。设备服务集成库目前为 H2 MySQL 模式。
+- 尚未实现设备端真实 mTLS listener/证书链、证明后激活、连接超时后台审计/指标、影子版本条件更新、命令投递与确认生命周期、事件 outbox/RocketMQ、业务下游调用、监控告警、模拟器、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
 
 ## 开发任务
 

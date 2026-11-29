@@ -4,6 +4,7 @@ import com.onecard.common.exception.BizException;
 import com.onecard.device.api.dto.DeviceEventDTO;
 import com.onecard.device.dto.SubmitDeviceEventDTO;
 import com.onecard.device.entity.StoredDeviceEvent;
+import com.onecard.device.mapper.DeviceCertificateMapper;
 import com.onecard.device.mapper.DeviceEventMapper;
 import com.onecard.device.mapper.DeviceNonceMapper;
 import com.onecard.device.security.DeviceMessageVerificationService;
@@ -23,14 +24,17 @@ import java.time.temporal.ChronoUnit;
 public class DeviceEventService {
 
     private final DeviceEventMapper eventMapper;
+    private final DeviceCertificateMapper certificateMapper;
     private final DeviceNonceMapper nonceMapper;
     private final DeviceMessageVerificationService messageVerifier;
     private final Clock clock;
 
-    public DeviceEventService(DeviceEventMapper eventMapper, DeviceNonceMapper nonceMapper,
+    public DeviceEventService(DeviceEventMapper eventMapper, DeviceCertificateMapper certificateMapper,
+            DeviceNonceMapper nonceMapper,
             DeviceMessageVerificationService messageVerifier,
             Clock clock) {
         this.eventMapper = eventMapper;
+        this.certificateMapper = certificateMapper;
         this.nonceMapper = nonceMapper;
         this.messageVerifier = messageVerifier;
         this.clock = clock;
@@ -41,7 +45,7 @@ public class DeviceEventService {
             byte[] rawBody, String nonce, String compactJws, X509Certificate certificate) {
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         String fingerprint = certificateFingerprint(certificate);
-        if (!eventMapper.currentCertificateMatches(tenantId, terminalId, fingerprint, now)) {
+        if (!certificateMapper.matchesForProtocol(tenantId, terminalId, fingerprint, now)) {
             throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device certificate is not active for this terminal");
         }
         VerifiedDeviceMessage verified = messageVerifier.verify("POST",
