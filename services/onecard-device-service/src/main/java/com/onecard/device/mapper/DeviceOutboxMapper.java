@@ -1,0 +1,69 @@
+package com.onecard.device.mapper;
+
+import com.onecard.device.api.dto.DeviceEventType;
+import com.onecard.device.entity.DeviceOutboxEvent;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+@Repository
+public class DeviceOutboxMapper {
+
+    private final JdbcTemplate jdbc;
+
+    public DeviceOutboxMapper(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public void insert(DeviceOutboxEvent event, Instant now) {
+        jdbc.update("INSERT INTO device_outbox (event_id, tenant_id, terminal_id, message_id, local_seq_no, "
+                        + "event_type, schema_version, payload_json, occurred_at, create_time, update_time) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", event.eventId().toString(), event.tenantId(),
+                event.terminalId(), event.messageId().toString(), event.localSeqNo(), event.eventType().name(),
+                event.schemaVersion(), event.payloadJson(), Timestamp.from(event.occurredAt()), Timestamp.from(now),
+                Timestamp.from(now));
+    }
+
+    public List<Pending> pending(int limit, Instant now) {
+        return jdbc.query("SELECT event_id, tenant_id, terminal_id, message_id, local_seq_no, event_type, "
+                        + "schema_version, payload_json, occurred_at, attempts FROM device_outbox "
+                        + "WHERE delivery_status = 'PENDING' AND next_attempt_at <= ? "
+                        + "AND (claimed_until IS NULL OR claimed_until <= ?) ORDER BY next_attempt_at, event_id LIMIT ?",
+                (resultSet, rowNumber) -> new Pending(new DeviceOutboxEvent(
+                        UUID.fromString(resultSet.getString("event_id")), resultSet.getString("tenant_id"),
+                        resultSet.getString("terminal_id"), UUID.fromString(resultSet.getString("message_id")),
+                        resultSet.getLong("local_seq_no"), DeviceEventType.valueOf(resultSet.getString("event_type")),
+                        resultSet.getInt("schema_version"), resultSet.getString("payload_json"),
+                        resultSet.getTimestamp("occurred_at").toInstant()), resultSet.getInt("attempts")),
+                Timestamp.from(now), Timestamp.from(now), limit);
+    }
+
+    public boolean claim(Pending pending, Instant now, int claimSeconds) {
+        return jdbc.update("UPDATE device_outbox SET attempts = ?, claimed_until = ?, update_time = ? "
+                        + "WHERE event_id = ? AND delivery_status = 'PENDING' AND attempts = ? "
+                        + "AND next_attempt_at <= ? AND (claimed_until IS NULL OR claimed_until <= ?)",
+                pending.attempts() + 1, Timestamp.from(now.plusSeconds(claimSeconds)), Timestamp.from(now),
+                pending.event().eventId().toString(), pending.attempts(), Timestamp.from(now), Timestamp.from(now)) == 1;
+    }
+
+    public boolean published(Pending pending, Instant now) {
+        return jdbc.update("UPDATE device_outbox SET delivery_status = 'PUBLISHED', published_at = ?, "
+                        + "claimed_until = NULL, last_error = NULL, update_time = ? "
+                        + "WHERE event_id = ? AND delivery_status = 'PENDING' AND attempts = ?",
+                Timestamp.from(now), Timestamp.from(now), pending.event().eventId().toString(), pending.attempts() + 1) == 1;
+    }
+
+    public boolean failed(Pending pending, Instant now, int retrySeconds, String status, String error) {
+        return jdbc.update("UPDATE device_outbox SET delivery_status = ?, next_attempt_at = ?, claimed_until = NULL, "
+                        + "last_error = ?, update_time = ? WHERE event_id = ? AND delivery_status = 'PENDING' "
+                        + "AND attempts = ?", status, Timestamp.from(now.plusSeconds(retrySeconds)), error,
+                Timestamp.from(now), pending.event().eventId().toString(), pending.attempts() + 1) == 1;
+    }
+
+    public record Pending(DeviceOutboxEvent event, int attempts) {
+    }
+}

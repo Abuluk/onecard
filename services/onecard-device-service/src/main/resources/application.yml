@@ -32,6 +32,15 @@ management:
       enabled: ${DEVICE_DB_ENABLED:false}
 onecard:
   device:
+    outbox:
+      enabled: ${DEVICE_OUTBOX_ENABLED:false}
+      namesrv-addr: ${DEVICE_ROCKETMQ_NAMESRV_ADDR:onecard-rocketmq-namesrv:9876}
+      consumption-topic: ${DEVICE_CONSUMPTION_TOPIC:onecard-device-consumption}
+      access-topic: ${DEVICE_ACCESS_TOPIC:onecard-device-access}
+      verification-topic: ${DEVICE_VERIFICATION_TOPIC:onecard-device-verification}
+      batch-size: ${DEVICE_OUTBOX_BATCH_SIZE:100}
+      manual-review-after: ${DEVICE_OUTBOX_MANUAL_REVIEW_AFTER:20}
+      poll-delay-ms: ${DEVICE_OUTBOX_POLL_DELAY_MS:100}
     protocol:
       enabled: false
       clock-skew-seconds: 120

@@ -1,0 +1,95 @@
+package com.onecard.device.service;
+
+import com.onecard.device.api.dto.DeviceEventType;
+import com.onecard.device.entity.DeviceOutboxEvent;
+import com.onecard.device.mapper.DeviceOutboxMapper;
+import com.onecard.device.mapper.DeviceOutboxMapper.Pending;
+import org.apache.rocketmq.client.producer.DefaultMQProducer;
+import org.apache.rocketmq.client.producer.SendStatus;
+import org.apache.rocketmq.common.message.Message;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.scheduling.annotation.Scheduled;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.List;
+
+public class DeviceOutboxRelay {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(DeviceOutboxRelay.class);
+    private static final int CLAIM_SECONDS = 60;
+    private static final int[] RETRY_SECONDS = {1, 2, 5, 10, 30};
+
+    private final DeviceOutboxMapper mapper;
+    private final DefaultMQProducer producer;
+    private final String consumptionTopic;
+    private final String accessTopic;
+    private final String verificationTopic;
+    private final int batchSize;
+    private final int manualReviewAfter;
+
+    public DeviceOutboxRelay(DeviceOutboxMapper mapper, DefaultMQProducer producer, String consumptionTopic,
+            String accessTopic, String verificationTopic, int batchSize, int manualReviewAfter, long pollDelayMs) {
+        if (batchSize < 1 || batchSize > 500 || manualReviewAfter < 1 || pollDelayMs < 10) {
+            throw new IllegalArgumentException("Device outbox settings are invalid");
+        }
+        this.mapper = mapper;
+        this.producer = producer;
+        this.consumptionTopic = consumptionTopic;
+        this.accessTopic = accessTopic;
+        this.verificationTopic = verificationTopic;
+        this.batchSize = batchSize;
+        this.manualReviewAfter = manualReviewAfter;
+    }
+
+    @Scheduled(fixedDelayString = "${onecard.device.outbox.poll-delay-ms:100}")
+    public void publishPending() {
+        Instant now = Instant.now();
+        List<Pending> pending = mapper.pending(batchSize, now);
+        for (Pending item : pending) {
+            if (!mapper.claim(item, now, CLAIM_SECONDS)) continue;
+            try {
+                publish(item.event());
+                if (!mapper.published(item, Instant.now())) {
+                    LOGGER.warn("Device outbox publish acknowledgement lost eventId={}", item.event().eventId());
+                }
+            } catch (Exception exception) {
+                int attempts = item.attempts() + 1;
+                String status = attempts >= manualReviewAfter ? "MANUAL_REVIEW" : "PENDING";
+                int delay = retrySeconds(attempts);
+                mapper.failed(item, Instant.now(), delay, status, exception.getClass().getSimpleName());
+                if ("MANUAL_REVIEW".equals(status)) {
+                    LOGGER.error("Device outbox event requires manual review eventId={} attempts={} errorType={}",
+                            item.event().eventId(), attempts, exception.getClass().getSimpleName());
+                } else {
+                    LOGGER.warn("Device outbox publish failed eventId={} attempts={} retryAfterSeconds={} errorType={}",
+                            item.event().eventId(), attempts, delay, exception.getClass().getSimpleName());
+                }
+            }
+        }
+    }
+
+    private void publish(DeviceOutboxEvent event) throws Exception {
+        String topic = switch (event.eventType()) {
+            case CONSUMPTION -> consumptionTopic;
+            case ACCESS -> accessTopic;
+            case VERIFICATION -> verificationTopic;
+        };
+        Message message = new Message(topic, event.eventType().name(), event.messageId().toString(),
+                event.payloadJson().getBytes(StandardCharsets.UTF_8));
+        message.setKeys(event.messageId().toString());
+        message.putUserProperty("tenantId", event.tenantId());
+        message.putUserProperty("terminalId", event.terminalId());
+        message.putUserProperty("localSeqNo", Long.toString(event.localSeqNo()));
+        message.putUserProperty("schemaVersion", Integer.toString(event.schemaVersion()));
+        var result = producer.send(message);
+        if (result == null || result.getSendStatus() != SendStatus.SEND_OK) {
+            throw new IllegalStateException("RocketMQ did not confirm the device event");
+        }
+    }
+
+    private static int retrySeconds(int attempts) {
+        return attempts <= RETRY_SECONDS.length ? RETRY_SECONDS[attempts - 1] : 60;
+    }
+}

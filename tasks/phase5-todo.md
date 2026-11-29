@@ -32,6 +32,7 @@
 - 任务 5 已实现心跳首个切片：heartbeat 与事件共用设备证书、ES256 JWS、时钟、nonce 和 tenant/terminal 校验；独立 inbox 对重复消息和重复序号去重，较旧序号以 STALE 持久化但不会回退连接快照，ONLINE/OFFLINE 按 90 秒默认窗口派生，管理入口可查询设备和连接状态。影子期望状态已实现 256 KiB 限制、规范化摘要、版本条件更新、幂等重放、并发设备行锁和事务审计，并接入命令的 `expectedShadowVersion` 比较；设备签名上报影子、报告序号/版本校验和报告审计仍未实现。
 - 已补充 `device_nonce` 过期窗口表和唯一约束；同租户/终端 nonce 重放返回 `DEVICE_REPLAY_DETECTED`，过期 nonce 会在新请求到达时清理。协议集成测试已覆盖重复 nonce。
 - 任务 6 已完成命令创建、签名轮询和确认首个完整协议切片：管理 API 仅在 registry flag 开启并通过 provisioning caller、scope 和租户匹配后可用；命令只接受 ACTIVE 设备，按设备行锁和版本游标事务化分配递增版本，以独立请求摘要实现同键重放/冲突，持久化命令和创建审计。设备轮询按版本游标返回有序命令并标记过期命令，确认校验命令版本、结果摘要、合法状态转换和设备证书签名，重复确认返回原结果，审计 ACKNOWLEDGED。`expectedShadowVersion` 已在当前 desired shadow 版本上校验并持久化；主动投递租约、后台超时扫描、取消、指数退避、DLQ 和跨实例恢复尚未实现。
+- 任务 7 已完成可靠投递首个切片：V6 创建 `device_outbox`，设备事件在 inbox 持久化同一事务写入 pending outbox；relay 按消费、访问、核验三类独立 topic 路由，使用 60 秒 claim 租约、`1s/2s/5s/10s/30s` 退避和次数阈值进入 `MANUAL_REVIEW`，RocketMQ producer 默认关闭且 namesrv/topic 全部由环境配置注入。真实 broker ACL/TLS、消费者组、DLQ 回放和 broker 故障演练仍未完成。
 - 最近验证：`.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service -am verify` 通过，60 项测试通过；`device-service.yaml` OpenAPI lint 通过，apigen 4 项测试通过，`git diff --check` 通过。设备服务集成库目前为 H2 MySQL 模式。
 - 尚未实现设备端真实 mTLS listener/证书链、证明后激活、连接超时后台审计/指标、签名影子上报及其序号/版本校验、命令主动投递租约和失败恢复、事件 outbox/RocketMQ、业务下游调用、监控告警、模拟器、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
 

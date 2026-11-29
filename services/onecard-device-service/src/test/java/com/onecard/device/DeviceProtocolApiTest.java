@@ -66,6 +66,7 @@ class DeviceProtocolApiTest {
     void setUp() throws Exception {
         jdbc.update("DELETE FROM device_command");
         jdbc.update("DELETE FROM device_command_sequence");
+        jdbc.update("DELETE FROM device_outbox");
         jdbc.update("DELETE FROM device_heartbeat");
         jdbc.update("DELETE FROM device_connection_state");
         jdbc.update("DELETE FROM device_inbox");
@@ -119,6 +120,8 @@ class DeviceProtocolApiTest {
                         .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("DEVICE_REPLAY_DETECTED"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox WHERE tenant_id = ? AND terminal_id = ?",
+                Integer.class, TENANT_ID, TERMINAL_ID)).isEqualTo(1);
     }
 
     @Test

@@ -7,6 +7,7 @@ import com.onecard.device.entity.StoredDeviceEvent;
 import com.onecard.device.mapper.DeviceCertificateMapper;
 import com.onecard.device.mapper.DeviceEventMapper;
 import com.onecard.device.mapper.DeviceNonceMapper;
+import com.onecard.device.mapper.DeviceOutboxMapper;
 import com.onecard.device.security.DeviceMessageVerificationService;
 import com.onecard.device.security.VerifiedDeviceMessage;
 import com.onecard.device.vo.DeviceEventReceiptStatus;
@@ -19,6 +20,7 @@ import java.security.cert.X509Certificate;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.UUID;
 
 @Service
 public class DeviceEventService {
@@ -26,16 +28,18 @@ public class DeviceEventService {
     private final DeviceEventMapper eventMapper;
     private final DeviceCertificateMapper certificateMapper;
     private final DeviceNonceMapper nonceMapper;
+    private final DeviceOutboxMapper outboxMapper;
     private final DeviceMessageVerificationService messageVerifier;
     private final Clock clock;
 
     public DeviceEventService(DeviceEventMapper eventMapper, DeviceCertificateMapper certificateMapper,
-            DeviceNonceMapper nonceMapper,
+            DeviceNonceMapper nonceMapper, DeviceOutboxMapper outboxMapper,
             DeviceMessageVerificationService messageVerifier,
             Clock clock) {
         this.eventMapper = eventMapper;
         this.certificateMapper = certificateMapper;
         this.nonceMapper = nonceMapper;
+        this.outboxMapper = outboxMapper;
         this.messageVerifier = messageVerifier;
         this.clock = clock;
     }
@@ -83,6 +87,9 @@ public class DeviceEventService {
             }
             throw new BizException("DEVICE_EVENT_CONFLICT", "Device event identity conflicts with stored data");
         }
+        outboxMapper.insert(new com.onecard.device.entity.DeviceOutboxEvent(UUID.randomUUID(), tenantId, terminalId,
+                event.messageId(), event.localSeqNo(), event.eventType(), event.schemaVersion(),
+                new String(rawBody, StandardCharsets.UTF_8), event.occurredAt().truncatedTo(ChronoUnit.MICROS)), now);
         if (event.localSeqNo() == nextExpected) eventMapper.advanceNextExpected(tenantId, terminalId,
                 nextExpected + 1, now);
         return receipt(stored, DeviceEventReceiptStatus.ACCEPTED, currentNextExpected(tenantId, terminalId));
