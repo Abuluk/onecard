@@ -1,0 +1,57 @@
+package com.onecard.device.controller;
+
+import com.onecard.common.exception.BizException;
+import com.onecard.common.result.Result;
+import com.onecard.device.dto.CreateDeviceCommandDTO;
+import com.onecard.device.service.DeviceCommandOutcome;
+import com.onecard.device.service.DeviceCommandService;
+import com.onecard.device.vo.DeviceCommandManagementVO;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands")
+@Validated
+public class DeviceCommandManagementController {
+
+    private final DeviceCommandService service;
+
+    public DeviceCommandManagementController(DeviceCommandService service) {
+        this.service = service;
+    }
+
+    @PostMapping
+    public ResponseEntity<Result<DeviceCommandManagementVO>> create(
+            @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @RequestHeader(value = "Idempotency-Key", required = false) @NotBlank @Size(min = 8, max = 128)
+            @Pattern(regexp = "^[A-Za-z0-9._:-]+$") String idempotencyKey,
+            @Valid @RequestBody CreateDeviceCommandDTO request) {
+        DeviceCommandOutcome outcome = service.create(tenantId, terminalId, idempotencyKey, request, callerClientId());
+        HttpStatus status = outcome.created() ? HttpStatus.CREATED : HttpStatus.OK;
+        return ResponseEntity.status(status).body(Result.success(outcome.command()));
+    }
+
+    private static String callerClientId() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication instanceof JwtAuthenticationToken jwtAuthentication) {
+            String clientId = jwtAuthentication.getToken().getClaimAsString("azp");
+            if (clientId != null && !clientId.isBlank()) return clientId;
+        }
+        throw new BizException("ACCESS_DENIED", "Device command caller identity is missing");
+    }
+}

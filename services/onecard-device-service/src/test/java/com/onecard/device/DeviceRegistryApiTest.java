@@ -90,6 +90,8 @@ class DeviceRegistryApiTest {
 
     @BeforeEach
     void clearRegistry() {
+        jdbc.update("DELETE FROM device_command");
+        jdbc.update("DELETE FROM device_command_sequence");
         jdbc.update("DELETE FROM device_management_operation");
         jdbc.update("DELETE FROM device_audit_event");
         jdbc.update("DELETE FROM device_certificate");
@@ -446,6 +448,70 @@ class DeviceRegistryApiTest {
                                 "onecard.device.registry.read"))))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void createsAndReplaysManagementCommandWithStableVersionAndIdempotency() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        String terminalId = "terminal-command-create";
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration(terminalId, fingerprint('9'))).andExpect(status().isCreated());
+        jdbc.update("UPDATE device_registry SET status = 'ACTIVE' WHERE tenant_id = ? AND terminal_id = ?",
+                "school-a", terminalId);
+        String path = "/api/device/management/v1/tenants/school-a/devices/" + terminalId + "/commands";
+        String body = "{\"commandType\":\"SYNC_CLOCK\",\"expiresAt\":\""
+                + Instant.now().plusSeconds(300) + "\",\"payload\":{\"epoch\":1}}";
+        mockMvc.perform(post(path).header("Authorization", bearer(token("school-a", "device-provisioner",
+                        "onecard.device.registry.read")))
+                        .header("Idempotency-Key", "command-create-001")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(path).header("Authorization", bearer(token("school-b", "device-provisioner",
+                        "onecard.device.registry.manage")))
+                        .header("Idempotency-Key", "command-create-001")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        MockHttpServletRequestBuilder create = post(path).header("Authorization", managementToken)
+                .header("Idempotency-Key", "command-create-001")
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+
+        mockMvc.perform(create).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.commandVersion").value(1))
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.payloadDigest").isString())
+                .andExpect(jsonPath("$.data.payload").doesNotExist());
+        String commandId = jdbc.queryForObject("SELECT command_id FROM device_command "
+                + "WHERE tenant_id = ? AND terminal_id = ? AND idempotency_key = ?",
+                String.class, "school-a", terminalId, "command-create-001");
+
+        mockMvc.perform(create).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.commandId").value(commandId))
+                .andExpect(jsonPath("$.data.commandVersion").value(1));
+
+        mockMvc.perform(post(path).header("Authorization", managementToken)
+                        .header("Idempotency-Key", "command-create-002")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.replace("\"epoch\":1", "\"epoch\":2")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.commandVersion").value(2));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_command WHERE tenant_id = ? AND terminal_id = ?",
+                Integer.class, "school-a", terminalId)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT next_command_version FROM device_command_sequence "
+                + "WHERE tenant_id = ? AND terminal_id = ?", Long.class, "school-a", terminalId)).isEqualTo(3L);
+
+        mockMvc.perform(post(path).header("Authorization", managementToken)
+                        .header("Idempotency-Key", "command-create-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.replace("\"epoch\":1", "\"epoch\":2")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT"));
+        mockMvc.perform(post(path).header("Authorization", managementToken)
+                        .header("Idempotency-Key", "command-create-shadow")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.replace("\"commandType\":\"SYNC_CLOCK\",",
+                                "\"commandType\":\"SYNC_CLOCK\",\"expectedShadowVersion\":0,")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_SHADOW_UNAVAILABLE"));
     }
 
     private org.springframework.test.web.servlet.ResultActions register(String path, String authorization, String body)

@@ -100,6 +100,14 @@ class DeviceRegistryDisabledByDefaultTest {
                                 + "\"certificateNotAfter\":\"2030-11-27T00:00:00Z\","
                                 + "\"reasonCode\":\"MAINTENANCE\"}"))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/device/management/v1/tenants/school-a/devices/terminal-disabled/commands")
+                        .header("Authorization", "Bearer " + token("device-provisioner",
+                                "onecard.device.registry.manage"))
+                        .header("Idempotency-Key", "command-disabled-device")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"commandType\":\"SYNC_CLOCK\","
+                                + "\"expiresAt\":\"2030-11-27T00:00:00Z\",\"payload\":{}}"))
+                .andExpect(status().isForbidden());
     }
 
     private static String token(String clientId, String scope) {

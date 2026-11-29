@@ -14,13 +14,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class DeviceRegistryMigrationTest {
 
     @Test
-    void createsRegistryAndAuditSchemaWithTenantAndCertificateUniqueness() {
+    void createsRegistryAndCommandSchemaWithTenantAndCertificateUniqueness() {
         String database = "device_registry_" + UUID.randomUUID().toString().replace("-", "");
         SingleConnectionDataSource dataSource = new SingleConnectionDataSource(
                 "jdbc:h2:mem:" + database + ";MODE=MySQL", "sa", "", true);
         try {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
             String fingerprint = "a".repeat(64);
@@ -41,6 +41,8 @@ class DeviceRegistryMigrationTest {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_nonce", Integer.class)).isZero();
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event", Integer.class)).isZero();
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_management_operation", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_command", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_command_sequence", Integer.class)).isZero();
         } finally {
             dataSource.destroy();
         }

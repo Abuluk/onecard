@@ -93,6 +93,67 @@ paths:
       x-onecard-error-codes:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device registry read is not authorized., trigger: Feature disabled, caller not allowlisted, required scope missing, or token tenant differs from the path., retryable: false}
         - {code: NOT_FOUND, httpStatus: 404, meaning: The device registry entry does not exist., trigger: No device matches the tenant and terminal identifiers., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands:
+    post:
+      operationId: createManagedDeviceCommand
+      summary: Create a versioned device command
+      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. Commands can be created only for ACTIVE devices. The command is persisted as PENDING and is not reported delivered until a later delivery workflow confirms it. expectedShadowVersion is rejected until the device shadow implementation is available. Command payloads are limited to 256 KiB and must not contain payment or access decisions.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable terminal identifier that receives the command.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Caller-generated key scoped to tenant and terminal. The same key and request returns the original command; different content returns 409.
+          schema: {type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}
+          example: clock-sync-canteen-03-20261129
+      requestBody:
+        required: true
+        description: Command type, expiry, optional shadow precondition, and bounded opaque command payload.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateDeviceCommandDTO'}
+            example: {commandType: SYNC_CLOCK, expiresAt: '2026-11-29T12:10:00Z', payload: {timeSource: server}}
+      responses:
+        '201':
+          description: The command was durably created in PENDING state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceCommandManagementResult'}
+              example: {code: SUCCESS, message: success, data: {commandId: ae8772ae-ce60-490f-b1db-26c90220bcfd, tenantId: school-main, terminalId: canteen-01-counter-03, commandType: SYNC_CLOCK, commandVersion: 1, expectedShadowVersion: null, expiresAt: '2026-11-29T12:10:00Z', payloadDigest: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc, status: PENDING, createdAt: '2026-11-29T12:00:00Z', updatedAt: '2026-11-29T12:00:00Z'}}
+        '200':
+          description: An identical idempotent retry returned the original command.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceCommandManagementResult'}
+              example: {code: SUCCESS, message: success, data: {commandId: ae8772ae-ce60-490f-b1db-26c90220bcfd, tenantId: school-main, terminalId: canteen-01-counter-03, commandType: SYNC_CLOCK, commandVersion: 1, expectedShadowVersion: null, expiresAt: '2026-11-29T12:10:00Z', payloadDigest: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc, status: PENDING, createdAt: '2026-11-29T12:00:00Z', updatedAt: '2026-11-29T12:00:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+      x-onecard-pagination: {applicable: false, description: Command creation returns one command record.}
+      x-onecard-idempotency: {mode: required, header: Idempotency-Key, description: Key is unique per tenant and terminal. The request digest includes command type, shadow precondition, normalized expiry and payload; an identical request returns the original command and different content returns 409.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device command management is not authorized., trigger: Feature disabled, caller not allowlisted, required scope missing, or tenant claim differs from the path., retryable: false}
+        - {code: DEVICE_STATE_CONFLICT, httpStatus: 409, meaning: Commands can be created only for ACTIVE devices., trigger: The device is REGISTERED, SUSPENDED or REVOKED., retryable: false}
+        - {code: DEVICE_SHADOW_UNAVAILABLE, httpStatus: 409, meaning: Shadow-based command preconditions are not available yet., trigger: expectedShadowVersion is supplied before the shadow implementation is enabled., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key already belongs to a different command request., trigger: The same key is reused with different content., retryable: false}
+        - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Command payload exceeds 256 KiB., trigger: Serialized payload is larger than the current bound., retryable: false}
   /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/suspend:
     post:
       operationId: suspendDevice
@@ -562,8 +623,39 @@ components:
         commandVersion: {type: integer, format: int64, minimum: 1, description: Monotonic per-device command cursor and acknowledgement version.}
         expectedShadowVersion: {type: integer, format: int64, minimum: 0, description: Optional device shadow version the command was created against.}
         expiresAt: {type: string, format: date-time, description: Command deadline after which a device must not apply it.}
-        payloadDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: Lowercase SHA-256 digest of the exact canonical command payload bytes.}
-        payload: {type: object, description: Opaque command-specific desired operation; it cannot carry a transaction decision or access authorization decision.}
+        payloadDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: Lowercase SHA-256 of compact UTF-8 JSON with object keys recursively sorted lexically and array order preserved.}
+        payload: {type: object, description: Opaque command-specific desired operation serialized as compact UTF-8 JSON with recursively sorted object keys; it cannot carry a transaction or access decision.}
+    CreateDeviceCommandDTO:
+      type: object
+      additionalProperties: false
+      required: [commandType, expiresAt, payload]
+      properties:
+        commandType: {type: string, pattern: '^[A-Z][A-Z0-9_.-]{0,63}$', description: Stable uppercase command kind interpreted by the device adapter.}
+        expectedShadowVersion: {type: integer, format: int64, minimum: 0, description: Optional non-negative shadow version precondition. Supplying it currently returns DEVICE_SHADOW_UNAVAILABLE until task 5 is implemented.}
+        expiresAt: {type: string, format: date-time, description: Future command deadline in RFC 3339 format.}
+        payload: {type: object, description: Opaque command-specific JSON object of at most 256 KiB. It must not contain payment or access decisions.}
+    DeviceCommandManagementVO:
+      type: object
+      required: [commandId, tenantId, terminalId, commandType, commandVersion, expiresAt, payloadDigest, status, createdAt, updatedAt]
+      properties:
+        commandId: {type: string, format: uuid, description: Stable identifier assigned to this command.}
+        tenantId: {type: string, description: Tenant namespace owning the command and target device.}
+        terminalId: {type: string, description: Stable target terminal identifier within the tenant.}
+        commandType: {type: string, description: Command kind interpreted by the device adapter.}
+        commandVersion: {type: integer, format: int64, minimum: 1, description: Monotonic per-device command version reserved transactionally at creation.}
+        expectedShadowVersion: {type: [integer, 'null'], format: int64, minimum: 0, description: Optional expected device shadow version.}
+        expiresAt: {type: string, format: date-time, description: Command deadline after which the device must not apply the command.}
+        payloadDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: Lowercase SHA-256 digest of compact UTF-8 JSON with object keys recursively sorted lexically and array order preserved. The payload itself is not returned.}
+        status: {type: string, enum: [PENDING, DISPATCHING, DELIVERED, AWAITING_ACK, ACKNOWLEDGED, RETRY_WAIT, CANCELLED, EXPIRED, FAILED, DEAD_LETTERED], description: Durable command lifecycle state. A newly created command is PENDING.}
+        createdAt: {type: string, format: date-time, description: Server time when the command was created.}
+        updatedAt: {type: string, format: date-time, description: Server time when the command record was last updated.}
+    DeviceCommandManagementResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the command was durably created or replayed.}
+        message: {type: string, description: Human-readable result message without internal details.}
+        data: {$ref: '#/components/schemas/DeviceCommandManagementVO', description: Created command metadata without its payload.}
     DeviceCommandBatchVO:
       type: object
       required: [commands, nextCommandVersion, hasMore]

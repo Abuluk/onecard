@@ -85,6 +85,9 @@ public class DeviceServiceSecurityConfiguration {
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/revoke",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/certificate-rotation")
                                 .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                        authorize.requestMatchers(HttpMethod.POST,
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands")
+                                .access(servicePermission("onecard.device.registry.manage", registryManagers));
                     }
                     if (internalReadEnabled) {
                         authorize.requestMatchers(HttpMethod.GET,

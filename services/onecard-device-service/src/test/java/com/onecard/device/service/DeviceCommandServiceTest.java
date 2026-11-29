@@ -1,0 +1,201 @@
+package com.onecard.device.service;
+
+import com.onecard.common.exception.BizException;
+import com.onecard.device.api.dto.DeviceCommandStatus;
+import com.onecard.device.api.dto.DeviceProtocol;
+import com.onecard.device.api.dto.DeviceStatus;
+import com.onecard.device.api.dto.DeviceType;
+import com.onecard.device.dto.CreateDeviceCommandDTO;
+import com.onecard.device.entity.DeviceCommandRecord;
+import com.onecard.device.entity.DeviceRecord;
+import com.onecard.device.mapper.DeviceAuditMapper;
+import com.onecard.device.mapper.DeviceCommandMapper;
+import com.onecard.device.mapper.DeviceRegistryMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.HexFormat;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class DeviceCommandServiceTest {
+
+    @Mock
+    private DeviceCommandMapper commandMapper;
+
+    @Mock
+    private DeviceRegistryMapper registryMapper;
+
+    @Mock
+    private DeviceAuditMapper auditMapper;
+
+    private DeviceCommandService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new DeviceCommandService(commandMapper, registryMapper, auditMapper, JsonMapper.builder().build());
+    }
+
+    @Test
+    void createsVersionedCommandForActiveDevice() throws Exception {
+        DeviceRecord device = device(DeviceStatus.ACTIVE);
+        when(registryMapper.findForUpdate("school-a", "terminal-a")).thenReturn(device);
+        when(commandMapper.findByIdempotencyKey("school-a", "terminal-a", "command-key-1")).thenReturn(null);
+        when(commandMapper.ensureVersionCursor("school-a", "terminal-a")).thenReturn(1L);
+
+        var outcome = service.create("school-a", "terminal-a", "command-key-1", request(), "provisioner");
+
+        assertThat(outcome.created()).isTrue();
+        assertThat(outcome.command().commandVersion()).isEqualTo(1L);
+        assertThat(outcome.command().status()).isEqualTo(DeviceCommandStatus.PENDING);
+        assertThat(outcome.command().payloadDigest()).hasSize(64);
+        ArgumentCaptor<DeviceCommandRecord> command = ArgumentCaptor.forClass(DeviceCommandRecord.class);
+        verify(commandMapper).insert(command.capture());
+        assertThat(command.getValue().createdBy()).isEqualTo("provisioner");
+        assertThat(command.getValue().requestDigest()).hasSize(64);
+        assertThat(command.getValue().commandVersion()).isEqualTo(1L);
+        verify(auditMapper).append("school-a", "terminal-a", "provisioner", "DEVICE_COMMAND_CREATED", "PENDING",
+                null, "{\"commandId\":\"" + command.getValue().commandId() + "\",\"commandVersion\":1,"
+                        + "\"payloadDigest\":\"" + command.getValue().payloadDigest() + "\"}");
+    }
+
+    @Test
+    void sameIdempotencyKeyReturnsOriginalCommandForSameRequest() throws Exception {
+        CreateDeviceCommandDTO request = new CreateDeviceCommandDTO("SYNC_CLOCK", null,
+                Instant.parse("2020-01-01T00:00:00Z"), JsonMapper.builder().build().readTree("{\"epoch\":1}"));
+        DeviceCommandRecord original = commandRecord(request, "command-key-2");
+        when(registryMapper.findForUpdate("school-a", "terminal-a")).thenReturn(device(DeviceStatus.SUSPENDED));
+        when(commandMapper.findByIdempotencyKey("school-a", "terminal-a", "command-key-2"))
+                .thenReturn(original);
+
+        var outcome = service.create("school-a", "terminal-a", "command-key-2", request, "provisioner");
+
+        assertThat(outcome.created()).isFalse();
+        assertThat(outcome.command().commandId()).isEqualTo(original.commandId());
+        verify(commandMapper, never()).insert(any());
+    }
+
+    @Test
+    void rejectsIdempotencyKeyReuseWithDifferentCommandContent() throws Exception {
+        DeviceCommandRecord original = commandRecord(request(), "command-key-3");
+        when(registryMapper.findForUpdate("school-a", "terminal-a")).thenReturn(device(DeviceStatus.ACTIVE));
+        when(commandMapper.findByIdempotencyKey("school-a", "terminal-a", "command-key-3"))
+                .thenReturn(original);
+        CreateDeviceCommandDTO changedRequest = new CreateDeviceCommandDTO("SYNC_CLOCK", null,
+                Instant.now().plusSeconds(300), JsonMapper.builder().build().readTree("{\"epoch\":2}"));
+
+        assertThatThrownBy(() -> service.create("school-a", "terminal-a", "command-key-3", changedRequest,
+                "provisioner"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("Idempotency");
+    }
+
+    @Test
+    void treatsReorderedJsonObjectPropertiesAsTheSameCommandContent() throws Exception {
+        Instant expiresAt = Instant.now().plusSeconds(300);
+        CreateDeviceCommandDTO originalRequest = new CreateDeviceCommandDTO("SYNC_CLOCK", null, expiresAt,
+                JsonMapper.builder().build().readTree("{\"epoch\":1,\"zone\":\"UTC\"}"));
+        CreateDeviceCommandDTO reorderedRequest = new CreateDeviceCommandDTO("SYNC_CLOCK", null, expiresAt,
+                JsonMapper.builder().build().readTree("{\"zone\":\"UTC\",\"epoch\":1}"));
+        DeviceCommandRecord original = commandRecord(originalRequest, "command-key-json-order");
+        when(registryMapper.findForUpdate("school-a", "terminal-a")).thenReturn(device(DeviceStatus.SUSPENDED));
+        when(commandMapper.findByIdempotencyKey("school-a", "terminal-a", "command-key-json-order"))
+                .thenReturn(original);
+
+        var outcome = service.create("school-a", "terminal-a", "command-key-json-order", reorderedRequest,
+                "provisioner");
+
+        assertThat(outcome.created()).isFalse();
+        assertThat(outcome.command().commandId()).isEqualTo(original.commandId());
+        verify(commandMapper, never()).insert(any());
+    }
+
+    @Test
+    void refusesCommandsForNonActiveDevices() throws Exception {
+        when(registryMapper.findForUpdate("school-a", "terminal-a")).thenReturn(device(DeviceStatus.SUSPENDED));
+
+        assertThatThrownBy(() -> service.create("school-a", "terminal-a", "command-key-4", request(),
+                "provisioner"))
+                .isInstanceOf(BizException.class);
+        verify(commandMapper, never()).insert(any());
+    }
+
+    @Test
+    void returnsNotFoundForUnknownDevice() throws Exception {
+        when(registryMapper.findForUpdate("school-a", "missing")).thenReturn(null);
+
+        assertThatThrownBy(() -> service.create("school-a", "missing", "command-key-5", request(), "provisioner"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("not found");
+        verify(commandMapper, never()).insert(any());
+    }
+
+    @Test
+    void rejectsShadowVersionUntilDeviceShadowIsAvailable() throws Exception {
+        when(registryMapper.findForUpdate("school-a", "terminal-a")).thenReturn(device(DeviceStatus.ACTIVE));
+        when(commandMapper.findByIdempotencyKey("school-a", "terminal-a", "command-key-shadow")).thenReturn(null);
+        CreateDeviceCommandDTO shadowCommand = new CreateDeviceCommandDTO("SYNC_CLOCK", 3L,
+                Instant.now().plusSeconds(300), JsonMapper.builder().build().readTree("{\"epoch\":1}"));
+
+        assertThatThrownBy(() -> service.create("school-a", "terminal-a", "command-key-shadow", shadowCommand,
+                "provisioner"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("shadow version");
+        verify(commandMapper, never()).ensureVersionCursor("school-a", "terminal-a");
+        verify(commandMapper, never()).insert(any());
+    }
+
+    @Test
+    void rejectsCommandPayloadLargerThan256KiB() throws Exception {
+        when(registryMapper.findForUpdate("school-a", "terminal-a")).thenReturn(device(DeviceStatus.ACTIVE));
+        CreateDeviceCommandDTO oversized = new CreateDeviceCommandDTO("SYNC_CLOCK", null,
+                Instant.now().plusSeconds(300), JsonMapper.builder().build()
+                        .readTree("{\"value\":\"" + "a".repeat(262144) + "\"}"));
+
+        assertThatThrownBy(() -> service.create("school-a", "terminal-a", "command-key-large", oversized,
+                "provisioner"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("256 KiB");
+        verify(commandMapper, never()).ensureVersionCursor("school-a", "terminal-a");
+        verify(commandMapper, never()).insert(any());
+    }
+
+    private static CreateDeviceCommandDTO request() throws Exception {
+        return new CreateDeviceCommandDTO("SYNC_CLOCK", null, Instant.now().plusSeconds(300),
+                JsonMapper.builder().build().readTree("{\"epoch\":1}"));
+    }
+
+    private static DeviceRecord device(DeviceStatus status) {
+        Instant now = Instant.parse("2026-11-27T00:00:00Z");
+        return new DeviceRecord("school-a", "terminal-a", DeviceType.CONSUMPTION, DeviceProtocol.HTTP_JSON,
+                "a".repeat(64), "01A4F0", Instant.parse("2030-11-27T00:00:00Z"), status, now, now);
+    }
+
+    private static DeviceCommandRecord commandRecord(CreateDeviceCommandDTO request, String idempotencyKey)
+            throws Exception {
+        String payload = JsonMapper.builder().build().writeValueAsString(request.payload());
+        Instant expiresAt = request.expiresAt().truncatedTo(ChronoUnit.MICROS);
+        String requestDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(("SYNC_CLOCK\0\0" + expiresAt + "\0" + payload).getBytes(StandardCharsets.UTF_8)));
+        return new DeviceCommandRecord("school-a", "terminal-a", UUID.randomUUID(), idempotencyKey,
+                "SYNC_CLOCK", 1, null, expiresAt,
+                "b".repeat(64), payload, DeviceCommandStatus.PENDING, "provisioner",
+                requestDigest, null, null, null, null, Instant.now(), Instant.now());
+    }
+}
