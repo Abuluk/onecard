@@ -44,6 +44,7 @@
 - 2026-11-30 新提交部署证据：`2264f91` 构建后的设备、交易镜像分别为 `sha256:21f501ea005386be0d06b90f2fbb6bea7c3398daded833667e64807532647ef8` 和 `sha256:58de7b2833354582e1be22dd883a2f8977c164e6ab1388414f8e987242c308dd`，两个容器健康且 actuator liveness/readiness 为 UP，镜像保留为 `phase5-2264f91`。
 - 2026-11-30 新提交回滚证据：将 `rollback-aa7c3c0` 旧镜像强制重建并确认设备、交易服务健康，再恢复 `phase5-2264f91` 并确认健康；RocketMQ NameServer/Broker 在回滚前后均健康，现有业务容器和数据卷保留。
 - 最近验证：`.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service -am verify` 通过，60 项测试通过；`device-service.yaml` OpenAPI lint 通过，apigen 4 项测试通过，`git diff --check` 通过。设备服务集成库目前为 H2 MySQL 模式。
+- 2026-11-30 最终验证：`.\mvnw.cmd --batch-mode --no-transfer-progress verify` 通过，19 个 Maven 模块成功；设备服务 68 项测试通过，交易服务现有测试通过，环境门禁跳过 32 项 Valkey、真实数据库、RocketMQ、Keycloak、故障注入和负载测试。apigen 4 项测试、5 份 OpenAPI lint、模拟器 `node --check` 和 `git diff --check` 均通过。
 - 尚未完成设备端真实 mTLS listener/证书链、证明后激活、连接超时后台审计/指标、跨消息类型统一序号、命令主动投递租约和失败恢复、访问/核验消费者、真实 broker ACL/TLS 与 DLQ 回放、监控告警触发恢复、模拟器真实端到端、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
 
 ## 开发任务
