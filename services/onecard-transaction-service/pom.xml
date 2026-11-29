@@ -10,6 +10,7 @@
         <dependency><groupId>com.onecard</groupId><artifactId>onecard-account-api</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.onecard</groupId><artifactId>onecard-risk-api</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.onecard</groupId><artifactId>onecard-transaction-api</artifactId><version>${project.version}</version></dependency>
+        <dependency><groupId>com.onecard</groupId><artifactId>onecard-device-api</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>
         <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-jdbc</artifactId></dependency>
         <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-flyway</artifactId></dependency>

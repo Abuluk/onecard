@@ -60,6 +60,11 @@ management:
       enabled: ${TRANSACTION_DB_ENABLED:false}
 onecard:
   transaction:
+    device-consumer:
+      enabled: ${TRANSACTION_DEVICE_CONSUMER_ENABLED:false}
+      namesrv-addr: ${TRANSACTION_ROCKETMQ_NAMESRV_ADDR:onecard-rocketmq-namesrv:9876}
+      consumer-group: ${TRANSACTION_DEVICE_CONSUMER_GROUP:onecard-transaction-device-consumption}
+      topic: ${TRANSACTION_DEVICE_CONSUMER_TOPIC:onecard-device-consumption}
     credit:
       allowed-clients: ${TRANSACTION_CREDIT_ALLOWED_CLIENTS:onecard-payment-adapter-to-transaction}
     recovery:

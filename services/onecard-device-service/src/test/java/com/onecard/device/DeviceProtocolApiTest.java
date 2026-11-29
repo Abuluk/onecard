@@ -311,12 +311,13 @@ class DeviceProtocolApiTest {
                 commandId.toString())).isEqualTo("ACKNOWLEDGED");
     }
 
-    private String eventBody(long localSeqNo, String marker) {
+    private String eventBody(long localSeqNo, String marker) throws Exception {
+        String payload = "{\"marker\":\"" + marker + "\"}";
         return "{\"messageId\":\"" + UUID.nameUUIDFromBytes(marker.getBytes(StandardCharsets.UTF_8))
                 + "\",\"schemaVersion\":1,\"localSeqNo\":" + localSeqNo
-                + ",\"payloadDigest\":\"" + "a".repeat(64)
+                + ",\"payloadDigest\":\"" + fingerprint(payload.getBytes(StandardCharsets.UTF_8))
                 + "\",\"issuedAt\":\"2026-11-27T02:00:00Z\",\"occurredAt\":\"2026-11-27T01:59:00Z\","
-                + "\"eventType\":\"CONSUMPTION\",\"payload\":{\"marker\":\"" + marker + "\"}}";
+                + "\"eventType\":\"CONSUMPTION\",\"payload\":" + payload + "}";
     }
 
     private String heartbeatBody(long localSeqNo, String marker, String firmwareVersion) {

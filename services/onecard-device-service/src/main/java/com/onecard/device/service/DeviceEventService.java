@@ -29,17 +29,19 @@ public class DeviceEventService {
     private final DeviceCertificateMapper certificateMapper;
     private final DeviceNonceMapper nonceMapper;
     private final DeviceOutboxMapper outboxMapper;
+    private final DevicePayloadCodec payloadCodec;
     private final DeviceMessageVerificationService messageVerifier;
     private final Clock clock;
 
     public DeviceEventService(DeviceEventMapper eventMapper, DeviceCertificateMapper certificateMapper,
             DeviceNonceMapper nonceMapper, DeviceOutboxMapper outboxMapper,
-            DeviceMessageVerificationService messageVerifier,
+            DevicePayloadCodec payloadCodec, DeviceMessageVerificationService messageVerifier,
             Clock clock) {
         this.eventMapper = eventMapper;
         this.certificateMapper = certificateMapper;
         this.nonceMapper = nonceMapper;
         this.outboxMapper = outboxMapper;
+        this.payloadCodec = payloadCodec;
         this.messageVerifier = messageVerifier;
         this.clock = clock;
     }
@@ -61,6 +63,10 @@ public class DeviceEventService {
         }
         if (!verified.messageId().equals(event.messageId()) || verified.localSeqNo() != event.localSeqNo()) {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Signed event identity differs from the request body");
+        }
+        String payloadDigest = payloadCodec.sha256(payloadCodec.canonicalJson(event.payload()));
+        if (!payloadDigest.equals(event.payloadDigest())) {
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Event payload digest does not match its payload");
         }
 
         StoredDeviceEvent existing = eventMapper.findByMessage(tenantId, terminalId, event.messageId());
