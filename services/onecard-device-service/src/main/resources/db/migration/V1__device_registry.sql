@@ -115,3 +115,17 @@ CREATE TABLE device_inbox (
 );
 
 CREATE INDEX idx_device_inbox_received ON device_inbox (tenant_id, terminal_id, received_at);
+
+CREATE TABLE device_nonce (
+    tenant_id VARCHAR(64) NOT NULL,
+    terminal_id VARCHAR(128) NOT NULL,
+    nonce VARCHAR(128) NOT NULL,
+    expires_at TIMESTAMP(6) NOT NULL,
+    create_time TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    update_time TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (tenant_id, terminal_id, nonce),
+    CONSTRAINT fk_device_nonce_registry FOREIGN KEY (tenant_id, terminal_id)
+        REFERENCES device_registry (tenant_id, terminal_id)
+);
+
+CREATE INDEX idx_device_nonce_expiry ON device_nonce (tenant_id, terminal_id, expires_at);

@@ -29,6 +29,7 @@
 - 已冻结事件、命令、确认信封与设备协议 OpenAPI；任务 4/6/7/8 仍负责协议实现、状态持久化和可靠投递，不把契约冻结误记为功能完成。
 - 任务 4 当前进度：已实现并测试独立的 ES256 JWS 校验器，覆盖方法/路径/租户/终端绑定、body SHA-256、±120 秒 issuedAt、128 bit nonce、messageId/localSeqNo 提取和非法算法拒绝；它尚未接入 HTTP listener、mTLS 证书链、nonce 持久化或序号数据库校验。
 - 任务 4 又完成协议入口首个可运行切片：协议 flag 默认关闭，开启测试 flag 后使用客户端 X509 证书指纹匹配 `ACTIVE` 设备，事件写入 `device_inbox`，本地序号游标写入 `device_event_sequence`，同消息重复返回原 receipt，异内容/异消息同序号返回 409，缺少证书返回 401，序号缺口保持可见。当前仍未完成真实 TLS listener、证书链/CA 校验、nonce 持久化、防重放窗口、签名算法生产配置和下游可靠投递。
+- 已补充 `device_nonce` 过期窗口表和唯一约束；同租户/终端 nonce 重放返回 `DEVICE_REPLAY_DETECTED`，过期 nonce 会在新请求到达时清理。协议集成测试已覆盖重复 nonce。
 - 尚未实现设备端 mTLS/签名/nonce/序号校验、证明后激活、旧证书重叠认证、连接/影子/命令、事件 outbox/inbox/RocketMQ、业务下游调用、监控告警、模拟器、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
 
 ## 开发任务

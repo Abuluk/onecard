@@ -349,6 +349,7 @@ paths:
       x-onecard-idempotency: {mode: natural, description: Tenant, terminal, localSeqNo and messageId identify the logical event. Same identity and payload digest returns the original receipt. Different digest or identity reuse returns 409.}
       x-onecard-error-codes:
         - {code: DEVICE_AUTHENTICATION_FAILED, httpStatus: 401, meaning: Device certificate, request signature, nonce, or timestamp is invalid., trigger: Certificate is unknown, expired, replaced, revoked, disabled, or the signed request freshness check fails., retryable: false}
+        - {code: DEVICE_REPLAY_DETECTED, httpStatus: 409, meaning: The device nonce was already used within the replay protection window., trigger: The same tenant, terminal, and nonce is submitted again before expiry., retryable: false}
         - {code: DEVICE_EVENT_CONFLICT, httpStatus: 409, meaning: Event identity was reused with different content or its local sequence conflicts., trigger: Existing messageId/localSeqNo is presented with a different digest or sequence., retryable: false}
         - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Device event body exceeds the 256 KiB limit., trigger: UTF-8 JSON request body is larger than the configured maximum., retryable: false}
         - {code: RATE_LIMITED, httpStatus: 429, meaning: Device request rate exceeds its current budget., trigger: More than 5 requests per second or a burst above 20 for one device., retryable: true}

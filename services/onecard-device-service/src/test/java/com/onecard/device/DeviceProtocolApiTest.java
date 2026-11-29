@@ -65,6 +65,7 @@ class DeviceProtocolApiTest {
     void setUp() throws Exception {
         jdbc.update("DELETE FROM device_inbox");
         jdbc.update("DELETE FROM device_event_sequence");
+        jdbc.update("DELETE FROM device_nonce");
         jdbc.update("DELETE FROM device_certificate");
         jdbc.update("DELETE FROM device_audit_event");
         jdbc.update("DELETE FROM device_management_operation");
@@ -107,6 +108,12 @@ class DeviceProtocolApiTest {
                         .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.receiptStatus").value("DUPLICATE"));
+        mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", nonce)
+                        .header("X-Device-Signature", signature)
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_REPLAY_DETECTED"));
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.onecard.device.api.dto.DeviceEventDTO;
 import com.onecard.device.dto.SubmitDeviceEventDTO;
 import com.onecard.device.entity.StoredDeviceEvent;
 import com.onecard.device.mapper.DeviceEventMapper;
+import com.onecard.device.mapper.DeviceNonceMapper;
 import com.onecard.device.security.DeviceMessageVerificationService;
 import com.onecard.device.security.VerifiedDeviceMessage;
 import com.onecard.device.vo.DeviceEventReceiptStatus;
@@ -22,12 +23,15 @@ import java.time.temporal.ChronoUnit;
 public class DeviceEventService {
 
     private final DeviceEventMapper eventMapper;
+    private final DeviceNonceMapper nonceMapper;
     private final DeviceMessageVerificationService messageVerifier;
     private final Clock clock;
 
-    public DeviceEventService(DeviceEventMapper eventMapper, DeviceMessageVerificationService messageVerifier,
+    public DeviceEventService(DeviceEventMapper eventMapper, DeviceNonceMapper nonceMapper,
+            DeviceMessageVerificationService messageVerifier,
             Clock clock) {
         this.eventMapper = eventMapper;
+        this.nonceMapper = nonceMapper;
         this.messageVerifier = messageVerifier;
         this.clock = clock;
     }
@@ -43,6 +47,10 @@ public class DeviceEventService {
                 "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId + "/events", tenantId, terminalId,
                 rawBody, nonce, compactJws, certificate.getPublicKey() instanceof java.security.interfaces.ECPublicKey key
                         ? key : throwUnsupportedCertificate());
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        if (!nonceMapper.record(tenantId, terminalId, nonce, now, now.plus(10, ChronoUnit.MINUTES))) {
+            throw new BizException("DEVICE_REPLAY_DETECTED", "Device nonce was already used");
+        }
         if (!verified.messageId().equals(event.messageId()) || verified.localSeqNo() != event.localSeqNo()) {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Signed event identity differs from the request body");
         }
@@ -57,7 +65,6 @@ public class DeviceEventService {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Local sequence was already used by another message");
         }
 
-        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         eventMapper.ensureSequence(tenantId, terminalId, now);
         long nextExpected = eventMapper.findNextExpectedForUpdate(tenantId, terminalId);
         StoredDeviceEvent stored = new StoredDeviceEvent(tenantId, terminalId, event.messageId(), event.localSeqNo(),
