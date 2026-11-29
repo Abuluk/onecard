@@ -25,14 +25,14 @@
 - 任务 2 证据：`onecard-device-api` 契约测试 4 项通过，覆盖事件信封、命令版本/影子版本、确认结果和状态枚举；`npm run api:lint --prefix tools/apigen -- docs/api/openapi/device-service.yaml` 通过。
 - 首个 `device-service.yaml` 尚无已提交旧版本可供兼容性 diff；当前工具只比较已提交合同的修改/删除，需在初始合同进入基线后执行后续兼容性 diff。
 - 任务 0/1 证据：全阶段规划已链接本计划和清单；前序遗留映射见计划第 2.2 节，阶段 3 容量门禁保留在本清单末尾。2026-11-27 本地工作区基线干净，Compose 将设备服务放在 `onecard-private` 且不映射宿主端口，debug override 仅发布到 `127.0.0.1`。测试服务器当前容器镜像为 `onecard-dev-onecard-device-service`，容器创建时间 2026-11-23，未发布宿主端口，早于本轮代码，不能作为本轮实现验证。
-- ADR-0015 已固定开发入口矩阵、256 KiB 单事件请求上限、5 秒请求时限、mTLS + ES256 开发签名、±120 秒请求时钟偏差、10 分钟 nonce 保留和每设备 5 RPS/突发 20 的开发限流值；这些协议限制尚未进入运行配置，须在任务 4 落实后测试。生产证书算法、全局限流、站点网络和真实厂商协议仍未批准。
+- ADR-0015 已固定开发入口矩阵、256 KiB 单事件请求上限、5 秒请求时限、mTLS + ES256 开发签名、±120 秒请求时钟偏差、10 分钟 nonce 保留和每设备 5 RPS/突发 20 的开发限流值；专用 8090 TLS listener、PKCS12 key/trust store 校验和设备级令牌桶限流已进入运行配置，默认关闭并有单测。真实证书链、TLS 握手和站点网络仍待测试服务器证书材料与网络验收。
 - 已冻结事件、命令、确认信封与设备协议 OpenAPI；任务 4/6/7/8 仍负责协议实现、状态持久化和可靠投递，不把契约冻结误记为功能完成。
 - 任务 4 当前进度：已实现并测试独立的 ES256 JWS 校验器，覆盖方法/路径/租户/终端绑定、body SHA-256、±120 秒 issuedAt、128 bit nonce、messageId/localSeqNo 提取和非法算法拒绝；它尚未接入 HTTP listener、mTLS 证书链、nonce 持久化或序号数据库校验。
-- 任务 4 又完成协议入口首个可运行切片：协议 flag 默认关闭，开启测试 flag 后使用客户端 X509 证书指纹匹配 `ACTIVE` 设备，事件写入 `device_inbox`，本地序号游标写入 `device_event_sequence`，同消息重复返回原 receipt，异内容/异消息同序号返回 409，缺少证书返回 401，序号缺口保持可见。当前仍未完成真实 TLS listener、证书链/CA 校验、nonce 持久化、防重放窗口、签名算法生产配置和下游可靠投递。
+- 任务 4 又完成协议入口运行切片：协议 flag 默认关闭，开启测试 flag 后使用客户端 X509 证书指纹匹配 `ACTIVE` 设备，事件写入 `device_inbox`，本地序号游标写入 `device_event_sequence`，同消息重复返回原 receipt，异内容/异消息同序号返回 409，缺少证书返回 401，序号缺口保持可见；专用 listener flag 开启时要求独立 8090 TLS 监听、TLS 1.2/1.3、PKCS12 server key store 和 client trust store，设备级 5 RPS/20 burst 令牌桶限流可独立开启。当前仍未完成测试服务器真实 TLS 握手、证书链/CA 联测、跨类型共享序号、签名算法生产配置和下游可靠投递。
 - 任务 5 已实现心跳首个切片：heartbeat 与事件共用设备证书、ES256 JWS、时钟、nonce 和 tenant/terminal 校验；独立 inbox 对重复消息和重复序号去重，较旧序号以 STALE 持久化但不会回退连接快照，ONLINE/OFFLINE 按 90 秒默认窗口派生，管理入口可查询设备和连接状态。影子期望状态已实现 256 KiB 限制、规范化摘要、版本条件更新、幂等重放、并发设备行锁和事务审计，并接入命令的 `expectedShadowVersion` 比较；设备签名上报影子、报告序号/版本校验和报告审计仍未实现。
 - 已补充 `device_nonce` 过期窗口表和唯一约束；同租户/终端 nonce 重放返回 `DEVICE_REPLAY_DETECTED`，过期 nonce 会在新请求到达时清理。协议集成测试已覆盖重复 nonce。
 - 任务 6 已完成命令创建、签名轮询和确认首个完整协议切片：管理 API 仅在 registry flag 开启并通过 provisioning caller、scope 和租户匹配后可用；命令只接受 ACTIVE 设备，按设备行锁和版本游标事务化分配递增版本，以独立请求摘要实现同键重放/冲突，持久化命令和创建审计。设备轮询按版本游标返回有序命令并标记过期命令，确认校验命令版本、结果摘要、合法状态转换和设备证书签名，重复确认返回原结果，审计 ACKNOWLEDGED。`expectedShadowVersion` 已在当前 desired shadow 版本上校验并持久化；主动投递租约、后台超时扫描、取消、指数退避、DLQ 和跨实例恢复尚未实现。
-- 最近验证：`.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service -am verify` 通过，59 项测试通过；`device-service.yaml` OpenAPI lint 通过，apigen 4 项测试通过，`git diff --check` 通过。设备服务集成库目前为 H2 MySQL 模式。
+- 最近验证：`.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service -am verify` 通过，60 项测试通过；`device-service.yaml` OpenAPI lint 通过，apigen 4 项测试通过，`git diff --check` 通过。设备服务集成库目前为 H2 MySQL 模式。
 - 尚未实现设备端真实 mTLS listener/证书链、证明后激活、连接超时后台审计/指标、签名影子上报及其序号/版本校验、命令主动投递租约和失败恢复、事件 outbox/RocketMQ、业务下游调用、监控告警、模拟器、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
 
 ## 开发任务

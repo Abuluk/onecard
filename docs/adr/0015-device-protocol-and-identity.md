@@ -42,7 +42,7 @@
 
 | 入口 | 当前/目标地址 | 身份与授权 | 网络/路由 | 默认 |
 |---|---|---|---|---|
-| 设备协议 v1 | 目标专用 TLS listener `8090`，`/api/device/v1/**`；当前尚未实现 | TLS 1.2 最低版本并优先 TLS 1.3；mTLS 设备证书指纹绑定 + JWS；租户和 terminal 从登记记录确认 | 不经过普通 Gateway；Compose 不发布 host port。正式站点 VPN/VLAN 和防火墙路径尚未验收 | 当前无路由；任务 4/13 实现时新增默认关闭的专用 flag |
+| 设备协议 v1 | 专用 TLS listener `8090`，`/api/device/v1/**`；由 `onecard.device.protocol.listener.enabled` 显式开启 | TLS 1.2 最低版本并优先 TLS 1.3；mTLS 设备证书指纹绑定 + JWS；租户和 terminal 从登记记录确认 | 不经过普通 Gateway；Compose 不发布 host port。正式站点 VPN/VLAN 和防火墙路径尚未验收 | 默认关闭；启用时必须提供独立 PKCS12 key/trust store 和密码 |
 | 管理 API | 当前服务端口 `8089`，`/api/device/management/v1/**` | OIDC issuer/audience、`onecard.device.registry.manage`、allowlisted `azp`、匹配 `tenant_id` | `onecard-private`；普通 Gateway 无路由；debug override 仅可绑定 `127.0.0.1` | `onecard.device.registry.enabled=false` |
 | 服务间登记查询 | 当前服务端口 `8089`，`/api/device/internal/v1/**` | OIDC issuer/audience、`onecard.device.registry.read`、allowlisted `azp`、匹配 `tenant_id` | `onecard-private`，不得经过用户 Gateway | `onecard.device.internal.registry-read.enabled=false` |
 | Actuator | 当前服务端口 `8089/actuator/{health,info,prometheus}` | 返回最少健康/指标信息，不返回配置、线程转储或用户数据 | 仅 `onecard-private`，不由 Gateway 转发或 host 发布；Categraf 在此私有网络抓取 | 应用默认暴露清单固定为 `health,info,prometheus` |
@@ -60,7 +60,7 @@ onecard:
         enabled: false
 ```
 
-设备协议 v1 的 body、时限、freshness、nonce 和速率上限是本 ADR 的实现约束，应用配置项将在任务 4 实现时落入 `application-{dev,test,prod}.yml`。在任务 4/13 完成独立 listener、入口矩阵负向测试和站点网络审查前，不允许打开设备协议 flag。
+设备协议 v1 的 body、时限、freshness、nonce 和速率上限是本 ADR 的实现约束，应用配置项已落入 `application.yml` 的环境变量映射。listener 和设备级令牌桶限流默认关闭，启用 listener 时必须同时配置 key/trust store，不能使用管理端口承载设备 TLS。
 
 ### 威胁模型与残余风险
 

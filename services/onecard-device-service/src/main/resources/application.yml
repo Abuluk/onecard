@@ -35,6 +35,19 @@ onecard:
     protocol:
       enabled: false
       clock-skew-seconds: 120
+      listener:
+        enabled: ${DEVICE_PROTOCOL_LISTENER_ENABLED:false}
+        port: ${DEVICE_PROTOCOL_PORT:8090}
+        key-store: ${DEVICE_PROTOCOL_KEY_STORE:}
+        key-store-password: ${DEVICE_PROTOCOL_KEY_STORE_PASSWORD:}
+        trust-store: ${DEVICE_PROTOCOL_TRUST_STORE:}
+        trust-store-password: ${DEVICE_PROTOCOL_TRUST_STORE_PASSWORD:}
+        store-type: ${DEVICE_PROTOCOL_STORE_TYPE:PKCS12}
+        key-alias: ${DEVICE_PROTOCOL_KEY_ALIAS:}
+      rate-limit:
+        enabled: ${DEVICE_PROTOCOL_RATE_LIMIT_ENABLED:false}
+        capacity: ${DEVICE_PROTOCOL_RATE_LIMIT_CAPACITY:20}
+        requests-per-second: ${DEVICE_PROTOCOL_RATE_LIMIT_RPS:5}
     registry:
       enabled: false
       certificate-overlap-seconds: ${DEVICE_CERTIFICATE_OVERLAP_SECONDS:300}
