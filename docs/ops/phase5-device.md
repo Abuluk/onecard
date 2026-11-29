@@ -1,0 +1,59 @@
+# Phase 5 Device Operations
+
+The development Compose project keeps the device service on `onecard-private`.
+It does not publish ports for device, management, database, or RocketMQ traffic.
+The device listener uses an internal 8090 connector only after a mounted key
+store, trust store, and explicit `DEVICE_PROTOCOL_LISTENER_ENABLED=true` are
+provided. Management remains on the private 8089 port.
+
+## Deploy
+
+Run the required Maven verification locally, then build the two changed service
+images through the remote Docker engine.
+
+```powershell
+.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service,services/onecard-transaction-service -am package
+$env:DOCKER_HOST = 'ssh://admin1@192.168.0.41'
+$env:COMPOSE_PROJECT_NAME = 'onecard-dev'
+docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml build onecard-device-service onecard-transaction-service
+docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml up -d --no-deps onecard-device-service onecard-transaction-service
+docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml ps onecard-device-service onecard-transaction-service
+```
+
+Enable `DEVICE_DB_ENABLED`, `DEVICE_OUTBOX_ENABLED`, and
+`TRANSACTION_DEVICE_CONSUMER_ENABLED` only after the OceanBase schema and
+RocketMQ profile are healthy. Keep listener certificates in an external Secret
+mount and set their file paths through environment variables. Do not put key
+material in Compose, Nacos, Git, or a Docker image.
+
+## Verify
+
+Check service health, migration version, private-network membership, and the
+absence of published ports before sending simulator traffic.
+
+```powershell
+docker compose --env-file .env --profile business-data --profile business-messaging -f deploy/monitoring/docker-compose.yml ps
+docker inspect onecard-dev-onecard-device-service-1 --format '{{json .NetworkSettings.Ports}}'
+docker exec onecard-dev-onecard-device-service-1 wget -q -O - http://127.0.0.1:8089/actuator/health
+```
+
+Run `node scripts/device-phase5-simulator.mjs` only with test certificates and
+synthetic payloads. Confirm Prometheus metrics are visible before enabling the
+N9E templates in `deploy/monitoring/n9e/`.
+
+## Rollback
+
+Record the previous image IDs before deployment. Roll back by restoring those
+image tags and restarting only the changed services. V6 and transaction V10
+are additive migrations and remain in place during application rollback.
+
+```powershell
+docker inspect onecard-dev-onecard-device-service-1 --format '{{.Image}}'
+docker inspect onecard-dev-onecard-transaction-service-1 --format '{{.Image}}'
+docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml up -d --no-deps onecard-device-service onecard-transaction-service
+```
+
+If event delivery is unsafe, set `DEVICE_OUTBOX_ENABLED=false` and
+`TRANSACTION_DEVICE_CONSUMER_ENABLED=false`, stop new device traffic, and keep
+the outbox/inbox rows for replay after the failure is understood. Never delete
+outbox, inbox, audit, or migration history as a rollback step.

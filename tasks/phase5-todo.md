@@ -35,6 +35,8 @@
 - 任务 7 已完成可靠投递首个切片：V6 创建 `device_outbox`，设备事件在 inbox 持久化同一事务写入 pending outbox；relay 按消费、访问、核验三类独立 topic 路由，使用 60 秒 claim 租约、`1s/2s/5s/10s/30s` 退避和次数阈值进入 `MANUAL_REVIEW`，RocketMQ producer 默认关闭且 namesrv/topic 全部由环境配置注入。真实 broker ACL/TLS、消费者组、DLQ 回放和 broker 故障演练仍未完成。
 - 任务 8 已完成消费事件首个下游切片：交易服务以独立 consumer group 订阅消费 topic，V10 inbox 按 messageId、payloadDigest 和确定性 operationId 去重，校验事件 payload 摘要和消费字段后调用既有交易编排；下游异常保留 RECEIVED 并返回 RocketMQ 重试，访问/核验消费者和真实下游 broker 演练仍未完成。设备服务不直接访问账户、交易或风控数据库。
 - 任务 9 已完成观测首个切片：设备请求按低基数 route/status/method 暴露 HTTP 计数，outbox 发布失败和 MANUAL_REVIEW 暴露独立计数；Categraf 已抓取 device-service，夜莺新增设备 dashboard 和默认停用的认证失败/outbox 告警模板。指标入库、告警触发恢复和脱敏运维查询仍待测试服务器演练。
+- 任务 10 已交付 `scripts/device-phase5-simulator.mjs`，支持多终端证书、心跳、三类事件、命令轮询确认、重复/乱序序号、延迟和签名失败；脚本通过 Node 语法检查，真实 TLS listener 和 broker 端到端运行仍待测试服务器证书/消息环境。
+- 任务 13 已补充 Compose feature flags、设备/交易服务 RocketMQ 配置、8090 listener 配置映射和 `docs/ops/phase5-device.md` 部署回滚 runbook；远程构建、迁移和回滚验证仍在本轮部署阶段执行。
 - 最近验证：`.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service -am verify` 通过，60 项测试通过；`device-service.yaml` OpenAPI lint 通过，apigen 4 项测试通过，`git diff --check` 通过。设备服务集成库目前为 H2 MySQL 模式。
 - 尚未实现设备端真实 mTLS listener/证书链、证明后激活、连接超时后台审计/指标、签名影子上报及其序号/版本校验、命令主动投递租约和失败恢复、访问/核验消费者、真实 broker ACL/TLS 与 DLQ 回放、监控告警、模拟器、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
 

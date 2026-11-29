@@ -1,0 +1,133 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import https from 'node:https';
+
+const baseUrl = required('BASE_URL').replace(/\/$/, '');
+const tenantId = required('TENANT_ID');
+const terminals = (process.env.TERMINAL_IDS ?? 'terminal-sim-01').split(',').map(value => value.trim()).filter(Boolean);
+const certificateFiles = (process.env.DEVICE_CERT_FILES ?? required('DEVICE_CERT_FILE')).split(',').map(value => value.trim());
+const keyFiles = (process.env.DEVICE_KEY_FILES ?? required('DEVICE_KEY_FILE')).split(',').map(value => value.trim());
+const caFile = process.env.DEVICE_CA_FILE;
+const delayMs = Number(process.env.SIMULATOR_DELAY_MS ?? '0');
+const runDuplicates = process.env.SIMULATOR_DUPLICATES !== 'false';
+const runStale = process.env.SIMULATOR_STALE !== 'false';
+const failSignature = process.env.SIMULATOR_INVALID_SIGNATURE === 'true';
+
+if (certificateFiles.length !== keyFiles.length || certificateFiles.length < 1) {
+  throw new Error('DEVICE_CERT_FILES and DEVICE_KEY_FILES must have the same non-zero number of entries');
+}
+
+function required(name) {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is required`);
+  return value;
+}
+
+function base64url(value) {
+  return Buffer.from(value).toString('base64url');
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function sha256(value) {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function nonce() {
+  return crypto.randomBytes(16).toString('base64url');
+}
+
+function messageId(terminalId, suffix) {
+  return crypto.createHash('sha256').update(`${terminalId}:${suffix}:${Date.now()}:${crypto.randomUUID()}`).digest('hex')
+    .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, '$1-$2-$3-$4-$5');
+}
+
+function sign(method, path, body, terminalId, id, seq, key) {
+  const header = base64url(JSON.stringify({ alg: 'ES256', typ: 'JWT' }));
+  const claims = {
+    method,
+    path,
+    tenantId,
+    terminalId,
+    messageId: id,
+    localSeqNo: seq,
+    issuedAt: new Date().toISOString(),
+    nonce: requestNonce,
+    bodyDigest: sha256(body)
+  };
+  const input = `${header}.${base64url(JSON.stringify(claims))}`;
+  const signer = crypto.createSign('SHA256');
+  signer.update(input);
+  const signature = signer.sign({ key, dsaEncoding: 'ieee-p1363' });
+  return `${input}.${signature.toString('base64url')}`;
+}
+
+function request(method, path, body, terminalId, cert, key) {
+  const url = new URL(path, baseUrl);
+  const rawBody = body ?? '';
+  let parsedBody = null;
+  try { parsedBody = rawBody ? JSON.parse(rawBody) : null; } catch { parsedBody = null; }
+  const id = parsedBody?.messageId ?? messageId(terminalId, `${method}:${path}`);
+  const seq = parsedBody?.localSeqNo ?? sequenceByTerminal.get(terminalId) + 1;
+  sequenceByTerminal.set(terminalId, Math.max(sequenceByTerminal.get(terminalId), seq));
+  requestNonce = nonce();
+  let signature = sign(method, `${url.pathname}${url.search}`, rawBody, terminalId, id, seq, key);
+  if (failSignature) signature = `${signature.slice(0, -1)}${signature.endsWith('A') ? 'B' : 'A'}`;
+  const agent = new https.Agent({ cert, key, ca: caFile ? fs.readFileSync(caFile) : undefined, rejectUnauthorized: process.env.DEVICE_TLS_INSECURE !== 'true' });
+  return new Promise((resolve, reject) => {
+    const req = https.request(url, {
+      method,
+      agent,
+      headers: { 'Content-Type': 'application/json', 'X-Device-Nonce': requestNonce, 'X-Device-Signature': signature }
+    }, response => {
+      let data = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => { data += chunk; });
+      response.on('end', () => resolve({ status: response.statusCode, body: data }));
+    });
+    req.on('error', reject);
+    if (rawBody) req.write(rawBody);
+    req.end();
+  });
+}
+
+async function runTerminal(terminalId, index) {
+  const cert = fs.readFileSync(certificateFiles[index % certificateFiles.length]);
+  const key = fs.readFileSync(keyFiles[index % keyFiles.length]);
+  const heartbeatPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/heartbeat`;
+  const eventPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/events`;
+  const commandPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/commands?afterVersion=0&limit=100`;
+  const heartbeat = { messageId: messageId(terminalId, 'heartbeat'), schemaVersion: 1, localSeqNo: 1, protocolVersion: 'HTTP_JSON_V1', firmwareVersion: process.env.FIRMWARE_VERSION ?? 'phase5-simulator' };
+  const heartbeatBody = canonical(heartbeat);
+  const eventPayload = process.env.CONSUMPTION_PAYLOAD_JSON ? JSON.parse(process.env.CONSUMPTION_PAYLOAD_JSON) : { simulator: true, terminalId };
+  const event = { messageId: messageId(terminalId, 'event'), schemaVersion: 1, localSeqNo: 2, payloadDigest: sha256(canonical(eventPayload)), issuedAt: new Date().toISOString(), occurredAt: new Date().toISOString(), eventType: process.env.EVENT_TYPE ?? 'CONSUMPTION', payload: eventPayload };
+  const eventBody = canonical(event);
+  console.log(JSON.stringify({ terminalId, heartbeat: await request('POST', heartbeatPath, heartbeatBody, terminalId, cert, key) }));
+  if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
+  const eventResult = await request('POST', eventPath, eventBody, terminalId, cert, key);
+  console.log(JSON.stringify({ terminalId, event: eventResult }));
+  if (runDuplicates) console.log(JSON.stringify({ terminalId, duplicate: await request('POST', eventPath, eventBody, terminalId, cert, key) }));
+  if (runStale) {
+    const stale = { ...event, messageId: messageId(terminalId, 'stale'), localSeqNo: 1 };
+    console.log(JSON.stringify({ terminalId, stale: await request('POST', eventPath, canonical(stale), terminalId, cert, key) }));
+  }
+  const commands = await request('GET', commandPath, '', terminalId, cert, key);
+  console.log(JSON.stringify({ terminalId, commands }));
+  const parsed = JSON.parse(commands.body || '{}');
+  for (const command of parsed.data?.commands ?? []) {
+    const ackPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/commands/${command.commandId}/acknowledgements`;
+    const resultPayload = { simulator: true, applied: true };
+    const ack = { commandVersion: command.commandVersion, result: 'APPLIED', resultDigest: sha256(canonical(resultPayload)), resultPayload, deviceReportedAt: new Date().toISOString() };
+    console.log(JSON.stringify({ terminalId, acknowledgement: await request('POST', ackPath, canonical(ack), terminalId, cert, key) }));
+  }
+}
+
+const sequenceByTerminal = new Map(terminals.map(terminal => [terminal, 0]));
+let requestNonce = '';
+await Promise.all(terminals.map(runTerminal));
