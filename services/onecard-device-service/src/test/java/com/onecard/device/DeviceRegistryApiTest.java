@@ -239,7 +239,7 @@ class DeviceRegistryApiTest {
                                 + "\"certificateNotAfter\":\"2031-11-27T00:00:00Z\","
                                 + "\"reasonCode\":\"MAINTENANCE\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("REGISTERED"));
+                .andExpect(jsonPath("$.data.status").value("SUSPENDED"));
 
         mockMvc.perform(post(devicePath + "/revoke").header("Authorization", managementToken)
                         .header("Idempotency-Key", "revoke-terminal-lifecycle-1")

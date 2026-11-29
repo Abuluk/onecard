@@ -14,9 +14,9 @@ import com.onecard.device.mapper.DeviceCertificateMapper;
 import com.onecard.device.mapper.DeviceManagementOperationMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -45,8 +45,12 @@ class DeviceRegistryServiceTest {
     @Mock
     private DeviceManagementOperationMapper operationMapper;
 
-    @InjectMocks
     private DeviceRegistryService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new DeviceRegistryService(registryMapper, auditMapper, certificateMapper, operationMapper, 300);
+    }
 
     @Test
     void suspendsAndPersistsTheOriginalOperationResult() {
@@ -100,13 +104,13 @@ class DeviceRegistryServiceTest {
     }
 
     @Test
-    void rotatesCertificateAndReturnsDeviceToRegisteredState() {
+    void rotatesActiveDeviceCertificateAndKeepsDeviceActiveForTheOverlapWindow() {
         DeviceRecord current = device(DeviceStatus.ACTIVE, fingerprint('d'));
         when(registryMapper.findForUpdate("school-a", "terminal-a")).thenReturn(current);
         when(operationMapper.find("school-a", "terminal-a", "rotate-key-1")).thenReturn(null);
         when(certificateMapper.fingerprintExists(fingerprint('e'))).thenReturn(false);
         when(certificateMapper.replaceCurrent(eq("school-a"), eq("terminal-a"), eq(fingerprint('d')),
-                any(Instant.class)))
+                any(Instant.class), any(Instant.class)))
                 .thenReturn(1);
         RotateDeviceCertificateDTO request = new RotateDeviceCertificateDTO(fingerprint('e'), "02B5A1",
                 Instant.parse("2031-11-27T00:00:00Z"), DeviceManagementReasonCode.MAINTENANCE);
@@ -114,11 +118,14 @@ class DeviceRegistryServiceTest {
         var result = service.rotateCertificate("school-a", "terminal-a", "rotate-key-1", request,
                 "device-provisioner");
 
-        assertThat(result.status()).isEqualTo(DeviceStatus.REGISTERED);
+        assertThat(result.status()).isEqualTo(DeviceStatus.ACTIVE);
         assertThat(result.certificateFingerprint()).isEqualTo(fingerprint('e'));
         verify(registryMapper).updateCertificate("school-a", "terminal-a", fingerprint('e'), "02B5A1",
-                request.certificateNotAfter(), DeviceStatus.REGISTERED, result.updatedAt());
-        verify(certificateMapper).replaceCurrent("school-a", "terminal-a", fingerprint('d'), result.updatedAt());
+                request.certificateNotAfter(), DeviceStatus.ACTIVE, result.updatedAt());
+        ArgumentCaptor<Instant> overlapUntil = ArgumentCaptor.forClass(Instant.class);
+        verify(certificateMapper).replaceCurrent(eq("school-a"), eq("terminal-a"), eq(fingerprint('d')),
+                overlapUntil.capture(), eq(result.updatedAt()));
+        assertThat(overlapUntil.getValue()).isEqualTo(result.updatedAt().plusSeconds(300));
         verify(certificateMapper).insertCurrent(any(DeviceRecord.class));
     }
 

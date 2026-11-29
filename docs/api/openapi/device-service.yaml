@@ -261,7 +261,7 @@ paths:
     post:
       operationId: rotateDeviceCertificate
       summary: Replace a registered device certificate
-      description: Enabled only when onecard.device.registry.enabled=true. Requires the provisioning client, management scope, and matching tenant claim. The old fingerprint immediately stops being current, remains reserved in certificate history, and cannot be rebound. The device returns to REGISTERED until a future proof-of-possession flow activates the replacement certificate. The operation is idempotent by Idempotency-Key.
+      description: Enabled only when onecard.device.registry.enabled=true. Requires the provisioning client, management scope, and matching tenant claim. For an ACTIVE device, the new certificate becomes current while the replaced certificate remains usable for at most 300 seconds by default, bounded by the old certificate expiry. SUSPENDED and REGISTERED devices remain unable to authenticate during this window. Replaced fingerprints remain reserved and cannot be rebound. The operation is idempotent by Idempotency-Key.
       tags: [Device registry management]
       security:
         - deviceServiceBearer: []
@@ -293,7 +293,7 @@ paths:
             example: {certificateFingerprint: 1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, certificateSerialNumber: 02B5A1, certificateNotAfter: '2028-11-27T00:00:00Z', reasonCode: MAINTENANCE}
       responses:
         '200':
-          description: The replacement certificate metadata is registered and awaits device proof of possession.
+          description: The replacement certificate is recorded and the prior lifecycle state is preserved. ACTIVE devices accept the replaced certificate only until the configured overlap deadline; SUSPENDED and REGISTERED devices remain unable to authenticate.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DeviceRegistryResult'}

@@ -17,6 +17,7 @@ import org.slf4j.MDC;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.beans.factory.annotation.Value;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -33,13 +34,19 @@ public class DeviceRegistryService {
     private final DeviceAuditMapper auditMapper;
     private final DeviceCertificateMapper certificateMapper;
     private final DeviceManagementOperationMapper operationMapper;
+    private final long certificateOverlapSeconds;
 
     public DeviceRegistryService(DeviceRegistryMapper registryMapper, DeviceAuditMapper auditMapper,
-            DeviceCertificateMapper certificateMapper, DeviceManagementOperationMapper operationMapper) {
+            DeviceCertificateMapper certificateMapper, DeviceManagementOperationMapper operationMapper,
+            @Value("${onecard.device.registry.certificate-overlap-seconds:300}") long certificateOverlapSeconds) {
+        if (certificateOverlapSeconds < 1 || certificateOverlapSeconds > 900) {
+            throw new IllegalArgumentException("Device certificate overlap must be between 1 and 900 seconds");
+        }
         this.registryMapper = registryMapper;
         this.auditMapper = auditMapper;
         this.certificateMapper = certificateMapper;
         this.operationMapper = operationMapper;
+        this.certificateOverlapSeconds = certificateOverlapSeconds;
     }
 
     @Transactional
@@ -123,12 +130,18 @@ public class DeviceRegistryService {
         }
 
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        Instant overlapUntil = now.plusSeconds(certificateOverlapSeconds);
+        if (current.certificateNotAfter().isBefore(overlapUntil)) {
+            overlapUntil = current.certificateNotAfter();
+        }
+        DeviceStatus rotatedStatus = current.status();
         DeviceRecord rotated = withCertificate(current, fingerprint, request.certificateSerialNumber(),
-                certificateNotAfter, DeviceStatus.REGISTERED, now);
+                certificateNotAfter, rotatedStatus, now);
         try {
             registryMapper.updateCertificate(tenantId, terminalId, fingerprint, request.certificateSerialNumber(),
-                    certificateNotAfter, DeviceStatus.REGISTERED, now);
-            if (certificateMapper.replaceCurrent(tenantId, terminalId, current.certificateFingerprint(), now) != 1) {
+                    certificateNotAfter, rotatedStatus, now);
+            if (certificateMapper.replaceCurrent(tenantId, terminalId, current.certificateFingerprint(), overlapUntil,
+                    now) != 1) {
                 throw new IllegalStateException("Current device certificate history is inconsistent");
             }
             certificateMapper.insertCurrent(rotated);
@@ -136,9 +149,10 @@ public class DeviceRegistryService {
             throw credentialConflict();
         }
         saveOperation(tenantId, terminalId, idempotencyKey, "ROTATE_CERTIFICATE", digest, rotated);
-        auditMapper.append(tenantId, terminalId, actorClientId, "DEVICE_CERTIFICATE_ROTATED", "REGISTERED",
+        auditMapper.append(tenantId, terminalId, actorClientId, "DEVICE_CERTIFICATE_ROTATED", rotatedStatus.name(),
                 MDC.get("traceId"), "{\"reasonCode\":\"" + request.reasonCode() + "\",\"previousFingerprint\":\""
-                        + current.certificateFingerprint() + "\",\"newFingerprint\":\"" + fingerprint + "\"}");
+                        + current.certificateFingerprint() + "\",\"newFingerprint\":\"" + fingerprint
+                        + "\",\"overlapUntil\":\"" + overlapUntil + "\"}");
         return toManagementVO(rotated);
     }
 

@@ -33,6 +33,7 @@ onecard:
   device:
     registry:
       enabled: ${ONECARD_DEVICE_REGISTRY_ENABLED:false}
+      certificate-overlap-seconds: ${DEVICE_CERTIFICATE_OVERLAP_SECONDS:300}
     internal:
       registry-read:
         enabled: ${ONECARD_DEVICE_INTERNAL_REGISTRY_READ_ENABLED:false}

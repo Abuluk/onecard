@@ -67,10 +67,14 @@ public class DeviceEventMapper {
                 nextExpected, Timestamp.from(now), tenantId, terminalId);
     }
 
-    public boolean currentCertificateMatches(String tenantId, String terminalId, String fingerprint) {
-        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM device_registry WHERE tenant_id = ? "
-                        + "AND terminal_id = ? AND certificate_fingerprint = ? AND status = 'ACTIVE'",
-                Integer.class, tenantId, terminalId, fingerprint);
+    public boolean currentCertificateMatches(String tenantId, String terminalId, String fingerprint, Instant now) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM device_registry r "
+                        + "JOIN device_certificate c ON c.tenant_id = r.tenant_id AND c.terminal_id = r.terminal_id "
+                        + "WHERE r.tenant_id = ? AND r.terminal_id = ? AND r.status = 'ACTIVE' "
+                        + "AND c.certificate_fingerprint = ? AND c.certificate_not_after > ? "
+                        + "AND ((c.lifecycle_status = 'CURRENT' AND r.certificate_fingerprint = c.certificate_fingerprint) "
+                        + "OR (c.lifecycle_status = 'REPLACED' AND c.overlap_until > ?))",
+                Integer.class, tenantId, terminalId, fingerprint, Timestamp.from(now), Timestamp.from(now));
         return count != null && count == 1;
     }
 

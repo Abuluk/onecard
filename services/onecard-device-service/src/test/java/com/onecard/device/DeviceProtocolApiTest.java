@@ -143,6 +143,47 @@ class DeviceProtocolApiTest {
                 .andExpect(jsonPath("$.code").value("DEVICE_AUTHENTICATION_FAILED"));
     }
 
+    @Test
+    void acceptsTheReplacedCertificateOnlyUntilItsOverlapDeadline() throws Exception {
+        Instant now = Instant.now();
+        String currentFingerprint = "f".repeat(64);
+        jdbc.update("UPDATE device_registry SET certificate_fingerprint = ?, certificate_serial_number = ? "
+                        + "WHERE tenant_id = ? AND terminal_id = ?",
+                currentFingerprint, "02B5A1", TENANT_ID, TERMINAL_ID);
+        jdbc.update("UPDATE device_certificate SET lifecycle_status = 'REPLACED', overlap_until = ?, update_time = ? "
+                        + "WHERE tenant_id = ? AND terminal_id = ? AND certificate_fingerprint = ?",
+                java.sql.Timestamp.from(now.plusSeconds(60)), java.sql.Timestamp.from(now),
+                TENANT_ID, TERMINAL_ID, certificateFingerprint);
+        jdbc.update("INSERT INTO device_certificate (certificate_fingerprint, tenant_id, terminal_id, "
+                        + "certificate_serial_number, certificate_not_after, lifecycle_status, create_time, update_time) "
+                        + "VALUES (?, ?, ?, '02B5A1', ?, 'CURRENT', ?, ?)",
+                currentFingerprint, TENANT_ID, TERMINAL_ID,
+                java.sql.Timestamp.from(Instant.parse("2031-11-27T00:00:00Z")),
+                java.sql.Timestamp.from(now), java.sql.Timestamp.from(now));
+
+        String firstBody = eventBody(1, "overlap-event-1");
+        String firstNonce = nonce("overlap-valid");
+        mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(firstBody)
+                        .header("X-Device-Nonce", firstNonce)
+                        .header("X-Device-Signature", sign(firstBody, firstNonce, messageId("overlap-event-1"), 1))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isAccepted());
+
+        jdbc.update("UPDATE device_certificate SET overlap_until = ?, update_time = ? "
+                        + "WHERE certificate_fingerprint = ?",
+                java.sql.Timestamp.from(Instant.now().minusSeconds(1)), java.sql.Timestamp.from(Instant.now()),
+                certificateFingerprint);
+        String expiredBody = eventBody(2, "overlap-event-2");
+        String expiredNonce = nonce("overlap-expired");
+        mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(expiredBody)
+                        .header("X-Device-Nonce", expiredNonce)
+                        .header("X-Device-Signature", sign(expiredBody, expiredNonce,
+                                messageId("overlap-event-2"), 2))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("DEVICE_AUTHENTICATION_FAILED"));
+    }
+
     private String eventBody(long localSeqNo, String marker) {
         return "{\"messageId\":\"" + UUID.nameUUIDFromBytes(marker.getBytes(StandardCharsets.UTF_8))
                 + "\",\"schemaVersion\":1,\"localSeqNo\":" + localSeqNo

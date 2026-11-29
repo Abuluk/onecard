@@ -39,15 +39,15 @@ public class DeviceEventService {
     @Transactional
     public DeviceEventReceiptVO submit(String tenantId, String terminalId, SubmitDeviceEventDTO event,
             byte[] rawBody, String nonce, String compactJws, X509Certificate certificate) {
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         String fingerprint = certificateFingerprint(certificate);
-        if (!eventMapper.currentCertificateMatches(tenantId, terminalId, fingerprint)) {
+        if (!eventMapper.currentCertificateMatches(tenantId, terminalId, fingerprint, now)) {
             throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device certificate is not active for this terminal");
         }
         VerifiedDeviceMessage verified = messageVerifier.verify("POST",
                 "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId + "/events", tenantId, terminalId,
                 rawBody, nonce, compactJws, certificate.getPublicKey() instanceof java.security.interfaces.ECPublicKey key
                         ? key : throwUnsupportedCertificate());
-        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         if (!nonceMapper.record(tenantId, terminalId, nonce, now, now.plus(10, ChronoUnit.MINUTES))) {
             throw new BizException("DEVICE_REPLAY_DETECTED", "Device nonce was already used");
         }

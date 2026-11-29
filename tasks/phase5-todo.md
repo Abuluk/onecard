@@ -17,7 +17,7 @@
 
 - 已实现设备登记和管理查询；新登记设备固定为 `REGISTERED`。证书指纹标准化为小写并全局唯一，登记自然键为 `tenantId + terminalId`，同内容重放返回原记录，不同内容返回冲突。
 - 管理和内部读取入口均默认关闭。开启后分别要求指定 scope、`azp` 调用方 allowlist、匹配的 `tenant_id`，并验证 JWT issuer、audience、签名和过期时间。
-- 已实现管理停用、吊销、证书历史和指纹轮换。所有管理写入要求 `Idempotency-Key`；数据库按设备锁定并持久化请求摘要与原结果，审计、证书历史和状态更新处于同一事务。指纹全局不可复用，吊销不可逆，轮换后的设备回到 `REGISTERED`。
+- 已实现管理停用、吊销、证书历史和指纹轮换。所有管理写入要求 `Idempotency-Key`；数据库按设备锁定并持久化请求摘要与原结果，审计、证书历史和状态更新处于同一事务。指纹全局不可复用，吊销不可逆；ACTIVE 设备轮换时新证书立即成为当前凭证，旧证书最多保留 300 秒认证重叠并受旧证书有效期约束，停用/吊销立即撤销重叠凭证。V3 迁移和 H2 空库/重跑测试已通过，OceanBase 实际迁移验证仍待完成。
 - 已新增设备注册、管理操作快照、审计、证书历史、事件 inbox 和序号游标的 Flyway 初始迁移，当前仅通过 H2 MySQL 兼容模式验证，尚无 OceanBase/MySQL 环境验证证据。
 - 当前代码证据：`services/onecard-device-service`、`apis/onecard-device-api`、`docs/api/openapi/device-service.yaml`、`docs/adr/0015-device-protocol-and-identity.md`。
 - 最近验证：设备模块 27 项测试通过；全量 `mvnw.cmd --batch-mode --no-transfer-progress verify` 通过；`npm test --prefix tools/apigen` 4 项通过；`npm run api:lint --prefix tools/apigen` 的 5 份 OpenAPI 均通过；`git diff --check` 通过。

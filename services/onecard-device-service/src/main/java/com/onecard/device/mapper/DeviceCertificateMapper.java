@@ -39,11 +39,13 @@ public class DeviceCertificateMapper {
                 Timestamp.from(device.updatedAt()), Timestamp.from(device.updatedAt()));
     }
 
-    public int replaceCurrent(String tenantId, String terminalId, String certificateFingerprint, Instant updatedAt) {
-        return jdbc.update("UPDATE device_certificate SET lifecycle_status = 'REPLACED', update_time = ? "
+    public int replaceCurrent(String tenantId, String terminalId, String certificateFingerprint,
+            Instant overlapUntil, Instant updatedAt) {
+        return jdbc.update("UPDATE device_certificate SET lifecycle_status = 'REPLACED', overlap_until = ?, "
+                        + "update_time = ? "
                         + "WHERE tenant_id = ? AND terminal_id = ? AND certificate_fingerprint = ? "
                         + "AND lifecycle_status = 'CURRENT'",
-                Timestamp.from(updatedAt), tenantId, terminalId, certificateFingerprint);
+                Timestamp.from(overlapUntil), Timestamp.from(updatedAt), tenantId, terminalId, certificateFingerprint);
     }
 
     public void revokeAll(String tenantId, String terminalId, Instant updatedAt) {
