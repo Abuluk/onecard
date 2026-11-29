@@ -156,6 +156,55 @@ paths:
         - {code: DEVICE_SHADOW_CONFLICT, httpStatus: 409, meaning: The desired shadow version does not match the supplied command precondition., trigger: expectedShadowVersion differs from the current desired version., retryable: false}
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key already belongs to a different command request., trigger: The same key is reused with different content., retryable: false}
         - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Command payload exceeds 256 KiB., trigger: Serialized payload is larger than the current bound., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/cancel:
+    post:
+      operationId: cancelManagedDeviceCommand
+      summary: Cancel a pending device command
+      description: Enabled only when onecard.device.registry.enabled=true. Requires the provisioning management scope and tenant binding. Cancellation is idempotent for an already cancelled command. Acknowledged, expired, failed and dead-lettered commands cannot be cancelled.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable target terminal identifier.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: commandId
+          in: path
+          required: true
+          description: Stable command identifier returned by command creation.
+          schema: {type: string, format: uuid}
+          example: ae8772ae-ce60-490f-b1db-26c90220bcfd
+      requestBody:
+        required: false
+        description: No request fields are required. An empty JSON object may be sent by clients that require a body.
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+            example: {}
+      responses:
+        '200':
+          description: The command was cancelled or was already cancelled.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceCommandManagementResult'}
+              example: {code: SUCCESS, message: success, data: {commandId: ae8772ae-ce60-490f-b1db-26c90220bcfd, tenantId: school-main, terminalId: canteen-01-counter-03, commandType: SYNC_CLOCK, commandVersion: 1, expectedShadowVersion: null, expiresAt: '2026-11-29T12:10:00Z', payloadDigest: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc, status: CANCELLED, createdAt: '2026-11-29T12:00:00Z', updatedAt: '2026-11-29T12:02:00Z'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: Cancellation returns one command record.}
+      x-onecard-idempotency: {mode: natural, description: commandId is the idempotency key. Repeating cancellation of a cancelled command returns the stored cancelled state.}
+      x-onecard-error-codes:
+        - {code: DEVICE_COMMAND_CONFLICT, httpStatus: 409, meaning: Command is no longer cancellable., trigger: The command was acknowledged, expired, failed, dead-lettered or its deadline passed., retryable: false}
   /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/connection:
     get:
       operationId: getManagedDeviceConnection
@@ -609,6 +658,73 @@ paths:
         - {code: DEVICE_EVENT_CONFLICT, httpStatus: 409, meaning: Event identity was reused with different content or its local sequence conflicts., trigger: Existing messageId/localSeqNo is presented with a different digest or sequence., retryable: false}
         - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Device event body exceeds the 256 KiB limit., trigger: UTF-8 JSON request body is larger than the configured maximum., retryable: false}
         - {code: RATE_LIMITED, httpStatus: 429, meaning: Device request rate exceeds its current budget., trigger: More than 5 requests per second or a burst above 20 for one device., retryable: true}
+  /api/device/v1/tenants/{tenantId}/devices/{terminalId}/shadow/reports:
+    post:
+      operationId: submitDeviceShadowReport
+      summary: Submit a signed device shadow report
+      description: Disabled until onecard.device.protocol.enabled=true is approved. Requires mutual TLS, an ACTIVE device certificate bound to the tenant and terminal path, and an ES256 JWS over the exact request. Reported versions are monotonic per device and cannot exceed the latest desired version. Older reports are retained as STALE and cannot overwrite a newer state. The report only carries device state and cannot carry transaction or access decisions.
+      tags: [Device protocol]
+      security:
+        - deviceMutualTLS: []
+          deviceMessageSignature: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant identity bound to the current device certificate.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable terminal identity bound to the current device certificate.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: X-Device-Nonce
+          in: header
+          required: true
+          description: At least 128 bits of unique base64url data retained for replay detection.
+          schema: {type: string, minLength: 22, maxLength: 128}
+          example: 1nV4Jx87fmzP_d5FYZ4PR0v2
+        - name: X-Device-Signature
+          in: header
+          required: true
+          description: Compact ES256 JWS binding the method, path, nonce, freshness and exact body digest.
+          schema: {type: string, minLength: 32, maxLength: 8192}
+          example: eyJhbGciOiJFUzI1NiJ9.shadow-report-signature
+      requestBody:
+        required: true
+        description: Versioned device state report. Retries retain messageId, localSeqNo and state while using a fresh nonce.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeviceShadowReportDTO'}
+            example: {messageId: caa57c8c-757a-4ed4-8382-57a79af02854, schemaVersion: 1, localSeqNo: 43, reportedVersion: 12, reportedState: {firmwareVersion: 2026.11.1, clockSynchronized: true}}
+      responses:
+        '200':
+          description: The report was duplicate or stale and did not replace the current state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceShadowReportResult'}
+              example: {code: SUCCESS, message: success, data: {messageId: caa57c8c-757a-4ed4-8382-57a79af02854, localSeqNo: 43, reportedVersion: 12, reportedDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, receiptStatus: STALE}}
+        '202':
+          description: The report was durably accepted and became the current reported state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceShadowReportResult'}
+              example: {code: SUCCESS, message: success, data: {messageId: caa57c8c-757a-4ed4-8382-57a79af02854, localSeqNo: 43, reportedVersion: 12, reportedDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, receiptStatus: ACCEPTED}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/DeviceAuthenticationError'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+      x-onecard-pagination: {applicable: false, description: One durable shadow report receipt is returned per request.}
+      x-onecard-idempotency: {mode: natural, description: Tenant, terminal, messageId and localSeqNo identify the report. Same content returns the original receipt.}
+      x-onecard-error-codes:
+        - {code: DEVICE_AUTHENTICATION_FAILED, httpStatus: 401, meaning: Device identity or signed request is invalid., trigger: Certificate, signature, timestamp, nonce or tenant binding fails., retryable: false}
+        - {code: DEVICE_REPLAY_DETECTED, httpStatus: 409, meaning: The signed nonce was already used., trigger: The same nonce is submitted again within the replay window., retryable: false}
+        - {code: DEVICE_SHADOW_CONFLICT, httpStatus: 409, meaning: The report identity, sequence or version conflicts with a stored report., trigger: A message or sequence is reused with different content or a concurrent newer version wins., retryable: false}
+        - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Reported state exceeds the 256 KiB limit., trigger: Canonical UTF-8 state JSON exceeds the configured maximum., retryable: false}
+        - {code: RATE_LIMITED, httpStatus: 429, meaning: Device request rate exceeds its current budget., trigger: The device exceeds its configured token bucket., retryable: true}
   /api/device/v1/tenants/{tenantId}/devices/{terminalId}/commands:
     get:
       operationId: pollDeviceCommands
@@ -894,6 +1010,32 @@ components:
         connectionStatus: {type: string, enum: [UNKNOWN, ONLINE, OFFLINE], description: Connection status derived from the last authenticated heartbeat and configured timeout.}
         lastLocalSeqNo: {type: integer, format: int64, minimum: 0, description: Sequence currently stored in the connection snapshot.}
         lastHeartbeatAt: {type: [string, 'null'], format: date-time, description: Server receipt time of the latest accepted heartbeat.}
+    DeviceShadowReportDTO:
+      type: object
+      additionalProperties: false
+      required: [messageId, schemaVersion, localSeqNo, reportedVersion, reportedState]
+      properties:
+        messageId: {type: string, format: uuid, description: Stable identity reused for a logical retry.}
+        schemaVersion: {type: integer, enum: [1], description: Shadow report schema version supported by this endpoint.}
+        localSeqNo: {type: integer, format: int64, minimum: 1, description: Positive device report sequence.}
+        reportedVersion: {type: integer, format: int64, minimum: 1, description: Monotonic device shadow version observed from the desired state.}
+        reportedState: {type: object, description: Canonical device state object of at most 256 KiB without transaction or access decisions.}
+    DeviceShadowReportReceiptVO:
+      type: object
+      required: [messageId, localSeqNo, reportedVersion, reportedDigest, receiptStatus]
+      properties:
+        messageId: {type: string, format: uuid, description: Durable report identity.}
+        localSeqNo: {type: integer, format: int64, minimum: 1, description: Device report sequence.}
+        reportedVersion: {type: integer, format: int64, minimum: 1, description: Reported shadow version.}
+        reportedDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 of canonical reportedState JSON.}
+        receiptStatus: {type: string, enum: [ACCEPTED, DUPLICATE, STALE], description: Durable report processing outcome.}
+    DeviceShadowReportResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: 'Result code. SUCCESS indicates a report was accepted, replayed or retained as stale.'}
+        message: {type: string, description: Human-readable result message without internal details.}
+        data: {$ref: '#/components/schemas/DeviceShadowReportReceiptVO', description: Report receipt.}
     DeviceConnectionVO:
       type: object
       required: [tenantId, terminalId, deviceStatus, connectionStatus, lastLocalSeqNo, checkedAt]

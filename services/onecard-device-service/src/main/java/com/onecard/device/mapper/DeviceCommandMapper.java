@@ -60,6 +60,21 @@ public class DeviceCommandMapper {
                 tenantId, terminalId, commandId.toString());
     }
 
+    public int cancel(UUID commandId, String tenantId, String terminalId, Instant updatedAt) {
+        return jdbc.update("UPDATE device_command SET status = 'CANCELLED', update_time = ? "
+                        + "WHERE tenant_id = ? AND terminal_id = ? AND command_id = ? "
+                        + "AND status IN ('PENDING', 'DISPATCHING', 'DELIVERED', 'AWAITING_ACK', 'RETRY_WAIT') "
+                        + "AND expires_at > ?",
+                Timestamp.from(updatedAt), tenantId, terminalId, commandId.toString(), Timestamp.from(updatedAt));
+    }
+
+    public int expireDue(Instant now) {
+        return jdbc.update("UPDATE device_command SET status = 'EXPIRED', update_time = ? "
+                        + "WHERE expires_at <= ? "
+                        + "AND status IN ('PENDING', 'DISPATCHING', 'DELIVERED', 'AWAITING_ACK', 'RETRY_WAIT')",
+                Timestamp.from(now), Timestamp.from(now));
+    }
+
     public long ensureVersionCursor(String tenantId, String terminalId) {
         try {
             jdbc.update("INSERT INTO device_command_sequence (tenant_id, terminal_id, next_command_version, "

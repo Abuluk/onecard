@@ -46,6 +46,14 @@ public class DeviceCommandManagementController {
         return ResponseEntity.status(status).body(Result.success(outcome.command()));
     }
 
+    @PostMapping("/{commandId}/cancel")
+    public Result<DeviceCommandManagementVO> cancel(
+            @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @PathVariable java.util.UUID commandId) {
+        return Result.success(service.cancel(tenantId, terminalId, commandId, callerClientId()));
+    }
+
     private static String callerClientId() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication instanceof JwtAuthenticationToken jwtAuthentication) {

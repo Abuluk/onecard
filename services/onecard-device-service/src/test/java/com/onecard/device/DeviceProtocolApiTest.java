@@ -67,6 +67,9 @@ class DeviceProtocolApiTest {
         jdbc.update("DELETE FROM device_command");
         jdbc.update("DELETE FROM device_command_sequence");
         jdbc.update("DELETE FROM device_outbox");
+        jdbc.update("DELETE FROM device_shadow_report");
+        jdbc.update("DELETE FROM device_shadow_operation");
+        jdbc.update("DELETE FROM device_shadow");
         jdbc.update("DELETE FROM device_heartbeat");
         jdbc.update("DELETE FROM device_connection_state");
         jdbc.update("DELETE FROM device_inbox");
@@ -214,6 +217,45 @@ class DeviceProtocolApiTest {
                                 messageId("heartbeat-without-cert"), 1)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("DEVICE_AUTHENTICATION_FAILED"));
+    }
+
+    @Test
+    void acceptsAndDeduplicatesSignedShadowReports() throws Exception {
+        String reportPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID
+                + "/shadow/reports";
+        String desiredState = "{\"clockSynchronized\":true}";
+        jdbc.update("INSERT INTO device_shadow (tenant_id, terminal_id, desired_version, desired_state_json, "
+                        + "desired_digest, desired_updated_at, reported_version, reported_state_json, reported_digest, "
+                        + "create_time, update_time) VALUES (?, ?, 1, ?, ?, CURRENT_TIMESTAMP(6), 0, '{}', ?, "
+                        + "CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))",
+                TENANT_ID, TERMINAL_ID, desiredState, fingerprint(desiredState.getBytes(StandardCharsets.UTF_8)),
+                fingerprint("{}".getBytes(StandardCharsets.UTF_8)));
+        String body = "{\"messageId\":\"" + messageId("shadow-report-1")
+                + "\",\"schemaVersion\":1,\"localSeqNo\":4,\"reportedVersion\":1,"
+                + "\"reportedState\":{\"clockSynchronized\":true}}";
+        String firstNonce = nonce("shadow-report-first");
+        mockMvc.perform(post(reportPath).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", firstNonce)
+                        .header("X-Device-Signature", sign(reportPath, body, firstNonce,
+                                messageId("shadow-report-1"), 4))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.receiptStatus").value("ACCEPTED"))
+                .andExpect(jsonPath("$.data.reportedVersion").value(1));
+
+        String retryNonce = nonce("shadow-report-retry");
+        mockMvc.perform(post(reportPath).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", retryNonce)
+                        .header("X-Device-Signature", sign(reportPath, body, retryNonce,
+                                messageId("shadow-report-1"), 4))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.receiptStatus").value("DUPLICATE"));
+
+        assertThat(jdbc.queryForObject("SELECT reported_version FROM device_shadow WHERE tenant_id = ? "
+                + "AND terminal_id = ?", Long.class, TENANT_ID, TERMINAL_ID)).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_shadow_report WHERE tenant_id = ? "
+                + "AND terminal_id = ?", Integer.class, TENANT_ID, TERMINAL_ID)).isEqualTo(1);
     }
 
     @Test

@@ -102,16 +102,20 @@ async function runTerminal(terminalId, index) {
   const key = fs.readFileSync(keyFiles[index % keyFiles.length]);
   const heartbeatPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/heartbeat`;
   const eventPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/events`;
+  const shadowReportPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/shadow/reports`;
   const commandPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/commands?afterVersion=0&limit=100`;
   const heartbeat = { messageId: messageId(terminalId, 'heartbeat'), schemaVersion: 1, localSeqNo: 1, protocolVersion: 'HTTP_JSON_V1', firmwareVersion: process.env.FIRMWARE_VERSION ?? 'phase5-simulator' };
   const heartbeatBody = canonical(heartbeat);
   const eventPayload = process.env.CONSUMPTION_PAYLOAD_JSON ? JSON.parse(process.env.CONSUMPTION_PAYLOAD_JSON) : { simulator: true, terminalId };
   const event = { messageId: messageId(terminalId, 'event'), schemaVersion: 1, localSeqNo: 2, payloadDigest: sha256(canonical(eventPayload)), issuedAt: new Date().toISOString(), occurredAt: new Date().toISOString(), eventType: process.env.EVENT_TYPE ?? 'CONSUMPTION', payload: eventPayload };
   const eventBody = canonical(event);
+  const shadowReport = { messageId: messageId(terminalId, 'shadow-report'), schemaVersion: 1, localSeqNo: 3, reportedVersion: 1, reportedState: { simulator: true, firmwareVersion: heartbeat.firmwareVersion } };
+  const shadowReportBody = canonical(shadowReport);
   console.log(JSON.stringify({ terminalId, heartbeat: await request('POST', heartbeatPath, heartbeatBody, terminalId, cert, key) }));
   if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
   const eventResult = await request('POST', eventPath, eventBody, terminalId, cert, key);
   console.log(JSON.stringify({ terminalId, event: eventResult }));
+  console.log(JSON.stringify({ terminalId, shadowReport: await request('POST', shadowReportPath, shadowReportBody, terminalId, cert, key) }));
   if (runDuplicates) console.log(JSON.stringify({ terminalId, duplicate: await request('POST', eventPath, eventBody, terminalId, cert, key) }));
   if (runStale) {
     const stale = { ...event, messageId: messageId(terminalId, 'stale'), localSeqNo: 1 };

@@ -205,6 +205,50 @@ class DeviceCommandServiceTest {
         verify(commandMapper, never()).insert(any());
     }
 
+    @Test
+    void cancelsPendingCommandIdempotently() throws Exception {
+        DeviceCommandRecord original = commandRecord(request(), "command-key-cancel");
+        when(commandMapper.findByCommandIdForUpdate("school-a", "terminal-a", original.commandId()))
+                .thenReturn(original);
+        when(commandMapper.cancel(eq(original.commandId()), eq("school-a"), eq("terminal-a"), any())).thenReturn(1);
+
+        var cancelled = service.cancel("school-a", "terminal-a", original.commandId(), "provisioner");
+
+        assertThat(cancelled.status()).isEqualTo(DeviceCommandStatus.CANCELLED);
+        verify(auditMapper).append(eq("school-a"), eq("terminal-a"), eq("provisioner"),
+                eq("DEVICE_COMMAND_CANCELLED"), eq("CANCELLED"), eq((String) null), any());
+    }
+
+    @Test
+    void returnsCancelledCommandWithoutChangingItOnRetry() throws Exception {
+        DeviceCommandRecord original = new DeviceCommandRecord("school-a", "terminal-a", UUID.randomUUID(),
+                "command-key-cancelled", "SYNC_CLOCK", 1, null, Instant.now().plusSeconds(300),
+                "b".repeat(64), "{}", DeviceCommandStatus.CANCELLED, "provisioner", "c".repeat(64),
+                null, null, null, null, Instant.now(), Instant.now());
+        when(commandMapper.findByCommandIdForUpdate("school-a", "terminal-a", original.commandId()))
+                .thenReturn(original);
+
+        var cancelled = service.cancel("school-a", "terminal-a", original.commandId(), "provisioner");
+
+        assertThat(cancelled.status()).isEqualTo(DeviceCommandStatus.CANCELLED);
+        verify(commandMapper, never()).cancel(any(), any(), any(), any());
+    }
+
+    @Test
+    void refusesCancellationAfterAcknowledgement() throws Exception {
+        DeviceCommandRecord original = new DeviceCommandRecord("school-a", "terminal-a", UUID.randomUUID(),
+                "command-key-acknowledged", "SYNC_CLOCK", 1, null, Instant.now().plusSeconds(300),
+                "b".repeat(64), "{}", DeviceCommandStatus.ACKNOWLEDGED, "provisioner", "c".repeat(64),
+                com.onecard.device.api.dto.DeviceCommandAckResult.APPLIED, "d".repeat(64), "{}", Instant.now(),
+                Instant.now(), Instant.now());
+        when(commandMapper.findByCommandIdForUpdate("school-a", "terminal-a", original.commandId()))
+                .thenReturn(original);
+
+        assertThatThrownBy(() -> service.cancel("school-a", "terminal-a", original.commandId(), "provisioner"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("no longer cancellable");
+    }
+
     private static CreateDeviceCommandDTO request() throws Exception {
         return new CreateDeviceCommandDTO("SYNC_CLOCK", null, Instant.now().plusSeconds(300),
                 JsonMapper.builder().build().readTree("{\"epoch\":1}"));

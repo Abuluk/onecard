@@ -4,18 +4,22 @@ import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
 import com.onecard.device.dto.DeviceHeartbeatDTO;
 import com.onecard.device.dto.AcknowledgeDeviceCommandDTO;
+import com.onecard.device.dto.DeviceShadowReportDTO;
 import com.onecard.device.dto.SubmitDeviceEventDTO;
 import com.onecard.device.security.DeviceMessageVerificationException;
 import com.onecard.device.service.DeviceEventService;
 import com.onecard.device.service.DeviceHeartbeatService;
 import com.onecard.device.service.DeviceCommandAckOutcome;
 import com.onecard.device.service.DeviceCommandProtocolService;
+import com.onecard.device.service.DeviceShadowReportService;
 import com.onecard.device.vo.DeviceCommandAckVO;
 import com.onecard.device.vo.DeviceCommandBatchVO;
 import com.onecard.device.vo.DeviceHeartbeatReceiptStatus;
 import com.onecard.device.vo.DeviceHeartbeatReceiptVO;
 import com.onecard.device.vo.DeviceEventReceiptStatus;
 import com.onecard.device.vo.DeviceEventReceiptVO;
+import com.onecard.device.vo.DeviceShadowReportReceiptStatus;
+import com.onecard.device.vo.DeviceShadowReportReceiptVO;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Valid;
@@ -49,14 +53,17 @@ public class DeviceProtocolController {
     private final DeviceEventService eventService;
     private final DeviceHeartbeatService heartbeatService;
     private final DeviceCommandProtocolService commandProtocolService;
+    private final DeviceShadowReportService shadowReportService;
     private final JsonMapper jsonMapper;
     private final Validator validator;
 
     public DeviceProtocolController(DeviceEventService eventService, DeviceHeartbeatService heartbeatService,
-            DeviceCommandProtocolService commandProtocolService, JsonMapper jsonMapper, Validator validator) {
+            DeviceCommandProtocolService commandProtocolService, DeviceShadowReportService shadowReportService,
+            JsonMapper jsonMapper, Validator validator) {
         this.eventService = eventService;
         this.heartbeatService = heartbeatService;
         this.commandProtocolService = commandProtocolService;
+        this.shadowReportService = shadowReportService;
         this.jsonMapper = jsonMapper;
         this.validator = validator;
     }
@@ -148,6 +155,31 @@ public class DeviceProtocolController {
             DeviceHeartbeatReceiptVO receipt = heartbeatService.submit(tenantId, terminalId, heartbeat, rawBody,
                     nonce, signature, certificate);
             HttpStatus status = receipt.receiptStatus() == DeviceHeartbeatReceiptStatus.ACCEPTED
+                    ? HttpStatus.ACCEPTED : HttpStatus.OK;
+            return ResponseEntity.status(status).body(Result.success(receipt));
+        } catch (DeviceMessageVerificationException exception) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
+        }
+    }
+
+    @PostMapping("/shadow/reports")
+    public ResponseEntity<Result<DeviceShadowReportReceiptVO>> submitShadowReport(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @RequestHeader("X-Device-Nonce") @NotBlank @Size(min = 22, max = 128) String nonce,
+            @RequestHeader("X-Device-Signature") @NotBlank @Size(min = 32, max = 8192) String signature,
+            @Valid @RequestBody byte[] rawBody,
+            HttpServletRequest request) {
+        if (rawBody.length > MAX_BODY_BYTES) {
+            throw new BizException("PAYLOAD_TOO_LARGE", "Device shadow report is too large");
+        }
+        DeviceShadowReportDTO report = parseAndValidate(rawBody, DeviceShadowReportDTO.class);
+        try {
+            DeviceShadowReportReceiptVO receipt = shadowReportService.submit(tenantId, terminalId, report, rawBody,
+                    nonce, signature, requestCertificate(request));
+            HttpStatus status = receipt.receiptStatus() == DeviceShadowReportReceiptStatus.ACCEPTED
                     ? HttpStatus.ACCEPTED : HttpStatus.OK;
             return ResponseEntity.status(status).body(Result.success(receipt));
         } catch (DeviceMessageVerificationException exception) {

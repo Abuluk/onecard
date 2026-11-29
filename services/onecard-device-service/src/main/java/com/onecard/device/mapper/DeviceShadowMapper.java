@@ -57,6 +57,15 @@ public class DeviceShadowMapper {
                 tenantId, terminalId, expectedVersion);
     }
 
+    public int updateReported(String tenantId, String terminalId, long expectedVersion, long newVersion,
+            String stateJson, String digest, Instant updatedAt) {
+        return jdbc.update("UPDATE device_shadow SET reported_version = ?, reported_state_json = ?, "
+                        + "reported_digest = ?, reported_updated_at = ?, update_time = ? "
+                        + "WHERE tenant_id = ? AND terminal_id = ? AND reported_version = ?",
+                newVersion, stateJson, digest, Timestamp.from(updatedAt), Timestamp.from(updatedAt),
+                tenantId, terminalId, expectedVersion);
+    }
+
     public DeviceShadowOperationRecord findOperation(String tenantId, String terminalId, String idempotencyKey) {
         List<DeviceShadowOperationRecord> operations = jdbc.query("SELECT " + OPERATION_COLUMNS
                         + " FROM device_shadow_operation WHERE tenant_id = ? AND terminal_id = ? AND idempotency_key = ?",

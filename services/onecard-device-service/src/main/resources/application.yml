@@ -60,6 +60,10 @@ onecard:
     registry:
       enabled: false
       certificate-overlap-seconds: ${DEVICE_CERTIFICATE_OVERLAP_SECONDS:300}
+    command:
+      lifecycle:
+        enabled: ${DEVICE_COMMAND_LIFECYCLE_ENABLED:false}
+        poll-delay-ms: ${DEVICE_COMMAND_LIFECYCLE_POLL_DELAY_MS:1000}
     connection:
       online-timeout-seconds: ${DEVICE_ONLINE_TIMEOUT_SECONDS:90}
     internal:

@@ -95,6 +95,32 @@ public class DeviceCommandService {
         return new DeviceCommandOutcome(toVO(command), true);
     }
 
+    @Transactional
+    public DeviceCommandManagementVO cancel(String tenantId, String terminalId, UUID commandId,
+            String actorClientId) {
+        registryMapper.findForUpdate(tenantId, terminalId);
+        DeviceCommandRecord command = commandMapper.findByCommandIdForUpdate(tenantId, terminalId, commandId);
+        if (command == null) throw new BizException("NOT_FOUND", "Device command was not found");
+        if (command.status() == DeviceCommandStatus.CANCELLED) return toVO(command);
+        if (command.status() == DeviceCommandStatus.ACKNOWLEDGED
+                || command.status() == DeviceCommandStatus.EXPIRED
+                || command.status() == DeviceCommandStatus.FAILED
+                || command.status() == DeviceCommandStatus.DEAD_LETTERED) {
+            throw new BizException("DEVICE_COMMAND_CONFLICT", "Command is no longer cancellable");
+        }
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        if (command.expiresAt().isAfter(now) == false
+                || commandMapper.cancel(commandId, tenantId, terminalId, now) != 1) {
+            throw new BizException("DEVICE_COMMAND_CONFLICT", "Command cannot be cancelled after its deadline");
+        }
+        auditMapper.append(tenantId, terminalId, actorClientId, "DEVICE_COMMAND_CANCELLED", "CANCELLED",
+                MDC.get("traceId"), "{\"commandId\":\"" + commandId + "\",\"commandVersion\":"
+                        + command.commandVersion() + "}");
+        return new DeviceCommandManagementVO(command.commandId(), command.tenantId(), command.terminalId(),
+                command.commandType(), command.commandVersion(), command.expectedShadowVersion(), command.expiresAt(),
+                command.payloadDigest(), DeviceCommandStatus.CANCELLED, command.createdAt(), now);
+    }
+
     private DeviceCommandOutcome replayOrConflict(DeviceCommandRecord existing, String requestDigest) {
         if (!existing.requestDigest().equals(requestDigest)) {
             throw new BizException("IDEMPOTENCY_CONFLICT", "Idempotency key was already used for another command");
