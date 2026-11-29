@@ -79,7 +79,8 @@ public class DeviceServiceSecurityConfiguration {
                                 .access(servicePermission("onecard.device.registry.manage", registryManagers));
                         authorize.requestMatchers(HttpMethod.GET,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}",
-                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/connection")
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/connection",
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/shadow")
                                 .access(servicePermission("onecard.device.registry.manage", registryManagers));
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/suspend",
@@ -88,6 +89,9 @@ public class DeviceServiceSecurityConfiguration {
                                 .access(servicePermission("onecard.device.registry.manage", registryManagers));
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands")
+                                .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                        authorize.requestMatchers(HttpMethod.PUT,
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/shadow/desired")
                                 .access(servicePermission("onecard.device.registry.manage", registryManagers));
                     }
                     if (internalReadEnabled) {

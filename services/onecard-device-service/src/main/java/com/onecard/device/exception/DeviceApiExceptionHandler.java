@@ -18,7 +18,7 @@ public class DeviceApiExceptionHandler {
         HttpStatus status = switch (exception.getCode()) {
             case "NOT_FOUND" -> HttpStatus.NOT_FOUND;
             case "IDEMPOTENCY_CONFLICT", "DEVICE_CREDENTIAL_CONFLICT", "DEVICE_STATE_CONFLICT",
-                    "DEVICE_EVENT_CONFLICT", "DEVICE_COMMAND_CONFLICT", "DEVICE_SHADOW_UNAVAILABLE" ->
+                    "DEVICE_EVENT_CONFLICT", "DEVICE_COMMAND_CONFLICT", "DEVICE_SHADOW_CONFLICT" ->
                     HttpStatus.CONFLICT;
             case "DEVICE_HEARTBEAT_CONFLICT" -> HttpStatus.CONFLICT;
             case "DEVICE_REPLAY_DETECTED" -> HttpStatus.CONFLICT;

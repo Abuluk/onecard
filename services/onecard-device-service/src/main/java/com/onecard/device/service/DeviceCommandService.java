@@ -6,27 +6,20 @@ import com.onecard.device.api.dto.DeviceStatus;
 import com.onecard.device.dto.CreateDeviceCommandDTO;
 import com.onecard.device.entity.DeviceCommandRecord;
 import com.onecard.device.entity.DeviceRecord;
+import com.onecard.device.entity.DeviceShadowRecord;
 import com.onecard.device.mapper.DeviceAuditMapper;
 import com.onecard.device.mapper.DeviceCommandMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
+import com.onecard.device.mapper.DeviceShadowMapper;
 import com.onecard.device.vo.DeviceCommandManagementVO;
 import org.slf4j.MDC;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
-import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.HexFormat;
-import java.util.Map;
-import java.util.TreeSet;
 import java.util.UUID;
 
 @Service
@@ -34,15 +27,17 @@ public class DeviceCommandService {
 
     private final DeviceCommandMapper commandMapper;
     private final DeviceRegistryMapper registryMapper;
+    private final DeviceShadowMapper shadowMapper;
     private final DeviceAuditMapper auditMapper;
-    private final JsonMapper jsonMapper;
+    private final DevicePayloadCodec payloadCodec;
 
     public DeviceCommandService(DeviceCommandMapper commandMapper, DeviceRegistryMapper registryMapper,
-            DeviceAuditMapper auditMapper, JsonMapper jsonMapper) {
+            DeviceShadowMapper shadowMapper, DeviceAuditMapper auditMapper, DevicePayloadCodec payloadCodec) {
         this.commandMapper = commandMapper;
         this.registryMapper = registryMapper;
+        this.shadowMapper = shadowMapper;
         this.auditMapper = auditMapper;
-        this.jsonMapper = jsonMapper;
+        this.payloadCodec = payloadCodec;
     }
 
     @Transactional
@@ -53,32 +48,39 @@ public class DeviceCommandService {
         if (!request.payload().isObject()) {
             throw new BizException("VALIDATION_ERROR", "Command payload must be a JSON object");
         }
-        String payloadJson = jsonMapper.writeValueAsString(canonicalize(request.payload()));
+        String payloadJson = payloadCodec.canonicalJson(request.payload());
         if (payloadJson.getBytes(StandardCharsets.UTF_8).length > 262144) {
             throw new BizException("PAYLOAD_TOO_LARGE", "Command payload exceeds 256 KiB");
         }
         Instant expiresAt = request.expiresAt().truncatedTo(ChronoUnit.MICROS);
-        String payloadDigest = digest(payloadJson);
+        String payloadDigest = payloadCodec.sha256(payloadJson);
         String expectedShadowVersion = request.expectedShadowVersion() == null ? ""
                 : request.expectedShadowVersion().toString();
-        String requestDigest = digest(request.commandType() + "\0" + expectedShadowVersion + "\0" + expiresAt
+        String requestDigest = payloadCodec.sha256(request.commandType() + "\0" + expectedShadowVersion + "\0" + expiresAt
                 + "\0" + payloadJson);
         DeviceCommandRecord existing = commandMapper.findByIdempotencyKey(tenantId, terminalId, idempotencyKey);
         if (existing != null) return replayOrConflict(existing, requestDigest);
         if (!expiresAt.isAfter(Instant.now())) {
             throw new BizException("VALIDATION_ERROR", "Command expiration must be in the future");
         }
-        if (request.expectedShadowVersion() != null) {
-            throw new BizException("DEVICE_SHADOW_UNAVAILABLE", "Expected shadow version is not available yet");
-        }
         if (device.status() != DeviceStatus.ACTIVE) {
             throw new BizException("DEVICE_STATE_CONFLICT", "Commands can only be created for ACTIVE devices");
         }
 
-        long commandVersion = commandMapper.ensureVersionCursor(tenantId, terminalId);
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        if (request.expectedShadowVersion() != null) {
+            String emptyStateJson = "{}";
+            shadowMapper.ensureState(tenantId, terminalId, emptyStateJson, payloadCodec.sha256(emptyStateJson), now);
+            DeviceShadowRecord shadow = shadowMapper.findForUpdate(tenantId, terminalId);
+            if (shadow == null) throw new IllegalStateException("Device shadow row was not initialized");
+            if (request.expectedShadowVersion() != shadow.desiredVersion()) {
+                throw new BizException("DEVICE_SHADOW_CONFLICT", "Expected desired shadow version is stale");
+            }
+        }
+
+        long commandVersion = commandMapper.ensureVersionCursor(tenantId, terminalId);
         DeviceCommandRecord command = new DeviceCommandRecord(tenantId, terminalId, UUID.randomUUID(), idempotencyKey,
-                request.commandType(), commandVersion, null, expiresAt, payloadDigest, payloadJson,
+                request.commandType(), commandVersion, request.expectedShadowVersion(), expiresAt, payloadDigest, payloadJson,
                 DeviceCommandStatus.PENDING, actorClientId, requestDigest, null, null, null, null, now, now);
         try {
             commandMapper.insert(command);
@@ -106,32 +108,4 @@ public class DeviceCommandService {
                 command.payloadDigest(), command.status(), command.createdAt(), command.updatedAt());
     }
 
-    private static String digest(String value) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 is unavailable", exception);
-        }
-    }
-
-    private JsonNode canonicalize(JsonNode value) {
-        if (value.isObject()) {
-            ObjectNode canonical = jsonMapper.createObjectNode();
-            TreeSet<String> propertyNames = new TreeSet<>();
-            for (Map.Entry<String, JsonNode> property : value.properties()) {
-                propertyNames.add(property.getKey());
-            }
-            for (String propertyName : propertyNames) {
-                canonical.set(propertyName, canonicalize(value.get(propertyName)));
-            }
-            return canonical;
-        }
-        if (value.isArray()) {
-            ArrayNode canonical = jsonMapper.createArrayNode();
-            value.forEach(element -> canonical.add(canonicalize(element)));
-            return canonical;
-        }
-        return value;
-    }
 }

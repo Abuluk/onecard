@@ -20,7 +20,7 @@ class DeviceRegistryMigrationTest {
                 "jdbc:h2:mem:" + database + ";MODE=MySQL", "sa", "", true);
         try {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(4);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(5);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
             String fingerprint = "a".repeat(64);
@@ -48,6 +48,8 @@ class DeviceRegistryMigrationTest {
                     .isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_heartbeat", Integer.class)).isZero();
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_connection_state", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_shadow", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_shadow_operation", Integer.class)).isZero();
         } finally {
             dataSource.destroy();
         }

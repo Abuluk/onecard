@@ -8,9 +8,11 @@ import com.onecard.device.api.dto.DeviceType;
 import com.onecard.device.dto.CreateDeviceCommandDTO;
 import com.onecard.device.entity.DeviceCommandRecord;
 import com.onecard.device.entity.DeviceRecord;
+import com.onecard.device.entity.DeviceShadowRecord;
 import com.onecard.device.mapper.DeviceAuditMapper;
 import com.onecard.device.mapper.DeviceCommandMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
+import com.onecard.device.mapper.DeviceShadowMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -29,6 +31,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -43,13 +46,18 @@ class DeviceCommandServiceTest {
     private DeviceRegistryMapper registryMapper;
 
     @Mock
+    private DeviceShadowMapper shadowMapper;
+
+    @Mock
     private DeviceAuditMapper auditMapper;
 
     private DeviceCommandService service;
 
     @BeforeEach
     void setUp() {
-        service = new DeviceCommandService(commandMapper, registryMapper, auditMapper, JsonMapper.builder().build());
+        JsonMapper jsonMapper = JsonMapper.builder().build();
+        service = new DeviceCommandService(commandMapper, registryMapper, shadowMapper, auditMapper,
+                new DevicePayloadCodec(jsonMapper));
     }
 
     @Test
@@ -147,9 +155,10 @@ class DeviceCommandServiceTest {
     }
 
     @Test
-    void rejectsShadowVersionUntilDeviceShadowIsAvailable() throws Exception {
+    void rejectsCommandWhenExpectedShadowVersionIsStale() throws Exception {
         when(registryMapper.findForUpdate("school-a", "terminal-a")).thenReturn(device(DeviceStatus.ACTIVE));
         when(commandMapper.findByIdempotencyKey("school-a", "terminal-a", "command-key-shadow")).thenReturn(null);
+        when(shadowMapper.findForUpdate("school-a", "terminal-a")).thenReturn(shadow(2));
         CreateDeviceCommandDTO shadowCommand = new CreateDeviceCommandDTO("SYNC_CLOCK", 3L,
                 Instant.now().plusSeconds(300), JsonMapper.builder().build().readTree("{\"epoch\":1}"));
 
@@ -157,8 +166,28 @@ class DeviceCommandServiceTest {
                 "provisioner"))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("shadow version");
+        verify(shadowMapper).ensureState(eq("school-a"), eq("terminal-a"), eq("{}"), any(), any());
         verify(commandMapper, never()).ensureVersionCursor("school-a", "terminal-a");
         verify(commandMapper, never()).insert(any());
+    }
+
+    @Test
+    void storesTheExpectedShadowVersionOnACommand() throws Exception {
+        when(registryMapper.findForUpdate("school-a", "terminal-a")).thenReturn(device(DeviceStatus.ACTIVE));
+        when(commandMapper.findByIdempotencyKey("school-a", "terminal-a", "command-key-shadow-current"))
+                .thenReturn(null);
+        when(shadowMapper.findForUpdate("school-a", "terminal-a")).thenReturn(shadow(3));
+        when(commandMapper.ensureVersionCursor("school-a", "terminal-a")).thenReturn(1L);
+        CreateDeviceCommandDTO request = new CreateDeviceCommandDTO("SYNC_CLOCK", 3L,
+                Instant.now().plusSeconds(300), JsonMapper.builder().build().readTree("{\"epoch\":1}"));
+
+        var outcome = service.create("school-a", "terminal-a", "command-key-shadow-current", request,
+                "provisioner");
+
+        assertThat(outcome.command().expectedShadowVersion()).isEqualTo(3L);
+        ArgumentCaptor<DeviceCommandRecord> command = ArgumentCaptor.forClass(DeviceCommandRecord.class);
+        verify(commandMapper).insert(command.capture());
+        assertThat(command.getValue().expectedShadowVersion()).isEqualTo(3L);
     }
 
     @Test
@@ -185,6 +214,12 @@ class DeviceCommandServiceTest {
         Instant now = Instant.parse("2026-11-27T00:00:00Z");
         return new DeviceRecord("school-a", "terminal-a", DeviceType.CONSUMPTION, DeviceProtocol.HTTP_JSON,
                 "a".repeat(64), "01A4F0", Instant.parse("2030-11-27T00:00:00Z"), status, now, now);
+    }
+
+    private static DeviceShadowRecord shadow(long desiredVersion) {
+        Instant now = Instant.parse("2026-11-27T00:00:00Z");
+        return new DeviceShadowRecord("school-a", "terminal-a", desiredVersion, "{}", "a".repeat(64), now,
+                0, "{}", "b".repeat(64), null);
     }
 
     private static DeviceCommandRecord commandRecord(CreateDeviceCommandDTO request, String idempotencyKey)

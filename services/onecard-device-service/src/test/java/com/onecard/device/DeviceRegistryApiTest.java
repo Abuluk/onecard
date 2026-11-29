@@ -90,6 +90,8 @@ class DeviceRegistryApiTest {
 
     @BeforeEach
     void clearRegistry() {
+        jdbc.update("DELETE FROM device_shadow_operation");
+        jdbc.update("DELETE FROM device_shadow");
         jdbc.update("DELETE FROM device_command");
         jdbc.update("DELETE FROM device_command_sequence");
         jdbc.update("DELETE FROM device_management_operation");
@@ -510,8 +512,61 @@ class DeviceRegistryApiTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body.replace("\"commandType\":\"SYNC_CLOCK\",",
                                 "\"commandType\":\"SYNC_CLOCK\",\"expectedShadowVersion\":0,")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.commandVersion").value(3))
+                .andExpect(jsonPath("$.data.expectedShadowVersion").value(0));
+        mockMvc.perform(post(path).header("Authorization", managementToken)
+                        .header("Idempotency-Key", "command-create-shadow-stale")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.replace("\"commandType\":\"SYNC_CLOCK\",",
+                                "\"commandType\":\"SYNC_CLOCK\",\"expectedShadowVersion\":1,")))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("DEVICE_SHADOW_UNAVAILABLE"));
+                .andExpect(jsonPath("$.code").value("DEVICE_SHADOW_CONFLICT"));
+    }
+
+    @Test
+    void managesDesiredShadowWithVersionGuardAndIdempotency() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        String terminalId = "terminal-shadow-management";
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration(terminalId, fingerprint('8'))).andExpect(status().isCreated());
+        String basePath = "/api/device/management/v1/tenants/school-a/devices/" + terminalId + "/shadow";
+
+        mockMvc.perform(get(basePath).header("Authorization", managementToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.desiredVersion").value(0))
+                .andExpect(jsonPath("$.data.desiredState").isEmpty())
+                .andExpect(jsonPath("$.data.reportedVersion").value(0));
+        mockMvc.perform(get(basePath).header("Authorization", bearer(token("school-a", "device-provisioner",
+                        "onecard.device.registry.read"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(basePath).header("Authorization", bearer(token("school-b", "device-provisioner",
+                        "onecard.device.registry.manage"))))
+                .andExpect(status().isForbidden());
+
+        String requestBody = "{\"expectedVersion\":0,\"desiredState\":{\"brightness\":70}}";
+        MockHttpServletRequestBuilder update = org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .put(basePath + "/desired").header("Authorization", managementToken)
+                .header("Idempotency-Key", "shadow-desired-001")
+                .contentType(MediaType.APPLICATION_JSON).content(requestBody);
+        mockMvc.perform(update).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.desiredVersion").value(1))
+                .andExpect(jsonPath("$.data.desiredState.brightness").value(70));
+        mockMvc.perform(update).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.desiredVersion").value(1));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .put(basePath + "/desired").header("Authorization", managementToken)
+                        .header("Idempotency-Key", "shadow-desired-stale")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":0,\"desiredState\":{\"brightness\":50}}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_SHADOW_CONFLICT"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_shadow_operation "
+                        + "WHERE tenant_id = ? AND terminal_id = ?", Integer.class, "school-a", terminalId))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT desired_version FROM device_shadow "
+                        + "WHERE tenant_id = ? AND terminal_id = ?", Long.class, "school-a", terminalId))
+                .isEqualTo(1L);
     }
 
     @Test

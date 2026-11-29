@@ -11,6 +11,8 @@ tags:
     description: Restricted service-to-service registration operations.
   - name: Device registry internal
     description: Read-only registry lookup for authorized business services.
+  - name: Device shadow management
+    description: Versioned desired and reported device state.
 paths:
   /api/device/management/v1/tenants/{tenantId}/devices:
     post:
@@ -97,7 +99,7 @@ paths:
     post:
       operationId: createManagedDeviceCommand
       summary: Create a versioned device command
-      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. Commands can be created only for ACTIVE devices. The command is persisted as PENDING and is not reported delivered until a later delivery workflow confirms it. expectedShadowVersion is rejected until the device shadow implementation is available. Command payloads are limited to 256 KiB and must not contain payment or access decisions.
+      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. Commands can be created only for ACTIVE devices. The command is persisted as PENDING and is not reported delivered until a later delivery workflow confirms it. When expectedShadowVersion is supplied, it must equal the current desired shadow version. Command payloads are limited to 256 KiB and must not contain payment or access decisions.
       tags: [Device registry management]
       security:
         - deviceServiceBearer: []
@@ -151,7 +153,7 @@ paths:
       x-onecard-error-codes:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device command management is not authorized., trigger: Feature disabled, caller not allowlisted, required scope missing, or tenant claim differs from the path., retryable: false}
         - {code: DEVICE_STATE_CONFLICT, httpStatus: 409, meaning: Commands can be created only for ACTIVE devices., trigger: The device is REGISTERED, SUSPENDED or REVOKED., retryable: false}
-        - {code: DEVICE_SHADOW_UNAVAILABLE, httpStatus: 409, meaning: Shadow-based command preconditions are not available yet., trigger: expectedShadowVersion is supplied before the shadow implementation is enabled., retryable: false}
+        - {code: DEVICE_SHADOW_CONFLICT, httpStatus: 409, meaning: The desired shadow version does not match the supplied command precondition., trigger: expectedShadowVersion differs from the current desired version., retryable: false}
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key already belongs to a different command request., trigger: The same key is reused with different content., retryable: false}
         - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Command payload exceeds 256 KiB., trigger: Serialized payload is larger than the current bound., retryable: false}
   /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/connection:
@@ -190,6 +192,97 @@ paths:
       x-onecard-error-codes:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device connection read is not authorized., trigger: Feature disabled, caller not allowlisted, scope missing, or token tenant differs from the path., retryable: false}
         - {code: NOT_FOUND, httpStatus: 404, meaning: The device registry entry does not exist., trigger: No device matches the tenant and terminal identifiers., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/shadow:
+    get:
+      operationId: getManagedDeviceShadow
+      summary: Read desired and reported device state
+      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. An uninitialized shadow is returned as empty desired and reported objects at version zero.
+      tags: [Device shadow management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the shadow and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable identifier of the device whose state is read.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+      responses:
+        '200':
+          description: Current desired and device-reported state with independent versions and canonical payload digests.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceShadowResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, terminalId: canteen-01-counter-03, desiredVersion: 1, desiredState: {brightness: 70}, desiredDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, desiredUpdatedAt: '2026-11-29T10:00:00Z', reportedVersion: 0, reportedState: {}, reportedDigest: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, reportedUpdatedAt: null}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: One device shadow snapshot is returned.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only shadow lookup has no side effect.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device shadow read is not authorized., trigger: Feature disabled, caller not allowlisted, scope missing, or token tenant differs from the path., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: The device registry entry does not exist., trigger: No device matches the tenant and terminal identifiers., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/shadow/desired:
+    put:
+      operationId: setManagedDeviceDesiredShadow
+      summary: Set desired device state with a version precondition
+      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. Desired state is replaced atomically only when expectedVersion matches the current desired version. State is limited to 256 KiB and cannot contain payment or access decisions.
+      tags: [Device shadow management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the shadow and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable identifier of the device whose desired state is changed.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Caller-generated key scoped to tenant and terminal. Repeating the same expected version and state returns the original result; different content returns 409.
+          schema: {type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}
+          example: desired-light-canteen-03-20261129
+      requestBody:
+        required: true
+        description: Desired state replacement and the current version the caller has read.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetDeviceShadowDTO'}
+            example: {expectedVersion: 0, desiredState: {brightness: 70}}
+      responses:
+        '200':
+          description: Desired state was stored or an identical retry returned the original update.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceShadowDesiredResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, terminalId: canteen-01-counter-03, desiredVersion: 1, desiredState: {brightness: 70}, desiredDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, updatedAt: '2026-11-29T10:00:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+      x-onecard-pagination: {applicable: false, description: One desired-state result is returned.}
+      x-onecard-idempotency: {mode: required, header: Idempotency-Key, description: Key is unique per tenant and terminal. The digest includes expectedVersion and canonical desired state; identical requests replay the original result and different content returns 409.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device shadow management is not authorized., trigger: Feature disabled, caller not allowlisted, scope missing, or token tenant differs from the path., retryable: false}
+        - {code: DEVICE_SHADOW_CONFLICT, httpStatus: 409, meaning: Desired state was not changed because expectedVersion is stale., trigger: Supplied expectedVersion differs from the persisted desired version., retryable: true}
+        - {code: DEVICE_STATE_CONFLICT, httpStatus: 409, meaning: A revoked device shadow cannot be changed., trigger: Device registry state is REVOKED., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: The idempotency key belongs to different desired state., trigger: The same key is reused with a different expected version or state., retryable: false}
+        - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Desired state exceeds 256 KiB., trigger: Canonical serialized state exceeds the configured size limit., retryable: false}
   /api/device/v1/tenants/{tenantId}/devices/{terminalId}/heartbeat:
     post:
       operationId: submitDeviceHeartbeat
@@ -733,9 +826,54 @@ components:
       required: [commandType, expiresAt, payload]
       properties:
         commandType: {type: string, pattern: '^[A-Z][A-Z0-9_.-]{0,63}$', description: Stable uppercase command kind interpreted by the device adapter.}
-        expectedShadowVersion: {type: integer, format: int64, minimum: 0, description: Optional non-negative shadow version precondition. Supplying it currently returns DEVICE_SHADOW_UNAVAILABLE until task 5 is implemented.}
+        expectedShadowVersion: {type: integer, format: int64, minimum: 0, description: Optional non-negative desired shadow version precondition that must match the current desired version.}
         expiresAt: {type: string, format: date-time, description: Future command deadline in RFC 3339 format.}
         payload: {type: object, description: Opaque command-specific JSON object of at most 256 KiB. It must not contain payment or access decisions.}
+    SetDeviceShadowDTO:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, desiredState]
+      properties:
+        expectedVersion: {type: integer, format: int64, minimum: 0, description: Current desired shadow version read by the caller; the update is rejected if this value is stale.}
+        desiredState: {type: object, description: Replacement desired-state JSON object of at most 256 KiB with no payment or access decisions.}
+    DeviceShadowVO:
+      type: object
+      required: [tenantId, terminalId, desiredVersion, desiredState, desiredDigest, reportedVersion, reportedState, reportedDigest]
+      properties:
+        tenantId: {type: string, description: Tenant namespace owning the device shadow.}
+        terminalId: {type: string, description: Stable device identifier within the tenant.}
+        desiredVersion: {type: integer, format: int64, minimum: 0, description: Monotonic version of the latest management-requested state.}
+        desiredState: {type: object, description: Current management-requested state represented as canonical JSON.}
+        desiredDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 digest of compact UTF-8 desired-state JSON with recursively sorted object keys.}
+        desiredUpdatedAt: {type: [string, 'null'], format: date-time, description: 'Server time when desired state last changed, or null before initialization.'}
+        reportedVersion: {type: integer, format: int64, minimum: 0, description: Latest device-reported desired version observed by the device protocol.}
+        reportedState: {type: object, description: Latest device-reported state represented as canonical JSON.}
+        reportedDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 digest of compact UTF-8 reported-state JSON with recursively sorted object keys.}
+        reportedUpdatedAt: {type: [string, 'null'], format: date-time, description: 'Server receipt time of the latest accepted device report, or null before a report.'}
+    DeviceShadowDesiredVO:
+      type: object
+      required: [tenantId, terminalId, desiredVersion, desiredState, desiredDigest, updatedAt]
+      properties:
+        tenantId: {type: string, description: Tenant namespace owning the device shadow.}
+        terminalId: {type: string, description: Stable device identifier within the tenant.}
+        desiredVersion: {type: integer, format: int64, minimum: 1, description: Newly persisted desired-state version.}
+        desiredState: {type: object, description: Desired-state JSON stored at this version.}
+        desiredDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 digest of compact UTF-8 desired-state JSON with recursively sorted object keys.}
+        updatedAt: {type: string, format: date-time, description: Server time when this desired-state version was persisted.}
+    DeviceShadowResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates a shadow snapshot was returned.}
+        message: {type: string, description: Human-readable result message without internal details.}
+        data: {$ref: '#/components/schemas/DeviceShadowVO', description: Desired and reported device state with independent versions.}
+    DeviceShadowDesiredResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates desired state was persisted or replayed.}
+        message: {type: string, description: Human-readable result message without internal details.}
+        data: {$ref: '#/components/schemas/DeviceShadowDesiredVO', description: Result of the version-guarded desired-state update.}
     DeviceHeartbeatDTO:
       type: object
       additionalProperties: false
