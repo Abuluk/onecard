@@ -41,6 +41,8 @@
 - 任务 13 已补充 Compose feature flags、设备/交易服务 RocketMQ 配置、8090 listener 配置映射和 `docs/ops/phase5-device.md` 部署回滚 runbook；远程构建、迁移和回滚验证仍在本轮部署阶段执行。
 - 2026-11-30 测试服务器部署证据：通过 `ssh admin1@192.168.0.41` 使用 Compose 构建并部署设备、交易服务，当前镜像分别为 `sha256:25d0f4e251a8ebca94350d5ae72fe58b05fb4161e0b8a539e11b0ae3faf1c15e` 和 `sha256:f28f0711245533c42750e253d072ec74f4e85c64acfc836718c0e11b86a92c14`；两个容器健康、均无宿主端口发布并加入 `onecard-private`，RocketMQ NameServer/Broker 健康。远端 `DEVICE_DB_ENABLED`、`DEVICE_OUTBOX_ENABLED`、`DEVICE_PROTOCOL_LISTENER_ENABLED`、`DEVICE_PROTOCOL_RATE_LIMIT_ENABLED`、`TRANSACTION_DB_ENABLED`、`TRANSACTION_DEVICE_CONSUMER_ENABLED` 均为 `false`，因 OceanBase 尚无 `onecard_device`/`onecard_transaction` schema 和迁移账号，未执行真实迁移、TLS 握手或消息消费验收。
 - 2026-11-30 回滚证据：使用 `rollback-c2368b1` 设备/交易镜像强制重建并确认健康，再恢复 `phase5-aa7c3c0` 当前镜像并确认健康；原有业务容器和数据卷保留。远端回滚演练通过，但不替代真实数据库、证书链和 broker 故障演练。
+- 2026-11-30 新提交部署证据：`2264f91` 构建后的设备、交易镜像分别为 `sha256:21f501ea005386be0d06b90f2fbb6bea7c3398daded833667e64807532647ef8` 和 `sha256:58de7b2833354582e1be22dd883a2f8977c164e6ab1388414f8e987242c308dd`，两个容器健康且 actuator liveness/readiness 为 UP，镜像保留为 `phase5-2264f91`。
+- 2026-11-30 新提交回滚证据：将 `rollback-aa7c3c0` 旧镜像强制重建并确认设备、交易服务健康，再恢复 `phase5-2264f91` 并确认健康；RocketMQ NameServer/Broker 在回滚前后均健康，现有业务容器和数据卷保留。
 - 最近验证：`.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service -am verify` 通过，60 项测试通过；`device-service.yaml` OpenAPI lint 通过，apigen 4 项测试通过，`git diff --check` 通过。设备服务集成库目前为 H2 MySQL 模式。
 - 尚未完成设备端真实 mTLS listener/证书链、证明后激活、连接超时后台审计/指标、跨消息类型统一序号、命令主动投递租约和失败恢复、访问/核验消费者、真实 broker ACL/TLS 与 DLQ 回放、监控告警触发恢复、模拟器真实端到端、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
 
