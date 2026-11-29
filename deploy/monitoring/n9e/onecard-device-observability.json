@@ -1,0 +1,48 @@
+{
+  "id": 0,
+  "group_id": 1,
+  "name": "OneCard device observability",
+  "ident": "onecard-device-observability",
+  "tags": "onecard,device",
+  "configs": {
+    "links": [],
+    "panels": [
+      {
+        "id": "device-http-rate",
+        "name": "Device HTTP request rate",
+        "type": "timeseries",
+        "version": "3.0.0",
+        "datasourceCate": "prometheus",
+        "datasourceValue": "${datasource}",
+        "layout": {"i": "device-http-rate", "x": 0, "y": 0, "w": 12, "h": 8, "isResizable": true},
+        "custom": {"drawStyle": "lines", "fillOpacity": 0.3, "lineWidth": 2},
+        "options": {"legend": {"displayMode": "list"}, "standardOptions": {}, "tooltip": {"mode": "all"}},
+        "targets": [{"expr": "sum by (route, status) (rate(onecard_device_http_requests_total{application=\"onecard-device-service\"}[5m]))", "legend": "{{route}} {{status}}", "refId": "A"}],
+        "transformations": [],
+        "links": [],
+        "maxPerRow": 2
+      },
+      {
+        "id": "device-outbox-failures",
+        "name": "Device outbox failures",
+        "type": "timeseries",
+        "version": "3.0.0",
+        "datasourceCate": "prometheus",
+        "datasourceValue": "${datasource}",
+        "layout": {"i": "device-outbox-failures", "x": 12, "y": 0, "w": 12, "h": 8, "isResizable": true},
+        "custom": {"drawStyle": "lines", "fillOpacity": 0.3, "lineWidth": 2},
+        "options": {"legend": {"displayMode": "list"}, "standardOptions": {}, "tooltip": {"mode": "all"}},
+        "targets": [{"expr": "sum(rate(onecard_device_outbox_publish_failures_total{application=\"onecard-device-service\"}[5m]))", "legend": "publish failures", "refId": "A"}, {"expr": "sum(rate(onecard_device_outbox_manual_review_total{application=\"onecard-device-service\"}[5m]))", "legend": "manual review", "refId": "B"}],
+        "transformations": [],
+        "links": [],
+        "maxPerRow": 2
+      }
+    ],
+    "var": [{"definition": "prometheus", "label": "datasource", "name": "datasource", "type": "datasource"}],
+    "version": "3.0.0"
+  },
+  "public": 0,
+  "public_cate": 0,
+  "built_in": 0,
+  "hide": 0
+}

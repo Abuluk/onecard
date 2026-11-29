@@ -10,3 +10,8 @@ configuration. Categraf writes metrics through N9E Pushgw to
 alert rule template. Bind both to the GreptimeDB data source when importing.
 Enable the alert only after the service labels and notification routing are
 confirmed in the target environment.
+
+`onecard-device-observability.json` adds device HTTP route/status and outbox
+failure panels. `onecard-device-alerts.json` contains disabled templates for
+outbox failures and device authentication failures. Enable them only after the
+device metrics are present in GreptimeDB.

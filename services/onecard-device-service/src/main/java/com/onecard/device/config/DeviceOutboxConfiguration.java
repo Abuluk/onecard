@@ -1,6 +1,7 @@
 package com.onecard.device.config;
 
 import com.onecard.device.service.DeviceOutboxRelay;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -27,8 +28,9 @@ public class DeviceOutboxConfiguration {
             @Value("${onecard.device.outbox.verification-topic:onecard-device-verification}") String verificationTopic,
             @Value("${onecard.device.outbox.batch-size:100}") int batchSize,
             @Value("${onecard.device.outbox.manual-review-after:20}") int manualReviewAfter,
-            @Value("${onecard.device.outbox.poll-delay-ms:100}") long pollDelayMs) {
+            @Value("${onecard.device.outbox.poll-delay-ms:100}") long pollDelayMs,
+            MeterRegistry meterRegistry) {
         return new DeviceOutboxRelay(mapper, producer, consumptionTopic, accessTopic, verificationTopic, batchSize,
-                manualReviewAfter, pollDelayMs);
+                manualReviewAfter, pollDelayMs, meterRegistry);
     }
 }

@@ -4,6 +4,8 @@ import com.onecard.device.api.dto.DeviceEventType;
 import com.onecard.device.entity.DeviceOutboxEvent;
 import com.onecard.device.mapper.DeviceOutboxMapper;
 import com.onecard.device.mapper.DeviceOutboxMapper.Pending;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
 import org.apache.rocketmq.client.producer.SendStatus;
 import org.apache.rocketmq.common.message.Message;
@@ -28,9 +30,12 @@ public class DeviceOutboxRelay {
     private final String verificationTopic;
     private final int batchSize;
     private final int manualReviewAfter;
+    private final Counter publishFailures;
+    private final Counter manualReviews;
 
     public DeviceOutboxRelay(DeviceOutboxMapper mapper, DefaultMQProducer producer, String consumptionTopic,
-            String accessTopic, String verificationTopic, int batchSize, int manualReviewAfter, long pollDelayMs) {
+            String accessTopic, String verificationTopic, int batchSize, int manualReviewAfter, long pollDelayMs,
+            MeterRegistry meterRegistry) {
         if (batchSize < 1 || batchSize > 500 || manualReviewAfter < 1 || pollDelayMs < 10) {
             throw new IllegalArgumentException("Device outbox settings are invalid");
         }
@@ -41,6 +46,10 @@ public class DeviceOutboxRelay {
         this.verificationTopic = verificationTopic;
         this.batchSize = batchSize;
         this.manualReviewAfter = manualReviewAfter;
+        this.publishFailures = Counter.builder("onecard_device_outbox_publish_failures_total")
+                .description("Device outbox publish attempts that failed").register(meterRegistry);
+        this.manualReviews = Counter.builder("onecard_device_outbox_manual_review_total")
+                .description("Device outbox events moved to manual review").register(meterRegistry);
     }
 
     @Scheduled(fixedDelayString = "${onecard.device.outbox.poll-delay-ms:100}")
@@ -55,11 +64,13 @@ public class DeviceOutboxRelay {
                     LOGGER.warn("Device outbox publish acknowledgement lost eventId={}", item.event().eventId());
                 }
             } catch (Exception exception) {
+                publishFailures.increment();
                 int attempts = item.attempts() + 1;
                 String status = attempts >= manualReviewAfter ? "MANUAL_REVIEW" : "PENDING";
                 int delay = retrySeconds(attempts);
                 mapper.failed(item, Instant.now(), delay, status, exception.getClass().getSimpleName());
                 if ("MANUAL_REVIEW".equals(status)) {
+                    manualReviews.increment();
                     LOGGER.error("Device outbox event requires manual review eventId={} attempts={} errorType={}",
                             item.event().eventId(), attempts, exception.getClass().getSimpleName());
                 } else {
@@ -92,4 +103,5 @@ public class DeviceOutboxRelay {
     private static int retrySeconds(int attempts) {
         return attempts <= RETRY_SECONDS.length ? RETRY_SECONDS[attempts - 1] : 60;
     }
+
 }
