@@ -3,10 +3,15 @@ package com.onecard.device.controller;
 import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
 import com.onecard.device.dto.DeviceHeartbeatDTO;
+import com.onecard.device.dto.AcknowledgeDeviceCommandDTO;
 import com.onecard.device.dto.SubmitDeviceEventDTO;
 import com.onecard.device.security.DeviceMessageVerificationException;
 import com.onecard.device.service.DeviceEventService;
 import com.onecard.device.service.DeviceHeartbeatService;
+import com.onecard.device.service.DeviceCommandAckOutcome;
+import com.onecard.device.service.DeviceCommandProtocolService;
+import com.onecard.device.vo.DeviceCommandAckVO;
+import com.onecard.device.vo.DeviceCommandBatchVO;
 import com.onecard.device.vo.DeviceHeartbeatReceiptStatus;
 import com.onecard.device.vo.DeviceHeartbeatReceiptVO;
 import com.onecard.device.vo.DeviceEventReceiptStatus;
@@ -21,7 +26,9 @@ import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -30,6 +37,7 @@ import org.springframework.validation.annotation.Validated;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.security.cert.X509Certificate;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/device/v1/tenants/{tenantId}/devices/{terminalId}")
@@ -40,15 +48,59 @@ public class DeviceProtocolController {
 
     private final DeviceEventService eventService;
     private final DeviceHeartbeatService heartbeatService;
+    private final DeviceCommandProtocolService commandProtocolService;
     private final JsonMapper jsonMapper;
     private final Validator validator;
 
     public DeviceProtocolController(DeviceEventService eventService, DeviceHeartbeatService heartbeatService,
-            JsonMapper jsonMapper, Validator validator) {
+            DeviceCommandProtocolService commandProtocolService, JsonMapper jsonMapper, Validator validator) {
         this.eventService = eventService;
         this.heartbeatService = heartbeatService;
+        this.commandProtocolService = commandProtocolService;
         this.jsonMapper = jsonMapper;
         this.validator = validator;
+    }
+
+    @GetMapping("/commands")
+    public Result<DeviceCommandBatchVO> pollCommands(
+            @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @RequestParam(defaultValue = "0") long afterVersion,
+            @RequestParam(defaultValue = "50") int limit,
+            @RequestHeader("X-Device-Nonce") @NotBlank @Size(min = 22, max = 128) String nonce,
+            @RequestHeader("X-Device-Signature") @NotBlank @Size(min = 32, max = 8192) String signature,
+            @RequestBody(required = false) byte[] rawBody,
+            HttpServletRequest request) {
+        if (afterVersion < 0 || limit < 1 || limit > 100) {
+            throw new BizException("VALIDATION_ERROR", "Command poll cursor or limit is invalid");
+        }
+        try {
+            return Result.success(commandProtocolService.poll(tenantId, terminalId, afterVersion, limit,
+                    bodyOrEmpty(rawBody), nonce, signature, requestCertificate(request), requestPath(request)));
+        } catch (DeviceMessageVerificationException exception) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
+        }
+    }
+
+    @PostMapping("/commands/{commandId}/acknowledgements")
+    public ResponseEntity<Result<DeviceCommandAckVO>> acknowledgeCommand(
+            @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @PathVariable UUID commandId,
+            @RequestHeader("X-Device-Nonce") @NotBlank @Size(min = 22, max = 128) String nonce,
+            @RequestHeader("X-Device-Signature") @NotBlank @Size(min = 32, max = 8192) String signature,
+            @Valid @RequestBody byte[] rawBody,
+            HttpServletRequest request) {
+        if (rawBody.length > MAX_BODY_BYTES) throw new BizException("PAYLOAD_TOO_LARGE", "Command result is too large");
+        AcknowledgeDeviceCommandDTO acknowledgement = parseAndValidate(rawBody, AcknowledgeDeviceCommandDTO.class);
+        try {
+            DeviceCommandAckOutcome outcome = commandProtocolService.acknowledge(tenantId, terminalId, commandId,
+                    acknowledgement, rawBody, nonce, signature, requestCertificate(request), requestPath(request));
+            return ResponseEntity.status(outcome.recorded() ? HttpStatus.ACCEPTED : HttpStatus.OK)
+                    .body(Result.success(outcome.acknowledgement()));
+        } catch (DeviceMessageVerificationException exception) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
+        }
     }
 
     @PostMapping("/events")
@@ -122,5 +174,14 @@ public class DeviceProtocolController {
             throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device client certificate is required");
         }
         return certificates[0];
+    }
+
+    private static byte[] bodyOrEmpty(byte[] rawBody) {
+        return rawBody == null ? new byte[0] : rawBody;
+    }
+
+    private static String requestPath(HttpServletRequest request) {
+        String query = request.getQueryString();
+        return query == null ? request.getRequestURI() : request.getRequestURI() + "?" + query;
     }
 }

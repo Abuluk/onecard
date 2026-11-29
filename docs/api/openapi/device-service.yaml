@@ -613,7 +613,7 @@ paths:
     get:
       operationId: pollDeviceCommands
       summary: Poll versioned device commands
-      description: Disabled until onecard.device.protocol.enabled=true is implemented and approved. Requires mutual TLS, a CURRENT certificate bound to the tenant and terminal path, and an ES256 JWS signature binding the canonical method/path/query and fresh nonce. Commands are returned in commandVersion order. Polling does not acknowledge delivery or command execution.
+      description: Enabled when onecard.device.protocol.enabled=true. Requires mutual TLS, an ACTIVE device with a CURRENT or bounded-overlap certificate bound to the tenant and terminal path, and an ES256 JWS signature binding the canonical method/path/query and fresh nonce. Commands are returned in commandVersion order. Polling does not acknowledge delivery or command execution. Expired commands are marked EXPIRED and omitted.
       tags: [Device protocol]
       security:
         - deviceMutualTLS: []
@@ -675,7 +675,7 @@ paths:
     post:
       operationId: acknowledgeDeviceCommand
       summary: Acknowledge device command execution
-      description: Disabled until onecard.device.protocol.enabled=true is implemented and approved. Requires mutual TLS, a CURRENT certificate bound to the tenant and terminal path, and a valid ES256 JWS signature over the method, canonical path, nonce, timestamp, and exact request body. Duplicate commandId/version with the same result digest returns the original acknowledgement; different result content returns 409. A device acknowledgement does not itself authorize a transaction or access decision.
+      description: Enabled when onecard.device.protocol.enabled=true. Requires mutual TLS, an ACTIVE device with a CURRENT or bounded-overlap certificate bound to the tenant and terminal path, and a valid ES256 JWS signature over the method, canonical path, nonce, timestamp, and exact request body. Duplicate commandId/version with the same result digest returns the original acknowledgement; different result content returns 409. A device acknowledgement does not itself authorize a transaction or access decision.
       tags: [Device protocol]
       security:
         - deviceMutualTLS: []

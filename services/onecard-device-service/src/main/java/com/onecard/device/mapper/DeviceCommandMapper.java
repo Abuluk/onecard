@@ -32,6 +32,34 @@ public class DeviceCommandMapper {
                 tenantId, terminalId, idempotencyKey);
     }
 
+    public List<DeviceCommandRecord> findForPoll(String tenantId, String terminalId, long afterVersion, int limit,
+            Instant now) {
+        jdbc.update("UPDATE device_command SET status = 'EXPIRED', update_time = ? "
+                        + "WHERE tenant_id = ? AND terminal_id = ? AND expires_at <= ? "
+                        + "AND status IN ('PENDING', 'DISPATCHING', 'DELIVERED', 'AWAITING_ACK', 'RETRY_WAIT')",
+                Timestamp.from(now), tenantId, terminalId, Timestamp.from(now));
+        return jdbc.query("SELECT " + COMMAND_COLUMNS + " FROM device_command "
+                        + "WHERE tenant_id = ? AND terminal_id = ? AND command_version > ? "
+                        + "AND status IN ('PENDING', 'DISPATCHING', 'DELIVERED', 'AWAITING_ACK', 'RETRY_WAIT') "
+                        + "AND expires_at > ? ORDER BY command_version ASC LIMIT ?",
+                (resultSet, rowNumber) -> map(resultSet), tenantId, terminalId, afterVersion, Timestamp.from(now), limit);
+    }
+
+    public DeviceCommandRecord findByCommandIdForUpdate(String tenantId, String terminalId, UUID commandId) {
+        return find("SELECT " + COMMAND_COLUMNS + " FROM device_command "
+                + "WHERE tenant_id = ? AND terminal_id = ? AND command_id = ? FOR UPDATE",
+                tenantId, terminalId, commandId.toString());
+    }
+
+    public int acknowledge(UUID commandId, String tenantId, String terminalId, DeviceCommandAckResult result,
+            String resultDigest, String resultPayloadJson, Instant deviceReportedAt, Instant updatedAt) {
+        return jdbc.update("UPDATE device_command SET status = 'ACKNOWLEDGED', acknowledgement_result = ?, "
+                        + "acknowledgement_digest = ?, acknowledgement_payload_json = ?, device_reported_at = ?, "
+                        + "update_time = ? WHERE tenant_id = ? AND terminal_id = ? AND command_id = ?",
+                result.name(), resultDigest, resultPayloadJson, Timestamp.from(deviceReportedAt), Timestamp.from(updatedAt),
+                tenantId, terminalId, commandId.toString());
+    }
+
     public long ensureVersionCursor(String tenantId, String terminalId) {
         try {
             jdbc.update("INSERT INTO device_command_sequence (tenant_id, terminal_id, next_command_version, "
@@ -65,19 +93,22 @@ public class DeviceCommandMapper {
 
     private DeviceCommandRecord find(String sql, Object... args) {
         List<DeviceCommandRecord> commands = jdbc.query(sql, (resultSet, rowNumber) ->
-                new DeviceCommandRecord(resultSet.getString("tenant_id"), resultSet.getString("terminal_id"),
-                        UUID.fromString(resultSet.getString("command_id")), resultSet.getString("idempotency_key"),
-                        resultSet.getString("command_type"), resultSet.getLong("command_version"),
-                        (Long) resultSet.getObject("expected_shadow_version"),
-                        resultSet.getTimestamp("expires_at").toInstant(), resultSet.getString("payload_digest"),
-                        resultSet.getString("payload_json"), DeviceCommandStatus.valueOf(resultSet.getString("status")),
-                        resultSet.getString("created_by"), resultSet.getString("request_digest"),
-                        enumValue(resultSet.getString("acknowledgement_result")),
-                        resultSet.getString("acknowledgement_digest"), resultSet.getString("acknowledgement_payload_json"),
-                        instantValue(resultSet.getTimestamp("device_reported_at")),
-                        resultSet.getTimestamp("create_time").toInstant(), resultSet.getTimestamp("update_time").toInstant()),
+                map(resultSet),
                 args);
         return commands.isEmpty() ? null : commands.getFirst();
+    }
+
+    private static DeviceCommandRecord map(java.sql.ResultSet resultSet) throws java.sql.SQLException {
+        return new DeviceCommandRecord(resultSet.getString("tenant_id"), resultSet.getString("terminal_id"),
+                UUID.fromString(resultSet.getString("command_id")), resultSet.getString("idempotency_key"),
+                resultSet.getString("command_type"), resultSet.getLong("command_version"),
+                (Long) resultSet.getObject("expected_shadow_version"), resultSet.getTimestamp("expires_at").toInstant(),
+                resultSet.getString("payload_digest"), resultSet.getString("payload_json"),
+                DeviceCommandStatus.valueOf(resultSet.getString("status")), resultSet.getString("created_by"),
+                resultSet.getString("request_digest"), enumValue(resultSet.getString("acknowledgement_result")),
+                resultSet.getString("acknowledgement_digest"), resultSet.getString("acknowledgement_payload_json"),
+                instantValue(resultSet.getTimestamp("device_reported_at")),
+                resultSet.getTimestamp("create_time").toInstant(), resultSet.getTimestamp("update_time").toInstant());
     }
 
     private static DeviceCommandAckResult enumValue(String value) {

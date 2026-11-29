@@ -64,6 +64,8 @@ class DeviceProtocolApiTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        jdbc.update("DELETE FROM device_command");
+        jdbc.update("DELETE FROM device_command_sequence");
         jdbc.update("DELETE FROM device_heartbeat");
         jdbc.update("DELETE FROM device_connection_state");
         jdbc.update("DELETE FROM device_inbox");
@@ -252,6 +254,60 @@ class DeviceProtocolApiTest {
                 .andExpect(jsonPath("$.code").value("DEVICE_AUTHENTICATION_FAILED"));
     }
 
+    @Test
+    void pollsAndAcknowledgesSignedDeviceCommandsIdempotently() throws Exception {
+        UUID commandId = messageId("command-poll-1");
+        Instant expiresAt = Instant.now().plusSeconds(300);
+        jdbc.update("INSERT INTO device_command_sequence (tenant_id, terminal_id, next_command_version, create_time, update_time) "
+                        + "VALUES (?, ?, 2, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))", TENANT_ID, TERMINAL_ID);
+        jdbc.update("INSERT INTO device_command (tenant_id, terminal_id, command_id, idempotency_key, command_type, "
+                        + "command_version, expires_at, payload_digest, payload_json, status, created_by, request_digest, "
+                        + "create_time, update_time) VALUES (?, ?, ?, 'poll-command-1', 'SYNC_CLOCK', 1, ?, ?, ?, 'PENDING', "
+                        + "'provisioner', ?, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))", TENANT_ID, TERMINAL_ID,
+                commandId.toString(), java.sql.Timestamp.from(expiresAt), "a".repeat(64), "{\"epoch\":1}", "b".repeat(64));
+
+        String pollPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID
+                + "/commands?afterVersion=0&limit=10";
+        String pollNonce = nonce("command-poll-nonce");
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(pollPath)
+                        .header("X-Device-Nonce", pollNonce)
+                        .header("X-Device-Signature", sign("GET", pollPath, "", pollNonce,
+                                messageId("poll-message"), 10))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.commands[0].commandId").value(commandId.toString()))
+                .andExpect(jsonPath("$.data.commands[0].commandVersion").value(1))
+                .andExpect(jsonPath("$.data.nextCommandVersion").value(1))
+                .andExpect(jsonPath("$.data.hasMore").value(false));
+
+        String resultPayload = "{\"ok\":true}";
+        String resultDigest = fingerprint(resultPayload.getBytes(StandardCharsets.UTF_8));
+        String ackPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID
+                + "/commands/" + commandId + "/acknowledgements";
+        String ackBody = "{\"commandVersion\":1,\"result\":\"APPLIED\",\"resultDigest\":\""
+                + resultDigest + "\",\"resultPayload\":" + resultPayload
+                + ",\"deviceReportedAt\":\"2026-11-30T00:00:00Z\"}";
+        String ackNonce = nonce("command-ack-nonce");
+        mockMvc.perform(post(ackPath).contentType(MediaType.APPLICATION_JSON).content(ackBody)
+                        .header("X-Device-Nonce", ackNonce)
+                        .header("X-Device-Signature", sign(ackPath, ackBody, ackNonce, messageId("ack-message"), 11))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.commandId").value(commandId.toString()))
+                .andExpect(jsonPath("$.data.status").value("ACKNOWLEDGED"));
+
+        String retryNonce = nonce("command-ack-retry");
+        mockMvc.perform(post(ackPath).contentType(MediaType.APPLICATION_JSON).content(ackBody)
+                        .header("X-Device-Nonce", retryNonce)
+                        .header("X-Device-Signature", sign(ackPath, ackBody, retryNonce, messageId("ack-retry"), 12))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ACKNOWLEDGED"));
+
+        assertThat(jdbc.queryForObject("SELECT status FROM device_command WHERE command_id = ?", String.class,
+                commandId.toString())).isEqualTo("ACKNOWLEDGED");
+    }
+
     private String eventBody(long localSeqNo, String marker) {
         return "{\"messageId\":\"" + UUID.nameUUIDFromBytes(marker.getBytes(StandardCharsets.UTF_8))
                 + "\",\"schemaVersion\":1,\"localSeqNo\":" + localSeqNo
@@ -271,8 +327,13 @@ class DeviceProtocolApiTest {
     }
 
     private String sign(String path, String body, String nonce, UUID messageId, long localSeqNo) throws Exception {
+        return sign("POST", path, body, nonce, messageId, localSeqNo);
+    }
+
+    private String sign(String method, String path, String body, String nonce, UUID messageId, long localSeqNo)
+            throws Exception {
         String bodyDigest = fingerprint(body.getBytes(StandardCharsets.UTF_8));
-        JWTClaimsSet claims = new JWTClaimsSet.Builder().claim("method", "POST").claim("path", path)
+        JWTClaimsSet claims = new JWTClaimsSet.Builder().claim("method", method).claim("path", path)
                 .claim("tenantId", TENANT_ID).claim("terminalId", TERMINAL_ID)
                 .claim("messageId", messageId.toString()).claim("localSeqNo", localSeqNo)
                 .claim("issuedAt", Instant.now().toString()).claim("nonce", nonce).claim("bodyDigest", bodyDigest).build();

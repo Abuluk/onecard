@@ -100,9 +100,13 @@ public class DeviceServiceSecurityConfiguration {
                                 .access(servicePermission("onecard.device.registry.read", registryReaders));
                     }
                     if (protocolEnabled) {
+                        authorize.requestMatchers(HttpMethod.GET,
+                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/commands")
+                                .permitAll();
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/events",
-                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/heartbeat")
+                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/heartbeat",
+                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/acknowledgements")
                                 .permitAll();
                     }
                     authorize.anyRequest().denyAll();
