@@ -11,6 +11,25 @@ spring:
         server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
       discovery:
         server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
+  datasource:
+    url: ${ACCESS_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_access}
+    username: ${ACCESS_DB_USERNAME:onecard_access_app@onecard}
+    password: ${ACCESS_DB_PASSWORD:}
+    hikari:
+      initialization-fail-timeout: -1
+  flyway:
+    enabled: ${ACCESS_DB_ENABLED:false}
+    url: ${ACCESS_DB_MIGRATION_URL:${ACCESS_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_access}}
+    user: ${ACCESS_DB_MIGRATION_USERNAME:onecard_access_migrator@onecard}
+    password: ${ACCESS_DB_MIGRATION_PASSWORD:}
+    schemas: ${ACCESS_DB_SCHEMA:onecard_access}
+    default-schema: ${ACCESS_DB_SCHEMA:onecard_access}
+    locations: classpath:db/migration
+    create-schemas: false
+    baseline-on-migrate: false
+    clean-disabled: true
+    out-of-order: false
+    validate-on-migrate: true
 management:
   tracing:
     propagation:
@@ -22,3 +41,18 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    db:
+      enabled: ${ACCESS_DB_ENABLED:false}
+onecard:
+  access:
+    device-event:
+      namesrv-addr: ${ACCESS_ROCKETMQ_NAMESRV_ADDR:onecard-rocketmq-namesrv:9876}
+      access-consumer:
+        enabled: ${ACCESS_DEVICE_ACCESS_CONSUMER_ENABLED:false}
+        group: ${ACCESS_DEVICE_ACCESS_CONSUMER_GROUP:onecard-access-device-access}
+        topic: ${ACCESS_DEVICE_ACCESS_TOPIC:onecard-device-access}
+      verification-consumer:
+        enabled: ${ACCESS_DEVICE_VERIFICATION_CONSUMER_ENABLED:false}
+        group: ${ACCESS_DEVICE_VERIFICATION_CONSUMER_GROUP:onecard-access-device-verification}
+        topic: ${ACCESS_DEVICE_VERIFICATION_TOPIC:onecard-device-verification}

@@ -35,7 +35,8 @@
 - 任务 6 已完成命令创建、签名轮询和确认首个完整协议切片：管理 API 仅在 registry flag 开启并通过 provisioning caller、scope 和租户匹配后可用；命令只接受 ACTIVE 设备，按设备行锁和版本游标事务化分配递增版本，以独立请求摘要实现同键重放/冲突，持久化命令和创建审计。设备轮询按版本游标返回有序命令并标记过期命令，确认校验命令版本、结果摘要、合法状态转换和设备证书签名，重复确认返回原结果，审计 ACKNOWLEDGED。`expectedShadowVersion` 已在当前 desired shadow 版本上校验并持久化；主动投递租约、指数退避、DLQ 和跨实例恢复尚未实现。
 - 任务 6 追加完成取消与过期扫描切片：管理入口新增基于 commandId 的幂等取消，已确认/已过期/失败/死信命令拒绝取消；新增默认关闭的定时过期扫描和配置，过期命令更新为 EXPIRED，取消和生命周期单测通过。主动投递租约、重试/DLQ 和跨实例恢复仍未完成。
 - 任务 7 已完成可靠投递首个切片：V6 创建 `device_outbox`，设备事件在 inbox 持久化同一事务写入 pending outbox；relay 按消费、访问、核验三类独立 topic 路由，使用 60 秒 claim 租约、`1s/2s/5s/10s/30s` 退避和次数阈值进入 `MANUAL_REVIEW`，RocketMQ producer 默认关闭且 namesrv/topic 全部由环境配置注入。真实 broker ACL/TLS、消费者组、DLQ 回放和 broker 故障演练仍未完成。
-- 任务 8 已完成消费事件首个下游切片：交易服务以独立 consumer group 订阅消费 topic，V10 inbox 按 messageId、payloadDigest 和确定性 operationId 去重，校验事件 payload 摘要和消费字段后调用既有交易编排；下游异常保留 RECEIVED 并返回 RocketMQ 重试，访问/核验消费者和真实下游 broker 演练仍未完成。设备服务不直接访问账户、交易或风控数据库。
+- 任务 8 已完成消费事件首个下游切片：交易服务以独立 consumer group 订阅消费 topic，V10 inbox 按 messageId、payloadDigest 和确定性 operationId 去重，校验事件 payload 摘要和消费字段后调用既有交易编排；下游异常保留 RECEIVED 并返回 RocketMQ 重试。访问/核验消费者实现见追加切片，所有下游的真实 broker 演练仍未完成。设备服务不直接访问账户、交易或风控数据库。
+- 任务 8 追加完成访问/核验下游接收切片：Access 服务为 ACCESS、VERIFICATION 配置独立 consumer group/topic，V1 inbox 校验事件类型、schema、payload 摘要，幂等持久化 envelope 摘要、规范化 payload 与时间元数据，不执行权限或核验裁决。Access 模块 11 项单测/迁移/启动测试通过；真实 broker、下游 OceanBase schema、ACL/TLS 和回放演练仍待完成。
 - 任务 9 已完成观测首个切片：设备请求按低基数 route/status/method 暴露 HTTP 计数，outbox 发布失败和 MANUAL_REVIEW 暴露独立计数；Categraf 已抓取 device-service，夜莺新增设备 dashboard 和默认停用的认证失败/outbox 告警模板。指标入库、告警触发恢复和脱敏运维查询仍待测试服务器演练。
 - 任务 10 已交付 `scripts/device-phase5-simulator.mjs`，支持多终端证书、心跳、三类事件、命令轮询确认、重复/乱序序号、延迟和签名失败；脚本通过 Node 语法检查，真实 TLS listener 和 broker 端到端运行仍待测试服务器证书/消息环境。
 - 任务 13 已补充 Compose feature flags、设备/交易服务 RocketMQ 配置、8090 listener 配置映射和 `docs/ops/phase5-device.md` 部署回滚 runbook；远程构建、迁移和回滚验证仍在本轮部署阶段执行。
@@ -45,7 +46,7 @@
 - 2026-11-30 新提交回滚证据：将 `rollback-aa7c3c0` 旧镜像强制重建并确认设备、交易服务健康，再恢复 `phase5-2264f91` 并确认健康；RocketMQ NameServer/Broker 在回滚前后均健康，现有业务容器和数据卷保留。
 - 最近验证：`.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service -am verify` 通过，60 项测试通过；`device-service.yaml` OpenAPI lint 通过，apigen 4 项测试通过，`git diff --check` 通过。设备服务集成库目前为 H2 MySQL 模式。
 - 2026-11-30 最终验证：`.\mvnw.cmd --batch-mode --no-transfer-progress verify` 通过，19 个 Maven 模块成功；设备服务 68 项测试通过，交易服务现有测试通过，环境门禁跳过 32 项 Valkey、真实数据库、RocketMQ、Keycloak、故障注入和负载测试。apigen 4 项测试、5 份 OpenAPI lint、模拟器 `node --check` 和 `git diff --check` 均通过。
-- 尚未完成设备端真实 mTLS listener/证书链、证明后激活、连接超时后台审计/指标、跨消息类型统一序号、命令主动投递租约和失败恢复、访问/核验消费者、真实 broker ACL/TLS 与 DLQ 回放、监控告警触发恢复、模拟器真实端到端、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
+- 尚未完成设备端真实 mTLS listener/证书链、证明后激活、连接超时后台审计/指标、跨消息类型统一序号、命令主动投递租约和失败恢复、访问/核验消费者真实 broker 联测、真实 broker ACL/TLS 与 DLQ 回放、监控告警触发恢复、模拟器真实端到端、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
 
 ## 开发任务
 
