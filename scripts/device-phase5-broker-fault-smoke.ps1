@@ -75,6 +75,19 @@ function Wait-Marker([string] $Name, [int] $TimeoutSeconds) {
     }
 }
 
+function Assert-PassingTestReport([string] $ReportFile) {
+    if (-not (Test-Path -LiteralPath $ReportFile)) {
+        throw "Expected Surefire report was not written: $ReportFile"
+    }
+    [xml]$report = [IO.File]::ReadAllText($ReportFile)
+    $suite = $report.testsuite
+    $suiteFailed = $null -eq $suite -or [int]$suite.tests -lt 1 -or [int]$suite.errors -ne 0 -or
+            [int]$suite.failures -ne 0 -or [int]$suite.skipped -ne 0
+    if ($suiteFailed) {
+        throw "Surefire suite did not pass without skips: $ReportFile"
+    }
+}
+
 try {
     New-Item -ItemType Directory -Path $coordinationDirectory -Force | Out-Null
     $namesrvPort = Get-FreePort
@@ -111,15 +124,26 @@ flushDiskType=ASYNC_FLUSH
     Wait-TcpPort $brokerPort 120
 
     foreach ($name in @("DEVICE_OUTBOX_FAULT_TEST_ENABLED", "DEVICE_OUTBOX_FAULT_TEST_NAMESRV_ADDR",
-            "DEVICE_OUTBOX_FAULT_TEST_TOPIC", "DEVICE_OUTBOX_FAULT_TEST_COORDINATION_DIR")) {
+            "DEVICE_OUTBOX_FAULT_TEST_TOPIC", "DEVICE_OUTBOX_FAULT_TEST_COORDINATION_DIR",
+            "DEVICE_EVENT_ROCKETMQ_TEST_ENABLED", "DEVICE_EVENT_ROCKETMQ_TEST_NAMESRV_ADDR",
+            "DEVICE_EVENT_ROCKETMQ_ACCESS_TOPIC", "DEVICE_EVENT_ROCKETMQ_VERIFICATION_TOPIC")) {
         $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
     }
     $env:DEVICE_OUTBOX_FAULT_TEST_ENABLED = "true"
     $env:DEVICE_OUTBOX_FAULT_TEST_NAMESRV_ADDR = "127.0.0.1:$namesrvPort"
     $env:DEVICE_OUTBOX_FAULT_TEST_TOPIC = "onecard-phase5-device-fault-$suffix"
     $env:DEVICE_OUTBOX_FAULT_TEST_COORDINATION_DIR = $coordinationDirectory
+    $env:DEVICE_EVENT_ROCKETMQ_TEST_ENABLED = "true"
+    $env:DEVICE_EVENT_ROCKETMQ_TEST_NAMESRV_ADDR = "127.0.0.1:$namesrvPort"
+    $env:DEVICE_EVENT_ROCKETMQ_ACCESS_TOPIC = "onecard-phase5-device-access-$suffix"
+    $env:DEVICE_EVENT_ROCKETMQ_VERIFICATION_TOPIC = "onecard-phase5-device-verification-$suffix"
+    foreach ($topic in @($env:DEVICE_OUTBOX_FAULT_TEST_TOPIC, $env:DEVICE_EVENT_ROCKETMQ_ACCESS_TOPIC,
+            $env:DEVICE_EVENT_ROCKETMQ_VERIFICATION_TOPIC)) {
+        $null = Invoke-Docker @("exec", $broker, "sh", "mqadmin", "updateTopic", "-n", "fault-namesrv:9876",
+                "-c", "DeviceFaultCluster", "-t", $topic, "-r", "4", "-w", "4")
+    }
 
-    $arguments = "/c `"`"$maven`" --batch-mode --no-transfer-progress -pl services/onecard-device-service -am -Dtest=DeviceOutboxRelayRocketMqIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false test`""
+    $arguments = "/c `"`"$maven`" --batch-mode --no-transfer-progress -pl services/onecard-device-service,services/onecard-access-service -am -Dtest=DeviceOutboxRelayRocketMqIntegrationTest,DeviceEventInboxRocketMqIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false test`""
     $testStartedAt = [DateTimeOffset]::Now
     $testProcess = Start-Process -FilePath "cmd.exe" -ArgumentList $arguments -PassThru -WindowStyle Hidden `
         -WorkingDirectory $repoRoot `
@@ -143,6 +167,8 @@ flushDiskType=ASYNC_FLUSH
     if ($testProcess.ExitCode -ne 0) {
         throw "Device outbox broker fault test failed. See $outputDirectory."
     }
+    Assert-PassingTestReport (Join-Path $repoRoot "services/onecard-device-service/target/surefire-reports/TEST-com.onecard.device.DeviceOutboxRelayRocketMqIntegrationTest.xml")
+    Assert-PassingTestReport (Join-Path $repoRoot "services/onecard-access-service/target/surefire-reports/TEST-com.onecard.access.DeviceEventInboxRocketMqIntegrationTest.xml")
     if (-not (Test-Path -LiteralPath (Join-Path $coordinationDirectory "delivery-confirmed"))) {
         throw "Device outbox relay did not confirm delivery after broker recovery. See $outputDirectory."
     }
@@ -169,6 +195,7 @@ flushDiskType=ASYNC_FLUSH
         "- Failure injection: broker container stopped after producer and consumer were ready.",
         "- Expected: the event remains PENDING with a persisted failed attempt, then reaches PUBLISHED after broker restart.",
         "- Actual: $deliveryResult; one message was received with its original message key, payload, and tenant/device metadata.",
+        "- Access and verification consumers received messages from separate topics; a repeated ACCESS event was acknowledged without a second inbox row. Both gated Surefire suites ran without skips.",
         "- The test used the service test-profile H2 database and synthetic data.",
         "- Test logs: test.log and test-error.log."
     ) | Set-Content -LiteralPath $reportPath

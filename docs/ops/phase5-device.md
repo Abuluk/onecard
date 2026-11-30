@@ -154,7 +154,10 @@ database and synthetic event data, stops the broker after the relay and
 consumer are ready, then restarts it. The test verifies a failed attempt is
 persisted while the broker is down and the same event is consumed after the
 relay retries. This smoke uses the unsecured development broker profile. ACL
-and mTLS are covered by the gated secure broker test above.
+and mTLS are covered by the gated secure broker test above. It also starts the
+Access ACCESS and VERIFICATION consumers with separate groups and topics,
+publishes a duplicate ACCESS envelope, and verifies the inbox retains one row
+for that message identity.
 
 The script removes its temporary containers and Docker network on success or
 failure. It retains the test logs, broker logs on failure, and a report under
