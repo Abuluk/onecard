@@ -18,12 +18,13 @@ containers. The Compose `latest` tag may not match the image currently running.
 .\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service,services/onecard-transaction-service,services/onecard-access-service -am package
 $env:DOCKER_HOST = 'ssh://admin1@192.168.0.41'
 $env:COMPOSE_PROJECT_NAME = 'onecard-dev'
+$releaseId = '<short-commit-sha>'
 $previousDeviceImage = docker inspect onecard-dev-onecard-device-service-1 --format '{{.Image}}'
-docker image tag $previousDeviceImage onecard-dev-onecard-device-service:rollback-device
+docker image tag $previousDeviceImage "onecard-dev-onecard-device-service:rollback-device-$releaseId"
 $previousTransactionImage = docker inspect onecard-dev-onecard-transaction-service-1 --format '{{.Image}}'
-docker image tag $previousTransactionImage onecard-dev-onecard-transaction-service:rollback-transaction
+docker image tag $previousTransactionImage "onecard-dev-onecard-transaction-service:rollback-transaction-$releaseId"
 $previousAccessImage = docker inspect onecard-dev-onecard-access-service-1 --format '{{.Image}}'
-docker image tag $previousAccessImage onecard-dev-onecard-access-service:rollback-access
+docker image tag $previousAccessImage "onecard-dev-onecard-access-service:rollback-access-$releaseId"
 docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml build onecard-device-service onecard-transaction-service onecard-access-service
 docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml up -d --no-deps onecard-device-service onecard-transaction-service onecard-access-service
 docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml ps onecard-device-service onecard-transaction-service onecard-access-service
@@ -44,6 +45,8 @@ online timeout and batch size. Each timeout writes one `DEVICE_DISCONNECTED`
 audit for that heartbeat snapshot and increments the low-cardinality
 `onecard_device_connection_timeouts_total` counter. Reconnecting with a new
 heartbeat clears the audit marker so a later timeout is recorded separately.
+The device activation endpoint also depends on the database and V10 migration,
+which persists proof identities and reserves their device-wide message sequence.
 
 ## Verify
 
@@ -74,9 +77,10 @@ application rollback.
 ```powershell
 $env:DOCKER_HOST = 'ssh://admin1@192.168.0.41'
 $env:COMPOSE_PROJECT_NAME = 'onecard-dev'
-docker image tag onecard-dev-onecard-device-service:rollback-device onecard-dev-onecard-device-service:latest
-docker image tag onecard-dev-onecard-transaction-service:rollback-transaction onecard-dev-onecard-transaction-service:latest
-docker image tag onecard-dev-onecard-access-service:rollback-access onecard-dev-onecard-access-service:latest
+$releaseId = '<short-commit-sha>'
+docker image tag "onecard-dev-onecard-device-service:rollback-device-$releaseId" onecard-dev-onecard-device-service:latest
+docker image tag "onecard-dev-onecard-transaction-service:rollback-transaction-$releaseId" onecard-dev-onecard-transaction-service:latest
+docker image tag "onecard-dev-onecard-access-service:rollback-access-$releaseId" onecard-dev-onecard-access-service:latest
 docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml up -d --no-deps --force-recreate onecard-device-service onecard-transaction-service onecard-access-service
 ```
 
