@@ -1,0 +1,220 @@
+$ErrorActionPreference = "Stop"
+
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$suffix = [guid]::NewGuid().ToString("N").Substring(0, 12)
+$outputDirectory = Join-Path $repoRoot "artifacts/device-phase5-broker-fault-$suffix"
+$coordinationDirectory = Join-Path $outputDirectory "coordination"
+$brokerConfiguration = Join-Path $outputDirectory "broker.conf"
+$network = "onecard-device-fault-$suffix"
+$namesrv = "onecard-device-fault-namesrv-$suffix"
+$broker = "onecard-device-fault-broker-$suffix"
+$image = "apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16"
+$maven = Join-Path $repoRoot "mvnw.cmd"
+$savedEnvironment = @{}
+$testProcess = $null
+$exitCode = 0
+$networkCreated = $false
+$namesrvCreated = $false
+$brokerCreated = $false
+$cleanupSucceeded = $true
+$testStartedAt = $null
+$brokerStoppedAt = $null
+$brokerRestartedAt = $null
+$deliveryConfirmedAt = $null
+$reportPath = Join-Path $outputDirectory "report.md"
+
+function Get-FreePort {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $port = $listener.LocalEndpoint.Port
+    $listener.Stop()
+    return $port
+}
+
+function Invoke-Docker([string[]] $Arguments) {
+    $result = & docker @Arguments 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "Docker command failed: docker $($Arguments -join ' ')`n$($result | Out-String)"
+    }
+    return ($result | Out-String).Trim()
+}
+
+function Test-TcpPort([int] $Port) {
+    $client = [Net.Sockets.TcpClient]::new()
+    try {
+        $connection = $client.ConnectAsync("127.0.0.1", $Port)
+        return $connection.Wait(1000) -and $client.Connected
+    } catch {
+        return $false
+    } finally {
+        $client.Dispose()
+    }
+}
+
+function Wait-TcpPort([int] $Port, [int] $TimeoutSeconds) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if (Test-TcpPort $Port) { return }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "Timed out waiting for RocketMQ port $Port."
+}
+
+function Wait-Marker([string] $Name, [int] $TimeoutSeconds) {
+    $marker = Join-Path $coordinationDirectory $Name
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while (-not (Test-Path -LiteralPath $marker)) {
+        if ($testProcess.HasExited) {
+            throw "Integration test exited before marker '$Name'. See $outputDirectory."
+        }
+        if ([DateTime]::UtcNow -ge $deadline) {
+            throw "Timed out waiting for marker '$Name'. See $outputDirectory."
+        }
+        Start-Sleep -Milliseconds 250
+        $testProcess.Refresh()
+    }
+}
+
+try {
+    New-Item -ItemType Directory -Path $coordinationDirectory -Force | Out-Null
+    $namesrvPort = Get-FreePort
+    do { $brokerPort = Get-FreePort } while ($brokerPort -eq $namesrvPort)
+    $brokerConfigText = @"
+brokerClusterName=DeviceFaultCluster
+brokerName=broker-a
+brokerId=0
+brokerIP1=127.0.0.1
+listenPort=$brokerPort
+autoCreateTopicEnable=true
+flushDiskType=ASYNC_FLUSH
+"@
+    [IO.File]::WriteAllText($brokerConfiguration, $brokerConfigText)
+
+    $null = Invoke-Docker @("network", "create", $network)
+    $networkCreated = $true
+    $null = Invoke-Docker @(
+        "run", "-d", "--name", $namesrv, "--network", $network, "--network-alias", "fault-namesrv",
+        "--memory", "512m", "--publish", "127.0.0.1:${namesrvPort}:9876",
+        "-e", "HEAP_OPTS=-Xms128m -Xmx256m -Xmn128m -XX:MaxDirectMemorySize=128m",
+        $image, "sh", "mqnamesrv"
+    )
+    $namesrvCreated = $true
+    $null = Invoke-Docker @(
+        "run", "-d", "--name", $broker, "--network", $network, "--memory", "1g",
+        "--publish", "127.0.0.1:${brokerPort}:${brokerPort}",
+        "--mount", "type=bind,source=$brokerConfiguration,target=/home/rocketmq/broker.conf,readonly",
+        "-e", "HEAP_OPTS=-Xms256m -Xmx512m -Xmn128m -XX:MaxDirectMemorySize=256m",
+        $image, "sh", "mqbroker", "-n", "fault-namesrv:9876", "-c", "/home/rocketmq/broker.conf"
+    )
+    $brokerCreated = $true
+    Wait-TcpPort $namesrvPort 90
+    Wait-TcpPort $brokerPort 120
+
+    foreach ($name in @("DEVICE_OUTBOX_FAULT_TEST_ENABLED", "DEVICE_OUTBOX_FAULT_TEST_NAMESRV_ADDR",
+            "DEVICE_OUTBOX_FAULT_TEST_TOPIC", "DEVICE_OUTBOX_FAULT_TEST_COORDINATION_DIR")) {
+        $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+    }
+    $env:DEVICE_OUTBOX_FAULT_TEST_ENABLED = "true"
+    $env:DEVICE_OUTBOX_FAULT_TEST_NAMESRV_ADDR = "127.0.0.1:$namesrvPort"
+    $env:DEVICE_OUTBOX_FAULT_TEST_TOPIC = "onecard-phase5-device-fault-$suffix"
+    $env:DEVICE_OUTBOX_FAULT_TEST_COORDINATION_DIR = $coordinationDirectory
+
+    $arguments = "/c `"`"$maven`" --batch-mode --no-transfer-progress -pl services/onecard-device-service -am -Dtest=DeviceOutboxRelayRocketMqIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false test`""
+    $testStartedAt = [DateTimeOffset]::Now
+    $testProcess = Start-Process -FilePath "cmd.exe" -ArgumentList $arguments -PassThru -WindowStyle Hidden `
+        -WorkingDirectory $repoRoot `
+        -RedirectStandardOutput (Join-Path $outputDirectory "test.log") `
+        -RedirectStandardError (Join-Path $outputDirectory "test-error.log")
+
+    Wait-Marker "ready" 180
+    $null = Invoke-Docker @("stop", "-t", "5", $broker)
+    $brokerStoppedAt = [DateTimeOffset]::Now
+    [IO.File]::WriteAllText((Join-Path $coordinationDirectory "broker-stopped"), "ready")
+    Wait-Marker "failure-observed" 90
+    $null = Invoke-Docker @("start", $broker)
+    Wait-TcpPort $brokerPort 120
+    Start-Sleep -Seconds 3
+    $brokerRestartedAt = [DateTimeOffset]::Now
+    [IO.File]::WriteAllText((Join-Path $coordinationDirectory "broker-restarted"), "ready")
+
+    if (-not $testProcess.WaitForExit(600000)) {
+        throw "Device outbox broker fault test timed out. See $outputDirectory."
+    }
+    if ($testProcess.ExitCode -ne 0) {
+        throw "Device outbox broker fault test failed. See $outputDirectory."
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $coordinationDirectory "delivery-confirmed"))) {
+        throw "Device outbox relay did not confirm delivery after broker recovery. See $outputDirectory."
+    }
+
+    $deliveryConfirmedAt = [DateTimeOffset]::Now
+    $deliveryResult = [IO.File]::ReadAllText((Join-Path $coordinationDirectory "delivery-confirmed"))
+    $deliveryResult = $deliveryResult.Replace("`r", "").Replace("`n", ", ")
+    $commit = (& git -C $repoRoot rev-parse --short HEAD).Trim()
+    $worktreeDirty = -not [string]::IsNullOrWhiteSpace((& git -C $repoRoot status --porcelain | Out-String).Trim())
+    $recoverySeconds = ($deliveryConfirmedAt - $brokerRestartedAt).TotalSeconds.ToString("F1")
+    @(
+        "# Device Outbox Broker Fault Smoke",
+        "",
+        "- Result: PASS",
+        "- Commit: $commit",
+        "- Worktree dirty when run: $worktreeDirty",
+        "- Test started: $($testStartedAt.ToString('o'))",
+        "- Broker stopped: $($brokerStoppedAt.ToString('o'))",
+        "- Broker restarted: $($brokerRestartedAt.ToString('o'))",
+        "- Delivery confirmed: $($deliveryConfirmedAt.ToString('o'))",
+        "- Recovery time after broker restart: $recoverySeconds seconds",
+        "- Broker image: $image",
+        "- Nameserver and broker ports were bound to 127.0.0.1 only.",
+        "- Failure injection: broker container stopped after producer and consumer were ready.",
+        "- Expected: the event remains PENDING with a persisted failed attempt, then reaches PUBLISHED after broker restart.",
+        "- Actual: $deliveryResult; one message was received with its original message key, payload, and tenant/device metadata.",
+        "- The test used the service test-profile H2 database and synthetic data.",
+        "- Test logs: test.log and test-error.log."
+    ) | Set-Content -LiteralPath $reportPath
+    Write-Output "Device outbox broker fault smoke passed. Report: $outputDirectory\report.md"
+} catch {
+    $exitCode = 1
+    Write-Output "Device outbox broker fault smoke failed. Details: $outputDirectory"
+    Write-Output $_
+    if ($brokerCreated) { & docker logs $broker 2>&1 | Set-Content -LiteralPath (Join-Path $outputDirectory "broker.log") }
+    if ($namesrvCreated) { & docker logs $namesrv 2>&1 | Set-Content -LiteralPath (Join-Path $outputDirectory "namesrv.log") }
+    if (-not (Test-Path -LiteralPath $reportPath)) {
+        @(
+            "# Device Outbox Broker Fault Smoke",
+            "",
+            "- Result: FAIL",
+            "- Commit: $((& git -C $repoRoot rev-parse --short HEAD).Trim())",
+            "- Failure injection: broker container stopped after producer and consumer were ready.",
+            "- Failure details: $_",
+            "- Test logs and container logs: $outputDirectory"
+        ) | Set-Content -LiteralPath $reportPath
+    }
+} finally {
+    if ($testProcess -and -not $testProcess.HasExited) {
+        & taskkill.exe /PID $testProcess.Id /T /F 2>$null | Out-Null
+        $testProcess.WaitForExit()
+    }
+    if ($brokerCreated) {
+        & docker rm --force $broker 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { $cleanupSucceeded = $false }
+    }
+    if ($namesrvCreated) {
+        & docker rm --force $namesrv 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { $cleanupSucceeded = $false }
+    }
+    if ($networkCreated) {
+        & docker network rm $network 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { $cleanupSucceeded = $false }
+    }
+    foreach ($name in $savedEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name], "Process")
+    }
+    if (Test-Path -LiteralPath $reportPath) {
+        $cleanupStatus = if ($cleanupSucceeded) { "PASS" } else { "FAILED" }
+        Add-Content -LiteralPath $reportPath -Value "- Cleanup: $cleanupStatus"
+    }
+    if (-not $cleanupSucceeded) { $exitCode = 1 }
+}
+
+exit $exitCode

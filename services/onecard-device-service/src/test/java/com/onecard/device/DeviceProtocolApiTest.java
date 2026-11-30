@@ -8,9 +8,15 @@ import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.onecard.device.api.dto.DeviceEventType;
+import com.onecard.device.entity.DeviceOutboxEvent;
+import com.onecard.device.mapper.DeviceOutboxMapper;
 import com.onecard.device.service.DeviceActivationService;
+import com.onecard.device.service.DeviceOutboxRelay;
 import com.onecard.device.service.DeviceOutboxReplayService;
 import com.onecard.device.dto.DeviceActivationDTO;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.apache.rocketmq.client.producer.DefaultMQProducer;
+import org.apache.rocketmq.common.message.Message;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +50,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 
 @SpringBootTest(properties = {
         "onecard.device.protocol.enabled=true",
@@ -72,6 +81,9 @@ class DeviceProtocolApiTest {
 
     @Autowired
     private DeviceOutboxReplayService outboxReplayService;
+
+    @Autowired
+    private DeviceOutboxMapper outboxMapper;
 
     private KeyPair keyPair;
     private X509Certificate certificate;
@@ -979,6 +991,47 @@ class DeviceProtocolApiTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event "
                         + "WHERE action = 'DEVICE_OUTBOX_REPLAYED' AND terminal_id = ?", Integer.class, TERMINAL_ID))
                 .isEqualTo(1);
+    }
+
+    @Test
+    void persistsOutboxRetryAndMovesExhaustedPublishToManualReview() throws Exception {
+        UUID eventId = messageId("outbox-broker-failure");
+        Instant now = Instant.now();
+        DeviceOutboxEvent event = new DeviceOutboxEvent(eventId, TENANT_ID, TERMINAL_ID,
+                messageId("outbox-broker-failure-message"), 52, DeviceEventType.CONSUMPTION,
+                1, "{\"amount\":\"1.00\"}", now);
+        outboxMapper.insert(event, now);
+        DefaultMQProducer producer = mock(DefaultMQProducer.class);
+        doThrow(new IllegalStateException("broker offline")).when(producer).send(any(Message.class));
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        DeviceOutboxRelay relay = new DeviceOutboxRelay(outboxMapper, producer, "consumption-topic", "access-topic",
+                "verification-topic", 10, 2, 100, meterRegistry);
+
+        try {
+            relay.publishPending();
+
+            assertThat(jdbc.queryForObject("SELECT delivery_status FROM device_outbox WHERE event_id = ?",
+                    String.class, eventId.toString())).isEqualTo("PENDING");
+            assertThat(jdbc.queryForObject("SELECT attempts FROM device_outbox WHERE event_id = ?",
+                    Integer.class, eventId.toString())).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT last_error FROM device_outbox WHERE event_id = ?",
+                    String.class, eventId.toString())).isEqualTo("IllegalStateException");
+            assertThat(jdbc.queryForObject("SELECT claimed_until FROM device_outbox WHERE event_id = ?",
+                    java.sql.Timestamp.class, eventId.toString())).isNull();
+
+            jdbc.update("UPDATE device_outbox SET next_attempt_at = ? WHERE event_id = ?",
+                    java.sql.Timestamp.from(Instant.now().minusSeconds(1)), eventId.toString());
+            relay.publishPending();
+
+            assertThat(jdbc.queryForObject("SELECT delivery_status FROM device_outbox WHERE event_id = ?",
+                    String.class, eventId.toString())).isEqualTo("MANUAL_REVIEW");
+            assertThat(jdbc.queryForObject("SELECT attempts FROM device_outbox WHERE event_id = ?",
+                    Integer.class, eventId.toString())).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT last_error FROM device_outbox WHERE event_id = ?",
+                    String.class, eventId.toString())).isEqualTo("IllegalStateException");
+        } finally {
+            meterRegistry.close();
+        }
     }
 
     private String claimWhenReleased(CountDownLatch ready, CountDownLatch start, String path, String body,

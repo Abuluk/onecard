@@ -145,6 +145,21 @@ paths for both identities and run with
 `ROCKETMQ_SECURE_INTEGRATION_TEST_ENABLED=true`. Never point this test at a
 broker carrying business traffic.
 
+## Development Broker Outage Smoke
+
+Run `scripts/device-phase5-broker-fault-smoke.ps1` from PowerShell with Docker
+Desktop available. The script starts a pinned RocketMQ 5.3.1 broker and
+nameserver on loopback-only ports, uses the device service test-profile H2
+database and synthetic event data, stops the broker after the relay and
+consumer are ready, then restarts it. The test verifies a failed attempt is
+persisted while the broker is down and the same event is consumed after the
+relay retries. This smoke uses the unsecured development broker profile. ACL
+and mTLS are covered by the gated secure broker test above.
+
+The script removes its temporary containers and Docker network on success or
+failure. It retains the test logs, broker logs on failure, and a report under
+`artifacts/device-phase5-broker-fault-*/`.
+
 ## Verify
 
 Check service health, migration version, private-network membership, and the
