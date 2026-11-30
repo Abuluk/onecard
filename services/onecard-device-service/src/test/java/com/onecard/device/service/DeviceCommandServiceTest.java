@@ -6,6 +6,7 @@ import com.onecard.device.api.dto.DeviceProtocol;
 import com.onecard.device.api.dto.DeviceStatus;
 import com.onecard.device.api.dto.DeviceType;
 import com.onecard.device.dto.CreateDeviceCommandDTO;
+import com.onecard.device.entity.DeviceCommandDeliveryRecord;
 import com.onecard.device.entity.DeviceCommandRecord;
 import com.onecard.device.entity.DeviceRecord;
 import com.onecard.device.entity.DeviceShadowRecord;
@@ -13,6 +14,7 @@ import com.onecard.device.mapper.DeviceAuditMapper;
 import com.onecard.device.mapper.DeviceCommandMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
 import com.onecard.device.mapper.DeviceShadowMapper;
+import com.onecard.device.vo.DeviceCommandDeliveryVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -26,11 +28,13 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -109,6 +113,44 @@ class DeviceCommandServiceTest {
         assertThatThrownBy(() -> service.getStatus("school-a", "terminal-a", commandId))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("not found");
+    }
+
+    @Test
+    void returnsOrderedDeliveryHistoryOnlyForAnExistingCommand() {
+        UUID commandId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-11-27T00:00:00Z");
+        DeviceCommandRecord command = new DeviceCommandRecord("school-a", "terminal-a", commandId,
+                "command-key-delivery-history", "SYNC_CLOCK", 7, null, now.plusSeconds(300),
+                "b".repeat(64), "{}", DeviceCommandStatus.DEAD_LETTERED, "provisioner", "c".repeat(64),
+                null, null, null, null, 2, now, null, now, now);
+        List<DeviceCommandDeliveryRecord> records = List.of(
+                new DeviceCommandDeliveryRecord(1, "RETRY_WAIT", now.plusSeconds(60), null,
+                        "ACK_TIMEOUT", now, now.plusSeconds(60)),
+                new DeviceCommandDeliveryRecord(2, "DEAD_LETTERED", now.plusSeconds(120), "d".repeat(64),
+                        "ACK_TIMEOUT", now.plusSeconds(61), now.plusSeconds(120)));
+        when(commandMapper.findByCommandId("school-a", "terminal-a", commandId)).thenReturn(command);
+        when(commandMapper.findDeliveryHistory("school-a", "terminal-a", commandId,
+                DeviceCommandDeliveryPolicy.MAX_ATTEMPTS)).thenReturn(records);
+
+        List<DeviceCommandDeliveryVO> deliveries = service.getDeliveries("school-a", "terminal-a", commandId);
+
+        assertThat(deliveries).extracting(DeviceCommandDeliveryVO::attemptNumber).containsExactly(1, 2);
+        assertThat(deliveries.get(1).responseDigest()).isEqualTo("d".repeat(64));
+        assertThat(deliveries.get(0).failureType()).isEqualTo("ACK_TIMEOUT");
+        verify(commandMapper).findDeliveryHistory("school-a", "terminal-a", commandId,
+                DeviceCommandDeliveryPolicy.MAX_ATTEMPTS);
+    }
+
+    @Test
+    void doesNotReadDeliveryHistoryWhenCommandDoesNotExist() {
+        UUID commandId = UUID.randomUUID();
+        when(commandMapper.findByCommandId("school-a", "terminal-a", commandId)).thenReturn(null);
+
+        assertThatThrownBy(() -> service.getDeliveries("school-a", "terminal-a", commandId))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("not found");
+
+        verify(commandMapper, never()).findDeliveryHistory(any(), any(), any(), anyInt());
     }
 
     @Test

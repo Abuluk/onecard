@@ -4,6 +4,7 @@ import com.onecard.common.exception.BizException;
 import com.onecard.device.api.dto.DeviceCommandStatus;
 import com.onecard.device.api.dto.DeviceStatus;
 import com.onecard.device.dto.CreateDeviceCommandDTO;
+import com.onecard.device.entity.DeviceCommandDeliveryRecord;
 import com.onecard.device.entity.DeviceCommandRecord;
 import com.onecard.device.entity.DeviceRecord;
 import com.onecard.device.entity.DeviceShadowRecord;
@@ -13,6 +14,7 @@ import com.onecard.device.mapper.DeviceRegistryMapper;
 import com.onecard.device.mapper.DeviceShadowMapper;
 import com.onecard.device.vo.DeviceCommandManagementVO;
 import com.onecard.device.vo.DeviceCommandStatusVO;
+import com.onecard.device.vo.DeviceCommandDeliveryVO;
 import org.slf4j.MDC;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -21,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -106,6 +109,16 @@ public class DeviceCommandService {
                 command.expiresAt(), command.updatedAt());
     }
 
+    @Transactional(readOnly = true)
+    public List<DeviceCommandDeliveryVO> getDeliveries(String tenantId, String terminalId, UUID commandId) {
+        DeviceCommandRecord command = commandMapper.findByCommandId(tenantId, terminalId, commandId);
+        if (command == null) throw new BizException("NOT_FOUND", "Device command was not found");
+        return commandMapper.findDeliveryHistory(tenantId, terminalId, commandId, DeviceCommandDeliveryPolicy.MAX_ATTEMPTS)
+                .stream()
+                .map(DeviceCommandService::toDeliveryVO)
+                .toList();
+    }
+
     @Transactional
     public DeviceCommandManagementVO cancel(String tenantId, String terminalId, UUID commandId,
             String actorClientId) {
@@ -143,6 +156,11 @@ public class DeviceCommandService {
         return new DeviceCommandManagementVO(command.commandId(), command.tenantId(), command.terminalId(),
                 command.commandType(), command.commandVersion(), command.expectedShadowVersion(), command.expiresAt(),
                 command.payloadDigest(), command.status(), command.createdAt(), command.updatedAt());
+    }
+
+    private static DeviceCommandDeliveryVO toDeliveryVO(DeviceCommandDeliveryRecord delivery) {
+        return new DeviceCommandDeliveryVO(delivery.attemptNumber(), delivery.deliveryStatus(), delivery.leaseUntil(),
+                delivery.responseDigest(), delivery.failureType(), delivery.createdAt(), delivery.updatedAt());
     }
 
 }

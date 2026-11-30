@@ -2,6 +2,7 @@ package com.onecard.device.mapper;
 
 import com.onecard.device.api.dto.DeviceCommandAckResult;
 import com.onecard.device.api.dto.DeviceCommandStatus;
+import com.onecard.device.entity.DeviceCommandDeliveryRecord;
 import com.onecard.device.entity.DeviceCommandRecord;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -39,6 +40,20 @@ public class DeviceCommandMapper {
         return find("SELECT " + COMMAND_COLUMNS + " FROM device_command "
                 + "WHERE tenant_id = ? AND terminal_id = ? AND command_id = ?",
                 tenantId, terminalId, commandId.toString());
+    }
+
+    public List<DeviceCommandDeliveryRecord> findDeliveryHistory(String tenantId, String terminalId, UUID commandId,
+            int limit) {
+        return jdbc.query("SELECT attempt_number, delivery_status, lease_until, response_digest, failure_type, "
+                        + "create_time, update_time FROM device_command_delivery "
+                        + "WHERE tenant_id = ? AND terminal_id = ? AND command_id = ? "
+                        + "ORDER BY attempt_number ASC LIMIT ?",
+                (resultSet, rowNumber) -> new DeviceCommandDeliveryRecord(resultSet.getInt("attempt_number"),
+                        resultSet.getString("delivery_status"), resultSet.getTimestamp("lease_until").toInstant(),
+                        resultSet.getString("response_digest"), resultSet.getString("failure_type"),
+                        resultSet.getTimestamp("create_time").toInstant(),
+                        resultSet.getTimestamp("update_time").toInstant()),
+                tenantId, terminalId, commandId.toString(), limit);
     }
 
     public List<DeviceCommandRecord> findForPoll(String tenantId, String terminalId, long afterVersion, int limit,

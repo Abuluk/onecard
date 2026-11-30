@@ -5,6 +5,7 @@ import com.onecard.common.result.Result;
 import com.onecard.device.dto.CreateDeviceCommandDTO;
 import com.onecard.device.service.DeviceCommandOutcome;
 import com.onecard.device.service.DeviceCommandService;
+import com.onecard.device.vo.DeviceCommandDeliveryVO;
 import com.onecard.device.vo.DeviceCommandManagementVO;
 import com.onecard.device.vo.DeviceCommandStatusVO;
 import jakarta.validation.Valid;
@@ -24,6 +25,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands")
@@ -54,6 +57,14 @@ public class DeviceCommandManagementController {
             @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
             @PathVariable java.util.UUID commandId) {
         return Result.success(service.getStatus(tenantId, terminalId, commandId));
+    }
+
+    @GetMapping("/{commandId}/deliveries")
+    public Result<List<DeviceCommandDeliveryVO>> getDeliveries(
+            @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @PathVariable java.util.UUID commandId) {
+        return Result.success(service.getDeliveries(tenantId, terminalId, commandId));
     }
 
     @PostMapping("/{commandId}/cancel")

@@ -76,7 +76,8 @@ public class DeviceServiceSecurityConfiguration {
                     authorize.requestMatchers("/actuator/**").denyAll();
                     if (registryEnabled) {
                         authorize.requestMatchers(HttpMethod.GET,
-                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}")
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}",
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/deliveries")
                                 .access(servicePermission("onecard.device.registry.manage", registryManagers));
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/device/management/v1/tenants/{tenantId}/devices")

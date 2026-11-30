@@ -92,6 +92,7 @@ class DeviceRegistryApiTest {
     void clearRegistry() {
         jdbc.update("DELETE FROM device_shadow_operation");
         jdbc.update("DELETE FROM device_shadow");
+        jdbc.update("DELETE FROM device_command_delivery");
         jdbc.update("DELETE FROM device_command");
         jdbc.update("DELETE FROM device_command_sequence");
         jdbc.update("DELETE FROM device_management_operation");
@@ -630,6 +631,63 @@ class DeviceRegistryApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.deviceStatus").value("REGISTERED"))
                 .andExpect(jsonPath("$.data.connectionStatus").value("UNKNOWN"));
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-a", "device-provisioner",
+                        "onecard.device.registry.read"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-b", "device-provisioner",
+                        "onecard.device.registry.manage"))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void commandDeliveryHistoryIsOrderedScopedAndOmitsRawPayloads() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        String terminalId = "terminal-command-history";
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration(terminalId, fingerprint('8'))).andExpect(status().isCreated());
+
+        UUID commandId = UUID.fromString("68df3f09-cb09-4794-824f-31c4a808a7a1");
+        Instant now = Instant.now();
+        jdbc.update("INSERT INTO device_command (tenant_id, terminal_id, command_id, idempotency_key, command_type, "
+                        + "command_version, expires_at, payload_digest, payload_json, status, created_by, request_digest, "
+                        + "acknowledgement_result, acknowledgement_digest, acknowledgement_payload_json, "
+                        + "delivery_attempts, create_time, update_time) "
+                        + "VALUES (?, ?, ?, 'history-command-key', 'SYNC_CLOCK', 1, ?, ?, ?, 'ACKNOWLEDGED', "
+                        + "'device-provisioner', ?, 'APPLIED', ?, ?, 2, ?, ?)",
+                "school-a", terminalId, commandId.toString(), java.sql.Timestamp.from(now.plusSeconds(300)),
+                "a".repeat(64), "{\"private\":\"command-payload\"}", "b".repeat(64), "c".repeat(64),
+                "{\"private\":\"ack-payload\"}", java.sql.Timestamp.from(now), java.sql.Timestamp.from(now));
+        jdbc.update("INSERT INTO device_command_delivery (tenant_id, terminal_id, command_id, attempt_number, "
+                        + "delivery_status, lease_until, failure_type, create_time, update_time) "
+                        + "VALUES (?, ?, ?, 1, 'RETRY_WAIT', ?, 'ACK_TIMEOUT', ?, ?)",
+                "school-a", terminalId, commandId.toString(), java.sql.Timestamp.from(now.minusSeconds(2)),
+                java.sql.Timestamp.from(now.minusSeconds(10)), java.sql.Timestamp.from(now.minusSeconds(2)));
+        jdbc.update("INSERT INTO device_command_delivery (tenant_id, terminal_id, command_id, attempt_number, "
+                        + "delivery_status, lease_until, response_digest, create_time, update_time) "
+                        + "VALUES (?, ?, ?, 2, 'ACKNOWLEDGED', ?, ?, ?, ?)",
+                "school-a", terminalId, commandId.toString(), java.sql.Timestamp.from(now.minusSeconds(1)),
+                "c".repeat(64), java.sql.Timestamp.from(now.minusSeconds(5)), java.sql.Timestamp.from(now.minusSeconds(1)));
+
+        String path = "/api/device/management/v1/tenants/school-a/devices/" + terminalId
+                + "/commands/" + commandId + "/deliveries";
+        mockMvc.perform(get(path).header("Authorization", managementToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(2))
+                .andExpect(jsonPath("$.data[0].attemptNumber").value(1))
+                .andExpect(jsonPath("$.data[0].deliveryStatus").value("RETRY_WAIT"))
+                .andExpect(jsonPath("$.data[0].failureType").value("ACK_TIMEOUT"))
+                .andExpect(jsonPath("$.data[1].attemptNumber").value(2))
+                .andExpect(jsonPath("$.data[1].deliveryStatus").value("ACKNOWLEDGED"))
+                .andExpect(jsonPath("$.data[1].responseDigest").value("c".repeat(64)))
+                .andExpect(jsonPath("$..payloadJson").doesNotExist())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("private"))));
+
+        mockMvc.perform(get("/api/device/management/v1/tenants/school-a/devices/terminal-other"
+                        + "/commands/" + commandId + "/deliveries")
+                        .header("Authorization", managementToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
         mockMvc.perform(get(path).header("Authorization", bearer(token("school-a", "device-provisioner",
                         "onecard.device.registry.read"))))
                 .andExpect(status().isForbidden());

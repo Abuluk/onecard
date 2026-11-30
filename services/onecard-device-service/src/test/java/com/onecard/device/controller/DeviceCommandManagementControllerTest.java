@@ -5,6 +5,7 @@ import com.onecard.device.api.dto.DeviceCommandStatus;
 import com.onecard.device.api.dto.DeviceCommandStatus;
 import com.onecard.device.dto.CreateDeviceCommandDTO;
 import com.onecard.device.service.DeviceCommandService;
+import com.onecard.device.vo.DeviceCommandDeliveryVO;
 import com.onecard.device.vo.DeviceCommandManagementVO;
 import com.onecard.device.vo.DeviceCommandStatusVO;
 import org.junit.jupiter.api.AfterEach;
@@ -24,6 +25,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.eq;
@@ -110,5 +112,24 @@ class DeviceCommandManagementControllerTest {
                 .andExpect(jsonPath("$.data.deliveryAttempts").value(6));
 
         verify(service).getStatus("school-a", "terminal-a", commandId);
+    }
+
+    @Test
+    void queriesCommandDeliveryHistoryByCommandId() throws Exception {
+        UUID commandId = UUID.fromString("ae8772ae-ce60-490f-b1db-26c90220bcfd");
+        Instant createdAt = Instant.parse("2026-11-27T00:00:00Z");
+        DeviceCommandDeliveryVO attempt = new DeviceCommandDeliveryVO(1, "RETRY_WAIT",
+                Instant.parse("2026-11-27T00:01:00Z"), null, "ACK_TIMEOUT", createdAt,
+                Instant.parse("2026-11-27T00:01:00Z"));
+        when(service.getDeliveries("school-a", "terminal-a", commandId)).thenReturn(List.of(attempt));
+
+        mockMvc.perform(get("/api/device/management/v1/tenants/school-a/devices/terminal-a/commands/"
+                        + commandId + "/deliveries"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].attemptNumber").value(1))
+                .andExpect(jsonPath("$.data[0].deliveryStatus").value("RETRY_WAIT"))
+                .andExpect(jsonPath("$.data[0].failureType").value("ACK_TIMEOUT"));
+
+        verify(service).getDeliveries("school-a", "terminal-a", commandId);
     }
 }

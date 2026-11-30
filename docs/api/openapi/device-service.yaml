@@ -204,6 +204,50 @@ paths:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device command status read is not authorized., trigger: Feature disabled, caller not allowlisted, required scope missing, or tenant claim differs from the path., retryable: false}
         - {code: NOT_FOUND, httpStatus: 404, meaning: The requested device command does not exist., trigger: No command matches the tenant, terminal and command identifiers., retryable: false}
         - {code: VALIDATION_ERROR, httpStatus: 400, meaning: The command identifier is not a valid UUID., trigger: commandId cannot be parsed as a UUID., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/deliveries:
+    get:
+      operationId: listManagedDeviceCommandDeliveries
+      summary: List device command delivery attempts
+      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. Returns at most six ordered attempts with lease, outcome digest, failure category and timestamps. Command payloads and acknowledgement payloads are never returned.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable target terminal identifier.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: commandId
+          in: path
+          required: true
+          description: Stable command identifier whose delivery attempts are requested.
+          schema: {type: string, format: uuid}
+          example: ae8772ae-ce60-490f-b1db-26c90220bcfd
+      responses:
+        '200':
+          description: Up to six delivery attempts ordered by attempt number.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceCommandDeliveryHistoryResult'}
+              example: {code: SUCCESS, message: success, data: [{attemptNumber: 1, deliveryStatus: RETRY_WAIT, leaseUntil: '2026-11-29T12:01:00Z', responseDigest: null, failureType: ACK_TIMEOUT, createdAt: '2026-11-29T12:00:00Z', updatedAt: '2026-11-29T12:01:00Z'}, {attemptNumber: 2, deliveryStatus: DEAD_LETTERED, leaseUntil: '2026-11-29T12:02:00Z', responseDigest: null, failureType: ACK_TIMEOUT, createdAt: '2026-11-29T12:01:01Z', updatedAt: '2026-11-29T12:02:00Z'}]}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: Delivery history is bounded by the command policy maximum of six attempts and is returned in ascending attemptNumber order.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only delivery history lookup has no command lifecycle side effect.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device command delivery history read is not authorized., trigger: Feature disabled, caller not allowlisted, required scope missing, or tenant claim differs from the path., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: The requested device command does not exist., trigger: No command matches the tenant, terminal and command identifiers., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: The command identifier is not a valid UUID., trigger: commandId cannot be parsed as a UUID., retryable: false}
   /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/cancel:
     post:
       operationId: cancelManagedDeviceCommand
@@ -1417,6 +1461,24 @@ components:
         code: {type: string, description: Result code; SUCCESS indicates current command status was returned.}
         message: {type: string, description: Human-readable result message without internal details.}
         data: {$ref: '#/components/schemas/DeviceCommandStatusVO', description: Durable command status without payload or execution detail.}
+    DeviceCommandDeliveryVO:
+      type: object
+      required: [attemptNumber, deliveryStatus, leaseUntil, responseDigest, failureType, createdAt, updatedAt]
+      properties:
+        attemptNumber: {type: integer, minimum: 1, maximum: 6, description: Sequential one-based attempt number for this command.}
+        deliveryStatus: {type: string, enum: [AWAITING_ACK, RETRY_WAIT, ACKNOWLEDGED, DEAD_LETTERED, EXPIRED, CANCELLED], description: Durable outcome of this delivery attempt.}
+        leaseUntil: {type: string, format: date-time, description: Server deadline for acknowledgement of this attempt.}
+        responseDigest: {type: [string, 'null'], pattern: '^[a-f0-9]{64}$', description: SHA-256 digest of the device acknowledgement result when received; the result payload is not returned.}
+        failureType: {type: [string, 'null'], description: 'Failure category recorded for this attempt. Values include ACK_TIMEOUT, COMMAND_EXPIRED and MANAGEMENT_CANCELLED.'}
+        createdAt: {type: string, format: date-time, description: Server time when this delivery attempt was created.}
+        updatedAt: {type: string, format: date-time, description: Server time when this delivery attempt was last updated.}
+    DeviceCommandDeliveryHistoryResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates delivery history was returned.}
+        message: {type: string, description: Human-readable result message without internal details.}
+        data: {type: array, maxItems: 6, items: {$ref: '#/components/schemas/DeviceCommandDeliveryVO'}, description: Delivery attempts in ascending attemptNumber order without raw command or acknowledgement payloads.}
     DeviceOutboxReplayVO:
       type: object
       required: [eventId, status, previousAttempts, replayedAt]

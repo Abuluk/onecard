@@ -108,6 +108,11 @@ class DeviceRegistryDisabledByDefaultTest {
                         .content("{\"commandType\":\"SYNC_CLOCK\","
                                 + "\"expiresAt\":\"2030-11-27T00:00:00Z\",\"payload\":{}}"))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/device/management/v1/tenants/school-a/devices/terminal-disabled/commands/"
+                        + "ae8772ae-ce60-490f-b1db-26c90220bcfd/deliveries")
+                        .header("Authorization", "Bearer " + token("device-provisioner",
+                                "onecard.device.registry.manage")))
+                .andExpect(status().isForbidden());
     }
 
     private static String token(String clientId, String scope) {
