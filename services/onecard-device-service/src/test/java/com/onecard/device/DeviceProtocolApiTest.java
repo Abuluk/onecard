@@ -8,6 +8,8 @@ import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.onecard.device.api.dto.DeviceEventType;
+import com.onecard.device.service.DeviceActivationService;
+import com.onecard.device.dto.DeviceActivationDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +42,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(properties = {
         "onecard.device.protocol.enabled=true",
@@ -63,6 +66,9 @@ class DeviceProtocolApiTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private DeviceActivationService activationService;
+
     private KeyPair keyPair;
     private X509Certificate certificate;
     private String certificateFingerprint;
@@ -73,6 +79,7 @@ class DeviceProtocolApiTest {
         jdbc.update("DELETE FROM device_command_sequence");
         jdbc.update("DELETE FROM device_message_identity");
         jdbc.update("DELETE FROM device_message_sequence");
+        jdbc.update("DELETE FROM device_activation_proof");
         jdbc.update("DELETE FROM device_outbox");
         jdbc.update("DELETE FROM device_shadow_report");
         jdbc.update("DELETE FROM device_shadow_operation");
@@ -132,6 +139,201 @@ class DeviceProtocolApiTest {
                 .andExpect(jsonPath("$.code").value("DEVICE_REPLAY_DETECTED"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox WHERE tenant_id = ? AND terminal_id = ?",
                 Integer.class, TENANT_ID, TERMINAL_ID)).isEqualTo(1);
+    }
+
+    @Test
+    void activatesRegisteredDeviceWithCurrentCertificateProofAndReplaySafeRetry() throws Exception {
+        jdbc.update("UPDATE device_registry SET status = 'REGISTERED' WHERE tenant_id = ? AND terminal_id = ?",
+                TENANT_ID, TERMINAL_ID);
+        String activationPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/activation";
+        String body = activationBody("activation-proof-1", 1);
+        String firstNonce = nonce("activation-first");
+
+        mockMvc.perform(post(activationPath).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", firstNonce)
+                        .header("X-Device-Signature", sign(activationPath, body, firstNonce,
+                                messageId("activation-proof-1"), 1))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.messageId").value(messageId("activation-proof-1").toString()))
+                .andExpect(jsonPath("$.data.localSeqNo").value(1));
+
+        String differentProofBody = activationBody("activation-proof-different", 2);
+        String differentProofNonce = nonce("activation-different-proof");
+        mockMvc.perform(post(activationPath).contentType(MediaType.APPLICATION_JSON).content(differentProofBody)
+                        .header("X-Device-Nonce", differentProofNonce)
+                        .header("X-Device-Signature", sign(activationPath, differentProofBody, differentProofNonce,
+                                messageId("activation-proof-different"), 2))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_STATE_CONFLICT"));
+
+        String retryNonce = nonce("activation-retry");
+        mockMvc.perform(post(activationPath).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", retryNonce)
+                        .header("X-Device-Signature", sign(activationPath, body, retryNonce,
+                                messageId("activation-proof-1"), 1))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"));
+
+        mockMvc.perform(post(activationPath).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", retryNonce)
+                        .header("X-Device-Signature", sign(activationPath, body, retryNonce,
+                                messageId("activation-proof-1"), 1))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_REPLAY_DETECTED"));
+
+        assertThat(jdbc.queryForObject("SELECT status FROM device_registry WHERE tenant_id = ? AND terminal_id = ?",
+                String.class, TENANT_ID, TERMINAL_ID)).isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event "
+                        + "WHERE tenant_id = ? AND terminal_id = ? AND action = 'DEVICE_ACTIVATED'",
+                Integer.class, TENANT_ID, TERMINAL_ID)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_activation_proof "
+                        + "WHERE tenant_id = ? AND terminal_id = ?", Integer.class, TENANT_ID, TERMINAL_ID))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT next_expected_local_seq_no FROM device_event_sequence "
+                        + "WHERE tenant_id = ? AND terminal_id = ?", Long.class, TENANT_ID, TERMINAL_ID))
+                .isEqualTo(2);
+
+        String reusedSequenceEvent = eventBody(1, "event-reusing-activation-sequence");
+        String eventNonce = nonce("activation-sequence-reuse");
+        mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(reusedSequenceEvent)
+                        .header("X-Device-Nonce", eventNonce)
+                        .header("X-Device-Signature", sign(reusedSequenceEvent, eventNonce,
+                                messageId("event-reusing-activation-sequence"), 1))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_EVENT_CONFLICT"));
+    }
+
+    @Test
+    void rejectsActivationProofSignedForAnotherPathOrPresentedWithAnotherCertificate() throws Exception {
+        jdbc.update("UPDATE device_registry SET status = 'REGISTERED' WHERE tenant_id = ? AND terminal_id = ?",
+                TENANT_ID, TERMINAL_ID);
+        String activationPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/activation";
+        String body = activationBody("activation-proof-invalid", 1);
+        String wrongPathNonce = nonce("activation-wrong-path");
+        mockMvc.perform(post(activationPath).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", wrongPathNonce)
+                        .header("X-Device-Signature", sign(PATH, body, wrongPathNonce,
+                                messageId("activation-proof-invalid"), 1))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("DEVICE_AUTHENTICATION_FAILED"));
+
+        X509Certificate otherCertificate = new TestCertificate(keyPair.getPublic(), "other-certificate");
+        String validNonce = nonce("activation-wrong-certificate");
+        mockMvc.perform(post(activationPath).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", validNonce)
+                        .header("X-Device-Signature", sign(activationPath, body, validNonce,
+                                messageId("activation-proof-invalid"), 1))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{otherCertificate}))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("DEVICE_AUTHENTICATION_FAILED"));
+
+        assertThat(jdbc.queryForObject("SELECT status FROM device_registry WHERE tenant_id = ? AND terminal_id = ?",
+                String.class, TENANT_ID, TERMINAL_ID)).isEqualTo("REGISTERED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event "
+                        + "WHERE tenant_id = ? AND terminal_id = ? AND action = 'DEVICE_ACTIVATED'",
+                Integer.class, TENANT_ID, TERMINAL_ID)).isZero();
+    }
+
+    @Test
+    void rejectsActivationProofThatWouldSkipTheNextExpectedMessageSequence() throws Exception {
+        jdbc.update("UPDATE device_registry SET status = 'REGISTERED' WHERE tenant_id = ? AND terminal_id = ?",
+                TENANT_ID, TERMINAL_ID);
+        String activationPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/activation";
+        String body = activationBody("activation-sequence-gap", 2);
+        String activationNonce = nonce("activation-sequence-gap");
+
+        mockMvc.perform(post(activationPath).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", activationNonce)
+                        .header("X-Device-Signature", sign(activationPath, body, activationNonce,
+                                messageId("activation-sequence-gap"), 2))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_ACTIVATION_CONFLICT"));
+
+        assertThat(jdbc.queryForObject("SELECT status FROM device_registry WHERE tenant_id = ? AND terminal_id = ?",
+                String.class, TENANT_ID, TERMINAL_ID)).isEqualTo("REGISTERED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_activation_proof "
+                        + "WHERE tenant_id = ? AND terminal_id = ?", Integer.class, TENANT_ID, TERMINAL_ID))
+                .isZero();
+    }
+
+    @Test
+    void concurrentActivationProofsCommitOneStateTransitionAndAudit() throws Exception {
+        jdbc.update("UPDATE device_registry SET status = 'REGISTERED' WHERE tenant_id = ? AND terminal_id = ?",
+                TENANT_ID, TERMINAL_ID);
+        String activationPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/activation";
+        String firstBody = activationBody("activation-concurrent-1", 1);
+        String secondBody = firstBody;
+        UUID proofId = messageId("activation-concurrent-1");
+        String firstNonce = nonce("activation-concurrent-first");
+        String secondNonce = nonce("activation-concurrent-second");
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> first = executor.submit(() -> submitActivationWhenReleased(ready, start,
+                    activationPath, firstBody, firstNonce, proofId, 1));
+            Future<Integer> second = executor.submit(() -> submitActivationWhenReleased(ready, start,
+                    activationPath, secondBody, secondNonce, proofId, 1));
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 200);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        assertThat(jdbc.queryForObject("SELECT status FROM device_registry WHERE tenant_id = ? AND terminal_id = ?",
+                String.class, TENANT_ID, TERMINAL_ID)).isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event "
+                        + "WHERE tenant_id = ? AND terminal_id = ? AND action = 'DEVICE_ACTIVATED'",
+                Integer.class, TENANT_ID, TERMINAL_ID)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_activation_proof "
+                        + "WHERE tenant_id = ? AND terminal_id = ?", Integer.class, TENANT_ID, TERMINAL_ID))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void rollsBackActivationStateProofNonceAndSequenceWhenAuditWriteFails() throws Exception {
+        jdbc.update("UPDATE device_registry SET status = 'REGISTERED' WHERE tenant_id = ? AND terminal_id = ?",
+                TENANT_ID, TERMINAL_ID);
+        jdbc.execute("ALTER TABLE device_audit_event ADD CONSTRAINT chk_activation_audit_failure "
+                + "CHECK (action <> 'DEVICE_ACTIVATED')");
+        String activationPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/activation";
+        String body = activationBody("activation-audit-failure", 1);
+        String activationNonce = nonce("activation-audit-failure");
+        UUID activationMessageId = messageId("activation-audit-failure");
+        String activationSignature = sign(activationPath, body, activationNonce, activationMessageId, 1);
+        try {
+            assertThatThrownBy(() -> activationService.activate(TENANT_ID, TERMINAL_ID,
+                    new DeviceActivationDTO(activationMessageId, 1), body.getBytes(StandardCharsets.UTF_8),
+                    activationNonce, activationSignature, certificate))
+                    .isInstanceOf(RuntimeException.class);
+        } finally {
+            jdbc.execute("ALTER TABLE device_audit_event DROP CONSTRAINT chk_activation_audit_failure");
+        }
+
+        assertThat(jdbc.queryForObject("SELECT status FROM device_registry WHERE tenant_id = ? AND terminal_id = ?",
+                String.class, TENANT_ID, TERMINAL_ID)).isEqualTo("REGISTERED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_activation_proof "
+                        + "WHERE tenant_id = ? AND terminal_id = ?", Integer.class, TENANT_ID, TERMINAL_ID))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_message_sequence "
+                        + "WHERE tenant_id = ? AND terminal_id = ?", Integer.class, TENANT_ID, TERMINAL_ID))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_nonce "
+                        + "WHERE tenant_id = ? AND terminal_id = ?", Integer.class, TENANT_ID, TERMINAL_ID))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_event_sequence "
+                        + "WHERE tenant_id = ? AND terminal_id = ?", Integer.class, TENANT_ID, TERMINAL_ID))
+                .isZero();
     }
 
     @Test
@@ -541,6 +743,21 @@ class DeviceProtocolApiTest {
         return "{\"messageId\":\"" + messageId(marker) + "\",\"schemaVersion\":1,\"localSeqNo\":"
                 + localSeqNo + ",\"protocolVersion\":\"HTTP_JSON_V1\",\"firmwareVersion\":\""
                 + firmwareVersion + "\"}";
+    }
+
+    private String activationBody(String marker, long localSeqNo) {
+        return "{\"messageId\":\"" + messageId(marker) + "\",\"localSeqNo\":" + localSeqNo + "}";
+    }
+
+    private int submitActivationWhenReleased(CountDownLatch ready, CountDownLatch start, String path,
+            String body, String nonce, UUID messageId, long localSeqNo) throws Exception {
+        ready.countDown();
+        if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Activation requests did not start");
+        return mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", nonce).header("X-Device-Signature",
+                                sign(path, body, nonce, messageId, localSeqNo))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andReturn().getResponse().getStatus();
     }
 
     private void initializeDesiredShadow() throws Exception {

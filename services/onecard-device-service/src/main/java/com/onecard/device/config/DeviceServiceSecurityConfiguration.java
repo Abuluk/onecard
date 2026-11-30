@@ -84,6 +84,7 @@ public class DeviceServiceSecurityConfiguration {
                                 .access(servicePermission("onecard.device.registry.manage", registryManagers));
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/suspend",
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/resume",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/revoke",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/certificate-rotation",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/cancel")
@@ -106,6 +107,7 @@ public class DeviceServiceSecurityConfiguration {
                                 .permitAll();
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/events",
+                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/activation",
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/heartbeat",
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/shadow/reports",
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/acknowledgements")

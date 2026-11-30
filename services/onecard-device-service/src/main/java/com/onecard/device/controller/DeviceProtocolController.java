@@ -2,6 +2,7 @@ package com.onecard.device.controller;
 
 import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
+import com.onecard.device.dto.DeviceActivationDTO;
 import com.onecard.device.dto.DeviceHeartbeatDTO;
 import com.onecard.device.dto.AcknowledgeDeviceCommandDTO;
 import com.onecard.device.dto.DeviceShadowReportDTO;
@@ -11,7 +12,9 @@ import com.onecard.device.service.DeviceEventService;
 import com.onecard.device.service.DeviceHeartbeatService;
 import com.onecard.device.service.DeviceCommandAckOutcome;
 import com.onecard.device.service.DeviceCommandProtocolService;
+import com.onecard.device.service.DeviceActivationService;
 import com.onecard.device.service.DeviceShadowReportService;
+import com.onecard.device.vo.DeviceActivationVO;
 import com.onecard.device.vo.DeviceCommandAckVO;
 import com.onecard.device.vo.DeviceCommandBatchVO;
 import com.onecard.device.vo.DeviceHeartbeatReceiptStatus;
@@ -51,21 +54,46 @@ public class DeviceProtocolController {
     private static final int MAX_BODY_BYTES = 256 * 1024;
 
     private final DeviceEventService eventService;
+    private final DeviceActivationService activationService;
     private final DeviceHeartbeatService heartbeatService;
     private final DeviceCommandProtocolService commandProtocolService;
     private final DeviceShadowReportService shadowReportService;
     private final JsonMapper jsonMapper;
     private final Validator validator;
 
-    public DeviceProtocolController(DeviceEventService eventService, DeviceHeartbeatService heartbeatService,
+    public DeviceProtocolController(DeviceEventService eventService, DeviceActivationService activationService,
+            DeviceHeartbeatService heartbeatService,
             DeviceCommandProtocolService commandProtocolService, DeviceShadowReportService shadowReportService,
             JsonMapper jsonMapper, Validator validator) {
         this.eventService = eventService;
+        this.activationService = activationService;
         this.heartbeatService = heartbeatService;
         this.commandProtocolService = commandProtocolService;
         this.shadowReportService = shadowReportService;
         this.jsonMapper = jsonMapper;
         this.validator = validator;
+    }
+
+    @PostMapping("/activation")
+    public Result<DeviceActivationVO> activateDevice(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @RequestHeader("X-Device-Nonce") @NotBlank @Size(min = 22, max = 128) String nonce,
+            @RequestHeader("X-Device-Signature") @NotBlank @Size(min = 32, max = 8192) String signature,
+            @Valid @RequestBody byte[] rawBody,
+            HttpServletRequest request) {
+        if (rawBody.length > MAX_BODY_BYTES) {
+            throw new BizException("PAYLOAD_TOO_LARGE", "Device activation proof is too large");
+        }
+        DeviceActivationDTO activation = parseAndValidate(rawBody, DeviceActivationDTO.class);
+        try {
+            return Result.success(activationService.activate(tenantId, terminalId, activation, rawBody, nonce,
+                    signature, requestCertificate(request)));
+        } catch (DeviceMessageVerificationException exception) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
+        }
     }
 
     @GetMapping("/commands")

@@ -58,13 +58,16 @@ docker exec onecard-dev-onecard-access-service-1 wget -q -O - http://127.0.0.1:8
 ```
 
 Run `node scripts/device-phase5-simulator.mjs` only with test certificates and
-synthetic payloads. Confirm Prometheus metrics are visible before enabling the
-N9E templates in `deploy/monitoring/n9e/`.
+synthetic payloads. The simulator uses proof sequence 1 and starts business
+messages at `SIMULATOR_FIRST_BUSINESS_SEQ_NO=2` by default. For an already used
+test terminal, set that variable to its next expected device message sequence.
+Confirm Prometheus metrics are visible before enabling the N9E templates in
+`deploy/monitoring/n9e/`.
 
 ## Rollback
 
 Record the previous image IDs before deployment. Roll back by restoring those
-image tags and restarting only the changed services. Device V1-V9, Access V1,
+image tags and restarting only the changed services. Device V1-V10, Access V1,
 and transaction V10 migrations are additive and remain in place during
 application rollback.
 

@@ -41,6 +41,16 @@ public class DeviceCertificateMapper {
         return count != null && count == 1;
     }
 
+    public boolean matchesForActivation(String tenantId, String terminalId, String fingerprint, Instant now) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM device_registry r "
+                        + "JOIN device_certificate c ON c.tenant_id = r.tenant_id AND c.terminal_id = r.terminal_id "
+                        + "WHERE r.tenant_id = ? AND r.terminal_id = ? AND r.status IN ('REGISTERED', 'ACTIVE') "
+                        + "AND r.certificate_fingerprint = ? AND c.certificate_fingerprint = ? "
+                        + "AND c.lifecycle_status = 'CURRENT' AND c.certificate_not_after > ?",
+                Integer.class, tenantId, terminalId, fingerprint, fingerprint, Timestamp.from(now));
+        return count != null && count == 1;
+    }
+
     public void insertCurrent(DeviceRecord device) {
         jdbc.update("INSERT INTO device_certificate (certificate_fingerprint, tenant_id, terminal_id, "
                         + "certificate_serial_number, certificate_not_after, lifecycle_status, create_time, update_time) "

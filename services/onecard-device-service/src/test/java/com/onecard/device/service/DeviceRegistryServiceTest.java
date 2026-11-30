@@ -104,6 +104,37 @@ class DeviceRegistryServiceTest {
     }
 
     @Test
+    void resumesSuspendedDeviceToRegisteredSoItMustProvePossessionAgain() {
+        DeviceRecord suspended = device(DeviceStatus.SUSPENDED, fingerprint('f'));
+        when(registryMapper.findForUpdate("school-a", "terminal-a")).thenReturn(suspended);
+        when(operationMapper.find("school-a", "terminal-a", "resume-key-1")).thenReturn(null);
+
+        var result = service.resume("school-a", "terminal-a", "resume-key-1",
+                new DeviceLifecycleDTO(DeviceManagementReasonCode.MAINTENANCE), "device-provisioner");
+
+        assertThat(result.status()).isEqualTo(DeviceStatus.REGISTERED);
+        verify(registryMapper).updateStatus("school-a", "terminal-a", DeviceStatus.REGISTERED, result.updatedAt());
+        verify(operationMapper).insert(any(DeviceManagementOperation.class));
+        verify(auditMapper).append("school-a", "terminal-a", "device-provisioner", "DEVICE_RESUME",
+                "REGISTERED", null, "{\"reasonCode\":\"MAINTENANCE\"}");
+    }
+
+    @Test
+    void cannotResumeAnActiveDevice() {
+        when(registryMapper.findForUpdate("school-a", "terminal-a"))
+                .thenReturn(device(DeviceStatus.ACTIVE, fingerprint('1')));
+        when(operationMapper.find("school-a", "terminal-a", "resume-key-2")).thenReturn(null);
+
+        assertThatThrownBy(() -> service.resume("school-a", "terminal-a", "resume-key-2",
+                new DeviceLifecycleDTO(DeviceManagementReasonCode.MAINTENANCE), "device-provisioner"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("suspended");
+
+        verify(registryMapper, never()).updateStatus(any(), any(), any(), any());
+        verify(operationMapper, never()).insert(any());
+    }
+
+    @Test
     void rotatesActiveDeviceCertificateAndKeepsDeviceActiveForTheOverlapWindow() {
         DeviceRecord current = device(DeviceStatus.ACTIVE, fingerprint('d'));
         when(registryMapper.findForUpdate("school-a", "terminal-a")).thenReturn(current);

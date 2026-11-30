@@ -30,7 +30,7 @@
 | 对象/状态 | 允许操作 | 安全效果 |
 |---|---|---|
 | 未登记 | CA/provisioning authority 验证链、用途、租户和设备归属后登记 | 创建 `REGISTERED` 设备和 `CURRENT` 证书记录；设备不能上报业务事件 |
-| `REGISTERED` | 设备完成 mTLS、JWS proof-of-possession 和 tenant/terminal 绑定后激活 | 设备状态转为 `ACTIVE`；管理 API 不能直接激活 |
+| `REGISTERED` | 设备完成 mTLS、JWS proof-of-possession 和 tenant/terminal 绑定后激活 | `/activation` 使用当前未过期证书验证 ES256 JWS、请求路径、租户/终端、messageId、localSeqNo、issuedAt、nonce 和原始 body 摘要；proof identity 与 body digest 持久化并占用统一设备序号，设备状态转为 `ACTIVE`、游标推进和激活审计同事务提交，管理 API 不能直接激活 |
 | `ACTIVE` | 管理员停用、吊销或证书轮换 | 停用立即拒绝设备请求；吊销不可逆；轮换立即替换证书并回到 `REGISTERED` |
 | `SUSPENDED` | 管理员恢复到 `REGISTERED`，设备重新完成 proof-of-possession；或吊销/轮换 | 不允许直接接收业务事件；恢复不复用此前的激活证明 |
 | `REVOKED` | 无恢复或原 terminalId 复用操作 | 所有关联证书历史标为 `REVOKED`；替换硬件使用新 terminalId 和新凭证 |
@@ -85,7 +85,7 @@ onecard:
 - 设备管理和设备连接形成不同安全边界。设备注册成功不等于设备已通过密码学证明，也不代表设备可接收业务命令。
 - 开发切片可以用 HTTPS/JSON、测试证书、H2 和 RocketMQ 模拟完成，但不能据此宣称真实厂商协议或生产设备认证通过。
 - 测试和生产的 CA、网络入口、消息 ACL/TLS、租户授权配置必须分离。设备端口不对普通用户 Gateway 暴露。
-- `REGISTERED` 设备在激活证明实现前保持关闭。阶段 6 离线支付和阶段 7 门禁/核验决策继续由其各自服务所有。
+- `REGISTERED` 设备在有效激活证明完成前保持关闭。管理员恢复 `SUSPENDED` 设备时只返回 `REGISTERED`，必须以当前设备序号游标重新完成 proof-of-possession。阶段 6 离线支付和阶段 7 门禁/核验决策继续由其各自服务所有。
 - RocketMQ 的 at-least-once 语义要求消费者和 DLQ 回放处理重复、乱序、延迟、进程重启和未知结果。
 
 ## 重新评审条件

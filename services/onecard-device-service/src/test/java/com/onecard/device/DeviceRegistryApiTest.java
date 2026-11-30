@@ -96,6 +96,7 @@ class DeviceRegistryApiTest {
         jdbc.update("DELETE FROM device_command_sequence");
         jdbc.update("DELETE FROM device_management_operation");
         jdbc.update("DELETE FROM device_audit_event");
+        jdbc.update("DELETE FROM device_activation_proof");
         jdbc.update("DELETE FROM device_certificate");
         jdbc.update("DELETE FROM device_registry");
     }
@@ -279,6 +280,55 @@ class DeviceRegistryApiTest {
         assertThat(jdbc.queryForObject("SELECT lifecycle_status FROM device_certificate WHERE certificate_fingerprint = ?",
                 String.class, fingerprint('8'))).isEqualTo("REVOKED");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event", Integer.class)).isEqualTo(4);
+    }
+
+    @Test
+    void resumeReturnsSuspendedDeviceToProofRequiredRegistrationState() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration("terminal-resume", fingerprint('4'))).andExpect(status().isCreated());
+        String devicePath = "/api/device/management/v1/tenants/school-a/devices/terminal-resume";
+        mockMvc.perform(post(devicePath + "/suspend").header("Authorization", managementToken)
+                        .header("Idempotency-Key", "suspend-terminal-resume")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reasonCode\":\"MAINTENANCE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("SUSPENDED"));
+
+        MockHttpServletRequestBuilder resume = post(devicePath + "/resume")
+                .header("Authorization", managementToken)
+                .header("Idempotency-Key", "resume-terminal-resume")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reasonCode\":\"MAINTENANCE\"}");
+        mockMvc.perform(resume).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REGISTERED"));
+        mockMvc.perform(resume).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REGISTERED"));
+
+        mockMvc.perform(post(devicePath + "/resume").header("Authorization",
+                        bearer(token("school-b", "device-provisioner", "onecard.device.registry.manage")))
+                        .header("Idempotency-Key", "resume-terminal-resume-other-tenant")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reasonCode\":\"MAINTENANCE\"}"))
+                .andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event "
+                        + "WHERE tenant_id = ? AND terminal_id = ? AND action = 'DEVICE_RESUME'",
+                Integer.class, "school-a", "terminal-resume")).isEqualTo(1);
+    }
+
+    @Test
+    void resumeIsRestrictedToSuspendedDevicesAndManagementCallers() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration("terminal-resume-conflict", fingerprint('5'))).andExpect(status().isCreated());
+        String devicePath = "/api/device/management/v1/tenants/school-a/devices/terminal-resume-conflict";
+
+        mockMvc.perform(post(devicePath + "/resume").contentType(MediaType.APPLICATION_JSON)
+                        .header("Idempotency-Key", "resume-terminal-conflict")
+                        .content("{\"reasonCode\":\"MAINTENANCE\"}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post(devicePath + "/resume").header("Authorization", managementToken)
+                        .header("Idempotency-Key", "resume-terminal-conflict")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"reasonCode\":\"MAINTENANCE\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_STATE_CONFLICT"));
     }
 
     @Test

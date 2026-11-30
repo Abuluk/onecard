@@ -37,6 +37,7 @@ public class DeviceProtocolMetricsFilter extends OncePerRequestFilter {
     }
 
     private static String route(String path) {
+        if (path.endsWith("/activation")) return "activation";
         if (path.endsWith("/events")) return "events";
         if (path.endsWith("/heartbeat")) return "heartbeat";
         if (path.contains("/commands")) return "commands";

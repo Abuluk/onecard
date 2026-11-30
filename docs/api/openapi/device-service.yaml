@@ -13,12 +13,14 @@ tags:
     description: Read-only registry lookup for authorized business services.
   - name: Device shadow management
     description: Versioned desired and reported device state.
+  - name: Device protocol
+    description: Private mTLS and device-certificate signed protocol operations.
 paths:
   /api/device/management/v1/tenants/{tenantId}/devices:
     post:
       operationId: registerDevice
       summary: Register a device credential
-      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. Registration records only certificate metadata, never a private key. The device remains REGISTERED until a separate proof-of-possession activation flow is implemented. Repeating the same tenant and terminal with identical metadata returns the original registry entry.
+      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. Registration records only certificate metadata, never a private key. The device remains REGISTERED until its current certificate completes the mTLS and ES256 proof-of-possession activation flow. Repeating the same tenant and terminal with identical metadata returns the original registry entry.
       tags: [Device registry management]
       security:
         - deviceServiceBearer: []
@@ -38,7 +40,7 @@ paths:
             example: {terminalId: canteen-01-counter-03, deviceType: CONSUMPTION, protocol: HTTP_JSON, certificateFingerprint: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, certificateSerialNumber: 01A4F0, certificateNotAfter: '2027-11-27T00:00:00Z'}
       responses:
         '201':
-          description: The device was registered and remains inactive pending proof of possession.
+          description: The device was registered and remains REGISTERED pending proof of possession.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DeviceRegistryResult'}
@@ -450,6 +452,58 @@ paths:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device registry management is not authorized., trigger: Feature disabled, caller not allowlisted, management scope missing, or tenant mismatch., retryable: false}
         - {code: DEVICE_STATE_CONFLICT, httpStatus: 409, meaning: The requested transition is not allowed from the current device state., trigger: Attempt to suspend a revoked device., retryable: false}
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key was already used with different operation content., trigger: Key reused for another action or reason., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/resume:
+    post:
+      operationId: resumeDeviceForReactivation
+      summary: Return a suspended device to proof-required registration
+      description: Enabled only when onecard.device.registry.enabled=true. Requires the allowed provisioning client, management scope, and matching tenant claim. Only SUSPENDED devices can be resumed. The device returns to REGISTERED and cannot authenticate protocol requests until it proves possession again with its current certificate. The operation is idempotent by Idempotency-Key.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated service token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable identifier of the suspended terminal.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Caller-generated key retained with the original resume result; reuse with different content returns 409.
+          schema: {type: string, minLength: 8, maxLength: 128}
+          example: resume-canteen-01-counter-03-20261127
+      requestBody:
+        required: true
+        description: Approved operational reason code recorded in the management audit trail.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeviceLifecycleDTO'}
+            example: {reasonCode: MAINTENANCE}
+      responses:
+        '200':
+          description: Device returned to REGISTERED, or the original result is returned for an identical retry.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceRegistryResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, terminalId: canteen-01-counter-03, deviceType: CONSUMPTION, protocol: HTTP_JSON, certificateFingerprint: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, status: REGISTERED, registeredAt: '2026-11-27T02:00:00Z', updatedAt: '2026-11-27T02:10:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: A lifecycle operation returns one device registry entry.}
+      x-onecard-idempotency: {mode: required, header: Idempotency-Key, description: The key is scoped to tenant and terminal. Identical resume action and reason replay the original result; different content returns 409.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device registry management is not authorized., trigger: Feature disabled, caller not allowlisted, management scope missing, or tenant mismatch., retryable: false}
+        - {code: DEVICE_STATE_CONFLICT, httpStatus: 409, meaning: Only a suspended device can be resumed., trigger: Device is REGISTERED, ACTIVE or REVOKED., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key was already used with different operation content., trigger: Key reused for another action or reason., retryable: false}
   /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/revoke:
     post:
       operationId: revokeDevice
@@ -590,6 +644,68 @@ paths:
       x-onecard-error-codes:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device registry read is not authorized., trigger: Caller azp or scope is not allowed, or its tenant claim does not match the path., retryable: false}
         - {code: NOT_FOUND, httpStatus: 404, meaning: The device registry entry does not exist., trigger: No device matches the tenant and terminal identifiers., retryable: false}
+  /api/device/v1/tenants/{tenantId}/devices/{terminalId}/activation:
+    post:
+      operationId: activateDeviceProofOfPossession
+      summary: Activate a device after certificate proof of possession
+      description: Enabled only when onecard.device.protocol.enabled=true and handled by the private device protocol listener. Requires mTLS with the registered current certificate, an ES256 JWS signed by the matching private key, and matching tenant and terminal bindings. The JWS binds POST, the canonical activation path, tenantId, terminalId, messageId, localSeqNo, issuedAt, nonce and the exact request body digest. Only REGISTERED devices become ACTIVE. A retry of the same persisted proof identity and body with a fresh nonce returns its original result. A different proof identity for an already ACTIVE device is rejected. SUSPENDED devices must be explicitly resumed to REGISTERED and prove possession again. Replaced, expired and revoked certificates cannot activate a device.
+      tags: [Device protocol]
+      security:
+        - deviceMutualTLS: []
+          deviceMessageSignature: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant identity bound to the registered device certificate.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable terminal identity bound to the registered device certificate.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: X-Device-Nonce
+          in: header
+          required: true
+          description: At least 128 bits of cryptographically random base64url data, unique per HTTP attempt and retained for ten minutes for replay detection.
+          schema: {type: string, minLength: 22, maxLength: 128}
+          example: 1nV4Jx87fmzP_d5FYZ4PR0v2
+        - name: X-Device-Signature
+          in: header
+          required: true
+          description: Compact ES256 JWS signed by the private key matching the mTLS certificate and binding the complete activation request envelope.
+          schema: {type: string, minLength: 32, maxLength: 8192}
+          example: eyJhbGciOiJFUzI1NiJ9.device-activation-proof
+      requestBody:
+        required: true
+        description: Signed proof identity. The request body is limited to 256 KiB. Retry with the same identity only using a fresh nonce and signature.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeviceActivationDTO'}
+            example: {messageId: 11111111-1111-1111-1111-111111111111, localSeqNo: 1}
+      responses:
+        '200':
+          description: Device is ACTIVE after proof verification, or the original result is returned for the same authenticated proof identity and body.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceActivationResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, terminalId: canteen-01-counter-03, status: ACTIVE, messageId: 11111111-1111-1111-1111-111111111111, localSeqNo: 1, verifiedAt: '2026-11-27T02:01:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/DeviceAuthenticationError'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+      x-onecard-pagination: {applicable: false, description: A proof request returns the target device activation result.}
+      x-onecard-idempotency: {mode: natural, description: Tenant, terminal and signed proof identity identify an activation attempt. The proof must use the next expected device-wide message sequence and consumes that sequence atomically with activation. Retry the same messageId, localSeqNo and body using a fresh nonce. The proof identity and body digest are persisted so retries return the original result.}
+      x-onecard-error-codes:
+        - {code: DEVICE_AUTHENTICATION_FAILED, httpStatus: 401, meaning: Device proof, certificate, signature, freshness, or lifecycle state is invalid., trigger: Certificate is not the current unexpired credential, proof signature or request binding is invalid, or device is suspended or revoked., retryable: false}
+        - {code: DEVICE_REPLAY_DETECTED, httpStatus: 409, meaning: The device nonce was already used within the replay protection window., trigger: Same tenant, terminal and nonce is submitted again before expiry., retryable: false}
+        - {code: DEVICE_ACTIVATION_CONFLICT, httpStatus: 409, meaning: Activation proof identity or device-wide sequence conflicts with stored data., trigger: A proof sequence is not the next expected message sequence, its message identity has different content, or another message kind already owns the sequence., retryable: false}
+        - {code: DEVICE_STATE_CONFLICT, httpStatus: 409, meaning: Device is already ACTIVE with a different activation proof., trigger: A fresh proof identity is submitted after activation has completed., retryable: false}
+        - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Device activation proof body exceeds the 256 KiB request limit., trigger: UTF-8 JSON body is larger than the configured maximum., retryable: false}
+        - {code: RATE_LIMITED, httpStatus: 429, meaning: Device request rate exceeds its current budget., trigger: More than 5 requests per second or a burst above 20 for one device., retryable: true}
   /api/device/v1/tenants/{tenantId}/devices/{terminalId}/events:
     post:
       operationId: submitDeviceEvent
@@ -894,6 +1010,30 @@ components:
       required: [reasonCode]
       properties:
         reasonCode: {type: string, enum: [MAINTENANCE, SECURITY_CONCERN, DEVICE_REPORTED_LOST, DECOMMISSIONED, OTHER], description: Fixed operational reason code recorded in the management audit trail.}
+    DeviceActivationDTO:
+      type: object
+      additionalProperties: false
+      required: [messageId, localSeqNo]
+      properties:
+        messageId: {type: string, format: uuid, description: Stable identity of this signed activation proof request.}
+        localSeqNo: {type: integer, format: int64, minimum: 1, description: 'Next expected device-wide sequence shared with subsequent events, heartbeats and shadow reports. Successful activation atomically consumes this sequence.'}
+    DeviceActivationVO:
+      type: object
+      required: [tenantId, terminalId, status, messageId, localSeqNo, verifiedAt]
+      properties:
+        tenantId: {type: string, description: Tenant namespace bound to the current registered device certificate.}
+        terminalId: {type: string, description: Stable device identifier bound to the current registered certificate.}
+        status: {type: string, enum: [ACTIVE], description: Registry state after successful proof of possession or a fresh proof retry on an already ACTIVE device.}
+        messageId: {type: string, format: uuid, description: Signed identity from the activation proof request.}
+        localSeqNo: {type: integer, format: int64, minimum: 1, description: Signed local sequence from the activation proof request.}
+        verifiedAt: {type: string, format: date-time, description: Server time when the original activation proof identity and body were first verified and durably recorded.}
+    DeviceActivationResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates proof was verified and the device is active.}
+        message: {type: string, description: Human-readable activation message without internal details.}
+        data: {$ref: '#/components/schemas/DeviceActivationVO', description: Device activation result.}
     RotateDeviceCertificateDTO:
       type: object
       additionalProperties: false

@@ -12,9 +12,14 @@ const delayMs = Number(process.env.SIMULATOR_DELAY_MS ?? '0');
 const runDuplicates = process.env.SIMULATOR_DUPLICATES !== 'false';
 const runStale = process.env.SIMULATOR_STALE !== 'false';
 const failSignature = process.env.SIMULATOR_INVALID_SIGNATURE === 'true';
+const firstBusinessSequence = Number(process.env.SIMULATOR_FIRST_BUSINESS_SEQ_NO ?? '2');
 
 if (certificateFiles.length !== keyFiles.length || certificateFiles.length < 1) {
   throw new Error('DEVICE_CERT_FILES and DEVICE_KEY_FILES must have the same non-zero number of entries');
+}
+if (!Number.isSafeInteger(firstBusinessSequence) || firstBusinessSequence < 2
+  || firstBusinessSequence > Number.MAX_SAFE_INTEGER - 4) {
+  throw new Error('SIMULATOR_FIRST_BUSINESS_SEQ_NO must be a safe integer greater than or equal to 2');
 }
 
 function required(name) {
@@ -45,6 +50,11 @@ function nonce() {
 
 function messageId(terminalId, suffix) {
   return crypto.createHash('sha256').update(`${terminalId}:${suffix}:${Date.now()}:${crypto.randomUUID()}`).digest('hex')
+    .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, '$1-$2-$3-$4-$5');
+}
+
+function stableMessageId(terminalId, suffix) {
+  return crypto.createHash('sha256').update(`${tenantId}:${terminalId}:${suffix}:v1`).digest('hex')
     .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, '$1-$2-$3-$4-$5');
 }
 
@@ -100,17 +110,21 @@ function request(method, path, body, terminalId, cert, key) {
 async function runTerminal(terminalId, index) {
   const cert = fs.readFileSync(certificateFiles[index % certificateFiles.length]);
   const key = fs.readFileSync(keyFiles[index % keyFiles.length]);
+  const activationPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/activation`;
   const heartbeatPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/heartbeat`;
   const eventPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/events`;
   const shadowReportPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/shadow/reports`;
   const commandPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/commands?afterVersion=0&limit=100`;
-  const heartbeat = { messageId: messageId(terminalId, 'heartbeat'), schemaVersion: 1, localSeqNo: 1, protocolVersion: 'HTTP_JSON_V1', firmwareVersion: process.env.FIRMWARE_VERSION ?? 'phase5-simulator' };
+  const activation = { messageId: stableMessageId(terminalId, 'activation'), localSeqNo: 1 };
+  const activationBody = canonical(activation);
+  const heartbeat = { messageId: messageId(terminalId, 'heartbeat'), schemaVersion: 1, localSeqNo: firstBusinessSequence, protocolVersion: 'HTTP_JSON_V1', firmwareVersion: process.env.FIRMWARE_VERSION ?? 'phase5-simulator' };
   const heartbeatBody = canonical(heartbeat);
   const eventPayload = process.env.CONSUMPTION_PAYLOAD_JSON ? JSON.parse(process.env.CONSUMPTION_PAYLOAD_JSON) : { simulator: true, terminalId };
-  const event = { messageId: messageId(terminalId, 'event'), schemaVersion: 1, localSeqNo: 2, payloadDigest: sha256(canonical(eventPayload)), issuedAt: new Date().toISOString(), occurredAt: new Date().toISOString(), eventType: process.env.EVENT_TYPE ?? 'CONSUMPTION', payload: eventPayload };
+  const event = { messageId: messageId(terminalId, 'event'), schemaVersion: 1, localSeqNo: firstBusinessSequence + 2, payloadDigest: sha256(canonical(eventPayload)), issuedAt: new Date().toISOString(), occurredAt: new Date().toISOString(), eventType: process.env.EVENT_TYPE ?? 'CONSUMPTION', payload: eventPayload };
   const eventBody = canonical(event);
-  const shadowReport = { messageId: messageId(terminalId, 'shadow-report'), schemaVersion: 1, localSeqNo: 3, reportedVersion: 1, reportedState: { simulator: true, firmwareVersion: heartbeat.firmwareVersion } };
+  const shadowReport = { messageId: messageId(terminalId, 'shadow-report'), schemaVersion: 1, localSeqNo: firstBusinessSequence + 4, reportedVersion: 1, reportedState: { simulator: true, firmwareVersion: heartbeat.firmwareVersion } };
   const shadowReportBody = canonical(shadowReport);
+  console.log(JSON.stringify({ terminalId, activation: await request('POST', activationPath, activationBody, terminalId, cert, key) }));
   console.log(JSON.stringify({ terminalId, heartbeat: await request('POST', heartbeatPath, heartbeatBody, terminalId, cert, key) }));
   if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
   const eventResult = await request('POST', eventPath, eventBody, terminalId, cert, key);
@@ -118,8 +132,12 @@ async function runTerminal(terminalId, index) {
   console.log(JSON.stringify({ terminalId, shadowReport: await request('POST', shadowReportPath, shadowReportBody, terminalId, cert, key) }));
   if (runDuplicates) console.log(JSON.stringify({ terminalId, duplicate: await request('POST', eventPath, eventBody, terminalId, cert, key) }));
   if (runStale) {
-    const stale = { ...event, messageId: messageId(terminalId, 'stale'), localSeqNo: 1 };
-    console.log(JSON.stringify({ terminalId, stale: await request('POST', eventPath, canonical(stale), terminalId, cert, key) }));
+    const delayedHeartbeat = { ...heartbeat, messageId: messageId(terminalId, 'delayed-heartbeat'), localSeqNo: firstBusinessSequence + 3 };
+    console.log(JSON.stringify({ terminalId, delayedHeartbeat: await request('POST', heartbeatPath,
+      canonical(delayedHeartbeat), terminalId, cert, key) }));
+    const staleHeartbeat = { ...heartbeat, messageId: messageId(terminalId, 'stale-heartbeat'), localSeqNo: firstBusinessSequence + 1 };
+    console.log(JSON.stringify({ terminalId, staleHeartbeat: await request('POST', heartbeatPath,
+      canonical(staleHeartbeat), terminalId, cert, key) }));
   }
   const commands = await request('GET', commandPath, '', terminalId, cert, key);
   console.log(JSON.stringify({ terminalId, commands }));

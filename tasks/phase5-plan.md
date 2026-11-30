@@ -31,7 +31,7 @@
 
 ### 当前开发进度
 
-阶段 5 正按任务顺序增量实施。已完成代码与测试的登记管理切片包括：默认关闭的管理/内部读取入口、OIDC issuer/audience/scope/调用方 allowlist/租户绑定校验、自然键登记幂等、管理操作幂等键与结果快照、设备行锁下的状态变更、审计事务、停用/吊销、证书历史和指纹轮换。轮换后旧证书立即不再是当前凭证，旧指纹在 `device_certificate` 中保留并禁止重新绑定，设备置回 `REGISTERED`；由于设备端证明和协议认证尚未实现，不能将此切片描述为支持旧证书重叠认证或设备实际激活。
+阶段 5 正按任务顺序增量实施。已完成代码与测试的登记管理切片包括：默认关闭的管理/内部读取入口、OIDC issuer/audience/scope/调用方 allowlist/租户绑定校验、自然键登记幂等、管理操作幂等键与结果快照、设备行锁下的状态变更、审计事务、停用/吊销、证书历史和指纹轮换。轮换后旧证书指纹在 `device_certificate` 中保留并禁止重新绑定，ACTIVE 轮换使用 ADR-0015 配置的有限重叠窗口。设备 proof-of-possession 激活入口已实现，要求当前未过期证书及绑定精确请求 envelope 的 ES256 JWS，V10 持久化 proof identity/body digest 并占用 device-wide 序号，设备行锁保护状态和 cursor，nonce 防止重放，proof、激活审计、序号游标与状态更新同事务提交；SUSPENDED 只能经管理端幂等恢复到 REGISTERED，再由设备以 nextExpected 重新证明。模拟器已先激活再发 heartbeat/event/shadow，并安排序号缺口以验证延迟/乱序 heartbeat。真实 mTLS 连接器和 CA 链尚未进行测试服务器握手验收。
 
 任务 0 和任务 1 的准入证据与开发边界已登记。ADR-0015 固定 HTTPS/JSON v1 的报文、签名、freshness、nonce 和限流开发基线，并给出管理、内部调用、设备协议、Actuator 和 Gateway 的入口矩阵。真实生产网络和厂商终止位置仍保持禁用，须在硬件/站点评审后再冻结生产配置。
 

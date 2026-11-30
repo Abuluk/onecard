@@ -63,6 +63,16 @@ public class DeviceRegistryManagementController {
         return Result.success(service.suspend(tenantId, terminalId, idempotencyKey, request, callerClientId()));
     }
 
+    @PostMapping("/{terminalId}/resume")
+    public Result<DeviceManagementVO> resume(
+            @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @RequestHeader(value = "Idempotency-Key", required = false) @NotBlank @Size(min = 8, max = 128)
+            @Pattern(regexp = "^[A-Za-z0-9._:-]+$") String idempotencyKey,
+            @Valid @RequestBody DeviceLifecycleDTO request) {
+        return Result.success(service.resume(tenantId, terminalId, idempotencyKey, request, callerClientId()));
+    }
+
     @PostMapping("/{terminalId}/revoke")
     public Result<DeviceManagementVO> revoke(
             @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,

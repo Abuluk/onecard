@@ -21,6 +21,7 @@ public class DeviceApiExceptionHandler {
                     "DEVICE_EVENT_CONFLICT", "DEVICE_COMMAND_CONFLICT", "DEVICE_SHADOW_CONFLICT" ->
                     HttpStatus.CONFLICT;
             case "DEVICE_HEARTBEAT_CONFLICT" -> HttpStatus.CONFLICT;
+            case "DEVICE_ACTIVATION_CONFLICT" -> HttpStatus.CONFLICT;
             case "DEVICE_REPLAY_DETECTED" -> HttpStatus.CONFLICT;
             case "ACCESS_DENIED" -> HttpStatus.FORBIDDEN;
             case "DEVICE_AUTHENTICATION_FAILED" -> HttpStatus.UNAUTHORIZED;

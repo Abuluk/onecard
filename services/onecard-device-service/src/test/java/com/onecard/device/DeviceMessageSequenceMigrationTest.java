@@ -35,7 +35,7 @@ class DeviceMessageSequenceMigrationTest {
             insertEvent(jdbc, "33333333-3333-3333-3333-333333333333", 12);
 
             assertThat(Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
-                    .load().migrate().migrationsExecuted).isEqualTo(2);
+                    .load().migrate().migrationsExecuted).isEqualTo(3);
 
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_message_sequence", Integer.class)).isEqualTo(3);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_message_identity", Integer.class)).isEqualTo(3);

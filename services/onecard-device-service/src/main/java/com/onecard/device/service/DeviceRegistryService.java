@@ -102,14 +102,21 @@ public class DeviceRegistryService {
     public DeviceManagementVO suspend(String tenantId, String terminalId, String idempotencyKey,
             DeviceLifecycleDTO request, String actorClientId) {
         return transitionStatus(tenantId, terminalId, idempotencyKey, request, actorClientId,
-                DeviceStatus.SUSPENDED, "SUSPEND");
+                DeviceStatus.SUSPENDED, "SUSPEND", null);
     }
 
     @Transactional
     public DeviceManagementVO revoke(String tenantId, String terminalId, String idempotencyKey,
             DeviceLifecycleDTO request, String actorClientId) {
         return transitionStatus(tenantId, terminalId, idempotencyKey, request, actorClientId,
-                DeviceStatus.REVOKED, "REVOKE");
+                DeviceStatus.REVOKED, "REVOKE", null);
+    }
+
+    @Transactional
+    public DeviceManagementVO resume(String tenantId, String terminalId, String idempotencyKey,
+            DeviceLifecycleDTO request, String actorClientId) {
+        return transitionStatus(tenantId, terminalId, idempotencyKey, request, actorClientId,
+                DeviceStatus.REGISTERED, "RESUME", DeviceStatus.SUSPENDED);
     }
 
     @Transactional
@@ -157,11 +164,15 @@ public class DeviceRegistryService {
     }
 
     private DeviceManagementVO transitionStatus(String tenantId, String terminalId, String idempotencyKey,
-            DeviceLifecycleDTO request, String actorClientId, DeviceStatus targetStatus, String action) {
+            DeviceLifecycleDTO request, String actorClientId, DeviceStatus targetStatus, String action,
+            DeviceStatus requiredCurrentStatus) {
         DeviceRecord current = requireForUpdate(tenantId, terminalId);
         String digest = requestDigest(action, request.reasonCode().name());
         DeviceManagementOperation existing = operationMapper.find(tenantId, terminalId, idempotencyKey);
         if (existing != null) return replayOperation(existing, action, digest, current);
+        if (requiredCurrentStatus != null && current.status() != requiredCurrentStatus) {
+            throw new BizException("DEVICE_STATE_CONFLICT", "Only a suspended device can be resumed");
+        }
         if (current.status() == DeviceStatus.REVOKED && targetStatus != DeviceStatus.REVOKED) {
             throw new BizException("DEVICE_STATE_CONFLICT", "A revoked device cannot change lifecycle state");
         }
