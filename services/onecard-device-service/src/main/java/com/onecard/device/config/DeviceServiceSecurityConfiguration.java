@@ -51,6 +51,7 @@ public class DeviceServiceSecurityConfiguration {
             HttpSecurity http,
             JsonMapper jsonMapper,
             @Value("${onecard.device.registry.enabled:false}") boolean registryEnabled,
+            @Value("${onecard.device.outbox.enabled:false}") boolean outboxEnabled,
             @Value("${onecard.device.internal.registry-read.enabled:false}") boolean internalReadEnabled,
             @Value("${onecard.device.protocol.enabled:false}") boolean protocolEnabled,
             @Value("${onecard.security.callers.registry-manage:}") List<String> registryManagers,
@@ -98,6 +99,11 @@ public class DeviceServiceSecurityConfiguration {
                         authorize.requestMatchers(HttpMethod.PUT,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/shadow/desired")
                                 .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                        if (outboxEnabled) {
+                            authorize.requestMatchers(HttpMethod.POST,
+                                            "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/outbox/{eventId}/replays")
+                                    .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                        }
                     }
                     if (internalReadEnabled) {
                         authorize.requestMatchers(HttpMethod.GET,

@@ -43,6 +43,8 @@
 
 任务 6 已补充持久投递尝试和状态查询：现有 GET 命令查询保持无投递状态副作用，设备通过新增且默认关闭的签名 POST `/commands/poll` 领取命令；V11 保存每次 attempt 和租约，60 秒未 ACK 后按有界指数退避重试，最多六次进入死信。命令状态与投递历史的恢复/确认/过期/取消均在数据库事务内推进，受管理端权限保护的 GET `/commands/{commandId}` 返回最终状态和投递次数但不含 payload，模拟器覆盖新领取入口。测试服务器的 V11 OceanBase 迁移、独立 JVM 竞争和真实设备网络联测尚未执行。
 
+任务 7 已补充 MANUAL_REVIEW 回放：V12 以设备维度 Idempotency-Key 记录每次操作，回放、队列重置和管理审计在一个事务中完成。管理路由受 registry/outbox flags、caller allowlist、scope 和 tenant claim 保护；实际 RocketMQ ACL/TLS 与 broker 故障演练仍待测试服务器运行环境。
+
 ### 2.2 必须在本阶段收敛的前序遗留项
 
 | 来源 | 遗留项 | 阶段 5 的处理方式 | 关闭证据 |

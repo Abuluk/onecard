@@ -56,6 +56,13 @@ retry-exhaustion recovery continue while a device is offline. The worker is
 disabled by default and can be enabled on multiple service instances because
 state transitions use conditional database updates.
 
+Manual outbox recovery requires `DEVICE_DB_ENABLED=true`,
+`DEVICE_OUTBOX_ENABLED=true`, and `ONECARD_DEVICE_REGISTRY_ENABLED=true`, plus
+the configured provisioning caller with `onecard.device.registry.manage` and a
+matching tenant claim. `POST /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/outbox/{eventId}/replays`
+only requeues `MANUAL_REVIEW` events. It records one audit entry and requires a
+stable `Idempotency-Key` for retries of the same operator action.
+
 ## Verify
 
 Check service health, migration version, private-network membership, and the
@@ -78,7 +85,7 @@ Confirm Prometheus metrics are visible before enabling the N9E templates in
 ## Rollback
 
 Record the previous image IDs before deployment. Roll back by restoring those
-image tags and restarting only the changed services. Device V1-V11, Access V1,
+image tags and restarting only the changed services. Device V1-V12, Access V1,
 and transaction V10 migrations are additive and remain in place during
 application rollback.
 

@@ -2,6 +2,7 @@ package com.onecard.device.mapper;
 
 import com.onecard.device.api.dto.DeviceEventType;
 import com.onecard.device.entity.DeviceOutboxEvent;
+import com.onecard.device.entity.DeviceOutboxState;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -26,6 +27,26 @@ public class DeviceOutboxMapper {
                 event.terminalId(), event.messageId().toString(), event.localSeqNo(), event.eventType().name(),
                 event.schemaVersion(), event.payloadJson(), Timestamp.from(event.occurredAt()), Timestamp.from(now),
                 Timestamp.from(now));
+    }
+
+    public DeviceOutboxState findForReplayForUpdate(String tenantId, String terminalId, UUID eventId) {
+        List<DeviceOutboxState> events = jdbc.query("SELECT event_id, tenant_id, terminal_id, delivery_status, "
+                        + "attempts, last_error FROM device_outbox "
+                        + "WHERE tenant_id = ? AND terminal_id = ? AND event_id = ? FOR UPDATE",
+                (resultSet, rowNumber) -> new DeviceOutboxState(UUID.fromString(resultSet.getString("event_id")),
+                        resultSet.getString("tenant_id"), resultSet.getString("terminal_id"),
+                        resultSet.getString("delivery_status"), resultSet.getInt("attempts"),
+                        resultSet.getString("last_error")),
+                tenantId, terminalId, eventId.toString());
+        return events.isEmpty() ? null : events.getFirst();
+    }
+
+    public int queueManualReviewReplay(String tenantId, String terminalId, UUID eventId, Instant now) {
+        return jdbc.update("UPDATE device_outbox SET delivery_status = 'PENDING', attempts = 0, "
+                        + "next_attempt_at = ?, claimed_until = NULL, published_at = NULL, last_error = NULL, "
+                        + "update_time = ? WHERE tenant_id = ? AND terminal_id = ? AND event_id = ? "
+                        + "AND delivery_status = 'MANUAL_REVIEW'",
+                Timestamp.from(now), Timestamp.from(now), tenantId, terminalId, eventId.toString());
     }
 
     public List<Pending> pending(int limit, Instant now) {

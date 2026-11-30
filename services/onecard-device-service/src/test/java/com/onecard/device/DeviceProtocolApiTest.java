@@ -9,6 +9,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.onecard.device.api.dto.DeviceEventType;
 import com.onecard.device.service.DeviceActivationService;
+import com.onecard.device.service.DeviceOutboxReplayService;
 import com.onecard.device.dto.DeviceActivationDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,12 +70,16 @@ class DeviceProtocolApiTest {
     @Autowired
     private DeviceActivationService activationService;
 
+    @Autowired
+    private DeviceOutboxReplayService outboxReplayService;
+
     private KeyPair keyPair;
     private X509Certificate certificate;
     private String certificateFingerprint;
 
     @BeforeEach
     void setUp() throws Exception {
+        jdbc.update("DELETE FROM device_outbox_replay_operation");
         jdbc.update("DELETE FROM device_command_delivery");
         jdbc.update("DELETE FROM device_command");
         jdbc.update("DELETE FROM device_command_sequence");
@@ -937,6 +942,43 @@ class DeviceProtocolApiTest {
         assertThat(jdbc.queryForObject("SELECT failure_type FROM device_command_delivery WHERE command_id = ? "
                         + "AND attempt_number = 1", String.class, commandId.toString()))
                 .isEqualTo("COMMAND_EXPIRED");
+    }
+
+    @Test
+    void replaysManualReviewOutboxOnceAndAuditsTheOperation() {
+        UUID eventId = messageId("outbox-manual-review-replay");
+        UUID outboxMessageId = messageId("outbox-manual-review-message");
+        Instant now = Instant.now();
+        jdbc.update("INSERT INTO device_outbox (event_id, tenant_id, terminal_id, message_id, local_seq_no, "
+                        + "event_type, schema_version, payload_json, occurred_at, delivery_status, attempts, "
+                        + "next_attempt_at, last_error, create_time, update_time) "
+                        + "VALUES (?, ?, ?, ?, 42, 'CONSUMPTION', 1, '{}', ?, 'MANUAL_REVIEW', 20, ?, "
+                        + "'IOException', ?, ?)",
+                eventId.toString(), TENANT_ID, TERMINAL_ID, outboxMessageId.toString(),
+                java.sql.Timestamp.from(now), java.sql.Timestamp.from(now),
+                java.sql.Timestamp.from(now), java.sql.Timestamp.from(now));
+
+        var first = outboxReplayService.replay(TENANT_ID, TERMINAL_ID, eventId, "outbox-replay-key-1",
+                "device-provisioner");
+
+        assertThat(first.accepted()).isTrue();
+        assertThat(first.replay().status()).isEqualTo("PENDING");
+        assertThat(first.replay().previousAttempts()).isEqualTo(20);
+        assertThat(jdbc.queryForObject("SELECT delivery_status FROM device_outbox WHERE event_id = ?", String.class,
+                eventId.toString())).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT attempts FROM device_outbox WHERE event_id = ?", Integer.class,
+                eventId.toString())).isZero();
+
+        var retry = outboxReplayService.replay(TENANT_ID, TERMINAL_ID, eventId, "outbox-replay-key-1",
+                "device-provisioner");
+
+        assertThat(retry.accepted()).isFalse();
+        assertThat(retry.replay()).isEqualTo(first.replay());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox_replay_operation WHERE event_id = ?",
+                Integer.class, eventId.toString())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event "
+                        + "WHERE action = 'DEVICE_OUTBOX_REPLAYED' AND terminal_id = ?", Integer.class, TERMINAL_ID))
+                .isEqualTo(1);
     }
 
     private String claimWhenReleased(CountDownLatch ready, CountDownLatch start, String path, String body,

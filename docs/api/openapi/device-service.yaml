@@ -15,6 +15,8 @@ tags:
     description: Versioned desired and reported device state.
   - name: Device protocol
     description: Private mTLS and device-certificate signed protocol operations.
+  - name: Device outbox operations
+    description: Restricted manual recovery operations for durable device event delivery.
 paths:
   /api/device/management/v1/tenants/{tenantId}/devices:
     post:
@@ -251,6 +253,71 @@ paths:
       x-onecard-idempotency: {mode: natural, description: commandId is the idempotency key. Repeating cancellation of a cancelled command returns the stored cancelled state.}
       x-onecard-error-codes:
         - {code: DEVICE_COMMAND_CONFLICT, httpStatus: 409, meaning: Command is no longer cancellable., trigger: The command was acknowledged, expired, failed, dead-lettered or its deadline passed., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/outbox/{eventId}/replays:
+    post:
+      operationId: replayDeviceOutboxEvent
+      summary: Replay a manual-review device outbox event
+      description: Enabled only when onecard.device.registry.enabled=true and onecard.device.outbox.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. Only MANUAL_REVIEW outbox events can be requeued. The event is returned to PENDING with its retry counter reset and the operation is audited transactionally. Repeating the same Idempotency-Key and event returns the original replay result; reusing the key for another event returns 409.
+      tags: [Device outbox operations]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable target terminal identifier within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: eventId
+          in: path
+          required: true
+          description: Durable event identifier returned by the device outbox workflow.
+          schema: {type: string, format: uuid}
+          example: ae8772ae-ce60-490f-b1db-26c90220bcfd
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Caller-generated key scoped to tenant and terminal for this event replay operation. Retry with the same key to receive the original result.
+          schema: {type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}
+          example: outbox-replay-canteen-03-001
+      requestBody:
+        required: false
+        description: No request fields are required. An empty object may be sent by clients that require a body.
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+            example: {}
+      responses:
+        '202':
+          description: The manual-review event was requeued for asynchronous delivery.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceOutboxReplayResult'}
+              example: {code: SUCCESS, message: success, data: {eventId: ae8772ae-ce60-490f-b1db-26c90220bcfd, status: PENDING, previousAttempts: 20, replayedAt: '2026-12-01T03:00:00Z'}}
+        '200':
+          description: An identical idempotent retry returned the original replay result.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceOutboxReplayResult'}
+              example: {code: SUCCESS, message: success, data: {eventId: ae8772ae-ce60-490f-b1db-26c90220bcfd, status: PENDING, previousAttempts: 20, replayedAt: '2026-12-01T03:00:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: A replay operation affects one durable outbox event.}
+      x-onecard-idempotency: {mode: required, header: Idempotency-Key, description: Key is unique per tenant and terminal. The eventId is part of request content; an identical retry returns the original result and different content with the same key returns 409.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device outbox replay is not authorized., trigger: Feature disabled, caller not allowlisted, required scope missing, or tenant claim differs from the path., retryable: false}
+        - {code: DEVICE_OUTBOX_CONFLICT, httpStatus: 409, meaning: The outbox event is not currently replayable., trigger: The event is not in MANUAL_REVIEW or changed during replay., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key already belongs to another outbox replay request., trigger: The same key is reused for a different event., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: The device or outbox event does not exist., trigger: No device matches the tenant and terminal or no event matches the tenant, terminal and event identifiers., retryable: false}
   /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/connection:
     get:
       operationId: getManagedDeviceConnection
@@ -1350,6 +1417,21 @@ components:
         code: {type: string, description: Result code; SUCCESS indicates current command status was returned.}
         message: {type: string, description: Human-readable result message without internal details.}
         data: {$ref: '#/components/schemas/DeviceCommandStatusVO', description: Durable command status without payload or execution detail.}
+    DeviceOutboxReplayVO:
+      type: object
+      required: [eventId, status, previousAttempts, replayedAt]
+      properties:
+        eventId: {type: string, format: uuid, description: Stable identifier of the outbox event being replayed.}
+        status: {type: string, enum: [PENDING], description: The event has been requeued and is awaiting asynchronous delivery.}
+        previousAttempts: {type: integer, minimum: 0, description: Number of failed publish attempts before this manual replay.}
+        replayedAt: {type: string, format: date-time, description: Server time when the event was requeued and audited.}
+    DeviceOutboxReplayResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the event was requeued or an identical replay retry was returned.}
+        message: {type: string, description: Human-readable result message without internal details.}
+        data: {$ref: '#/components/schemas/DeviceOutboxReplayVO', description: Durable outbox replay result without event payload.}
     DeviceCommandManagementResult:
       type: object
       required: [code, message, data]
