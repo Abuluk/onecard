@@ -11,10 +11,19 @@ provided. Management remains on the private 8089 port.
 Run the required Maven verification locally, then build the changed service
 images through the remote Docker engine.
 
+Before replacing containers, tag the exact images used by the running
+containers. The Compose `latest` tag may not match the image currently running.
+
 ```powershell
 .\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service,services/onecard-transaction-service,services/onecard-access-service -am package
 $env:DOCKER_HOST = 'ssh://admin1@192.168.0.41'
 $env:COMPOSE_PROJECT_NAME = 'onecard-dev'
+$previousDeviceImage = docker inspect onecard-dev-onecard-device-service-1 --format '{{.Image}}'
+docker image tag $previousDeviceImage onecard-dev-onecard-device-service:rollback-device
+$previousTransactionImage = docker inspect onecard-dev-onecard-transaction-service-1 --format '{{.Image}}'
+docker image tag $previousTransactionImage onecard-dev-onecard-transaction-service:rollback-transaction
+$previousAccessImage = docker inspect onecard-dev-onecard-access-service-1 --format '{{.Image}}'
+docker image tag $previousAccessImage onecard-dev-onecard-access-service:rollback-access
 docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml build onecard-device-service onecard-transaction-service onecard-access-service
 docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml up -d --no-deps onecard-device-service onecard-transaction-service onecard-access-service
 docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml ps onecard-device-service onecard-transaction-service onecard-access-service
@@ -52,10 +61,12 @@ and transaction V10 migrations are additive and remain in place during
 application rollback.
 
 ```powershell
-docker inspect onecard-dev-onecard-device-service-1 --format '{{.Image}}'
-docker inspect onecard-dev-onecard-transaction-service-1 --format '{{.Image}}'
-docker inspect onecard-dev-onecard-access-service-1 --format '{{.Image}}'
-docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml up -d --no-deps onecard-device-service onecard-transaction-service onecard-access-service
+$env:DOCKER_HOST = 'ssh://admin1@192.168.0.41'
+$env:COMPOSE_PROJECT_NAME = 'onecard-dev'
+docker image tag onecard-dev-onecard-device-service:rollback-device onecard-dev-onecard-device-service:latest
+docker image tag onecard-dev-onecard-transaction-service:rollback-transaction onecard-dev-onecard-transaction-service:latest
+docker image tag onecard-dev-onecard-access-service:rollback-access onecard-dev-onecard-access-service:latest
+docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml up -d --no-deps --force-recreate onecard-device-service onecard-transaction-service onecard-access-service
 ```
 
 If event delivery is unsafe, set `DEVICE_OUTBOX_ENABLED=false`,
