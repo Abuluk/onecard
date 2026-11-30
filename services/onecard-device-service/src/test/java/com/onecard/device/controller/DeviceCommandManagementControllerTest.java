@@ -2,9 +2,11 @@ package com.onecard.device.controller;
 
 import com.onecard.common.exception.GlobalExceptionHandler;
 import com.onecard.device.api.dto.DeviceCommandStatus;
+import com.onecard.device.api.dto.DeviceCommandStatus;
 import com.onecard.device.dto.CreateDeviceCommandDTO;
 import com.onecard.device.service.DeviceCommandService;
 import com.onecard.device.vo.DeviceCommandManagementVO;
+import com.onecard.device.vo.DeviceCommandStatusVO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +31,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static tools.jackson.databind.json.JsonMapper.builder;
@@ -91,5 +94,21 @@ class DeviceCommandManagementControllerTest {
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 
         verifyNoInteractions(service);
+    }
+
+    @Test
+    void queriesFinalCommandStatusByCommandId() throws Exception {
+        UUID commandId = UUID.fromString("ae8772ae-ce60-490f-b1db-26c90220bcfd");
+        DeviceCommandStatusVO commandStatus = new DeviceCommandStatusVO(commandId, "school-a", "terminal-a",
+                "SYNC_CLOCK", 1, DeviceCommandStatus.DEAD_LETTERED, 6,
+                Instant.parse("2030-11-27T00:00:00Z"), Instant.parse("2026-11-27T00:00:00Z"));
+        when(service.getStatus("school-a", "terminal-a", commandId)).thenReturn(commandStatus);
+
+        mockMvc.perform(get("/api/device/management/v1/tenants/school-a/devices/terminal-a/commands/" + commandId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("DEAD_LETTERED"))
+                .andExpect(jsonPath("$.data.deliveryAttempts").value(6));
+
+        verify(service).getStatus("school-a", "terminal-a", commandId);
     }
 }

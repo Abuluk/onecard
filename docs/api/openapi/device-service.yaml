@@ -158,6 +158,50 @@ paths:
         - {code: DEVICE_SHADOW_CONFLICT, httpStatus: 409, meaning: The desired shadow version does not match the supplied command precondition., trigger: expectedShadowVersion differs from the current desired version., retryable: false}
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key already belongs to a different command request., trigger: The same key is reused with different content., retryable: false}
         - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Command payload exceeds 256 KiB., trigger: Serialized payload is larger than the current bound., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}:
+    get:
+      operationId: getManagedDeviceCommandStatus
+      summary: Get device command status
+      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. Returns durable lifecycle state and total delivery attempts without exposing command payload or device execution details.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable target terminal identifier.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: commandId
+          in: path
+          required: true
+          description: Stable command identifier returned when the command was created.
+          schema: {type: string, format: uuid}
+          example: ae8772ae-ce60-490f-b1db-26c90220bcfd
+      responses:
+        '200':
+          description: Current durable command state and delivery attempt count.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceCommandStatusResult'}
+              example: {code: SUCCESS, message: success, data: {commandId: ae8772ae-ce60-490f-b1db-26c90220bcfd, tenantId: school-main, terminalId: canteen-01-counter-03, commandType: SYNC_CLOCK, commandVersion: 13, status: DEAD_LETTERED, deliveryAttempts: 6, expiresAt: '2026-11-29T12:10:00Z', updatedAt: '2026-11-29T12:02:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: A command status lookup returns one command.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only command status lookup has no command lifecycle side effect.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device command status read is not authorized., trigger: Feature disabled, caller not allowlisted, required scope missing, or tenant claim differs from the path., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: The requested device command does not exist., trigger: No command matches the tenant, terminal and command identifiers., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: The command identifier is not a valid UUID., trigger: commandId cannot be parsed as a UUID., retryable: false}
   /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/cancel:
     post:
       operationId: cancelManagedDeviceCommand
@@ -1286,6 +1330,26 @@ components:
         status: {type: string, enum: [PENDING, DISPATCHING, DELIVERED, AWAITING_ACK, ACKNOWLEDGED, RETRY_WAIT, CANCELLED, EXPIRED, FAILED, DEAD_LETTERED], description: Durable command lifecycle state. A newly created command is PENDING.}
         createdAt: {type: string, format: date-time, description: Server time when the command was created.}
         updatedAt: {type: string, format: date-time, description: Server time when the command record was last updated.}
+    DeviceCommandStatusVO:
+      type: object
+      required: [commandId, tenantId, terminalId, commandType, commandVersion, status, deliveryAttempts, expiresAt, updatedAt]
+      properties:
+        commandId: {type: string, format: uuid, description: Stable identifier assigned to the command.}
+        tenantId: {type: string, description: Tenant namespace owning the command and target device.}
+        terminalId: {type: string, description: Stable target terminal identifier within the tenant.}
+        commandType: {type: string, description: Command kind interpreted by the device adapter.}
+        commandVersion: {type: integer, format: int64, minimum: 1, description: Monotonic per-device command version reserved transactionally at creation.}
+        status: {type: string, enum: [PENDING, DISPATCHING, DELIVERED, AWAITING_ACK, ACKNOWLEDGED, RETRY_WAIT, CANCELLED, EXPIRED, FAILED, DEAD_LETTERED], description: Current durable command lifecycle state.}
+        deliveryAttempts: {type: integer, minimum: 0, maximum: 6, description: 'Number of device delivery leases claimed so far, including timed-out attempts.'}
+        expiresAt: {type: string, format: date-time, description: Command deadline after which the device must not apply the command.}
+        updatedAt: {type: string, format: date-time, description: Server time when the command state was last changed.}
+    DeviceCommandStatusResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates current command status was returned.}
+        message: {type: string, description: Human-readable result message without internal details.}
+        data: {$ref: '#/components/schemas/DeviceCommandStatusVO', description: Durable command status without payload or execution detail.}
     DeviceCommandManagementResult:
       type: object
       required: [code, message, data]

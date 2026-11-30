@@ -12,6 +12,7 @@ import com.onecard.device.mapper.DeviceCommandMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
 import com.onecard.device.mapper.DeviceShadowMapper;
 import com.onecard.device.vo.DeviceCommandManagementVO;
+import com.onecard.device.vo.DeviceCommandStatusVO;
 import org.slf4j.MDC;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -94,6 +95,15 @@ public class DeviceCommandService {
                 "{\"commandId\":\"" + command.commandId() + "\",\"commandVersion\":" + commandVersion
                         + ",\"payloadDigest\":\"" + payloadDigest + "\"}");
         return new DeviceCommandOutcome(toVO(command), true);
+    }
+
+    @Transactional(readOnly = true)
+    public DeviceCommandStatusVO getStatus(String tenantId, String terminalId, UUID commandId) {
+        DeviceCommandRecord command = commandMapper.findByCommandId(tenantId, terminalId, commandId);
+        if (command == null) throw new BizException("NOT_FOUND", "Device command was not found");
+        return new DeviceCommandStatusVO(command.commandId(), command.tenantId(), command.terminalId(),
+                command.commandType(), command.commandVersion(), command.status(), command.deliveryAttempts(),
+                command.expiresAt(), command.updatedAt());
     }
 
     @Transactional

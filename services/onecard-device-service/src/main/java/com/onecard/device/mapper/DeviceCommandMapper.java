@@ -35,6 +35,12 @@ public class DeviceCommandMapper {
                 tenantId, terminalId, idempotencyKey);
     }
 
+    public DeviceCommandRecord findByCommandId(String tenantId, String terminalId, UUID commandId) {
+        return find("SELECT " + COMMAND_COLUMNS + " FROM device_command "
+                + "WHERE tenant_id = ? AND terminal_id = ? AND command_id = ?",
+                tenantId, terminalId, commandId.toString());
+    }
+
     public List<DeviceCommandRecord> findForPoll(String tenantId, String terminalId, long afterVersion, int limit,
             Instant now) {
         return jdbc.query("SELECT " + COMMAND_COLUMNS + " FROM device_command "

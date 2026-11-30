@@ -84,6 +84,34 @@ class DeviceCommandServiceTest {
     }
 
     @Test
+    void returnsFinalCommandStatusWithoutLockingOrChangingTheCommand() {
+        UUID commandId = UUID.randomUUID();
+        Instant now = Instant.parse("2026-11-27T00:00:00Z");
+        DeviceCommandRecord command = new DeviceCommandRecord("school-a", "terminal-a", commandId,
+                "command-key-status", "SYNC_CLOCK", 7, null, now.plusSeconds(300), "b".repeat(64), "{}",
+                DeviceCommandStatus.DEAD_LETTERED, "provisioner", "c".repeat(64), null, null, null, null,
+                6, now, null, now, now);
+        when(commandMapper.findByCommandId("school-a", "terminal-a", commandId)).thenReturn(command);
+
+        var status = service.getStatus("school-a", "terminal-a", commandId);
+
+        assertThat(status.status()).isEqualTo(DeviceCommandStatus.DEAD_LETTERED);
+        assertThat(status.commandVersion()).isEqualTo(7);
+        assertThat(status.deliveryAttempts()).isEqualTo(6);
+        verify(commandMapper).findByCommandId("school-a", "terminal-a", commandId);
+    }
+
+    @Test
+    void returnsNotFoundWhenCommandStatusDoesNotExist() {
+        UUID commandId = UUID.randomUUID();
+        when(commandMapper.findByCommandId("school-a", "terminal-a", commandId)).thenReturn(null);
+
+        assertThatThrownBy(() -> service.getStatus("school-a", "terminal-a", commandId))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("not found");
+    }
+
+    @Test
     void sameIdempotencyKeyReturnsOriginalCommandForSameRequest() throws Exception {
         CreateDeviceCommandDTO request = new CreateDeviceCommandDTO("SYNC_CLOCK", null,
                 Instant.parse("2020-01-01T00:00:00Z"), JsonMapper.builder().build().readTree("{\"epoch\":1}"));

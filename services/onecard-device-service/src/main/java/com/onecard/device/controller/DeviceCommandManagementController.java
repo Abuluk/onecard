@@ -6,6 +6,7 @@ import com.onecard.device.dto.CreateDeviceCommandDTO;
 import com.onecard.device.service.DeviceCommandOutcome;
 import com.onecard.device.service.DeviceCommandService;
 import com.onecard.device.vo.DeviceCommandManagementVO;
+import com.onecard.device.vo.DeviceCommandStatusVO;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -17,6 +18,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -44,6 +46,14 @@ public class DeviceCommandManagementController {
         DeviceCommandOutcome outcome = service.create(tenantId, terminalId, idempotencyKey, request, callerClientId());
         HttpStatus status = outcome.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status).body(Result.success(outcome.command()));
+    }
+
+    @GetMapping("/{commandId}")
+    public Result<DeviceCommandStatusVO> getStatus(
+            @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @PathVariable java.util.UUID commandId) {
+        return Result.success(service.getStatus(tenantId, terminalId, commandId));
     }
 
     @PostMapping("/{commandId}/cancel")
