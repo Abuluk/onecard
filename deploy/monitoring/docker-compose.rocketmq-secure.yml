@@ -1,0 +1,69 @@
+services:
+  onecard-rocketmq-store-init:
+    profiles: [business-messaging, business-messaging-secure]
+
+  onecard-rocketmq-namesrv:
+    profiles: [business-messaging, business-messaging-secure]
+    environment:
+      JAVA_OPT_EXT: >-
+        -Dtls.enable=true
+        -Dtls.test.mode.enable=false
+        -Dtls.server.mode=enforcing
+        -Dtls.config.file=/run/onecard/rocketmq/tls-namesrv.properties
+    volumes:
+      - ${ROCKETMQ_SERVER_SECRET_DIR:?Set ROCKETMQ_SERVER_SECRET_DIR}:/run/secrets/rocketmq:ro
+      - ./rocketmq-secure/tls-namesrv.properties:/run/onecard/rocketmq/tls-namesrv.properties:ro
+
+  onecard-rocketmq-broker:
+    profiles: [business-messaging, business-messaging-secure]
+    command:
+      - sh
+      - mqbroker
+      - -n
+      - onecard-rocketmq-namesrv:9876
+      - -c
+      - /run/onecard/rocketmq/broker.conf
+    environment:
+      NAMESRV_ADDR: onecard-rocketmq-namesrv:9876
+      JAVA_OPT_EXT: >-
+        -Dtls.enable=true
+        -Dtls.test.mode.enable=false
+        -Dtls.server.mode=enforcing
+        -Dtls.config.file=/run/onecard/rocketmq/tls-broker.properties
+    volumes:
+      - ${ROCKETMQ_SERVER_SECRET_DIR:?Set ROCKETMQ_SERVER_SECRET_DIR}:/run/secrets/rocketmq:ro
+      - ${ROCKETMQ_SERVER_SECRET_DIR:?Set ROCKETMQ_SERVER_SECRET_DIR}/plain_acl.yml:/home/rocketmq/rocketmq-5.3.1/conf/plain_acl.yml:ro
+      - ./rocketmq-secure/broker.conf:/run/onecard/rocketmq/broker.conf:ro
+      - ./rocketmq-secure/tls-broker.properties:/run/onecard/rocketmq/tls-broker.properties:ro
+
+  onecard-account-service:
+    environment:
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:-} -Dio.netty.handler.ssl.defaultEndpointVerificationAlgorithm=NONE"
+      ONECARD_MESSAGING_ROCKETMQ_TLS_CONFIG_FILE: /run/onecard/rocketmq/tls-client.properties
+    volumes:
+      - ${ROCKETMQ_ACCOUNT_SECRET_DIR:?Set ROCKETMQ_ACCOUNT_SECRET_DIR}:/run/secrets/rocketmq:ro
+      - ./rocketmq-secure/tls-client.properties:/run/onecard/rocketmq/tls-client.properties:ro
+
+  onecard-transaction-service:
+    environment:
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:-} -Dio.netty.handler.ssl.defaultEndpointVerificationAlgorithm=NONE"
+      ONECARD_MESSAGING_ROCKETMQ_TLS_CONFIG_FILE: /run/onecard/rocketmq/tls-client.properties
+    volumes:
+      - ${ROCKETMQ_TRANSACTION_SECRET_DIR:?Set ROCKETMQ_TRANSACTION_SECRET_DIR}:/run/secrets/rocketmq:ro
+      - ./rocketmq-secure/tls-client.properties:/run/onecard/rocketmq/tls-client.properties:ro
+
+  onecard-access-service:
+    environment:
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:-} -Dio.netty.handler.ssl.defaultEndpointVerificationAlgorithm=NONE"
+      ONECARD_MESSAGING_ROCKETMQ_TLS_CONFIG_FILE: /run/onecard/rocketmq/tls-client.properties
+    volumes:
+      - ${ROCKETMQ_ACCESS_SECRET_DIR:?Set ROCKETMQ_ACCESS_SECRET_DIR}:/run/secrets/rocketmq:ro
+      - ./rocketmq-secure/tls-client.properties:/run/onecard/rocketmq/tls-client.properties:ro
+
+  onecard-device-service:
+    environment:
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:-} -Dio.netty.handler.ssl.defaultEndpointVerificationAlgorithm=NONE"
+      ONECARD_MESSAGING_ROCKETMQ_TLS_CONFIG_FILE: /run/onecard/rocketmq/tls-client.properties
+    volumes:
+      - ${ROCKETMQ_DEVICE_SECRET_DIR:?Set ROCKETMQ_DEVICE_SECRET_DIR}:/run/secrets/rocketmq:ro
+      - ./rocketmq-secure/tls-client.properties:/run/onecard/rocketmq/tls-client.properties:ro

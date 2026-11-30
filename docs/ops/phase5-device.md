@@ -63,6 +63,88 @@ matching tenant claim. `POST /api/device/management/v1/tenants/{tenantId}/device
 only requeues `MANUAL_REVIEW` events. It records one audit entry and requires a
 stable `Idempotency-Key` for retries of the same operator action.
 
+## RocketMQ ACL and Mutual TLS
+
+The regular `business-messaging` profile is an isolated development broker
+without ACL or TLS. Message producers and consumers remain disabled by default.
+Use `docker-compose.rocketmq-secure.yml` and the
+`business-messaging-secure` profile when enabling any RocketMQ-backed service.
+The secure profile requires external secret directories and fails Compose
+configuration when their paths are missing.
+
+Create separate server-side secret material and one client directory for each
+of `account`, `transaction`, `access`, and `device`. Do not reuse client ACL
+credentials or client certificates between services. Mount paths and filenames
+are fixed by the Compose overlay and the committed TLS property templates.
+
+The server directory contains `server.crt`, `server.key`, `client-ca.crt`,
+`server-ca.crt`, and `plain_acl.yml`. The server certificate must have DNS SANs
+for `onecard-rocketmq-namesrv` and `onecard-rocketmq-broker`. The broker
+requires client certificates, while NameServer TLS uses server authentication
+only. Use a dedicated server CA that issues only RocketMQ server certificates.
+The ACL file must omit global IP allowlists, set every account to
+`admin: false`, and default topic and group permissions to `DENY`.
+
+Each client directory contains one-line `access-key` and `secret-key` files,
+`client.crt`, `client.key`, and `server-ca.crt`. Issue a distinct ACL identity
+and client certificate for each service. Use PEM certificates and unencrypted
+PKCS#8 private keys protected by host file permissions.
+Do not grant other host users read permission to private keys or the ACL file.
+
+The secure profile sets
+`io.netty.handler.ssl.defaultEndpointVerificationAlgorithm=NONE` in the four
+RocketMQ client JVMs. RocketMQ 5.3.1 creates TLS engines without a peer hostname,
+which conflicts with the HTTPS endpoint-verification default in the project's
+Netty 4.2 runtime. RocketMQ still validates the server certificate chain
+against `server-ca.crt`, and the broker validates each client certificate
+against `client-ca.crt`. Keep those CAs dedicated to RocketMQ. The setting is
+JVM-wide for Netty TLS in these four services, so review it before adding any
+other Netty TLS client to them.
+
+Set `ROCKETMQ_SERVER_SECRET_DIR`, `ROCKETMQ_ACCOUNT_SECRET_DIR`,
+`ROCKETMQ_TRANSACTION_SECRET_DIR`, `ROCKETMQ_ACCESS_SECRET_DIR`, and
+`ROCKETMQ_DEVICE_SECRET_DIR` to absolute paths on the Docker host. Before
+starting any producer or consumer, validate secure Compose configuration and
+start the broker profile:
+
+```powershell
+docker compose --env-file .env --profile business-messaging-secure -f deploy/monitoring/docker-compose.yml -f deploy/monitoring/docker-compose.rocketmq-secure.yml config --quiet
+docker compose --env-file .env --profile business-messaging-secure -f deploy/monitoring/docker-compose.yml -f deploy/monitoring/docker-compose.rocketmq-secure.yml up -d onecard-rocketmq-namesrv onecard-rocketmq-broker
+```
+
+The ACL account permission matrix is:
+
+| Service identity | Publish topics | Subscribe topics | Publish groups | Subscribe groups |
+|---|---|---|---|---|
+| `device` | `onecard-device-consumption`, `onecard-device-access`, `onecard-device-verification` | none | `onecard-device-outbox` | none |
+| `account` | `onecard-account-events` | none | `onecard-account-outbox` | none |
+| `transaction` | none | `onecard-device-consumption`, `onecard-account-events` | none | `onecard-transaction-device-consumption`, `onecard-transaction-account-review` |
+| `access` | none | `onecard-device-access`, `onecard-device-verification` | none | `onecard-access-device-access`, `onecard-access-device-verification` |
+
+Represent publish and subscribe rights with the broker's `PUB` and `SUB`
+permissions. Do not grant `admin`, wildcards, or default permissions. Keep all
+database and service consumer flags disabled until their migrations, ACL
+resources, certificate identity, and broker handshake are verified.
+
+For certificate rotation, deploy a server trust bundle containing both the old
+and replacement server CA certificates to each client directory before rolling
+the RocketMQ server certificate. For client certificate rotation, add the old
+and replacement client CAs to `client-ca.crt` before rolling client certificates
+and restarting the broker. Restart the four clients after replacing their
+certificate files so RocketMQ reloads their TLS context. Retain old CAs only
+until the approved overlap deadline, capped at 900 seconds to match the device
+certificate policy, then remove them from their trust bundles. Rollback within
+that window restores the previous bundle while its certificates remain valid.
+
+The gated `RocketMqSecureBrokerIntegrationTest` sends and consumes a synthetic
+message and checks that invalid ACL credentials are rejected. Run it only
+against an isolated secure broker whose ACL includes the test-only topic
+`onecard-phase5-security-smoke`, producer group `secure-it-authorized`, and
+consumer group `secure-it-access-consumer`. Supply the `ROCKETMQ_SECURE_TEST_*`
+paths for both identities and run with
+`ROCKETMQ_SECURE_INTEGRATION_TEST_ENABLED=true`. Never point this test at a
+broker carrying business traffic.
+
 ## Verify
 
 Check service health, migration version, private-network membership, and the

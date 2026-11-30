@@ -1,5 +1,6 @@
 package com.onecard.account.config;
 
+import com.onecard.common.messaging.RocketMqClientSecurity;
 import com.onecard.account.service.AccountEventPublisher;
 import com.onecard.account.service.AccountOutboxRelay;
 import com.onecard.common.security.SignedEvent;
@@ -13,14 +14,20 @@ import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "onecard.outbox.enabled", havingValue = "true")
 public class AccountOutboxConfiguration {
 
     @Bean(initMethod = "start", destroyMethod = "shutdown")
-    DefaultMQProducer accountOutboxProducer(@Value("${onecard.outbox.namesrv-addr}") String namesrvAddr) {
-        DefaultMQProducer producer = new DefaultMQProducer("onecard-account-outbox");
+    DefaultMQProducer accountOutboxProducer(@Value("${onecard.outbox.namesrv-addr}") String namesrvAddr,
+            @Value("${onecard.messaging.rocketmq.access-key-file:/run/secrets/rocketmq/access-key}") String accessKeyFile,
+            @Value("${onecard.messaging.rocketmq.secret-key-file:/run/secrets/rocketmq/secret-key}") String secretKeyFile,
+            @Value("${onecard.messaging.rocketmq.tls-config-file:/run/secrets/rocketmq/client-tls.properties}") String tlsConfigFile) {
+        var hook = RocketMqClientSecurity.createAclHook(Path.of(accessKeyFile), Path.of(secretKeyFile));
+        DefaultMQProducer producer = new DefaultMQProducer("onecard-account-outbox", hook);
+        RocketMqClientSecurity.enableMutualTls(producer, Path.of(tlsConfigFile));
         producer.setNamesrvAddr(namesrvAddr);
         return producer;
     }
