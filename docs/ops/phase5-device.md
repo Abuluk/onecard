@@ -47,6 +47,14 @@ audit for that heartbeat snapshot and increments the low-cardinality
 heartbeat clears the audit marker so a later timeout is recorded separately.
 The device activation endpoint also depends on the database and V10 migration,
 which persists proof identities and reserves their device-wide message sequence.
+Command delivery leases depend on V11. The read-only `GET /commands` endpoint
+does not claim commands. Devices receive executable commands through the signed
+`POST /commands/poll` endpoint, which records a 60-second lease and retries
+unacknowledged commands with bounded exponential backoff. Enable
+`DEVICE_COMMAND_LIFECYCLE_ENABLED=true` after V11 is applied so expiry and
+retry-exhaustion recovery continue while a device is offline. The worker is
+disabled by default and can be enabled on multiple service instances because
+state transitions use conditional database updates.
 
 ## Verify
 
@@ -70,7 +78,7 @@ Confirm Prometheus metrics are visible before enabling the N9E templates in
 ## Rollback
 
 Record the previous image IDs before deployment. Roll back by restoring those
-image tags and restarting only the changed services. Device V1-V10, Access V1,
+image tags and restarting only the changed services. Device V1-V11, Access V1,
 and transaction V10 migrations are additive and remain in place during
 application rollback.
 

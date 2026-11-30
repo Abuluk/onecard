@@ -34,8 +34,10 @@ class DeviceMessageSequenceMigrationTest {
             insertShadowReport(jdbc, "33333333-3333-3333-3333-333333333333", 11);
             insertEvent(jdbc, "33333333-3333-3333-3333-333333333333", 12);
 
-            assertThat(Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
-                    .load().migrate().migrationsExecuted).isEqualTo(3);
+            Flyway current = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
+            current.migrate();
+            assertThat(current.info().current().getVersion().getVersion()).isEqualTo("11");
+            assertThat(current.migrate().migrationsExecuted).isZero();
 
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_message_sequence", Integer.class)).isEqualTo(3);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_message_identity", Integer.class)).isEqualTo(3);

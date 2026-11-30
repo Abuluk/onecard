@@ -224,7 +224,7 @@ class DeviceCommandServiceTest {
         DeviceCommandRecord original = new DeviceCommandRecord("school-a", "terminal-a", UUID.randomUUID(),
                 "command-key-cancelled", "SYNC_CLOCK", 1, null, Instant.now().plusSeconds(300),
                 "b".repeat(64), "{}", DeviceCommandStatus.CANCELLED, "provisioner", "c".repeat(64),
-                null, null, null, null, Instant.now(), Instant.now());
+                null, null, null, null, 0, Instant.now(), null, Instant.now(), Instant.now());
         when(commandMapper.findByCommandIdForUpdate("school-a", "terminal-a", original.commandId()))
                 .thenReturn(original);
 
@@ -240,7 +240,7 @@ class DeviceCommandServiceTest {
                 "command-key-acknowledged", "SYNC_CLOCK", 1, null, Instant.now().plusSeconds(300),
                 "b".repeat(64), "{}", DeviceCommandStatus.ACKNOWLEDGED, "provisioner", "c".repeat(64),
                 com.onecard.device.api.dto.DeviceCommandAckResult.APPLIED, "d".repeat(64), "{}", Instant.now(),
-                Instant.now(), Instant.now());
+                0, Instant.now(), null, Instant.now(), Instant.now());
         when(commandMapper.findByCommandIdForUpdate("school-a", "terminal-a", original.commandId()))
                 .thenReturn(original);
 
@@ -275,6 +275,6 @@ class DeviceCommandServiceTest {
         return new DeviceCommandRecord("school-a", "terminal-a", UUID.randomUUID(), idempotencyKey,
                 "SYNC_CLOCK", 1, null, expiresAt,
                 "b".repeat(64), payload, DeviceCommandStatus.PENDING, "provisioner",
-                requestDigest, null, null, null, null, Instant.now(), Instant.now());
+                requestDigest, null, null, null, null, 0, Instant.now(), null, Instant.now(), Instant.now());
     }
 }

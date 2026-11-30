@@ -75,6 +75,7 @@ class DeviceProtocolApiTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        jdbc.update("DELETE FROM device_command_delivery");
         jdbc.update("DELETE FROM device_command");
         jdbc.update("DELETE FROM device_command_sequence");
         jdbc.update("DELETE FROM device_message_identity");
@@ -677,7 +678,45 @@ class DeviceProtocolApiTest {
     }
 
     @Test
-    void pollsAndAcknowledgesSignedDeviceCommandsIdempotently() throws Exception {
+    void readsCommandsWithoutChangingDeliveryState() throws Exception {
+        UUID commandId = messageId("command-read-only-poll");
+        Instant expiresAt = Instant.now().plusSeconds(300);
+        jdbc.update("INSERT INTO device_command_sequence (tenant_id, terminal_id, next_command_version, create_time, update_time) "
+                        + "VALUES (?, ?, 2, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))", TENANT_ID, TERMINAL_ID);
+        jdbc.update("INSERT INTO device_command (tenant_id, terminal_id, command_id, idempotency_key, command_type, "
+                        + "command_version, expires_at, payload_digest, payload_json, status, created_by, request_digest, "
+                        + "create_time, update_time) VALUES (?, ?, ?, 'read-only-command-1', 'SYNC_CLOCK', 1, ?, ?, '{}', "
+                        + "'PENDING', 'provisioner', ?, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))", TENANT_ID,
+                TERMINAL_ID, commandId.toString(), java.sql.Timestamp.from(expiresAt), "a".repeat(64), "b".repeat(64));
+
+        String pollPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID
+                + "/commands?afterVersion=0&limit=10";
+        String firstNonce = nonce("command-read-only-first");
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(pollPath)
+                        .header("X-Device-Nonce", firstNonce)
+                        .header("X-Device-Signature", sign("GET", pollPath, "", firstNonce,
+                                messageId("command-read-only-first"), 10))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.commands[0].commandId").value(commandId.toString()));
+
+        String secondNonce = nonce("command-read-only-second");
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(pollPath)
+                        .header("X-Device-Nonce", secondNonce)
+                        .header("X-Device-Signature", sign("GET", pollPath, "", secondNonce,
+                                messageId("command-read-only-second"), 11))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.commands[0].commandId").value(commandId.toString()));
+
+        assertThat(jdbc.queryForObject("SELECT status FROM device_command WHERE command_id = ?", String.class,
+                commandId.toString())).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_command_delivery WHERE command_id = ?",
+                Integer.class, commandId.toString())).isZero();
+    }
+
+    @Test
+    void claimsRetriesAndAcknowledgesSignedDeviceCommandsIdempotently() throws Exception {
         UUID commandId = messageId("command-poll-1");
         Instant expiresAt = Instant.now().plusSeconds(300);
         jdbc.update("INSERT INTO device_command_sequence (tenant_id, terminal_id, next_command_version, create_time, update_time) "
@@ -688,12 +727,12 @@ class DeviceProtocolApiTest {
                         + "'provisioner', ?, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))", TENANT_ID, TERMINAL_ID,
                 commandId.toString(), java.sql.Timestamp.from(expiresAt), "a".repeat(64), "{\"epoch\":1}", "b".repeat(64));
 
-        String pollPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID
-                + "/commands?afterVersion=0&limit=10";
+        String pollPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/commands/poll";
+        String pollBody = "{\"afterVersion\":0,\"limit\":10}";
         String pollNonce = nonce("command-poll-nonce");
-        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(pollPath)
+        mockMvc.perform(post(pollPath).contentType(MediaType.APPLICATION_JSON).content(pollBody)
                         .header("X-Device-Nonce", pollNonce)
-                        .header("X-Device-Signature", sign("GET", pollPath, "", pollNonce,
+                        .header("X-Device-Signature", sign("POST", pollPath, pollBody, pollNonce,
                                 messageId("poll-message"), 10))
                         .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
                 .andExpect(status().isOk())
@@ -701,6 +740,45 @@ class DeviceProtocolApiTest {
                 .andExpect(jsonPath("$.data.commands[0].commandVersion").value(1))
                 .andExpect(jsonPath("$.data.nextCommandVersion").value(1))
                 .andExpect(jsonPath("$.data.hasMore").value(false));
+        assertThat(jdbc.queryForObject("SELECT status FROM device_command WHERE command_id = ?", String.class,
+                commandId.toString())).isEqualTo("AWAITING_ACK");
+
+        String pollLeaseNonce = nonce("command-poll-within-lease");
+        mockMvc.perform(post(pollPath).contentType(MediaType.APPLICATION_JSON).content(pollBody)
+                        .header("X-Device-Nonce", pollLeaseNonce)
+                        .header("X-Device-Signature", sign("POST", pollPath, pollBody, pollLeaseNonce,
+                                messageId("poll-message-within-lease"), 11))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.commands").isEmpty());
+
+        Instant retryAt = Instant.now().minusSeconds(1);
+        jdbc.update("UPDATE device_command SET delivery_lease_until = ? WHERE command_id = ?",
+                java.sql.Timestamp.from(retryAt), commandId.toString());
+        jdbc.update("UPDATE device_command_delivery SET lease_until = ? WHERE command_id = ? AND attempt_number = 1",
+                java.sql.Timestamp.from(retryAt), commandId.toString());
+        String retryPollBody = "{\"afterVersion\":1,\"limit\":10}";
+        String recoveringNonce = nonce("command-poll-expired-lease-recovery");
+        mockMvc.perform(post(pollPath).contentType(MediaType.APPLICATION_JSON).content(retryPollBody)
+                        .header("X-Device-Nonce", recoveringNonce)
+                        .header("X-Device-Signature", sign("POST", pollPath, retryPollBody, recoveringNonce,
+                                messageId("poll-message-expired-lease-recovery"), 12))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.commands").isEmpty());
+
+        Thread.sleep(1100);
+        String retryPollNonce = nonce("command-poll-after-expired-lease");
+        mockMvc.perform(post(pollPath).contentType(MediaType.APPLICATION_JSON).content(retryPollBody)
+                        .header("X-Device-Nonce", retryPollNonce)
+                        .header("X-Device-Signature", sign("POST", pollPath, retryPollBody, retryPollNonce,
+                                messageId("poll-message-after-expired-lease"), 13))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.commands[0].commandId").value(commandId.toString()))
+                .andExpect(jsonPath("$.data.nextCommandVersion").value(1));
+        assertThat(jdbc.queryForObject("SELECT delivery_attempts FROM device_command WHERE command_id = ?",
+                Integer.class, commandId.toString())).isEqualTo(2);
 
         String resultPayload = "{\"ok\":true}";
         String resultDigest = fingerprint(resultPayload.getBytes(StandardCharsets.UTF_8));
@@ -728,6 +806,150 @@ class DeviceProtocolApiTest {
 
         assertThat(jdbc.queryForObject("SELECT status FROM device_command WHERE command_id = ?", String.class,
                 commandId.toString())).isEqualTo("ACKNOWLEDGED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_command_delivery WHERE command_id = ?",
+                Integer.class, commandId.toString())).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT delivery_status FROM device_command_delivery "
+                        + "WHERE command_id = ? AND attempt_number = 1", String.class, commandId.toString()))
+                .isEqualTo("RETRY_WAIT");
+        assertThat(jdbc.queryForObject("SELECT response_digest FROM device_command_delivery "
+                        + "WHERE command_id = ? AND attempt_number = 2", String.class, commandId.toString()))
+                .isEqualTo(resultDigest);
+    }
+
+    @Test
+    void deadLettersCommandAfterDeliveryLeaseExpiresAtAttemptLimit() throws Exception {
+        UUID commandId = messageId("command-dead-letter-1");
+        Instant now = Instant.now();
+        Instant leaseUntil = now.minusSeconds(1);
+        jdbc.update("INSERT INTO device_command_sequence (tenant_id, terminal_id, next_command_version, create_time, update_time) "
+                        + "VALUES (?, ?, 2, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))", TENANT_ID, TERMINAL_ID);
+        jdbc.update("INSERT INTO device_command (tenant_id, terminal_id, command_id, idempotency_key, command_type, "
+                        + "command_version, expires_at, payload_digest, payload_json, status, created_by, request_digest, "
+                        + "delivery_attempts, next_delivery_at, delivery_lease_until, create_time, update_time) "
+                        + "VALUES (?, ?, ?, 'dead-letter-command-1', 'SYNC_CLOCK', 1, ?, ?, '{}', 'AWAITING_ACK', "
+                        + "'provisioner', ?, 6, ?, ?, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))",
+                TENANT_ID, TERMINAL_ID, commandId.toString(), java.sql.Timestamp.from(now.plusSeconds(300)),
+                "a".repeat(64), "b".repeat(64), java.sql.Timestamp.from(now), java.sql.Timestamp.from(leaseUntil));
+        jdbc.update("INSERT INTO device_command_delivery (tenant_id, terminal_id, command_id, attempt_number, "
+                        + "delivery_status, lease_until, create_time, update_time) "
+                        + "VALUES (?, ?, ?, 6, 'AWAITING_ACK', ?, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))",
+                TENANT_ID, TERMINAL_ID, commandId.toString(), java.sql.Timestamp.from(leaseUntil));
+
+        String pollPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/commands/poll";
+        String pollBody = "{\"afterVersion\":0,\"limit\":10}";
+        String pollNonce = nonce("command-dead-letter-poll");
+        mockMvc.perform(post(pollPath).contentType(MediaType.APPLICATION_JSON).content(pollBody)
+                        .header("X-Device-Nonce", pollNonce)
+                        .header("X-Device-Signature", sign("POST", pollPath, pollBody, pollNonce,
+                                messageId("command-dead-letter-poll"), 20))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.commands").isEmpty());
+
+        assertThat(jdbc.queryForObject("SELECT status FROM device_command WHERE command_id = ?", String.class,
+                commandId.toString())).isEqualTo("DEAD_LETTERED");
+        assertThat(jdbc.queryForObject("SELECT delivery_status FROM device_command_delivery WHERE command_id = ? "
+                        + "AND attempt_number = 6", String.class, commandId.toString()))
+                .isEqualTo("DEAD_LETTERED");
+        assertThat(jdbc.queryForObject("SELECT failure_type FROM device_command_delivery WHERE command_id = ? "
+                        + "AND attempt_number = 6", String.class, commandId.toString()))
+                .isEqualTo("ACK_TIMEOUT");
+    }
+
+    @Test
+    void concurrentClaimsCreateOnlyOneActiveDeliveryLease() throws Exception {
+        UUID commandId = messageId("command-concurrent-claim");
+        Instant expiresAt = Instant.now().plusSeconds(300);
+        jdbc.update("INSERT INTO device_command_sequence (tenant_id, terminal_id, next_command_version, create_time, update_time) "
+                        + "VALUES (?, ?, 2, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))", TENANT_ID, TERMINAL_ID);
+        jdbc.update("INSERT INTO device_command (tenant_id, terminal_id, command_id, idempotency_key, command_type, "
+                        + "command_version, expires_at, payload_digest, payload_json, status, created_by, request_digest, "
+                        + "create_time, update_time) VALUES (?, ?, ?, 'concurrent-claim-1', 'SYNC_CLOCK', 1, ?, ?, '{}', "
+                        + "'PENDING', 'provisioner', ?, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))", TENANT_ID,
+                TERMINAL_ID, commandId.toString(), java.sql.Timestamp.from(expiresAt), "a".repeat(64), "b".repeat(64));
+
+        String path = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/commands/poll";
+        String body = "{\"afterVersion\":0,\"limit\":10}";
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<String> first = executor.submit(() -> claimWhenReleased(ready, start, path, body,
+                    "concurrent-claim-request-1", 20));
+            Future<String> second = executor.submit(() -> claimWhenReleased(ready, start, path, body,
+                    "concurrent-claim-request-2", 21));
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            String firstBody = first.get(10, TimeUnit.SECONDS);
+            String secondBody = second.get(10, TimeUnit.SECONDS);
+
+            assertThat(firstBody).contains("\"code\":\"SUCCESS\"");
+            assertThat(secondBody).contains("\"code\":\"SUCCESS\"");
+            assertThat(firstBody.contains(commandId.toString())).isNotEqualTo(secondBody.contains(commandId.toString()));
+            assertThat(jdbc.queryForObject("SELECT delivery_attempts FROM device_command WHERE command_id = ?",
+                    Integer.class, commandId.toString())).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_command_delivery WHERE command_id = ?",
+                    Integer.class, commandId.toString())).isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void expiresOutstandingDeliveryAndRecordsCommandDeadline() throws Exception {
+        UUID commandId = messageId("command-expired-delivery");
+        Instant expiresAt = Instant.now().plusSeconds(300);
+        jdbc.update("INSERT INTO device_command_sequence (tenant_id, terminal_id, next_command_version, create_time, update_time) "
+                        + "VALUES (?, ?, 2, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))", TENANT_ID, TERMINAL_ID);
+        jdbc.update("INSERT INTO device_command (tenant_id, terminal_id, command_id, idempotency_key, command_type, "
+                        + "command_version, expires_at, payload_digest, payload_json, status, created_by, request_digest, "
+                        + "create_time, update_time) VALUES (?, ?, ?, 'expired-delivery-1', 'SYNC_CLOCK', 1, ?, ?, '{}', "
+                        + "'PENDING', 'provisioner', ?, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))", TENANT_ID,
+                TERMINAL_ID, commandId.toString(), java.sql.Timestamp.from(expiresAt), "a".repeat(64), "b".repeat(64));
+
+        String path = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/commands/poll";
+        String body = "{\"afterVersion\":0,\"limit\":10}";
+        String claimNonce = nonce("expired-delivery-first-claim");
+        mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", claimNonce)
+                        .header("X-Device-Signature", sign("POST", path, body, claimNonce,
+                                messageId("expired-delivery-first-claim"), 30))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.commands[0].commandId").value(commandId.toString()));
+
+        jdbc.update("UPDATE device_command SET expires_at = ? WHERE command_id = ?",
+                java.sql.Timestamp.from(Instant.now().minusSeconds(1)), commandId.toString());
+        String expireNonce = nonce("expired-delivery-poll");
+        mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", expireNonce)
+                        .header("X-Device-Signature", sign("POST", path, body, expireNonce,
+                                messageId("expired-delivery-poll"), 31))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.commands").isEmpty());
+
+        assertThat(jdbc.queryForObject("SELECT status FROM device_command WHERE command_id = ?", String.class,
+                commandId.toString())).isEqualTo("EXPIRED");
+        assertThat(jdbc.queryForObject("SELECT delivery_status FROM device_command_delivery WHERE command_id = ? "
+                        + "AND attempt_number = 1", String.class, commandId.toString()))
+                .isEqualTo("EXPIRED");
+        assertThat(jdbc.queryForObject("SELECT failure_type FROM device_command_delivery WHERE command_id = ? "
+                        + "AND attempt_number = 1", String.class, commandId.toString()))
+                .isEqualTo("COMMAND_EXPIRED");
+    }
+
+    private String claimWhenReleased(CountDownLatch ready, CountDownLatch start, String path, String body,
+            String marker, long localSeqNo) throws Exception {
+        ready.countDown();
+        if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Command claims did not start");
+        String requestNonce = nonce(marker);
+        return mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", requestNonce)
+                        .header("X-Device-Signature", sign("POST", path, body, requestNonce,
+                                messageId(marker), localSeqNo))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andReturn().getResponse().getContentAsString();
     }
 
     private String eventBody(long localSeqNo, String marker) throws Exception {

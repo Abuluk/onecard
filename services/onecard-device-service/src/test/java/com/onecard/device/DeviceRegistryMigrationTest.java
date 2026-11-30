@@ -20,7 +20,8 @@ class DeviceRegistryMigrationTest {
                 "jdbc:h2:mem:" + database + ";MODE=MySQL", "sa", "", true);
         try {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(10);
+            flyway.migrate();
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("11");
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
             String fingerprint = "a".repeat(64);
@@ -55,6 +56,11 @@ class DeviceRegistryMigrationTest {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_message_sequence", Integer.class)).isZero();
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_message_identity", Integer.class)).isZero();
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_activation_proof", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables "
+                    + "WHERE table_name = 'DEVICE_COMMAND_DELIVERY'", Integer.class)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns "
+                    + "WHERE table_name = 'DEVICE_COMMAND' AND column_name = 'DELIVERY_ATTEMPTS'", Integer.class))
+                    .isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns "
                     + "WHERE table_name = 'DEVICE_CONNECTION_STATE' AND column_name = 'OFFLINE_AUDITED_FOR'",
                     Integer.class)).isEqualTo(1);

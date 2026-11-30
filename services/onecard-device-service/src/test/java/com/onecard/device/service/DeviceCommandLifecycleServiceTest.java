@@ -22,5 +22,7 @@ class DeviceCommandLifecycleServiceTest {
         service.expireDueCommands();
 
         verify(mapper).expireDue(now);
+        verify(mapper).recoverExpiredDeliveries(now, DeviceCommandDeliveryPolicy.MAX_ATTEMPTS,
+                DeviceCommandDeliveryPolicy.retryTimes(now));
     }
 }

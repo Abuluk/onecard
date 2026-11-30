@@ -58,7 +58,7 @@ function stableMessageId(terminalId, suffix) {
     .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, '$1-$2-$3-$4-$5');
 }
 
-function sign(method, path, body, terminalId, id, seq, key) {
+function sign(method, path, body, terminalId, id, seq, key, nonceValue) {
   const header = base64url(JSON.stringify({ alg: 'ES256', typ: 'JWT' }));
   const claims = {
     method,
@@ -68,7 +68,7 @@ function sign(method, path, body, terminalId, id, seq, key) {
     messageId: id,
     localSeqNo: seq,
     issuedAt: new Date().toISOString(),
-    nonce: requestNonce,
+    nonce: nonceValue,
     bodyDigest: sha256(body)
   };
   const input = `${header}.${base64url(JSON.stringify(claims))}`;
@@ -86,8 +86,8 @@ function request(method, path, body, terminalId, cert, key) {
   const id = parsedBody?.messageId ?? messageId(terminalId, `${method}:${path}`);
   const seq = parsedBody?.localSeqNo ?? sequenceByTerminal.get(terminalId) + 1;
   sequenceByTerminal.set(terminalId, Math.max(sequenceByTerminal.get(terminalId), seq));
-  requestNonce = nonce();
-  let signature = sign(method, `${url.pathname}${url.search}`, rawBody, terminalId, id, seq, key);
+  const requestNonce = nonce();
+  let signature = sign(method, `${url.pathname}${url.search}`, rawBody, terminalId, id, seq, key, requestNonce);
   if (failSignature) signature = `${signature.slice(0, -1)}${signature.endsWith('A') ? 'B' : 'A'}`;
   const agent = new https.Agent({ cert, key, ca: caFile ? fs.readFileSync(caFile) : undefined, rejectUnauthorized: process.env.DEVICE_TLS_INSECURE !== 'true' });
   return new Promise((resolve, reject) => {
@@ -114,7 +114,8 @@ async function runTerminal(terminalId, index) {
   const heartbeatPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/heartbeat`;
   const eventPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/events`;
   const shadowReportPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/shadow/reports`;
-  const commandPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/commands?afterVersion=0&limit=100`;
+  const commandPollPath = `/api/device/v1/tenants/${tenantId}/devices/${terminalId}/commands/poll`;
+  const commandPollBody = canonical({ afterVersion: 0, limit: 100 });
   const activation = { messageId: stableMessageId(terminalId, 'activation'), localSeqNo: 1 };
   const activationBody = canonical(activation);
   const heartbeat = { messageId: messageId(terminalId, 'heartbeat'), schemaVersion: 1, localSeqNo: firstBusinessSequence, protocolVersion: 'HTTP_JSON_V1', firmwareVersion: process.env.FIRMWARE_VERSION ?? 'phase5-simulator' };
@@ -139,7 +140,7 @@ async function runTerminal(terminalId, index) {
     console.log(JSON.stringify({ terminalId, staleHeartbeat: await request('POST', heartbeatPath,
       canonical(staleHeartbeat), terminalId, cert, key) }));
   }
-  const commands = await request('GET', commandPath, '', terminalId, cert, key);
+  const commands = await request('POST', commandPollPath, commandPollBody, terminalId, cert, key);
   console.log(JSON.stringify({ terminalId, commands }));
   const parsed = JSON.parse(commands.body || '{}');
   for (const command of parsed.data?.commands ?? []) {
@@ -151,5 +152,4 @@ async function runTerminal(terminalId, index) {
 }
 
 const sequenceByTerminal = new Map(terminals.map(terminal => [terminal, 0]));
-let requestNonce = '';
 await Promise.all(terminals.map(runTerminal));

@@ -5,6 +5,7 @@ import com.onecard.common.result.Result;
 import com.onecard.device.dto.DeviceActivationDTO;
 import com.onecard.device.dto.DeviceHeartbeatDTO;
 import com.onecard.device.dto.AcknowledgeDeviceCommandDTO;
+import com.onecard.device.dto.PollDeviceCommandsDTO;
 import com.onecard.device.dto.DeviceShadowReportDTO;
 import com.onecard.device.dto.SubmitDeviceEventDTO;
 import com.onecard.device.security.DeviceMessageVerificationException;
@@ -112,6 +113,26 @@ public class DeviceProtocolController {
         try {
             return Result.success(commandProtocolService.poll(tenantId, terminalId, afterVersion, limit,
                     bodyOrEmpty(rawBody), nonce, signature, requestCertificate(request), requestPath(request)));
+        } catch (DeviceMessageVerificationException exception) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
+        }
+    }
+
+    @PostMapping("/commands/poll")
+    public Result<DeviceCommandBatchVO> claimCommands(
+            @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @RequestHeader("X-Device-Nonce") @NotBlank @Size(min = 22, max = 128) String nonce,
+            @RequestHeader("X-Device-Signature") @NotBlank @Size(min = 32, max = 8192) String signature,
+            @RequestBody byte[] rawBody,
+            HttpServletRequest request) {
+        if (rawBody.length > MAX_BODY_BYTES) {
+            throw new BizException("PAYLOAD_TOO_LARGE", "Device command poll is too large");
+        }
+        PollDeviceCommandsDTO poll = parseAndValidate(rawBody, PollDeviceCommandsDTO.class);
+        try {
+            return Result.success(commandProtocolService.claim(tenantId, terminalId, poll.afterVersion(), poll.limit(),
+                    rawBody, nonce, signature, requestCertificate(request), requestPath(request)));
         } catch (DeviceMessageVerificationException exception) {
             throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
         }

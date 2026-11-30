@@ -75,6 +75,23 @@ public class DeviceCommandProtocolService {
     }
 
     @Transactional
+    public DeviceCommandBatchVO claim(String tenantId, String terminalId, long afterVersion, int limit, byte[] rawBody,
+            String nonce, String signature, X509Certificate certificate, String requestPath) {
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        authenticate("POST", tenantId, terminalId, rawBody, nonce, signature, certificate, requestPath, now);
+        commandMapper.expireDueForDevice(tenantId, terminalId, now);
+        commandMapper.recoverExpiredDeliveries(tenantId, terminalId, now, DeviceCommandDeliveryPolicy.MAX_ATTEMPTS,
+                DeviceCommandDeliveryPolicy.retryTimes(now));
+        List<DeviceCommandRecord> records = commandMapper.findForDelivery(tenantId, terminalId, afterVersion,
+                limit + 1, now);
+        boolean hasMore = records.size() > limit;
+        List<DeviceCommandRecord> page = hasMore ? records.subList(0, limit) : records;
+        commandMapper.claimForDelivery(page, now, DeviceCommandDeliveryPolicy.leaseUntil(now));
+        long nextVersion = page.isEmpty() ? afterVersion : Math.max(afterVersion, page.getLast().commandVersion());
+        return new DeviceCommandBatchVO(page.stream().map(this::toVO).toList(), nextVersion, hasMore);
+    }
+
+    @Transactional
     public DeviceCommandAckOutcome acknowledge(String tenantId, String terminalId, UUID commandId,
             AcknowledgeDeviceCommandDTO request, byte[] rawBody, String nonce, String signature,
             X509Certificate certificate, String requestPath) {
@@ -112,6 +129,10 @@ public class DeviceCommandProtocolService {
                 resultPayloadJson, reportedAt, now) != 1) {
             throw new BizException("DEVICE_COMMAND_CONFLICT", "Command acknowledgement was changed concurrently");
         }
+        if (command.deliveryAttempts() > 0
+                && commandMapper.acknowledgeLatestDelivery(command, request.resultDigest(), now) != 1) {
+            throw new BizException("DEVICE_COMMAND_CONFLICT", "Command delivery attempt was changed concurrently");
+        }
         auditMapper.append(tenantId, terminalId, "device", "DEVICE_COMMAND_ACKNOWLEDGED", "ACKNOWLEDGED",
                 MDC.get("traceId"), "{\"commandId\":\"" + commandId + "\",\"commandVersion\":"
                         + request.commandVersion() + ",\"result\":\"" + request.result() + "\"}");
@@ -119,7 +140,8 @@ public class DeviceCommandProtocolService {
                 command.commandId(), command.idempotencyKey(), command.commandType(), command.commandVersion(),
                 command.expectedShadowVersion(), command.expiresAt(), command.payloadDigest(), command.payloadJson(),
                 DeviceCommandStatus.ACKNOWLEDGED, command.createdBy(), command.requestDigest(), request.result(),
-                request.resultDigest(), resultPayloadJson, reportedAt, command.createdAt(), now);
+                request.resultDigest(), resultPayloadJson, reportedAt, command.deliveryAttempts(),
+                command.nextDeliveryAt(), null, command.createdAt(), now);
         return new DeviceCommandAckOutcome(toAckVO(acknowledged), true);
     }
 

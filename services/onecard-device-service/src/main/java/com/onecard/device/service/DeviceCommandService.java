@@ -81,7 +81,8 @@ public class DeviceCommandService {
         long commandVersion = commandMapper.ensureVersionCursor(tenantId, terminalId);
         DeviceCommandRecord command = new DeviceCommandRecord(tenantId, terminalId, UUID.randomUUID(), idempotencyKey,
                 request.commandType(), commandVersion, request.expectedShadowVersion(), expiresAt, payloadDigest, payloadJson,
-                DeviceCommandStatus.PENDING, actorClientId, requestDigest, null, null, null, null, now, now);
+                DeviceCommandStatus.PENDING, actorClientId, requestDigest, null, null, null, null,
+                0, now, null, now, now);
         try {
             commandMapper.insert(command);
         } catch (DuplicateKeyException duplicate) {

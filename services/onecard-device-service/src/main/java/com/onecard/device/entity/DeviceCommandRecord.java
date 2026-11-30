@@ -23,6 +23,9 @@ public record DeviceCommandRecord(
         String acknowledgementDigest,
         String acknowledgementPayloadJson,
         Instant deviceReportedAt,
+        int deliveryAttempts,
+        Instant nextDeliveryAt,
+        Instant deliveryLeaseUntil,
         Instant createdAt,
         Instant updatedAt) {
 }

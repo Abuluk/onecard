@@ -110,6 +110,7 @@ public class DeviceServiceSecurityConfiguration {
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/activation",
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/heartbeat",
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/shadow/reports",
+                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/commands/poll",
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/acknowledgements")
                                 .permitAll();
                     }

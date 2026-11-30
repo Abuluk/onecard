@@ -845,7 +845,7 @@ paths:
     get:
       operationId: pollDeviceCommands
       summary: Poll versioned device commands
-      description: Enabled when onecard.device.protocol.enabled=true. Requires mutual TLS, an ACTIVE device with a CURRENT or bounded-overlap certificate bound to the tenant and terminal path, and an ES256 JWS signature binding the canonical method/path/query and fresh nonce. Commands are returned in commandVersion order. Polling does not acknowledge delivery or command execution. Expired commands are marked EXPIRED and omitted.
+      description: Enabled when onecard.device.protocol.enabled=true. Requires mutual TLS, an ACTIVE device with a CURRENT or bounded-overlap certificate bound to the tenant and terminal path, and an ES256 JWS signature binding the canonical method/path/query and fresh nonce. This read-only view does not claim delivery or authorize command execution. Expired commands are omitted. Devices execute commands only after receiving them through POST /commands/poll.
       tags: [Device protocol]
       security:
         - deviceMutualTLS: []
@@ -899,9 +899,70 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '429': {$ref: '#/components/responses/RateLimited'}
       x-onecard-pagination: {applicable: true, mode: cursor, description: afterVersion is the exclusive cursor and commandVersion is the deterministic sort key.}
-      x-onecard-idempotency: {mode: not_applicable, description: Read-only command polling does not change delivery or command state.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only command lookup does not change delivery state.}
       x-onecard-error-codes:
         - {code: DEVICE_AUTHENTICATION_FAILED, httpStatus: 401, meaning: Device certificate, request signature, nonce, or timestamp is invalid., trigger: Certificate is unknown, expired, replaced, revoked, disabled, or the signed request freshness check fails., retryable: false}
+        - {code: RATE_LIMITED, httpStatus: 429, meaning: Device request rate exceeds its current budget., trigger: More than 5 requests per second or a burst above 20 for one device., retryable: true}
+  /api/device/v1/tenants/{tenantId}/devices/{terminalId}/commands/poll:
+    post:
+      operationId: claimDeviceCommands
+      summary: Claim due device commands
+      description: Enabled when onecard.device.protocol.enabled=true. Requires mutual TLS, an ACTIVE device with a CURRENT or bounded-overlap certificate bound to the tenant and terminal path, and an ES256 JWS signature binding the method, canonical path, exact JSON body, issuedAt and fresh nonce. The transaction atomically claims each returned command for a 60-second acknowledgement lease and records a durable delivery attempt. If no acknowledgement arrives before the lease expires, the command is retried after exponential delays of 1, 2, 4, 8 and 16 seconds. Delivery is at least once, so devices deduplicate execution by commandId. After six unacknowledged attempts, the command and final delivery attempt become DEAD_LETTERED. Eligible retries may have a commandVersion lower than afterVersion. Polling does not acknowledge command execution.
+      tags: [Device protocol]
+      security:
+        - deviceMutualTLS: []
+          deviceMessageSignature: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant identity bound to the current device certificate in the registry.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable terminal identity bound to the current device certificate in the registry.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: X-Device-Nonce
+          in: header
+          required: true
+          description: At least 128 bits of cryptographically random base64url data, unique per HTTP attempt and retained for replay detection.
+          schema: {type: string, minLength: 22, maxLength: 128}
+          example: 1nV4Jx87fmzP_d5FYZ4PR0v2
+        - name: X-Device-Signature
+          in: header
+          required: true
+          description: Compact ES256 JWS binding method, canonical path, exact request body digest, nonce and issuedAt.
+          schema: {type: string, minLength: 32, maxLength: 8192}
+          example: eyJhbGciOiJFUzI1NiJ9.command-poll-signature
+      requestBody:
+        required: true
+        description: Exclusive command cursor and bounded page size for this claim attempt.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PollDeviceCommandsDTO'}
+            example: {afterVersion: 12, limit: 50}
+      responses:
+        '200':
+          description: A bounded page of commands whose delivery leases were atomically claimed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceCommandBatchResult'}
+              example: {code: SUCCESS, message: success, data: {commands: [{commandId: ae8772ae-ce60-490f-b1db-26c90220bcfd, commandType: SYNC_CLOCK, commandVersion: 13, expectedShadowVersion: 12, expiresAt: '2026-11-27T03:00:00Z', payloadDigest: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, payload: {}}], nextCommandVersion: 13, hasMore: false}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/DeviceAuthenticationError'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/DeviceReplayDetected'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+      x-onecard-pagination: {applicable: true, mode: cursor, description: afterVersion gates never-delivered commands; eligible retries may be returned below that cursor. commandVersion determines stable ordering.}
+      x-onecard-idempotency: {mode: natural, description: commandId is the natural device execution key. Delivery attempts are persisted and retried at least once, so a device must deduplicate repeated commandId values.}
+      x-onecard-error-codes:
+        - {code: DEVICE_AUTHENTICATION_FAILED, httpStatus: 401, meaning: Device certificate, request signature, nonce, or timestamp is invalid., trigger: Certificate is unknown, expired, replaced, revoked, disabled, or the signed request freshness check fails., retryable: false}
+        - {code: DEVICE_REPLAY_DETECTED, httpStatus: 409, meaning: The signed nonce was already used., trigger: The same nonce is submitted again within the replay window., retryable: false}
+        - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Command poll request exceeds 256 KiB., trigger: Raw signed JSON request body is larger than the configured maximum., retryable: false}
         - {code: RATE_LIMITED, httpStatus: 429, meaning: Device request rate exceeds its current budget., trigger: More than 5 requests per second or a burst above 20 for one device., retryable: true}
   /api/device/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/acknowledgements:
     post:
@@ -1076,6 +1137,13 @@ components:
         expiresAt: {type: string, format: date-time, description: Command deadline after which a device must not apply it.}
         payloadDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: Lowercase SHA-256 of compact UTF-8 JSON with object keys recursively sorted lexically and array order preserved.}
         payload: {type: object, description: Opaque command-specific desired operation serialized as compact UTF-8 JSON with recursively sorted object keys; it cannot carry a transaction or access decision.}
+    PollDeviceCommandsDTO:
+      type: object
+      additionalProperties: false
+      required: [afterVersion, limit]
+      properties:
+        afterVersion: {type: integer, format: int64, minimum: 0, description: Exclusive cursor for commands that have never been delivered; the server may return eligible retries below this cursor.}
+        limit: {type: integer, minimum: 1, maximum: 100, description: 'Maximum number of commands claimed by this poll, from 1 through 100.'}
     CreateDeviceCommandDTO:
       type: object
       additionalProperties: false
@@ -1229,7 +1297,7 @@ components:
       type: object
       required: [commands, nextCommandVersion, hasMore]
       properties:
-        commands: {type: array, description: 'Commands after the requested exclusive cursor, sorted by commandVersion.', items: {$ref: '#/components/schemas/DeviceCommandVO'}}
+        commands: {type: array, description: 'New commands after the requested exclusive cursor and eligible retries, sorted by commandVersion.', items: {$ref: '#/components/schemas/DeviceCommandVO'}}
         nextCommandVersion: {type: integer, format: int64, minimum: 0, description: Cursor to use for the next poll.}
         hasMore: {type: boolean, description: Whether more commands remain after this bounded page.}
     AcknowledgeDeviceCommandDTO:
@@ -1333,6 +1401,12 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/ResultError'}
           example: {code: DEVICE_AUTHENTICATION_FAILED, message: Device authentication failed, data: null}
+    DeviceReplayDetected:
+      description: The device signed nonce was already accepted during the replay-protection window.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ResultError'}
+          example: {code: DEVICE_REPLAY_DETECTED, message: Device nonce was already used, data: null}
     PayloadTooLarge:
       description: JSON request body exceeds 256 KiB.
       content:
