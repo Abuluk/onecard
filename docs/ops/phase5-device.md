@@ -37,6 +37,14 @@ either `ACCESS_DEVICE_ACCESS_CONSUMER_ENABLED` or
 mount and set their file paths through environment variables. Do not put key
 material in Compose, Nacos, Git, or a Docker image.
 
+`DEVICE_CONNECTION_MONITOR_ENABLED` defaults to `false`. Enable it only after
+`DEVICE_DB_ENABLED=true` has applied the device V9 migration. The monitor checks
+active connection snapshots every 5 seconds by default, using the configured
+online timeout and batch size. Each timeout writes one `DEVICE_DISCONNECTED`
+audit for that heartbeat snapshot and increments the low-cardinality
+`onecard_device_connection_timeouts_total` counter. Reconnecting with a new
+heartbeat clears the audit marker so a later timeout is recorded separately.
+
 ## Verify
 
 Check service health, migration version, private-network membership, and the
@@ -56,7 +64,7 @@ N9E templates in `deploy/monitoring/n9e/`.
 ## Rollback
 
 Record the previous image IDs before deployment. Roll back by restoring those
-image tags and restarting only the changed services. Device V1-V8, Access V1,
+image tags and restarting only the changed services. Device V1-V9, Access V1,
 and transaction V10 migrations are additive and remain in place during
 application rollback.
 

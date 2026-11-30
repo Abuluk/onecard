@@ -66,6 +66,10 @@ onecard:
         poll-delay-ms: ${DEVICE_COMMAND_LIFECYCLE_POLL_DELAY_MS:1000}
     connection:
       online-timeout-seconds: ${DEVICE_ONLINE_TIMEOUT_SECONDS:90}
+      monitor:
+        enabled: ${DEVICE_CONNECTION_MONITOR_ENABLED:false}
+        poll-delay-ms: ${DEVICE_CONNECTION_MONITOR_POLL_DELAY_MS:5000}
+        batch-size: ${DEVICE_CONNECTION_MONITOR_BATCH_SIZE:100}
     internal:
       registry-read:
         enabled: false

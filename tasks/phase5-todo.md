@@ -34,6 +34,7 @@
 - 已补充 `device_nonce` 过期窗口表和唯一约束；同租户/终端 nonce 重放返回 `DEVICE_REPLAY_DETECTED`，过期 nonce 会在新请求到达时清理。协议集成测试已覆盖重复 nonce。
 - 2026-11-30 任务 4/5 统一设备消息序号切片：V8 为事件、心跳和影子上报共用 tenant+terminal 下的 `localSeqNo` 与 `messageId` 唯一占用，迁移聚合历史跨类型冲突且保留原 inbox 记录；协议入口统一锁定设备行，重复键冲突事务回滚，事件回执游标涵盖三种消息并兼容旧游标惰性校正。H2 历史迁移测试和 MockMvc 跨类型冲突、游标测试通过；OceanBase 实际迁移仍待远端 schema/账号。
 - 2026-11-30 统一序号最终模块验证：`.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service -am verify` 通过，73 项设备服务测试全部通过，包含历史冲突回填、连续游标和事件/心跳并发争用测试；device-service OpenAPI lint 通过，apigen 4 项测试通过，`git diff --check` 通过。
+- 2026-11-30 连接超时审计切片：V9 为连接快照添加超时审计标记及按心跳时间扫描索引；后台 monitor 仅扫描 ACTIVE 设备，锁定连接快照后在同一事务更新标记并批量写入 `DEVICE_DISCONNECTED` 审计，按批次计数到无设备标签的 `onecard_device_connection_timeouts_total`。新心跳清除标记，重复和并发扫描不会为同一心跳重复审计；H2 集成测试覆盖连续/并发扫描、重连及再次超时，单测验证指标按审计设备数累加。monitor 默认关闭，测试服务器 `DEVICE_DB_ENABLED` 和 `DEVICE_CONNECTION_MONITOR_ENABLED` 仍为 false，V9 尚未在 OceanBase 执行。
 - 任务 6 已完成命令创建、签名轮询和确认首个完整协议切片：管理 API 仅在 registry flag 开启并通过 provisioning caller、scope 和租户匹配后可用；命令只接受 ACTIVE 设备，按设备行锁和版本游标事务化分配递增版本，以独立请求摘要实现同键重放/冲突，持久化命令和创建审计。设备轮询按版本游标返回有序命令并标记过期命令，确认校验命令版本、结果摘要、合法状态转换和设备证书签名，重复确认返回原结果，审计 ACKNOWLEDGED。`expectedShadowVersion` 已在当前 desired shadow 版本上校验并持久化；主动投递租约、指数退避、DLQ 和跨实例恢复尚未实现。
 - 任务 6 追加完成取消与过期扫描切片：管理入口新增基于 commandId 的幂等取消，已确认/已过期/失败/死信命令拒绝取消；新增默认关闭的定时过期扫描和配置，过期命令更新为 EXPIRED，取消和生命周期单测通过。主动投递租约、重试/DLQ 和跨实例恢复仍未完成。
 - 任务 7 已完成可靠投递首个切片：V6 创建 `device_outbox`，设备事件在 inbox 持久化同一事务写入 pending outbox；relay 按消费、访问、核验三类独立 topic 路由，使用 60 秒 claim 租约、`1s/2s/5s/10s/30s` 退避和次数阈值进入 `MANUAL_REVIEW`，RocketMQ producer 默认关闭且 namesrv/topic 全部由环境配置注入。真实 broker ACL/TLS、消费者组、DLQ 回放和 broker 故障演练仍未完成。
@@ -52,7 +53,7 @@
 - 统一序号切片最终验证：设备模块 Maven `verify` 通过，73 项测试全部通过；OpenAPI lint 与基于 `454b2d6` 的兼容性 diff 通过，diff 为 0 major、0 minor、12 patch；apigen 4 项测试通过，`git diff --check` 通过。
 - 最近验证：`.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service -am verify` 通过，60 项测试通过；`device-service.yaml` OpenAPI lint 通过，apigen 4 项测试通过，`git diff --check` 通过。设备服务集成库目前为 H2 MySQL 模式。
 - 2026-11-30 最终验证：`.\mvnw.cmd --batch-mode --no-transfer-progress verify` 通过，19 个 Maven 模块成功；设备服务 68 项测试通过，交易服务现有测试通过，环境门禁跳过 32 项 Valkey、真实数据库、RocketMQ、Keycloak、故障注入和负载测试。apigen 4 项测试、5 份 OpenAPI lint、模拟器 `node --check` 和 `git diff --check` 均通过。
-- 尚未完成设备端真实 mTLS listener/证书链、证明后激活、连接超时后台审计/指标、命令主动投递租约和失败恢复、访问/核验消费者真实 broker 联测、真实 broker ACL/TLS 与 DLQ 回放、监控告警触发恢复、模拟器真实端到端、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
+- 尚未完成设备端真实 mTLS listener/证书链、证明后激活、命令主动投递租约和失败恢复、访问/核验消费者真实 broker 联测、真实 broker ACL/TLS 与 DLQ 回放、监控告警触发恢复、模拟器真实端到端、故障与压力基线；因此任务 3 至 14 仍按各自完整验收标准保持未勾选。
 
 ## 开发任务
 
