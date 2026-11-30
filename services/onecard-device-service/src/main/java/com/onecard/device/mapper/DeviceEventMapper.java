@@ -2,7 +2,6 @@ package com.onecard.device.mapper;
 
 import com.onecard.device.api.dto.DeviceEventType;
 import com.onecard.device.entity.StoredDeviceEvent;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -42,29 +41,6 @@ public class DeviceEventMapper {
                 event.schemaVersion(), event.payloadDigest(), event.eventType().name(),
                 Timestamp.from(event.issuedAt()), Timestamp.from(event.occurredAt()), event.payloadJson(),
                 Timestamp.from(event.receivedAt()), Timestamp.from(event.receivedAt()), Timestamp.from(event.receivedAt()));
-    }
-
-    public void ensureSequence(String tenantId, String terminalId, Instant now) {
-        try {
-            jdbc.update("INSERT INTO device_event_sequence (tenant_id, terminal_id, next_expected_local_seq_no, "
-                            + "create_time, update_time) VALUES (?, ?, 1, ?, ?)",
-                    tenantId, terminalId, Timestamp.from(now), Timestamp.from(now));
-        } catch (DuplicateKeyException ignored) {
-            // A concurrent first event created the cursor. The locking read below observes it.
-        }
-    }
-
-    public long findNextExpectedForUpdate(String tenantId, String terminalId) {
-        Long next = jdbc.queryForObject("SELECT next_expected_local_seq_no FROM device_event_sequence "
-                        + "WHERE tenant_id = ? AND terminal_id = ? FOR UPDATE", Long.class, tenantId, terminalId);
-        if (next == null) throw new IllegalStateException("Device event sequence cursor is missing");
-        return next;
-    }
-
-    public void advanceNextExpected(String tenantId, String terminalId, long nextExpected, Instant now) {
-        jdbc.update("UPDATE device_event_sequence SET next_expected_local_seq_no = ?, update_time = ? "
-                        + "WHERE tenant_id = ? AND terminal_id = ?",
-                nextExpected, Timestamp.from(now), tenantId, terminalId);
     }
 
     private StoredDeviceEvent query(String sql, Object... parameters) {

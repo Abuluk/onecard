@@ -2,12 +2,16 @@ package com.onecard.device.service;
 
 import com.onecard.common.exception.BizException;
 import com.onecard.device.api.dto.DeviceEventDTO;
+import com.onecard.device.api.dto.DeviceStatus;
 import com.onecard.device.dto.SubmitDeviceEventDTO;
+import com.onecard.device.entity.DeviceRecord;
 import com.onecard.device.entity.StoredDeviceEvent;
 import com.onecard.device.mapper.DeviceCertificateMapper;
 import com.onecard.device.mapper.DeviceEventMapper;
+import com.onecard.device.mapper.DeviceMessageSequenceMapper;
 import com.onecard.device.mapper.DeviceNonceMapper;
 import com.onecard.device.mapper.DeviceOutboxMapper;
+import com.onecard.device.mapper.DeviceRegistryMapper;
 import com.onecard.device.security.DeviceMessageVerificationService;
 import com.onecard.device.security.VerifiedDeviceMessage;
 import com.onecard.device.vo.DeviceEventReceiptStatus;
@@ -26,19 +30,24 @@ import java.util.UUID;
 public class DeviceEventService {
 
     private final DeviceEventMapper eventMapper;
+    private final DeviceRegistryMapper registryMapper;
     private final DeviceCertificateMapper certificateMapper;
+    private final DeviceMessageSequenceMapper sequenceMapper;
     private final DeviceNonceMapper nonceMapper;
     private final DeviceOutboxMapper outboxMapper;
     private final DevicePayloadCodec payloadCodec;
     private final DeviceMessageVerificationService messageVerifier;
     private final Clock clock;
 
-    public DeviceEventService(DeviceEventMapper eventMapper, DeviceCertificateMapper certificateMapper,
+    public DeviceEventService(DeviceEventMapper eventMapper, DeviceRegistryMapper registryMapper,
+            DeviceCertificateMapper certificateMapper, DeviceMessageSequenceMapper sequenceMapper,
             DeviceNonceMapper nonceMapper, DeviceOutboxMapper outboxMapper,
             DevicePayloadCodec payloadCodec, DeviceMessageVerificationService messageVerifier,
             Clock clock) {
         this.eventMapper = eventMapper;
+        this.registryMapper = registryMapper;
         this.certificateMapper = certificateMapper;
+        this.sequenceMapper = sequenceMapper;
         this.nonceMapper = nonceMapper;
         this.outboxMapper = outboxMapper;
         this.payloadCodec = payloadCodec;
@@ -50,6 +59,10 @@ public class DeviceEventService {
     public DeviceEventReceiptVO submit(String tenantId, String terminalId, SubmitDeviceEventDTO event,
             byte[] rawBody, String nonce, String compactJws, X509Certificate certificate) {
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        DeviceRecord device = registryMapper.findForUpdate(tenantId, terminalId);
+        if (device == null || device.status() != DeviceStatus.ACTIVE) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device authentication failed");
+        }
         String fingerprint = certificateFingerprint(certificate);
         if (!certificateMapper.matchesForProtocol(tenantId, terminalId, fingerprint, now)) {
             throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device certificate is not active for this terminal");
@@ -69,18 +82,17 @@ public class DeviceEventService {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Event payload digest does not match its payload");
         }
 
+        long nextExpected = sequenceMapper.lockNextExpected(tenantId, terminalId, now);
         StoredDeviceEvent existing = eventMapper.findByMessage(tenantId, terminalId, event.messageId());
         if (existing != null) {
             if (sameEvent(existing, event)) return receipt(existing, DeviceEventReceiptStatus.DUPLICATE,
-                    currentNextExpected(tenantId, terminalId));
+                    nextExpected);
             throw new BizException("DEVICE_EVENT_CONFLICT", "Message identity was reused with different content");
         }
         if (eventMapper.findBySequence(tenantId, terminalId, event.localSeqNo()) != null) {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Local sequence was already used by another message");
         }
 
-        eventMapper.ensureSequence(tenantId, terminalId, now);
-        long nextExpected = eventMapper.findNextExpectedForUpdate(tenantId, terminalId);
         StoredDeviceEvent stored = new StoredDeviceEvent(tenantId, terminalId, event.messageId(), event.localSeqNo(),
                 event.schemaVersion(), event.payloadDigest(), event.eventType(), event.issuedAt(), event.occurredAt(),
                 new String(rawBody, StandardCharsets.UTF_8), now);
@@ -89,20 +101,21 @@ public class DeviceEventService {
         } catch (org.springframework.dao.DuplicateKeyException duplicate) {
             StoredDeviceEvent raced = eventMapper.findByMessage(tenantId, terminalId, event.messageId());
             if (raced != null && sameEvent(raced, event)) {
-                return receipt(raced, DeviceEventReceiptStatus.DUPLICATE, currentNextExpected(tenantId, terminalId));
+                return receipt(raced, DeviceEventReceiptStatus.DUPLICATE,
+                        sequenceMapper.lockNextExpected(tenantId, terminalId, now));
             }
             throw new BizException("DEVICE_EVENT_CONFLICT", "Device event identity conflicts with stored data");
+        }
+        try {
+            sequenceMapper.reserve(tenantId, terminalId, event.localSeqNo(), event.messageId().toString(), now);
+        } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Device message sequence or identity is already used");
         }
         outboxMapper.insert(new com.onecard.device.entity.DeviceOutboxEvent(UUID.randomUUID(), tenantId, terminalId,
                 event.messageId(), event.localSeqNo(), event.eventType(), event.schemaVersion(),
                 new String(rawBody, StandardCharsets.UTF_8), event.occurredAt().truncatedTo(ChronoUnit.MICROS)), now);
-        if (event.localSeqNo() == nextExpected) eventMapper.advanceNextExpected(tenantId, terminalId,
-                nextExpected + 1, now);
-        return receipt(stored, DeviceEventReceiptStatus.ACCEPTED, currentNextExpected(tenantId, terminalId));
-    }
-
-    private long currentNextExpected(String tenantId, String terminalId) {
-        return eventMapper.findNextExpectedForUpdate(tenantId, terminalId);
+        nextExpected = sequenceMapper.advanceNextExpected(tenantId, terminalId, event.localSeqNo(), now);
+        return receipt(stored, DeviceEventReceiptStatus.ACCEPTED, nextExpected);
     }
 
     private boolean sameEvent(StoredDeviceEvent stored, SubmitDeviceEventDTO event) {

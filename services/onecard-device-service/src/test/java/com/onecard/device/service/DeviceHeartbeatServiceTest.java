@@ -11,6 +11,7 @@ import com.onecard.device.entity.DeviceRecord;
 import com.onecard.device.mapper.DeviceAuditMapper;
 import com.onecard.device.mapper.DeviceCertificateMapper;
 import com.onecard.device.mapper.DeviceHeartbeatMapper;
+import com.onecard.device.mapper.DeviceMessageSequenceMapper;
 import com.onecard.device.mapper.DeviceNonceMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
 import com.onecard.device.security.DeviceMessageVerificationService;
@@ -49,6 +50,9 @@ class DeviceHeartbeatServiceTest {
     private DeviceHeartbeatMapper heartbeatMapper;
 
     @Mock
+    private DeviceMessageSequenceMapper sequenceMapper;
+
+    @Mock
     private DeviceRegistryMapper registryMapper;
 
     @Mock
@@ -67,7 +71,7 @@ class DeviceHeartbeatServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new DeviceHeartbeatService(heartbeatMapper, registryMapper, certificateMapper, nonceMapper,
+        service = new DeviceHeartbeatService(heartbeatMapper, sequenceMapper, registryMapper, certificateMapper, nonceMapper,
                 auditMapper, messageVerifier, Clock.fixed(NOW, ZoneOffset.UTC), 90);
     }
 

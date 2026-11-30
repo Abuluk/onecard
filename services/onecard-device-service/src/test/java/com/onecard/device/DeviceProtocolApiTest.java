@@ -30,6 +30,11 @@ import java.util.Date;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -66,6 +71,8 @@ class DeviceProtocolApiTest {
     void setUp() throws Exception {
         jdbc.update("DELETE FROM device_command");
         jdbc.update("DELETE FROM device_command_sequence");
+        jdbc.update("DELETE FROM device_message_identity");
+        jdbc.update("DELETE FROM device_message_sequence");
         jdbc.update("DELETE FROM device_outbox");
         jdbc.update("DELETE FROM device_shadow_report");
         jdbc.update("DELETE FROM device_shadow_operation");
@@ -203,6 +210,174 @@ class DeviceProtocolApiTest {
         assertThat(jdbc.queryForObject("SELECT firmware_version FROM device_connection_state "
                 + "WHERE tenant_id = ? AND terminal_id = ?", String.class, TENANT_ID, TERMINAL_ID))
                 .isEqualTo("firmware-3");
+        assertThat(jdbc.queryForObject("SELECT next_expected_local_seq_no FROM device_event_sequence "
+                + "WHERE tenant_id = ? AND terminal_id = ?", Long.class, TENANT_ID, TERMINAL_ID)).isEqualTo(4L);
+    }
+
+    @Test
+    void rejectsLocalSequenceReuseAcrossEventHeartbeatAndShadowMessages() throws Exception {
+        String eventBody = eventBody(8, "shared-sequence-event");
+        String eventNonce = nonce("shared-sequence-event");
+        mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(eventBody)
+                        .header("X-Device-Nonce", eventNonce)
+                        .header("X-Device-Signature", sign(eventBody, eventNonce,
+                                messageId("shared-sequence-event"), 8))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isAccepted());
+
+        String heartbeatPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/heartbeat";
+        String heartbeatBody = heartbeatBody(8, "shared-sequence-heartbeat", "firmware-1");
+        String heartbeatNonce = nonce("shared-sequence-heartbeat");
+        mockMvc.perform(post(heartbeatPath).contentType(MediaType.APPLICATION_JSON).content(heartbeatBody)
+                        .header("X-Device-Nonce", heartbeatNonce)
+                        .header("X-Device-Signature", sign(heartbeatPath, heartbeatBody, heartbeatNonce,
+                                messageId("shared-sequence-heartbeat"), 8))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_HEARTBEAT_CONFLICT"));
+
+        initializeDesiredShadow();
+        String reportPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID
+                + "/shadow/reports";
+        String reportBody = shadowReportBody(8, "shared-sequence-shadow");
+        String reportNonce = nonce("shared-sequence-shadow");
+        mockMvc.perform(post(reportPath).contentType(MediaType.APPLICATION_JSON).content(reportBody)
+                        .header("X-Device-Nonce", reportNonce)
+                        .header("X-Device-Signature", sign(reportPath, reportBody, reportNonce,
+                                messageId("shared-sequence-shadow"), 8))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_SHADOW_CONFLICT"));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_inbox WHERE local_seq_no = 8", Integer.class))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_heartbeat WHERE local_seq_no = 8", Integer.class))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_shadow_report WHERE local_seq_no = 8",
+                Integer.class)).isZero();
+    }
+
+    @Test
+    void reservesSequencesFromHeartbeatAndShadowReportsForLaterEvents() throws Exception {
+        String heartbeatPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/heartbeat";
+        String heartbeatBody = heartbeatBody(1, "heartbeat-sequence-source", "firmware-1");
+        String heartbeatNonce = nonce("heartbeat-sequence-source");
+        mockMvc.perform(post(heartbeatPath).contentType(MediaType.APPLICATION_JSON).content(heartbeatBody)
+                        .header("X-Device-Nonce", heartbeatNonce)
+                        .header("X-Device-Signature", sign(heartbeatPath, heartbeatBody, heartbeatNonce,
+                                messageId("heartbeat-sequence-source"), 1))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isAccepted());
+
+        initializeDesiredShadow();
+        String reportPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID
+                + "/shadow/reports";
+        String reportBody = shadowReportBody(2, "shadow-sequence-source");
+        String reportNonce = nonce("shadow-sequence-source");
+        mockMvc.perform(post(reportPath).contentType(MediaType.APPLICATION_JSON).content(reportBody)
+                        .header("X-Device-Nonce", reportNonce)
+                        .header("X-Device-Signature", sign(reportPath, reportBody, reportNonce,
+                                messageId("shadow-sequence-source"), 2))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isAccepted());
+
+        String eventBody = eventBody(2, "event-after-shadow");
+        String eventNonce = nonce("event-after-shadow");
+        mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(eventBody)
+                        .header("X-Device-Nonce", eventNonce)
+                        .header("X-Device-Signature", sign(eventBody, eventNonce, messageId("event-after-shadow"), 2))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_EVENT_CONFLICT"));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_inbox", Integer.class)).isZero();
+
+        String nextEventBody = eventBody(3, "event-after-shadow-sequence");
+        String nextEventNonce = nonce("event-after-shadow-sequence");
+        mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(nextEventBody)
+                        .header("X-Device-Nonce", nextEventNonce)
+                        .header("X-Device-Signature", sign(nextEventBody, nextEventNonce,
+                                messageId("event-after-shadow-sequence"), 3))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.nextExpectedLocalSeqNo").value(4));
+    }
+
+    @Test
+    void rejectsMessageIdReuseAcrossHeartbeatAndShadowReport() throws Exception {
+        UUID sharedMessageId = messageId("shared-transport-message-id");
+        String heartbeatPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/heartbeat";
+        String heartbeatBody = "{\"messageId\":\"" + sharedMessageId + "\",\"schemaVersion\":1,"
+                + "\"localSeqNo\":1,\"protocolVersion\":\"HTTP_JSON_V1\",\"firmwareVersion\":\"firmware-1\"}";
+        String heartbeatNonce = nonce("shared-message-id-heartbeat");
+        mockMvc.perform(post(heartbeatPath).contentType(MediaType.APPLICATION_JSON).content(heartbeatBody)
+                        .header("X-Device-Nonce", heartbeatNonce)
+                        .header("X-Device-Signature", sign(heartbeatPath, heartbeatBody, heartbeatNonce,
+                                sharedMessageId, 1))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isAccepted());
+
+        initializeDesiredShadow();
+        String reportPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID
+                + "/shadow/reports";
+        String reportBody = "{\"messageId\":\"" + sharedMessageId + "\",\"schemaVersion\":1,"
+                + "\"localSeqNo\":2,\"reportedVersion\":1,\"reportedState\":{\"clockSynchronized\":true}}";
+        String reportNonce = nonce("shared-message-id-shadow");
+        mockMvc.perform(post(reportPath).contentType(MediaType.APPLICATION_JSON).content(reportBody)
+                        .header("X-Device-Nonce", reportNonce)
+                        .header("X-Device-Signature", sign(reportPath, reportBody, reportNonce, sharedMessageId, 2))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DEVICE_SHADOW_CONFLICT"));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_shadow_report", Integer.class)).isZero();
+    }
+
+    @Test
+    void concurrentEventAndHeartbeatClaimsForOneSequenceCommitOnlyOneMessage() throws Exception {
+        String eventBody = eventBody(20, "concurrent-sequence-event");
+        String eventNonce = nonce("concurrent-sequence-event");
+        String eventSignature = sign(eventBody, eventNonce, messageId("concurrent-sequence-event"), 20);
+        String heartbeatPath = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID + "/heartbeat";
+        String heartbeatBody = heartbeatBody(20, "concurrent-sequence-heartbeat", "firmware-1");
+        String heartbeatNonce = nonce("concurrent-sequence-heartbeat");
+        String heartbeatSignature = sign(heartbeatPath, heartbeatBody, heartbeatNonce,
+                messageId("concurrent-sequence-heartbeat"), 20);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<Integer> eventStatus = executor.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Start signal timed out");
+                return mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(eventBody)
+                                .header("X-Device-Nonce", eventNonce).header("X-Device-Signature", eventSignature)
+                                .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                        .andReturn().getResponse().getStatus();
+            });
+            Future<Integer> heartbeatStatus = executor.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Start signal timed out");
+                return mockMvc.perform(post(heartbeatPath).contentType(MediaType.APPLICATION_JSON).content(heartbeatBody)
+                                .header("X-Device-Nonce", heartbeatNonce)
+                                .header("X-Device-Signature", heartbeatSignature)
+                                .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                        .andReturn().getResponse().getStatus();
+            });
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            assertThat(List.of(eventStatus.get(10, TimeUnit.SECONDS), heartbeatStatus.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(202, 409);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_message_sequence "
+                    + "WHERE tenant_id = ? AND terminal_id = ? AND local_seq_no = 20", Integer.class,
+                    TENANT_ID, TERMINAL_ID)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_inbox", Integer.class)
+                    + jdbc.queryForObject("SELECT COUNT(*) FROM device_heartbeat", Integer.class)).isEqualTo(1);
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
     }
 
     @Test
@@ -366,6 +541,21 @@ class DeviceProtocolApiTest {
         return "{\"messageId\":\"" + messageId(marker) + "\",\"schemaVersion\":1,\"localSeqNo\":"
                 + localSeqNo + ",\"protocolVersion\":\"HTTP_JSON_V1\",\"firmwareVersion\":\""
                 + firmwareVersion + "\"}";
+    }
+
+    private void initializeDesiredShadow() throws Exception {
+        String desiredState = "{\"clockSynchronized\":true}";
+        jdbc.update("INSERT INTO device_shadow (tenant_id, terminal_id, desired_version, desired_state_json, "
+                        + "desired_digest, desired_updated_at, reported_version, reported_state_json, reported_digest, "
+                        + "create_time, update_time) VALUES (?, ?, 1, ?, ?, CURRENT_TIMESTAMP(6), 0, '{}', ?, "
+                        + "CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))",
+                TENANT_ID, TERMINAL_ID, desiredState, fingerprint(desiredState.getBytes(StandardCharsets.UTF_8)),
+                fingerprint("{}".getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private String shadowReportBody(long localSeqNo, String marker) {
+        return "{\"messageId\":\"" + messageId(marker) + "\",\"schemaVersion\":1,\"localSeqNo\":"
+                + localSeqNo + ",\"reportedVersion\":1,\"reportedState\":{\"clockSynchronized\":true}}";
     }
 
     private String sign(String body, String nonce, UUID messageId, long localSeqNo) throws Exception {

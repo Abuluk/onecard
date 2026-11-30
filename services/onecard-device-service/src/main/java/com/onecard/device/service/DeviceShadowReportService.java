@@ -8,6 +8,7 @@ import com.onecard.device.entity.DeviceShadowRecord;
 import com.onecard.device.entity.DeviceShadowReportRecord;
 import com.onecard.device.mapper.DeviceAuditMapper;
 import com.onecard.device.mapper.DeviceCertificateMapper;
+import com.onecard.device.mapper.DeviceMessageSequenceMapper;
 import com.onecard.device.mapper.DeviceNonceMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
 import com.onecard.device.mapper.DeviceShadowMapper;
@@ -17,6 +18,7 @@ import com.onecard.device.security.VerifiedDeviceMessage;
 import com.onecard.device.vo.DeviceShadowReportReceiptStatus;
 import com.onecard.device.vo.DeviceShadowReportReceiptVO;
 import org.slf4j.MDC;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -35,6 +37,7 @@ public class DeviceShadowReportService {
     private static final int MAX_STATE_BYTES = 256 * 1024;
 
     private final DeviceShadowReportMapper reportMapper;
+    private final DeviceMessageSequenceMapper sequenceMapper;
     private final DeviceRegistryMapper registryMapper;
     private final DeviceCertificateMapper certificateMapper;
     private final DeviceNonceMapper nonceMapper;
@@ -44,11 +47,13 @@ public class DeviceShadowReportService {
     private final DevicePayloadCodec payloadCodec;
     private final Clock clock;
 
-    public DeviceShadowReportService(DeviceShadowReportMapper reportMapper, DeviceRegistryMapper registryMapper,
+    public DeviceShadowReportService(DeviceShadowReportMapper reportMapper,
+            DeviceMessageSequenceMapper sequenceMapper, DeviceRegistryMapper registryMapper,
             DeviceCertificateMapper certificateMapper, DeviceNonceMapper nonceMapper, DeviceShadowMapper shadowMapper,
             DeviceAuditMapper auditMapper, DeviceMessageVerificationService messageVerifier,
             DevicePayloadCodec payloadCodec, Clock clock) {
         this.reportMapper = reportMapper;
+        this.sequenceMapper = sequenceMapper;
         this.registryMapper = registryMapper;
         this.certificateMapper = certificateMapper;
         this.nonceMapper = nonceMapper;
@@ -90,6 +95,7 @@ public class DeviceShadowReportService {
             throw new BizException("PAYLOAD_TOO_LARGE", "Reported shadow state exceeds 256 KiB");
         }
         String stateDigest = payloadCodec.sha256(stateJson);
+        sequenceMapper.lockNextExpected(tenantId, terminalId, now);
         DeviceShadowReportRecord existing = reportMapper.findByMessage(tenantId, terminalId, request.messageId());
         if (existing != null) {
             if (!sameReport(existing, request, stateDigest)) {
@@ -147,7 +153,16 @@ public class DeviceShadowReportService {
             DeviceShadowReportRecord raced = reportMapper.findByMessage(report.tenantId(), report.terminalId(),
                     report.messageId());
             if (raced == null || !sameReport(raced, report)) throw conflict("Shadow report was changed concurrently");
+            return;
         }
+        try {
+            sequenceMapper.reserve(report.tenantId(), report.terminalId(), report.localSeqNo(),
+                    report.messageId().toString(), report.receivedAt());
+        } catch (DuplicateKeyException duplicate) {
+            throw conflict("Device message sequence or identity is already used");
+        }
+        sequenceMapper.advanceNextExpected(report.tenantId(), report.terminalId(), report.localSeqNo(),
+                report.receivedAt());
     }
 
     private DeviceShadowReportReceiptVO receipt(DeviceShadowReportRecord report,

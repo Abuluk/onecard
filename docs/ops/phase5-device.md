@@ -56,7 +56,7 @@ N9E templates in `deploy/monitoring/n9e/`.
 ## Rollback
 
 Record the previous image IDs before deployment. Roll back by restoring those
-image tags and restarting only the changed services. Device V1-V7, Access V1,
+image tags and restarting only the changed services. Device V1-V8, Access V1,
 and transaction V10 migrations are additive and remain in place during
 application rollback.
 

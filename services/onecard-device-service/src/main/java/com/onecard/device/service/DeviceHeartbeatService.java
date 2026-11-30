@@ -9,6 +9,7 @@ import com.onecard.device.entity.DeviceRecord;
 import com.onecard.device.mapper.DeviceAuditMapper;
 import com.onecard.device.mapper.DeviceCertificateMapper;
 import com.onecard.device.mapper.DeviceHeartbeatMapper;
+import com.onecard.device.mapper.DeviceMessageSequenceMapper;
 import com.onecard.device.mapper.DeviceNonceMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
 import com.onecard.device.security.DeviceMessageVerificationService;
@@ -18,6 +19,7 @@ import com.onecard.device.vo.DeviceConnectionVO;
 import com.onecard.device.vo.DeviceHeartbeatReceiptStatus;
 import com.onecard.device.vo.DeviceHeartbeatReceiptVO;
 import org.slf4j.MDC;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +37,7 @@ import java.util.UUID;
 public class DeviceHeartbeatService {
 
     private final DeviceHeartbeatMapper heartbeatMapper;
+    private final DeviceMessageSequenceMapper sequenceMapper;
     private final DeviceRegistryMapper registryMapper;
     private final DeviceCertificateMapper certificateMapper;
     private final DeviceNonceMapper nonceMapper;
@@ -43,14 +46,16 @@ public class DeviceHeartbeatService {
     private final Clock clock;
     private final long onlineTimeoutSeconds;
 
-    public DeviceHeartbeatService(DeviceHeartbeatMapper heartbeatMapper, DeviceRegistryMapper registryMapper,
-            DeviceCertificateMapper certificateMapper, DeviceNonceMapper nonceMapper, DeviceAuditMapper auditMapper,
+    public DeviceHeartbeatService(DeviceHeartbeatMapper heartbeatMapper, DeviceMessageSequenceMapper sequenceMapper,
+            DeviceRegistryMapper registryMapper, DeviceCertificateMapper certificateMapper,
+            DeviceNonceMapper nonceMapper, DeviceAuditMapper auditMapper,
             DeviceMessageVerificationService messageVerifier, Clock clock,
             @Value("${onecard.device.connection.online-timeout-seconds:90}") long onlineTimeoutSeconds) {
         if (onlineTimeoutSeconds < 5 || onlineTimeoutSeconds > 600) {
             throw new IllegalArgumentException("Device online timeout must be between 5 and 600 seconds");
         }
         this.heartbeatMapper = heartbeatMapper;
+        this.sequenceMapper = sequenceMapper;
         this.registryMapper = registryMapper;
         this.certificateMapper = certificateMapper;
         this.nonceMapper = nonceMapper;
@@ -84,6 +89,7 @@ public class DeviceHeartbeatService {
             throw new BizException("DEVICE_REPLAY_DETECTED", "Device nonce was already used");
         }
 
+        sequenceMapper.lockNextExpected(tenantId, terminalId, now);
         String digest = verified.bodyDigest();
         DeviceHeartbeatRecord existing = heartbeatMapper.findByMessage(tenantId, terminalId, request.messageId());
         if (existing != null) {
@@ -105,6 +111,12 @@ public class DeviceHeartbeatService {
                 request.localSeqNo(), digest, request.schemaVersion(), request.protocolVersion(),
                 request.firmwareVersion(), verified.issuedAt(), now, receiptStatus);
         heartbeatMapper.insertHeartbeat(heartbeat);
+        try {
+            sequenceMapper.reserve(tenantId, terminalId, request.localSeqNo(), request.messageId().toString(), now);
+        } catch (DuplicateKeyException duplicate) {
+            throw heartbeatConflict("Device message sequence or identity is already used");
+        }
+        sequenceMapper.advanceNextExpected(tenantId, terminalId, request.localSeqNo(), now);
 
         if (!stale) {
             boolean reconnected = connection != null && !isOnline(connection, now);

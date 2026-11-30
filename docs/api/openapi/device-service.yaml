@@ -336,7 +336,7 @@ paths:
     post:
       operationId: submitDeviceHeartbeat
       summary: Submit an authenticated device heartbeat
-      description: Disabled until onecard.device.protocol.enabled=true. Requires mutual TLS and an ES256 JWS signature bound to the exact body, method, canonical path, nonce, freshness window, tenant and terminal. The heartbeat only updates connectivity and protocol/firmware versions. Repeated message identity with the same body digest is idempotent; older sequence numbers are persisted as STALE without regressing the connection snapshot. JSON body is limited to 256 KiB.
+      description: Disabled until onecard.device.protocol.enabled=true. Requires mutual TLS and an ES256 JWS signature bound to the exact body, method, canonical path, nonce, freshness window, tenant and terminal. The heartbeat only updates connectivity and protocol/firmware versions. Device messageId and localSeqNo are unique across events, heartbeats and shadow reports. Repeated message identity with the same body digest is idempotent; older heartbeat sequence numbers are persisted as STALE without regressing the connection snapshot. JSON body is limited to 256 KiB.
       tags: [Device protocol]
       security:
         - deviceMutualTLS: []
@@ -392,11 +392,11 @@ paths:
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
         '429': {$ref: '#/components/responses/RateLimited'}
       x-onecard-pagination: {applicable: false, description: One heartbeat receipt is returned for each request.}
-      x-onecard-idempotency: {mode: natural, description: Tenant, terminal, messageId and body digest identify a logical heartbeat. Same identity and digest returns the original receipt; identity or sequence reuse with different content returns 409.}
+      x-onecard-idempotency: {mode: natural, description: Tenant, terminal, messageId and body digest identify a logical heartbeat. Same heartbeat identity and digest returns the original receipt; reusing its messageId or localSeqNo across any device message kind returns 409.}
       x-onecard-error-codes:
         - {code: DEVICE_AUTHENTICATION_FAILED, httpStatus: 401, meaning: Device certificate, signature, nonce, freshness, or ACTIVE registry state is invalid., trigger: Certificate is unknown, expired, replaced past its overlap deadline, revoked, or the signed request check fails., retryable: false}
         - {code: DEVICE_REPLAY_DETECTED, httpStatus: 409, meaning: The device nonce was already used within the replay protection window., trigger: Same tenant, terminal, and nonce is submitted again before expiry., retryable: false}
-        - {code: DEVICE_HEARTBEAT_CONFLICT, httpStatus: 409, meaning: Heartbeat identity or sequence conflicts with a stored heartbeat., trigger: Same messageId or localSeqNo is reused with different content or signed identity., retryable: false}
+        - {code: DEVICE_HEARTBEAT_CONFLICT, httpStatus: 409, meaning: Heartbeat identity or sequence conflicts with a stored device message., trigger: Same messageId or localSeqNo is already used by an event, heartbeat or shadow report., retryable: false}
         - {code: DEVICE_SCHEMA_UNSUPPORTED, httpStatus: 400, meaning: The heartbeat schema version is not supported., trigger: schemaVersion differs from the implemented version., retryable: false}
   /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/suspend:
     post:
@@ -626,7 +626,7 @@ paths:
           example: eyJhbGciOiJFUzI1NiJ9.device-event-signature
       requestBody:
         required: true
-        description: One versioned event. Retries retain messageId, localSeqNo and payloadDigest while using a fresh nonce and signature.
+        description: One versioned event. Retries retain messageId, localSeqNo and payloadDigest while using a fresh nonce and signature. messageId and localSeqNo are unique across events, heartbeats and shadow reports for the device.
         content:
           application/json:
             schema: {$ref: '#/components/schemas/SubmitDeviceEventDTO'}
@@ -651,11 +651,11 @@ paths:
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
         '429': {$ref: '#/components/responses/RateLimited'}
       x-onecard-pagination: {applicable: false, description: One event receipt is returned per request.}
-      x-onecard-idempotency: {mode: natural, description: Tenant, terminal, localSeqNo and messageId identify the logical event. Same identity and payload digest returns the original receipt. Different digest or identity reuse returns 409.}
+      x-onecard-idempotency: {mode: natural, description: Tenant, terminal, localSeqNo and messageId identify the logical event. Same event identity and payload digest returns the original receipt. Reusing its sequence or messageId across any device message kind returns 409.}
       x-onecard-error-codes:
         - {code: DEVICE_AUTHENTICATION_FAILED, httpStatus: 401, meaning: Device certificate, request signature, nonce, or timestamp is invalid., trigger: Certificate is unknown, expired, replaced, revoked, disabled, or the signed request freshness check fails., retryable: false}
         - {code: DEVICE_REPLAY_DETECTED, httpStatus: 409, meaning: The device nonce was already used within the replay protection window., trigger: The same tenant, terminal, and nonce is submitted again before expiry., retryable: false}
-        - {code: DEVICE_EVENT_CONFLICT, httpStatus: 409, meaning: Event identity was reused with different content or its local sequence conflicts., trigger: Existing messageId/localSeqNo is presented with a different digest or sequence., retryable: false}
+        - {code: DEVICE_EVENT_CONFLICT, httpStatus: 409, meaning: Event identity or device-wide message sequence conflicts with a stored device message., trigger: Existing messageId or localSeqNo is presented with a different digest, sequence or message kind., retryable: false}
         - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Device event body exceeds the 256 KiB limit., trigger: UTF-8 JSON request body is larger than the configured maximum., retryable: false}
         - {code: RATE_LIMITED, httpStatus: 429, meaning: Device request rate exceeds its current budget., trigger: More than 5 requests per second or a burst above 20 for one device., retryable: true}
   /api/device/v1/tenants/{tenantId}/devices/{terminalId}/shadow/reports:
@@ -718,11 +718,11 @@ paths:
         '413': {$ref: '#/components/responses/PayloadTooLarge'}
         '429': {$ref: '#/components/responses/RateLimited'}
       x-onecard-pagination: {applicable: false, description: One durable shadow report receipt is returned per request.}
-      x-onecard-idempotency: {mode: natural, description: Tenant, terminal, messageId and localSeqNo identify the report. Same content returns the original receipt.}
+      x-onecard-idempotency: {mode: natural, description: Tenant, terminal, messageId and localSeqNo identify the report. Same report identity and content returns the original receipt; reusing its sequence or messageId across any device message kind returns 409.}
       x-onecard-error-codes:
         - {code: DEVICE_AUTHENTICATION_FAILED, httpStatus: 401, meaning: Device identity or signed request is invalid., trigger: Certificate, signature, timestamp, nonce or tenant binding fails., retryable: false}
         - {code: DEVICE_REPLAY_DETECTED, httpStatus: 409, meaning: The signed nonce was already used., trigger: The same nonce is submitted again within the replay window., retryable: false}
-        - {code: DEVICE_SHADOW_CONFLICT, httpStatus: 409, meaning: The report identity, sequence or version conflicts with a stored report., trigger: A message or sequence is reused with different content or a concurrent newer version wins., retryable: false}
+        - {code: DEVICE_SHADOW_CONFLICT, httpStatus: 409, meaning: The report identity, device-wide sequence or shadow version conflicts with stored state., trigger: A messageId or localSeqNo is already used by another device message, the report content conflicts, or a concurrent newer version wins., retryable: false}
         - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Reported state exceeds the 256 KiB limit., trigger: Canonical UTF-8 state JSON exceeds the configured maximum., retryable: false}
         - {code: RATE_LIMITED, httpStatus: 429, meaning: Device request rate exceeds its current budget., trigger: The device exceeds its configured token bucket., retryable: true}
   /api/device/v1/tenants/{tenantId}/devices/{terminalId}/commands:
@@ -910,7 +910,7 @@ components:
       properties:
         messageId: {type: string, format: uuid, description: Stable transport message identifier retained across retries of the same logical event.}
         schemaVersion: {type: integer, minimum: 1, description: Positive payload schema version interpreted by the eventType owner.}
-        localSeqNo: {type: integer, format: int64, minimum: 1, description: Monotonic positive device sequence for the tenant and terminal; gaps remain observable and are not silently merged.}
+        localSeqNo: {type: integer, format: int64, minimum: 1, description: 'Monotonic device-wide sequence for the tenant and terminal, shared by events, heartbeats and shadow reports; gaps remain observable and are not silently merged.'}
         payloadDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: Lowercase SHA-256 digest of the exact canonical payload bytes.}
         issuedAt: {type: string, format: date-time, description: 'Device request creation time used for the signed freshness window, not a substitute for occurredAt.'}
         occurredAt: {type: string, format: date-time, description: 'Device-reported business event time, which may precede server receipt during reconnection.'}
@@ -923,7 +923,7 @@ components:
         messageId: {type: string, format: uuid, description: Accepted or replayed transport message identifier.}
         localSeqNo: {type: integer, format: int64, minimum: 1, description: Device sequence associated with this receipt.}
         receiptStatus: {type: string, enum: [ACCEPTED, DUPLICATE], description: Transport persistence result only; it is not a business transaction or access outcome.}
-        nextExpectedLocalSeqNo: {type: integer, format: int64, minimum: 1, description: 'Next contiguous device sequence observed by the ingress, with any sequence gap remaining visible.'}
+        nextExpectedLocalSeqNo: {type: integer, format: int64, minimum: 1, description: 'Next contiguous device-wide sequence across events, heartbeats and shadow reports, with any sequence gap remaining visible.'}
         receivedAt: {type: string, format: date-time, description: Server time when the original durable receipt was created.}
     DeviceCommandVO:
       type: object
@@ -997,7 +997,7 @@ components:
       properties:
         messageId: {type: string, format: uuid, description: Stable transport identity reused when retrying this heartbeat.}
         schemaVersion: {type: integer, enum: [1], description: Heartbeat payload schema version supported by this protocol endpoint.}
-        localSeqNo: {type: integer, format: int64, minimum: 1, description: Monotonic heartbeat sequence for one tenant and terminal; an older sequence never replaces a newer connection snapshot.}
+        localSeqNo: {type: integer, format: int64, minimum: 1, description: 'Monotonic device-wide sequence shared by events, heartbeats and shadow reports; an older heartbeat never replaces a newer connection snapshot.'}
         protocolVersion: {type: string, minLength: 1, maxLength: 32, description: Device adapter protocol version reported by the terminal.}
         firmwareVersion: {type: string, minLength: 1, maxLength: 64, description: Bounded firmware release identifier without hardware secrets or personal data.}
     DeviceHeartbeatReceiptVO:
@@ -1017,7 +1017,7 @@ components:
       properties:
         messageId: {type: string, format: uuid, description: Stable identity reused for a logical retry.}
         schemaVersion: {type: integer, enum: [1], description: Shadow report schema version supported by this endpoint.}
-        localSeqNo: {type: integer, format: int64, minimum: 1, description: Positive device report sequence.}
+        localSeqNo: {type: integer, format: int64, minimum: 1, description: 'Positive device-wide sequence shared by events, heartbeats and shadow reports.'}
         reportedVersion: {type: integer, format: int64, minimum: 1, description: Monotonic device shadow version observed from the desired state.}
         reportedState: {type: object, description: Canonical device state object of at most 256 KiB without transaction or access decisions.}
     DeviceShadowReportReceiptVO:

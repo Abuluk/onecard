@@ -8,6 +8,7 @@ import com.onecard.device.entity.DeviceRecord;
 import com.onecard.device.entity.DeviceShadowRecord;
 import com.onecard.device.mapper.DeviceAuditMapper;
 import com.onecard.device.mapper.DeviceCertificateMapper;
+import com.onecard.device.mapper.DeviceMessageSequenceMapper;
 import com.onecard.device.mapper.DeviceNonceMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
 import com.onecard.device.mapper.DeviceShadowMapper;
@@ -42,6 +43,8 @@ class DeviceShadowReportServiceTest {
     @Mock
     private DeviceShadowReportMapper reportMapper;
     @Mock
+    private DeviceMessageSequenceMapper sequenceMapper;
+    @Mock
     private DeviceRegistryMapper registryMapper;
     @Mock
     private DeviceCertificateMapper certificateMapper;
@@ -63,7 +66,7 @@ class DeviceShadowReportServiceTest {
     @BeforeEach
     void setUp() throws Exception {
         JsonMapper jsonMapper = JsonMapper.builder().build();
-        service = new DeviceShadowReportService(reportMapper, registryMapper, certificateMapper, nonceMapper,
+        service = new DeviceShadowReportService(reportMapper, sequenceMapper, registryMapper, certificateMapper, nonceMapper,
                 shadowMapper, auditMapper, messageVerifier, new DevicePayloadCodec(jsonMapper),
                 Clock.fixed(now, ZoneOffset.UTC));
         when(certificate.getEncoded()).thenReturn(new byte[] {1, 2, 3});
