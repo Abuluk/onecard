@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -69,6 +70,26 @@ class DeviceConsumptionEventHandlerTest {
         handler.handle(body.getBytes(StandardCharsets.UTF_8));
 
         verify(transactionService, never()).submit(any());
+    }
+
+    @Test
+    void recordsInboxFailureAndLeavesTheEventUnprocessedWhenDebitFails() {
+        String body = event("{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
+                + "\"cardId\":\"22222222-2222-2222-2222-222222222222\",\"amount\":\"10.00\","
+                + "\"currency\":\"CNY\"}");
+        when(inboxMapper.claim(eq("33333333-3333-3333-3333-333333333333"), eq("school-a"), eq("terminal-a"),
+                eq(7L), any(), eq("school-a:terminal-a:33333333-3333-3333-3333-333333333333"), any()))
+                .thenReturn(DeviceConsumptionInboxMapper.Claim.NEW);
+        doThrow(new IllegalStateException("transaction service unavailable"))
+                .when(transactionService).submit(any());
+
+        assertThatThrownBy(() -> handler.handle(body.getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("unavailable");
+
+        verify(inboxMapper).failed(eq("33333333-3333-3333-3333-333333333333"),
+                eq("IllegalStateException"), any());
+        verify(inboxMapper, never()).processed(any(), any());
     }
 
     @Test

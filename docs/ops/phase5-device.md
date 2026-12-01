@@ -157,7 +157,10 @@ relay retries. This smoke uses the unsecured development broker profile. ACL
 and mTLS are covered by the gated secure broker test above. It also starts the
 Access ACCESS and VERIFICATION consumers with separate groups and topics,
 publishes a duplicate ACCESS envelope, and verifies the inbox retains one row
-for that message identity.
+for that message identity. It also sends a synthetic CONSUMPTION event to the
+transaction consumer, injects one downstream failure, and verifies RocketMQ
+retry plus inbox deduplication against the H2 test database. The transaction
+service is mocked in this scenario, so it does not verify a real debit commit.
 
 The script removes its temporary containers and Docker network on success or
 failure. It retains the test logs, broker logs on failure, and a report under

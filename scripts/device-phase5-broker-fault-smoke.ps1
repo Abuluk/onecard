@@ -126,7 +126,9 @@ flushDiskType=ASYNC_FLUSH
     foreach ($name in @("DEVICE_OUTBOX_FAULT_TEST_ENABLED", "DEVICE_OUTBOX_FAULT_TEST_NAMESRV_ADDR",
             "DEVICE_OUTBOX_FAULT_TEST_TOPIC", "DEVICE_OUTBOX_FAULT_TEST_COORDINATION_DIR",
             "DEVICE_EVENT_ROCKETMQ_TEST_ENABLED", "DEVICE_EVENT_ROCKETMQ_TEST_NAMESRV_ADDR",
-            "DEVICE_EVENT_ROCKETMQ_ACCESS_TOPIC", "DEVICE_EVENT_ROCKETMQ_VERIFICATION_TOPIC")) {
+            "DEVICE_EVENT_ROCKETMQ_ACCESS_TOPIC", "DEVICE_EVENT_ROCKETMQ_VERIFICATION_TOPIC",
+            "TRANSACTION_DEVICE_ROCKETMQ_TEST_ENABLED", "TRANSACTION_DEVICE_ROCKETMQ_TEST_NAMESRV_ADDR",
+            "TRANSACTION_DEVICE_ROCKETMQ_TEST_TOPIC")) {
         $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
     }
     $env:DEVICE_OUTBOX_FAULT_TEST_ENABLED = "true"
@@ -137,13 +139,16 @@ flushDiskType=ASYNC_FLUSH
     $env:DEVICE_EVENT_ROCKETMQ_TEST_NAMESRV_ADDR = "127.0.0.1:$namesrvPort"
     $env:DEVICE_EVENT_ROCKETMQ_ACCESS_TOPIC = "onecard-phase5-device-access-$suffix"
     $env:DEVICE_EVENT_ROCKETMQ_VERIFICATION_TOPIC = "onecard-phase5-device-verification-$suffix"
+    $env:TRANSACTION_DEVICE_ROCKETMQ_TEST_ENABLED = "true"
+    $env:TRANSACTION_DEVICE_ROCKETMQ_TEST_NAMESRV_ADDR = "127.0.0.1:$namesrvPort"
+    $env:TRANSACTION_DEVICE_ROCKETMQ_TEST_TOPIC = "onecard-phase5-device-consumption-$suffix"
     foreach ($topic in @($env:DEVICE_OUTBOX_FAULT_TEST_TOPIC, $env:DEVICE_EVENT_ROCKETMQ_ACCESS_TOPIC,
-            $env:DEVICE_EVENT_ROCKETMQ_VERIFICATION_TOPIC)) {
+            $env:DEVICE_EVENT_ROCKETMQ_VERIFICATION_TOPIC, $env:TRANSACTION_DEVICE_ROCKETMQ_TEST_TOPIC)) {
         $null = Invoke-Docker @("exec", $broker, "sh", "mqadmin", "updateTopic", "-n", "fault-namesrv:9876",
                 "-c", "DeviceFaultCluster", "-t", $topic, "-r", "4", "-w", "4")
     }
 
-    $arguments = "/c `"`"$maven`" --batch-mode --no-transfer-progress -pl services/onecard-device-service,services/onecard-access-service -am -Dtest=DeviceOutboxRelayRocketMqIntegrationTest,DeviceEventInboxRocketMqIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false test`""
+    $arguments = "/c `"`"$maven`" --batch-mode --no-transfer-progress -pl services/onecard-device-service,services/onecard-access-service,services/onecard-transaction-service -am -Dtest=DeviceOutboxRelayRocketMqIntegrationTest,DeviceEventInboxRocketMqIntegrationTest,DeviceConsumptionRocketMqIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false test`""
     $testStartedAt = [DateTimeOffset]::Now
     $testProcess = Start-Process -FilePath "cmd.exe" -ArgumentList $arguments -PassThru -WindowStyle Hidden `
         -WorkingDirectory $repoRoot `
@@ -169,6 +174,7 @@ flushDiskType=ASYNC_FLUSH
     }
     Assert-PassingTestReport (Join-Path $repoRoot "services/onecard-device-service/target/surefire-reports/TEST-com.onecard.device.DeviceOutboxRelayRocketMqIntegrationTest.xml")
     Assert-PassingTestReport (Join-Path $repoRoot "services/onecard-access-service/target/surefire-reports/TEST-com.onecard.access.DeviceEventInboxRocketMqIntegrationTest.xml")
+    Assert-PassingTestReport (Join-Path $repoRoot "services/onecard-transaction-service/target/surefire-reports/TEST-com.onecard.transaction.DeviceConsumptionRocketMqIntegrationTest.xml")
     if (-not (Test-Path -LiteralPath (Join-Path $coordinationDirectory "delivery-confirmed"))) {
         throw "Device outbox relay did not confirm delivery after broker recovery. See $outputDirectory."
     }
@@ -195,7 +201,8 @@ flushDiskType=ASYNC_FLUSH
         "- Failure injection: broker container stopped after producer and consumer were ready.",
         "- Expected: the event remains PENDING with a persisted failed attempt, then reaches PUBLISHED after broker restart.",
         "- Actual: $deliveryResult; one message was received with its original message key, payload, and tenant/device metadata.",
-        "- Access and verification consumers received messages from separate topics; a repeated ACCESS event was acknowledged without a second inbox row. Both gated Surefire suites ran without skips.",
+        "- Access and verification consumers received messages from separate topics; a repeated ACCESS event was acknowledged without a second inbox row. All three gated Surefire suites ran without skips.",
+        "- The transaction consumer retried one synthetic downstream failure, then processed a duplicate with the same operationId without a second debit call.",
         "- The test used the service test-profile H2 database and synthetic data.",
         "- Test logs: test.log and test-error.log."
     ) | Set-Content -LiteralPath $reportPath
