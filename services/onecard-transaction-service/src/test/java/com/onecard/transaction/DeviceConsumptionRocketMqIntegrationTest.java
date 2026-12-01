@@ -78,17 +78,21 @@ class DeviceConsumptionRocketMqIntegrationTest {
                 inboxMapper, transactionService);
         DeviceConsumptionMessageListener listener = new DeviceConsumptionMessageListener(handler);
         LinkedBlockingQueue<MessageExt> acknowledgedMessages = new LinkedBlockingQueue<>();
-        DefaultMQPushConsumer consumer = new DefaultMQPushConsumer("device-consumption-it-"
-                + UUID.randomUUID().toString().replace("-", ""));
+        String consumerGroup = "device-consumption-it-" + UUID.randomUUID().toString().replace("-", "");
+        DefaultMQPushConsumer consumer = new DefaultMQPushConsumer(consumerGroup);
         DefaultMQProducer producer = new DefaultMQProducer("device-consumption-it-producer-"
                 + UUID.randomUUID().toString().replace("-", ""));
+        DefaultMQPushConsumer deadLetterConsumer = new DefaultMQPushConsumer("device-consumption-dlq-reader-"
+                + UUID.randomUUID().toString().replace("-", ""));
+        LinkedBlockingQueue<MessageExt> deadLetterMessages = new LinkedBlockingQueue<>();
         boolean consumerStarted = false;
         boolean producerStarted = false;
+        boolean deadLetterConsumerStarted = false;
 
         consumer.setNamesrvAddr(namesrvAddress);
         consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
         consumer.setConsumeMessageBatchMaxSize(1);
-        consumer.setMaxReconsumeTimes(3);
+        consumer.setMaxReconsumeTimes(1);
         consumer.subscribe(topic, "CONSUMPTION");
         consumer.registerMessageListener((MessageListenerConcurrently) (messages, context) -> {
             ConsumeConcurrentlyStatus status = listener.consumeMessage(messages, context);
@@ -97,10 +101,20 @@ class DeviceConsumptionRocketMqIntegrationTest {
         });
         producer.setNamesrvAddr(namesrvAddress);
         producer.setSendMsgTimeout(3000);
+        deadLetterConsumer.setNamesrvAddr(namesrvAddress);
+        deadLetterConsumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+        deadLetterConsumer.setConsumeMessageBatchMaxSize(1);
+        deadLetterConsumer.subscribe("%DLQ%" + consumerGroup, "*");
+        deadLetterConsumer.registerMessageListener((MessageListenerConcurrently) (messages, context) -> {
+            deadLetterMessages.addAll(messages);
+            return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
+        });
 
         try {
             consumer.start();
             consumerStarted = true;
+            deadLetterConsumer.start();
+            deadLetterConsumerStarted = true;
             producer.start();
             producerStarted = true;
 
@@ -129,7 +143,16 @@ class DeviceConsumptionRocketMqIntegrationTest {
             verify(transactionService, times(2)).submit(debitRequest.capture());
             assertThat(debitRequest.getAllValues()).extracting(DebitFundsDTO::operationId)
                     .containsExactly(operationId, operationId);
+
+            UUID poisonMessageId = UUID.randomUUID();
+            byte[] poisonBody = "invalid-consumption-payload".getBytes(StandardCharsets.UTF_8);
+            producer.send(message(topic, poisonMessageId, poisonBody));
+            MessageExt deadLetter = deadLetterMessages.poll(90, TimeUnit.SECONDS);
+            assertThat(deadLetter).isNotNull();
+            assertThat(deadLetter.getKeys()).isEqualTo(poisonMessageId.toString());
+            assertThat(deadLetter.getBody()).isEqualTo(poisonBody);
         } finally {
+            if (deadLetterConsumerStarted) deadLetterConsumer.shutdown();
             if (consumerStarted) consumer.shutdown();
             if (producerStarted) producer.shutdown();
             jdbc.update("DELETE FROM device_consumption_inbox WHERE message_id = ?", messageId.toString());

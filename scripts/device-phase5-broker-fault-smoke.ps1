@@ -203,6 +203,8 @@ flushDiskType=ASYNC_FLUSH
         "- Actual: $deliveryResult; one message was received with its original message key, payload, and tenant/device metadata.",
         "- Access and verification consumers received messages from separate topics; a repeated ACCESS event was acknowledged without a second inbox row. All three gated Surefire suites ran without skips.",
         "- The transaction consumer retried one synthetic downstream failure, then processed a duplicate with the same operationId without a second debit call.",
+        "- A malformed synthetic consumption message exhausted the integration consumer's one retry and arrived on its consumer-group DLQ with the original key and body.",
+        "- The production consumption consumer uses a configurable finite retry limit (default 16, allowed range 1-100), 8 worker threads, and a 64-message per-queue pull cache.",
         "- The test used the service test-profile H2 database and synthetic data.",
         "- Test logs: test.log and test-error.log."
     ) | Set-Content -LiteralPath $reportPath

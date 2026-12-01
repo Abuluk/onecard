@@ -24,15 +24,22 @@ public class DeviceConsumptionConsumerConfiguration {
             @Value("${onecard.transaction.device-consumer.topic:onecard-device-consumption}") String topic,
             @Value("${onecard.messaging.rocketmq.access-key-file:/run/secrets/rocketmq/access-key}") String accessKeyFile,
             @Value("${onecard.messaging.rocketmq.secret-key-file:/run/secrets/rocketmq/secret-key}") String secretKeyFile,
-            @Value("${onecard.messaging.rocketmq.tls-config-file:/run/secrets/rocketmq/client-tls.properties}") String tlsConfigFile)
+            @Value("${onecard.messaging.rocketmq.tls-config-file:/run/secrets/rocketmq/client-tls.properties}") String tlsConfigFile,
+            @Value("${onecard.transaction.device-consumer.max-reconsume-times:16}") int maxReconsumeTimes)
             throws MQClientException {
+        if (maxReconsumeTimes < 1 || maxReconsumeTimes > 100) {
+            throw new IllegalArgumentException("Device consumption retry limit must be between 1 and 100");
+        }
         var hook = RocketMqClientSecurity.createAclHook(Path.of(accessKeyFile), Path.of(secretKeyFile));
         DefaultMQPushConsumer consumer = new DefaultMQPushConsumer(group, hook);
         RocketMqClientSecurity.enableMutualTls(consumer, Path.of(tlsConfigFile));
         consumer.setNamesrvAddr(namesrv);
         consumer.setConsumeMessageBatchMaxSize(1);
+        consumer.setConsumeThreadMin(1);
+        consumer.setConsumeThreadMax(8);
+        consumer.setPullThresholdForQueue(64);
         consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
-        consumer.setMaxReconsumeTimes(Integer.MAX_VALUE);
+        consumer.setMaxReconsumeTimes(maxReconsumeTimes);
         consumer.subscribe(topic, "CONSUMPTION");
         consumer.registerMessageListener(new DeviceConsumptionMessageListener(handler));
         return consumer;

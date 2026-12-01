@@ -65,6 +65,7 @@ onecard:
       namesrv-addr: ${TRANSACTION_ROCKETMQ_NAMESRV_ADDR:onecard-rocketmq-namesrv:9876}
       consumer-group: ${TRANSACTION_DEVICE_CONSUMER_GROUP:onecard-transaction-device-consumption}
       topic: ${TRANSACTION_DEVICE_CONSUMER_TOPIC:onecard-device-consumption}
+      max-reconsume-times: ${TRANSACTION_DEVICE_CONSUMER_MAX_RECONSUME_TIMES:16}
     credit:
       allowed-clients: ${TRANSACTION_CREDIT_ALLOWED_CLIENTS:onecard-payment-adapter-to-transaction}
     recovery:

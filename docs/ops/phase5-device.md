@@ -38,6 +38,16 @@ either `ACCESS_DEVICE_ACCESS_CONSUMER_ENABLED` or
 mount and set their file paths through environment variables. Do not put key
 material in Compose, Nacos, Git, or a Docker image.
 
+The transaction consumption consumer defaults to 16 reconsume attempts before
+RocketMQ routes a message to its consumer-group DLQ. Override this using
+`TRANSACTION_DEVICE_CONSUMER_MAX_RECONSUME_TIMES` only within the supported
+range of 1-100. Its intake is bounded to eight worker threads and a 64-message
+per-queue pull cache. Monitor the transaction consumer DLQ and inspect the
+original device message ID and transaction idempotency key before recovery. The
+repository does not yet provide an audited transaction DLQ replay endpoint. Keep
+the consumer disabled in environments where operators cannot inspect and
+recover DLQ messages. Do not increase the retry count to avoid DLQ handling.
+
 `DEVICE_CONNECTION_MONITOR_ENABLED` defaults to `false`. Enable it only after
 `DEVICE_DB_ENABLED=true` has applied the device V9 migration. The monitor checks
 active connection snapshots every 5 seconds by default, using the configured
@@ -164,7 +174,9 @@ service is mocked in this scenario, so it does not verify a real debit commit.
 
 The script removes its temporary containers and Docker network on success or
 failure. It retains the test logs, broker logs on failure, and a report under
-`artifacts/device-phase5-broker-fault-*/`.
+`artifacts/device-phase5-broker-fault-*/`. The transaction test injects a
+malformed synthetic consumption message and confirms finite retries route it to
+the consumer-group DLQ with its original key and body.
 
 ## Verify
 
@@ -186,8 +198,9 @@ docker exec onecard-dev-onecard-device-service-1 wget -q -O - http://127.0.0.1:8
 docker exec onecard-dev-onecard-access-service-1 wget -q -O - http://127.0.0.1:8088/actuator/health
 ```
 
-Run `node scripts/device-phase5-simulator.mjs` only with test certificates and
-synthetic payloads. The simulator uses proof sequence 1 and starts business
+Run `node terminals/onecard-terminal-common/tools/device-phase5-simulator.mjs`
+only with test certificates and synthetic payloads. The simulator uses proof
+sequence 1 and starts business
 messages at `SIMULATOR_FIRST_BUSINESS_SEQ_NO=2` by default. For an already used
 test terminal, set that variable to its next expected device message sequence.
 Confirm Prometheus metrics are visible before enabling the N9E templates in
