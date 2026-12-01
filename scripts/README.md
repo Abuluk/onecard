@@ -225,11 +225,14 @@ pool. It never updates business tables directly. Its results are client-assisted
 recovery evidence and cannot be used as automatic recovery or capacity acceptance.
 # Phase 5 Device Simulator
 
-`device-phase5-simulator.mjs` is a repeatable HTTPS/JSON device protocol
-simulator. It uses the configured `BASE_URL`, one or more certificate/key pairs,
-and an optional CA file. It sends signed heartbeats and events, exercises
-duplicate and stale sequence handling, polls commands, and acknowledges them.
-Set `SIMULATOR_INVALID_SIGNATURE=true` to verify fail-closed signature handling.
+`terminals/onecard-terminal-common/tools/device-phase5-simulator.mjs` contains
+the repeatable HTTPS/JSON terminal simulator. The
+`scripts/device-phase5-simulator.mjs` path remains a compatibility launcher. The
+simulator uses `BASE_URL`, one or more certificate/key pairs, and an optional CA
+file. It sends signed heartbeats and events, exercises duplicate and stale
+sequence handling, polls commands, and acknowledges them. Set
+`SIMULATOR_INVALID_SIGNATURE=true` or `SIMULATOR_CLOCK_OFFSET_SECONDS=121` to
+verify fail-closed signature and clock-skew handling.
 
 ```powershell
 $env:BASE_URL = 'https://device-listener.example:8090'
@@ -238,8 +241,17 @@ $env:TERMINAL_IDS = 'terminal-sim-01,terminal-sim-02'
 $env:DEVICE_CERT_FILES = 'C:\secrets\sim-01.crt,C:\secrets\sim-02.crt'
 $env:DEVICE_KEY_FILES = 'C:\secrets\sim-01.key,C:\secrets\sim-02.key'
 $env:DEVICE_CA_FILE = 'C:\secrets\test-ca.crt'
-node scripts/device-phase5-simulator.mjs
+node terminals/onecard-terminal-common/tools/device-phase5-simulator.mjs
 ```
 
 The simulator does not create registry records or persist credentials. Register
 and activate each terminal through the management workflow before running it.
+
+`device-phase5-simulator-smoke.ps1` runs the simulator against the device service's
+embedded HTTPS listener with generated test-only certificates and the H2 test
+database. It repeats the full test by default and writes a redacted count-only
+report under `artifacts/`.
+
+```powershell
+pwsh -File scripts/device-phase5-simulator-smoke.ps1 -RepeatCount 2
+```
