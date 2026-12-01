@@ -11,7 +11,12 @@ alert rule template. Bind both to the GreptimeDB data source when importing.
 Enable the alert only after the service labels and notification routing are
 confirmed in the target environment.
 
-`onecard-device-observability.json` adds device HTTP route/status and outbox
-failure panels. `onecard-device-alerts.json` contains disabled templates for
-outbox failures and device authentication failures. Enable them only after the
-device metrics are present in GreptimeDB.
+`onecard-device-observability.json` adds device HTTP route/status, active
+connections, outbox publish/retry rates, pending backlog age, and manual-review
+panels. With the device database enabled, the service refreshes its persisted
+connection and outbox gauges every 15 seconds and records observed backlog
+drain duration. `onecard-device-alerts.json`
+contains disabled templates for authentication failures, old backlog, manual
+review events, publish failures, and database metric refresh failures. Enable
+them only after the device metrics are present in GreptimeDB and the alert
+thresholds and notification routing are verified.

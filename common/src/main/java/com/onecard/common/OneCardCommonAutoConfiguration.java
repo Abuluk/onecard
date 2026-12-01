@@ -13,10 +13,28 @@ import org.springframework.context.annotation.Import;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 
+import java.util.Set;
+
 @AutoConfiguration
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @Import(GlobalExceptionHandler.class)
 public class OneCardCommonAutoConfiguration {
+
+    private static final Set<String> DEVICE_METRIC_NAMES = Set.of(
+            "onecard_device_authentication_rejections_total",
+            "onecard_device_connection_timeouts_total",
+            "onecard_device_connected_devices",
+            "onecard_device_http_requests_total",
+            "onecard_device_inbound_rejections_total",
+            "onecard_device_operational_metrics_refresh_failures_total",
+            "onecard_device_outbox_manual_review_events",
+            "onecard_device_outbox_manual_review_total",
+            "onecard_device_outbox_oldest_pending_age_seconds",
+            "onecard_device_outbox_pending_events",
+            "onecard_device_outbox_publish_failures_total",
+            "onecard_device_outbox_publish_successes_total",
+            "onecard_device_outbox_recovery_drain",
+            "onecard_device_outbox_retries_total");
 
     @Bean
     @Order(Ordered.HIGHEST_PRECEDENCE + 2)
@@ -44,6 +62,7 @@ public class OneCardCommonAutoConfiguration {
                 || name.equals("hikaricp.connections.timeout")
                 || name.equals("hikaricp.connections.acquire")
                 || name.equals("hikaricp.connections.usage")
-                || name.startsWith("executor.");
+                || name.startsWith("executor.")
+                || DEVICE_METRIC_NAMES.contains(name);
     }
 }

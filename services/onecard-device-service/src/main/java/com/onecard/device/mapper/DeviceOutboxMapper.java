@@ -63,6 +63,26 @@ public class DeviceOutboxMapper {
                 Timestamp.from(now), Timestamp.from(now), limit);
     }
 
+    public long countPending() {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox WHERE delivery_status = 'PENDING'",
+                Long.class);
+        return count == null ? 0 : count;
+    }
+
+    public long countManualReview() {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox WHERE delivery_status = 'MANUAL_REVIEW'",
+                Long.class);
+        return count == null ? 0 : count;
+    }
+
+    public Instant oldestPendingCreatedAt() {
+        return jdbc.queryForObject("SELECT MIN(create_time) FROM device_outbox WHERE delivery_status = 'PENDING'",
+                (resultSet, rowNumber) -> {
+                    Timestamp createdAt = resultSet.getTimestamp(1);
+                    return createdAt == null ? null : createdAt.toInstant();
+                });
+    }
+
     public boolean claim(Pending pending, Instant now, int claimSeconds) {
         return jdbc.update("UPDATE device_outbox SET attempts = ?, claimed_until = ?, update_time = ? "
                         + "WHERE event_id = ? AND delivery_status = 'PENDING' AND attempts = ? "

@@ -49,6 +49,14 @@ public class DeviceHeartbeatMapper {
                 + "WHERE tenant_id = ? AND terminal_id = ?", tenantId, terminalId);
     }
 
+    public long countOnlineConnections(Instant cutoff) {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM device_connection_state c "
+                + "JOIN device_registry d ON d.tenant_id = c.tenant_id AND d.terminal_id = c.terminal_id "
+                + "WHERE d.status = 'ACTIVE' AND c.last_heartbeat_at >= ?", Long.class,
+                Timestamp.from(cutoff));
+        return count == null ? 0 : count;
+    }
+
     public List<DeviceConnectionRecord> findExpiredConnections(Instant cutoff, int limit) {
         // Lock only connection rows so monitor scans serialize with heartbeat updates without locking registry rows.
         return jdbc.query("SELECT c.tenant_id, c.terminal_id, c.last_message_id, c.last_local_seq_no, "

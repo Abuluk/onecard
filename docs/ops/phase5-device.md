@@ -171,6 +171,14 @@ failure. It retains the test logs, broker logs on failure, and a report under
 Check service health, migration version, private-network membership, and the
 absence of published ports before sending simulator traffic.
 
+With `DEVICE_DB_ENABLED=true`, wait for the 15-second device metrics refresh,
+then inspect `/actuator/prometheus` for `onecard_device_connected_devices`,
+`onecard_device_outbox_pending_events`, and
+`onecard_device_outbox_oldest_pending_age_seconds`. The
+`onecard_device_outbox_recovery_drain_seconds_count` series records observed
+backlog-to-empty intervals. HTTP rejection counters are available independently
+of the database-backed gauges.
+
 ```powershell
 docker compose --env-file .env --profile business-data --profile business-messaging -f deploy/monitoring/docker-compose.yml ps
 docker inspect onecard-dev-onecard-device-service-1 --format '{{json .NetworkSettings.Ports}}'
@@ -188,7 +196,7 @@ Confirm Prometheus metrics are visible before enabling the N9E templates in
 ## Rollback
 
 Record the previous image IDs before deployment. Roll back by restoring those
-image tags and restarting only the changed services. Device V1-V12, Access V1,
+image tags and restarting only the changed services. Device V1-V13, Access V1,
 and transaction V10 migrations are additive and remain in place during
 application rollback.
 

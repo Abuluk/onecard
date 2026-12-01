@@ -5,13 +5,11 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.stereotype.Component;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 
-@Component
 public class DeviceProtocolMetricsFilter extends OncePerRequestFilter {
 
     private final ObjectProvider<MeterRegistry> meterRegistry;
@@ -27,10 +25,21 @@ public class DeviceProtocolMetricsFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
         } finally {
             if (request.getRequestURI().startsWith("/api/device/")) {
+                String route = route(request.getRequestURI());
+                String status = statusClass(response.getStatus());
                 MeterRegistry registry = meterRegistry.getIfAvailable();
                 if (registry != null) {
-                    registry.counter("onecard_device_http_requests_total", "route", route(request.getRequestURI()),
-                            "status", statusClass(response.getStatus()), "method", request.getMethod()).increment();
+                    registry.counter("onecard_device_http_requests_total", "route", route,
+                            "status", status, "method", method(request.getMethod())).increment();
+                    if (response.getStatus() >= 400) {
+                        registry.counter("onecard_device_inbound_rejections_total", "route", route,
+                                "status", status).increment();
+                    }
+                    if (response.getStatus() == HttpServletResponse.SC_UNAUTHORIZED
+                            || response.getStatus() == HttpServletResponse.SC_FORBIDDEN) {
+                        registry.counter("onecard_device_authentication_rejections_total", "route", route)
+                                .increment();
+                    }
                 }
             }
         }
@@ -49,5 +58,12 @@ public class DeviceProtocolMetricsFilter extends OncePerRequestFilter {
 
     private static String statusClass(int status) {
         return status >= 500 ? "5xx" : status >= 400 ? "4xx" : status >= 300 ? "3xx" : "2xx";
+    }
+
+    private static String method(String method) {
+        return switch (method) {
+            case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS" -> method;
+            default -> "OTHER";
+        };
     }
 }

@@ -82,6 +82,7 @@ class DeviceOutboxRelayTest {
         assertThat(message.getUserProperty("localSeqNo")).isEqualTo(Long.toString(event.localSeqNo()));
         assertThat(message.getUserProperty("schemaVersion")).isEqualTo(Integer.toString(event.schemaVersion()));
         verify(mapper).published(eq(pending), any(Instant.class));
+        assertThat(meterRegistry.counter("onecard_device_outbox_publish_successes_total").count()).isEqualTo(1);
     }
 
     @Test
@@ -97,6 +98,7 @@ class DeviceOutboxRelayTest {
 
         verify(mapper).failed(eq(pending), any(Instant.class), eq(1), eq("PENDING"), eq("IllegalStateException"));
         assertThat(meterRegistry.get("onecard_device_outbox_publish_failures_total").counter().count()).isEqualTo(1);
+        assertThat(meterRegistry.counter("onecard_device_outbox_retries_total").count()).isEqualTo(1);
         assertThat(meterRegistry.get("onecard_device_outbox_manual_review_total").counter().count()).isZero();
     }
 
@@ -113,6 +115,7 @@ class DeviceOutboxRelayTest {
 
         verify(mapper).failed(eq(pending), any(Instant.class), eq(2), eq("MANUAL_REVIEW"), eq("IllegalStateException"));
         assertThat(meterRegistry.get("onecard_device_outbox_publish_failures_total").counter().count()).isEqualTo(1);
+        assertThat(meterRegistry.counter("onecard_device_outbox_retries_total").count()).isZero();
         assertThat(meterRegistry.get("onecard_device_outbox_manual_review_total").counter().count()).isEqualTo(1);
     }
 

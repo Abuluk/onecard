@@ -1,6 +1,5 @@
 package com.onecard.device.service;
 
-import com.onecard.device.api.dto.DeviceEventType;
 import com.onecard.device.entity.DeviceOutboxEvent;
 import com.onecard.device.mapper.DeviceOutboxMapper;
 import com.onecard.device.mapper.DeviceOutboxMapper.Pending;
@@ -30,7 +29,9 @@ public class DeviceOutboxRelay {
     private final String verificationTopic;
     private final int batchSize;
     private final int manualReviewAfter;
+    private final Counter publishSuccesses;
     private final Counter publishFailures;
+    private final Counter retries;
     private final Counter manualReviews;
 
     public DeviceOutboxRelay(DeviceOutboxMapper mapper, DefaultMQProducer producer, String consumptionTopic,
@@ -46,8 +47,12 @@ public class DeviceOutboxRelay {
         this.verificationTopic = verificationTopic;
         this.batchSize = batchSize;
         this.manualReviewAfter = manualReviewAfter;
+        this.publishSuccesses = Counter.builder("onecard_device_outbox_publish_successes_total")
+                .description("Device outbox events persisted as published").register(meterRegistry);
         this.publishFailures = Counter.builder("onecard_device_outbox_publish_failures_total")
                 .description("Device outbox publish attempts that failed").register(meterRegistry);
+        this.retries = Counter.builder("onecard_device_outbox_retries_total")
+                .description("Device outbox events scheduled for retry").register(meterRegistry);
         this.manualReviews = Counter.builder("onecard_device_outbox_manual_review_total")
                 .description("Device outbox events moved to manual review").register(meterRegistry);
     }
@@ -62,18 +67,24 @@ public class DeviceOutboxRelay {
                 publish(item.event());
                 if (!mapper.published(item, Instant.now())) {
                     LOGGER.warn("Device outbox publish acknowledgement lost eventId={}", item.event().eventId());
+                } else {
+                    publishSuccesses.increment();
                 }
             } catch (Exception exception) {
                 publishFailures.increment();
                 int attempts = item.attempts() + 1;
                 String status = attempts >= manualReviewAfter ? "MANUAL_REVIEW" : "PENDING";
                 int delay = retrySeconds(attempts);
-                mapper.failed(item, Instant.now(), delay, status, exception.getClass().getSimpleName());
+                if (!mapper.failed(item, Instant.now(), delay, status, exception.getClass().getSimpleName())) {
+                    LOGGER.warn("Device outbox failure state update lost eventId={}", item.event().eventId());
+                    continue;
+                }
                 if ("MANUAL_REVIEW".equals(status)) {
                     manualReviews.increment();
                     LOGGER.error("Device outbox event requires manual review eventId={} attempts={} errorType={}",
                             item.event().eventId(), attempts, exception.getClass().getSimpleName());
                 } else {
+                    retries.increment();
                     LOGGER.warn("Device outbox publish failed eventId={} attempts={} retryAfterSeconds={} errorType={}",
                             item.event().eventId(), attempts, delay, exception.getClass().getSimpleName());
                 }
