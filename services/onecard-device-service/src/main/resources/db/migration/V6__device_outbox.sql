@@ -6,7 +6,7 @@ CREATE TABLE device_outbox (
     local_seq_no BIGINT NOT NULL,
     event_type VARCHAR(24) NOT NULL,
     schema_version INT NOT NULL,
-    payload_json LONGVARCHAR NOT NULL,
+    payload_json LONGTEXT NOT NULL,
     occurred_at TIMESTAMP(6) NOT NULL,
     delivery_status VARCHAR(16) NOT NULL DEFAULT 'PENDING',
     attempts INT NOT NULL DEFAULT 0,

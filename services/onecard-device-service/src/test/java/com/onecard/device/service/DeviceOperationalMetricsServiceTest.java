@@ -1,5 +1,6 @@
 package com.onecard.device.service;
 
+import com.onecard.device.api.dto.DeviceEventType;
 import com.onecard.device.mapper.DeviceHeartbeatMapper;
 import com.onecard.device.mapper.DeviceOutboxMapper;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -96,6 +97,11 @@ class DeviceOperationalMetricsServiceTest {
             assertThat(registry.get("onecard_device_outbox_manual_review_events").gauge().value()).isEqualTo(1);
             assertThat(registry.get("onecard_device_outbox_oldest_pending_age_seconds").gauge().value())
                     .isEqualTo(45);
+
+            insertOutbox(jdbc, "terminal-online", DeviceEventType.ACCESS, "PENDING", NOW.minusSeconds(60));
+            insertOutbox(jdbc, "terminal-online", DeviceEventType.VERIFICATION, "PENDING", NOW.minusSeconds(90));
+            assertThat(outboxMapper.pending(2, NOW)).extracting(pending -> pending.event().eventType())
+                    .containsExactly(DeviceEventType.CONSUMPTION, DeviceEventType.VERIFICATION);
         } finally {
             dataSource.destroy();
         }
@@ -136,11 +142,17 @@ class DeviceOperationalMetricsServiceTest {
     }
 
     private static void insertOutbox(JdbcTemplate jdbc, String terminalId, String status, Instant createdAt) {
+        insertOutbox(jdbc, terminalId, DeviceEventType.CONSUMPTION, status, createdAt);
+    }
+
+    private static void insertOutbox(JdbcTemplate jdbc, String terminalId, DeviceEventType eventType, String status,
+            Instant createdAt) {
         Timestamp timestamp = Timestamp.from(createdAt);
         jdbc.update("INSERT INTO device_outbox (event_id, tenant_id, terminal_id, message_id, local_seq_no, "
                         + "event_type, schema_version, payload_json, occurred_at, delivery_status, attempts, "
-                        + "create_time, update_time) VALUES (?, 'school-a', ?, ?, 1, 'CONSUMPTION', 1, '{}', ?, ?, 1, ?, ?)",
-                UUID.randomUUID().toString(), terminalId, UUID.randomUUID().toString(), timestamp, status,
-                timestamp, timestamp);
+                        + "next_attempt_at, create_time, update_time) "
+                        + "VALUES (?, 'school-a', ?, ?, 1, ?, 1, '{}', ?, ?, 1, ?, ?, ?)",
+                UUID.randomUUID().toString(), terminalId, UUID.randomUUID().toString(), eventType.name(), timestamp,
+                status, timestamp, timestamp, timestamp);
     }
 }

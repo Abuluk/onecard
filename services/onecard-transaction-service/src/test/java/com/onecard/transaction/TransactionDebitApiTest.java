@@ -3,8 +3,10 @@ package com.onecard.transaction;
 import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.transaction.entity.TransactionCredit;
 import com.onecard.transaction.entity.TransactionDebit;
+import com.onecard.transaction.service.DeviceConsumptionDlqReplayService;
 import com.onecard.transaction.service.TransactionCreditService;
 import com.onecard.transaction.service.TransactionDebitService;
+import com.onecard.transaction.vo.DeviceConsumptionDlqReplayVO;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
@@ -27,6 +29,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {"onecard.transaction.api.enabled=true", "onecard.transaction.api.allowed-clients=terminal-service",
         "onecard.transaction.credit.allowed-clients=payment-adapter",
+        "onecard.transaction.device-consumer.dlq-replay.enabled=true",
+        "onecard.transaction.device-consumer.dlq-replay.allowed-clients=dlq-operator",
         "onecard.security.issuer-uri=http://issuer.test", "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:1/jwks",
         "service.auth-test-target-url=127.0.0.1:1"})
 @AutoConfigureMockMvc
@@ -35,6 +39,7 @@ class TransactionDebitApiTest {
     @Autowired private MockMvc mvc;
     @MockitoBean private TransactionDebitService service;
     @MockitoBean private TransactionCreditService creditService;
+    @MockitoBean private DeviceConsumptionDlqReplayService dlqReplayService;
     @MockitoBean private JwtDecoder transactionJwtDecoder;
 
     @Test
@@ -97,6 +102,33 @@ class TransactionDebitApiTest {
         mvc.perform(post(outcomePath).header("Authorization", "Bearer allowed-credit")
                 .contentType("application/json").content(outcomeBody)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.state").value("COMPLETED"));
+    }
+
+    @Test
+    void dlqReplayRequiresItsOwnOperatorScopeAndAllowlist() throws Exception {
+        UUID messageId = UUID.fromString("33333333-3333-3333-3333-333333333333");
+        when(transactionJwtDecoder.decode("dlq-allowed"))
+                .thenReturn(token("dlq-operator", "onecard.transaction.device-consumption.dlq.replay"));
+        when(transactionJwtDecoder.decode("wrong-dlq-client"))
+                .thenReturn(token("terminal-service", "onecard.transaction.device-consumption.dlq.replay"));
+        when(transactionJwtDecoder.decode("wrong-dlq-scope"))
+                .thenReturn(token("dlq-operator", "onecard.transaction.debit"));
+        when(dlqReplayService.replay(messageId, "dlq-replay-key-1", "dlq-operator"))
+                .thenReturn(new DeviceConsumptionDlqReplayVO(messageId, "REPLAYED", 1, Instant.now(), null));
+        String path = "/api/transactions/internal/v1/device-consumption-dlq/" + messageId + "/replays";
+
+        mvc.perform(post(path).header("Idempotency-Key", "dlq-replay-key-1"))
+                .andExpect(status().isUnauthorized());
+        for (String bearer : new String[] {"wrong-dlq-client", "wrong-dlq-scope"}) {
+            mvc.perform(post(path).header("Authorization", "Bearer " + bearer)
+                            .header("Idempotency-Key", "dlq-replay-key-1"))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(post(path).header("Authorization", "Bearer dlq-allowed")
+                        .header("Idempotency-Key", "dlq-replay-key-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.messageId").value(messageId.toString()))
+                .andExpect(jsonPath("$.data.replayStatus").value("REPLAYED"));
     }
 
     private static Jwt token(String client, String scope) {

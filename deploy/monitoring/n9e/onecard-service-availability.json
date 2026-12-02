@@ -6,6 +6,7 @@
     "prod": "metric",
     "cate": "prometheus",
     "datasource_ids": [1],
+    "datasource_queries": [{"match_type": 0, "op": "in", "values": [1]}],
     "severity": 0,
     "severities": [2],
     "disabled": 1,

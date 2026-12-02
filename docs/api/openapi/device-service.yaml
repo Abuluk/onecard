@@ -362,6 +362,98 @@ paths:
         - {code: DEVICE_OUTBOX_CONFLICT, httpStatus: 409, meaning: The outbox event is not currently replayable., trigger: The event is not in MANUAL_REVIEW or changed during replay., retryable: false}
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key already belongs to another outbox replay request., trigger: The same key is reused for a different event., retryable: false}
         - {code: NOT_FOUND, httpStatus: 404, meaning: The device or outbox event does not exist., trigger: No device matches the tenant and terminal or no event matches the tenant, terminal and event identifiers., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/audit-events:
+    get:
+      operationId: listManagedDeviceAuditEvents
+      summary: List device audit events
+      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowed provisioning client, scope onecard.device.registry.manage, and a tenant_id claim matching the path. Results are ordered by createTime descending and auditEventId descending. Filters can locate an audit event by ID, trace ID, action, outcome, or a message, command, or event reference. Raw details are never returned because they may contain certificate fingerprints or payload digests.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the device and matches the authenticated token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable device identifier whose audit events are queried.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: page
+          in: query
+          required: false
+          description: One-based page number.
+          schema: {type: integer, minimum: 1, maximum: 1000000, default: 1}
+          example: 1
+        - name: size
+          in: query
+          required: false
+          description: Maximum number of audit records in this page.
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+          example: 50
+        - name: auditEventId
+          in: query
+          required: false
+          description: Exact audit row identifier.
+          schema: {type: string, format: uuid}
+          example: 0f43f15e-0bc9-4a80-8d04-931c39da1ea8
+        - name: traceId
+          in: query
+          required: false
+          description: Exact 32-character distributed trace identifier.
+          schema: {type: string, pattern: '^[A-Fa-f0-9]{32}$'}
+          example: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - name: referenceId
+          in: query
+          required: false
+          description: Exact messageId, commandId, or eventId stored in structured audit details.
+          schema: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+          example: ae8772ae-ce60-490f-b1db-26c90220bcfd
+        - name: action
+          in: query
+          required: false
+          description: Exact audit action code such as DEVICE_COMMAND_CREATED.
+          schema: {type: string, minLength: 1, maxLength: 48, pattern: '^[A-Z0-9_]{1,48}$'}
+          example: DEVICE_COMMAND_CREATED
+        - name: outcome
+          in: query
+          required: false
+          description: Exact audit outcome such as PENDING or ACCEPTED.
+          schema: {type: string, minLength: 1, maxLength: 24, pattern: '^[A-Z0-9_]{1,24}$'}
+          example: ACCEPTED
+        - name: fromTime
+          in: query
+          required: false
+          description: Inclusive lower bound on audit createTime.
+          schema: {type: string, format: date-time}
+          example: '2026-11-29T09:00:00Z'
+        - name: toTime
+          in: query
+          required: false
+          description: Exclusive upper bound on audit createTime.
+          schema: {type: string, format: date-time}
+          example: '2026-11-29T10:00:00Z'
+      responses:
+        '200':
+          description: A stable descending audit page containing metadata only. Audit details and payload data are omitted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceAuditEventPageResult'}
+              example: {code: SUCCESS, message: success, data: {items: [{auditEventId: 0f43f15e-0bc9-4a80-8d04-931c39da1ea8, tenantId: school-main, terminalId: canteen-01-counter-03, actorClientId: device-provisioner, action: DEVICE_COMMAND_CREATED, outcome: PENDING, traceId: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, referenceType: COMMAND, referenceId: ae8772ae-ce60-490f-b1db-26c90220bcfd, reasonCode: null, localSeqNo: null, createdAt: '2026-11-29T10:00:00Z'}], page: 1, size: 50, total: 1}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: true, request: {page: 1, size: 50}, maximumPageSize: 100, description: One-based page and bounded size. Total is calculated after filters. Results use stable createTime descending and auditEventId descending order.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only audit lookup has no side effect.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device audit query is not authorized., trigger: Registry feature disabled, caller not allowlisted, scope missing, or token tenant differs from the path., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: The device registry entry does not exist., trigger: No device matches the tenant and terminal identifiers., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: An audit filter or pagination value is invalid., trigger: A filter has an invalid format, page or size is out of bounds, or fromTime is not earlier than toTime., retryable: false}
   /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/connection:
     get:
       operationId: getManagedDeviceConnection
@@ -1209,6 +1301,50 @@ components:
       name: X-Device-Signature
       description: ES256 compact JWS bound to method, canonical URI, nonce, issuedAt and exact request body digest.
   schemas:
+    DeviceAuditEventQuery:
+      type: object
+      additionalProperties: false
+      properties:
+        page: {type: integer, minimum: 1, maximum: 1000000, default: 1, description: One-based page number.}
+        size: {type: integer, minimum: 1, maximum: 100, default: 50, description: Maximum number of audit records in this page.}
+        auditEventId: {type: string, format: uuid, description: Exact audit row identifier.}
+        traceId: {type: string, pattern: '^[A-Fa-f0-9]{32}$', description: Exact 32-character distributed trace identifier.}
+        referenceId: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{1,128}$', description: 'Exact messageId, commandId, or eventId value stored in the structured audit details.'}
+        action: {type: string, minLength: 1, maxLength: 48, pattern: '^[A-Z0-9_]{1,48}$', description: Exact audit action such as DEVICE_COMMAND_CREATED.}
+        outcome: {type: string, minLength: 1, maxLength: 24, pattern: '^[A-Z0-9_]{1,24}$', description: Exact audit outcome such as PENDING or ACCEPTED.}
+        fromTime: {type: string, format: date-time, description: Inclusive lower bound on audit createTime.}
+        toTime: {type: string, format: date-time, description: Exclusive upper bound on audit createTime.}
+    DeviceAuditEventVO:
+      type: object
+      required: [auditEventId, tenantId, terminalId, actorClientId, action, outcome, traceId, referenceType, referenceId, reasonCode, localSeqNo, createdAt]
+      properties:
+        auditEventId: {type: string, format: uuid, description: Stable audit row identifier.}
+        tenantId: {type: string, description: Tenant namespace owning the device and audit event.}
+        terminalId: {type: string, description: Stable device identifier associated with the audit event.}
+        actorClientId: {type: string, description: Authenticated service or device principal that performed the action.}
+        action: {type: string, description: Fixed audit action code describing the operation.}
+        outcome: {type: string, description: Durable operation outcome or resulting state.}
+        traceId: {type: [string, 'null'], pattern: '^[A-Fa-f0-9]{32}$', description: Distributed trace identifier when present.}
+        referenceType: {type: [string, 'null'], enum: [MESSAGE, COMMAND, EVENT, null], description: Type of allowlisted reference extracted from structured audit details.}
+        referenceId: {type: [string, 'null'], maxLength: 128, description: 'Message, command, or event identifier used to correlate related operations.'}
+        reasonCode: {type: [string, 'null'], enum: [MAINTENANCE, SECURITY_CONCERN, DEVICE_REPORTED_LOST, DECOMMISSIONED, OTHER, null], description: Approved operational reason code when the action requires one.}
+        localSeqNo: {type: [integer, 'null'], format: int64, minimum: 1, description: Device-wide message sequence when recorded for this event.}
+        createdAt: {type: string, format: date-time, description: Server time when the audit event was recorded.}
+    DeviceAuditEventPageVO:
+      type: object
+      required: [items, page, size, total]
+      properties:
+        items: {type: array, description: Audit metadata in stable descending order without raw details., items: {$ref: '#/components/schemas/DeviceAuditEventVO'}}
+        page: {type: integer, minimum: 1, description: One-based requested page number.}
+        size: {type: integer, minimum: 1, maximum: 100, description: Maximum number of records returned per page.}
+        total: {type: integer, format: int64, minimum: 0, description: 'Number of audit events matching the tenant, device, and supplied filters.'}
+    DeviceAuditEventPageResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: SUCCESS indicates the audit page was returned.}
+        message: {type: string, description: Human-readable result message without internal details.}
+        data: {$ref: '#/components/schemas/DeviceAuditEventPageVO', description: Page of redacted audit metadata.}
     RegisterDeviceDTO:
       type: object
       additionalProperties: false

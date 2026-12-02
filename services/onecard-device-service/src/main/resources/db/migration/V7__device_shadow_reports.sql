@@ -4,7 +4,7 @@ CREATE TABLE device_shadow_report (
     message_id CHAR(36) NOT NULL,
     local_seq_no BIGINT NOT NULL,
     reported_version BIGINT NOT NULL,
-    reported_state_json LONGVARCHAR NOT NULL,
+    reported_state_json LONGTEXT NOT NULL,
     reported_digest CHAR(64) NOT NULL,
     receipt_status VARCHAR(16) NOT NULL,
     received_at TIMESTAMP(6) NOT NULL,

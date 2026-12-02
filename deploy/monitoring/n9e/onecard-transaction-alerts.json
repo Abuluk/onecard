@@ -1,0 +1,36 @@
+[
+  {
+    "group_id": 1,
+    "name": "OneCard device-consumption DLQ replay failures",
+    "note": "Disabled template. Enable after the transaction replay metric and operator runbook are verified.",
+    "prod": "metric",
+    "cate": "prometheus",
+    "datasource_ids": [1],
+    "datasource_queries": [{"match_type": 0, "op": "in", "values": [1]}],
+    "severity": 0,
+    "severities": [2],
+    "disabled": 1,
+    "prom_for_duration": 60,
+    "prom_eval_interval": 30,
+    "rule_config": {
+      "queries": [
+        {
+          "prom_ql": "increase(onecard_transaction_device_consumption_dlq_replays_total{application=\"onecard-transaction-service\",result=\"FAILED\"}[5m]) > 0",
+          "severity": 2
+        }
+      ]
+    },
+    "notify_recovered": 1,
+    "notify_channels": [],
+    "notify_repeat_step": 60,
+    "notify_max_number": 0,
+    "recover_duration": 0,
+    "callbacks": [],
+    "append_tags": ["team=onecard", "service=onecard-transaction-service"],
+    "annotations": {
+      "summary": "An audited device-consumption DLQ replay failed.",
+      "description": "Inspect the replay status and transaction operation using the runbook. Preserve the original audit record.",
+      "runbook_url": "docs/ops/phase5-device.md#dlq-replay"
+    }
+  }
+]

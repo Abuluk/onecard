@@ -20,3 +20,8 @@ contains disabled templates for authentication failures, old backlog, manual
 review events, publish failures, and database metric refresh failures. Enable
 them only after the device metrics are present in GreptimeDB and the alert
 thresholds and notification routing are verified.
+
+`onecard-transaction-alerts.json` contains a disabled alert for failed audited
+device-consumption DLQ replays. The service overview dashboard includes replay
+outcomes by result. Enable the alert only after the transaction replay metric
+is present in GreptimeDB and the transaction on-call route is confirmed.

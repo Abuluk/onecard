@@ -85,6 +85,7 @@ public class DeviceServiceSecurityConfiguration {
                         authorize.requestMatchers(HttpMethod.GET,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/connection",
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/audit-events",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/shadow")
                                 .access(servicePermission("onecard.device.registry.manage", registryManagers));
                         authorize.requestMatchers(HttpMethod.POST,

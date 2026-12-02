@@ -19,6 +19,8 @@ import java.util.UUID;
 @Service
 public class DeviceConsumptionEventHandler {
 
+    private static final int MAX_EVENT_BYTES = 256 * 1024;
+
     private final JsonMapper jsonMapper;
     private final DeviceConsumptionInboxMapper inboxMapper;
     private final TransactionDebitService transactionService;
@@ -30,16 +32,8 @@ public class DeviceConsumptionEventHandler {
         this.transactionService = transactionService;
     }
 
-    public void handle(byte[] body) {
-        Instant now = Instant.now();
-        DeviceEventDTO event = parse(body);
-        if (event.eventType() != DeviceEventType.CONSUMPTION) {
-            throw new BizException("DEVICE_EVENT_CONFLICT", "Device consumption consumer received another event type");
-        }
-        String digest = sha256(canonical(event.payload()));
-        if (!digest.equals(event.payloadDigest())) {
-            throw new BizException("DEVICE_EVENT_CONFLICT", "Device event payload digest is invalid");
-        }
+    public HandleResult handle(byte[] body) {
+        DeviceEventDTO event = validate(body);
         JsonNode payload = event.payload();
         UUID accountId = uuid(payload, "accountId");
         UUID cardId = uuid(payload, "cardId");
@@ -48,8 +42,8 @@ public class DeviceConsumptionEventHandler {
         String sourceRef = payload.path("sourceRef").asText(event.messageId().toString());
         String operationId = event.tenantId() + ":" + event.terminalId() + ":" + event.messageId();
         DeviceConsumptionInboxMapper.Claim claim = inboxMapper.claim(event.messageId().toString(), event.tenantId(),
-                event.terminalId(), event.localSeqNo(), event.payloadDigest(), operationId, now);
-        if (claim == DeviceConsumptionInboxMapper.Claim.DUPLICATE) return;
+                event.terminalId(), event.localSeqNo(), event.payloadDigest(), operationId, Instant.now());
+        if (claim == DeviceConsumptionInboxMapper.Claim.DUPLICATE) return HandleResult.DUPLICATE;
         if (claim == DeviceConsumptionInboxMapper.Claim.CONFLICT) {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Device consumption message conflicts with stored data");
         }
@@ -57,10 +51,36 @@ public class DeviceConsumptionEventHandler {
             transactionService.submit(new DebitFundsDTO(operationId, accountId, cardId, amount, currency,
                     "DEVICE_CONSUMPTION", sourceRef));
             inboxMapper.processed(event.messageId().toString(), Instant.now());
+            return HandleResult.PROCESSED;
         } catch (RuntimeException exception) {
             inboxMapper.failed(event.messageId().toString(), exception.getClass().getSimpleName(), Instant.now());
             throw exception;
         }
+    }
+
+    public DeviceEventDTO validate(byte[] body) {
+        if (body != null && body.length > MAX_EVENT_BYTES) {
+            throw new BizException("PAYLOAD_TOO_LARGE", "Device consumption event exceeds 256 KiB");
+        }
+        DeviceEventDTO event = parse(body);
+        if (event == null || event.eventType() != DeviceEventType.CONSUMPTION) {
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Device consumption consumer received another event type");
+        }
+        if (event.schemaVersion() != 1 || event.messageId() == null || event.tenantId() == null
+                || event.tenantId().isBlank() || event.terminalId() == null || event.terminalId().isBlank()
+                || event.localSeqNo() < 1 || event.issuedAt() == null || event.occurredAt() == null) {
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Device consumption event identity is invalid");
+        }
+        String digest = sha256(canonical(event.payload()));
+        if (!digest.equals(event.payloadDigest())) {
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Device event payload digest is invalid");
+        }
+        JsonNode payload = event.payload();
+        uuid(payload, "accountId");
+        uuid(payload, "cardId");
+        text(payload, "amount");
+        currency(payload, "currency");
+        return event;
     }
 
     private DeviceEventDTO parse(byte[] body) {
@@ -72,7 +92,9 @@ public class DeviceConsumptionEventHandler {
     }
 
     private String canonical(JsonNode value) {
-        if (!value.isObject()) throw new BizException("DEVICE_EVENT_CONFLICT", "Consumption payload must be an object");
+        if (value == null || !value.isObject()) {
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Consumption payload must be an object");
+        }
         return jsonMapper.writeValueAsString(value);
     }
 
@@ -106,5 +128,10 @@ public class DeviceConsumptionEventHandler {
         } catch (Exception exception) {
             throw new IllegalStateException("SHA-256 is unavailable", exception);
         }
+    }
+
+    public enum HandleResult {
+        PROCESSED,
+        DUPLICATE
     }
 }

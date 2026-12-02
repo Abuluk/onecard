@@ -28,7 +28,7 @@ function git(args, options = {}) {
 
 let changes;
 try {
-  changes = git(["diff", "--name-status", "--no-renames", `${base}...HEAD`, "--", contractDirectory]).trim();
+  changes = git(["diff", "--name-status", "--no-renames", base, "--", contractDirectory]).trim();
 } catch (error) {
   console.error(`Could not compare OpenAPI contracts with base ${base}: ${error.message}`);
   process.exit(1);

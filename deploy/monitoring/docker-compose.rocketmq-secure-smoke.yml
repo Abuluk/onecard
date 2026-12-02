@@ -1,0 +1,10 @@
+services:
+  onecard-rocketmq-namesrv:
+    ports:
+      - "127.0.0.1:9876:9876"
+
+  onecard-rocketmq-broker:
+    ports:
+      - "127.0.0.1:10911:10911"
+    volumes:
+      - ./rocketmq-secure/broker-smoke.conf:/run/onecard/rocketmq/broker.conf:ro

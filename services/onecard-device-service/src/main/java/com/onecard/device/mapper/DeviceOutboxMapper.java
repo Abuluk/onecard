@@ -8,6 +8,7 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -50,17 +51,41 @@ public class DeviceOutboxMapper {
     }
 
     public List<Pending> pending(int limit, Instant now) {
+        List<Pending> consumption = pendingConsumption(limit, now);
+        if (consumption.size() == limit) return consumption;
+
+        List<Pending> background = pendingBackground(limit - consumption.size(), now);
+        List<Pending> result = new ArrayList<>(consumption.size() + background.size());
+        result.addAll(consumption);
+        result.addAll(background);
+        return result;
+    }
+
+    public List<Pending> pendingConsumption(int limit, Instant now) {
         return jdbc.query("SELECT event_id, tenant_id, terminal_id, message_id, local_seq_no, event_type, "
                         + "schema_version, payload_json, occurred_at, attempts FROM device_outbox "
-                        + "WHERE delivery_status = 'PENDING' AND next_attempt_at <= ? "
-                        + "AND (claimed_until IS NULL OR claimed_until <= ?) ORDER BY next_attempt_at, event_id LIMIT ?",
-                (resultSet, rowNumber) -> new Pending(new DeviceOutboxEvent(
-                        UUID.fromString(resultSet.getString("event_id")), resultSet.getString("tenant_id"),
-                        resultSet.getString("terminal_id"), UUID.fromString(resultSet.getString("message_id")),
-                        resultSet.getLong("local_seq_no"), DeviceEventType.valueOf(resultSet.getString("event_type")),
-                        resultSet.getInt("schema_version"), resultSet.getString("payload_json"),
-                        resultSet.getTimestamp("occurred_at").toInstant()), resultSet.getInt("attempts")),
+                        + "WHERE delivery_status = 'PENDING' AND event_type = 'CONSUMPTION' "
+                        + "AND next_attempt_at <= ? AND (claimed_until IS NULL OR claimed_until <= ?) "
+                        + "ORDER BY next_attempt_at, event_id LIMIT ?", DeviceOutboxMapper::mapPending,
                 Timestamp.from(now), Timestamp.from(now), limit);
+    }
+
+    public List<Pending> pendingBackground(int limit, Instant now) {
+        return jdbc.query("SELECT event_id, tenant_id, terminal_id, message_id, local_seq_no, "
+                        + "event_type, schema_version, payload_json, occurred_at, attempts FROM device_outbox "
+                        + "WHERE delivery_status = 'PENDING' AND event_type IN ('ACCESS', 'VERIFICATION') "
+                        + "AND next_attempt_at <= ? AND (claimed_until IS NULL OR claimed_until <= ?) "
+                        + "ORDER BY next_attempt_at, event_id LIMIT ?", DeviceOutboxMapper::mapPending,
+                Timestamp.from(now), Timestamp.from(now), limit);
+    }
+
+    private static Pending mapPending(java.sql.ResultSet resultSet, int rowNumber) throws java.sql.SQLException {
+        return new Pending(new DeviceOutboxEvent(UUID.fromString(resultSet.getString("event_id")),
+                resultSet.getString("tenant_id"), resultSet.getString("terminal_id"),
+                UUID.fromString(resultSet.getString("message_id")), resultSet.getLong("local_seq_no"),
+                DeviceEventType.valueOf(resultSet.getString("event_type")), resultSet.getInt("schema_version"),
+                resultSet.getString("payload_json"), resultSet.getTimestamp("occurred_at").toInstant()),
+                resultSet.getInt("attempts"));
     }
 
     public long countPending() {

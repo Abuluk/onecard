@@ -48,9 +48,11 @@ services:
     environment:
       JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:-} -Dio.netty.handler.ssl.defaultEndpointVerificationAlgorithm=NONE"
       ONECARD_MESSAGING_ROCKETMQ_TLS_CONFIG_FILE: /run/onecard/rocketmq/tls-client.properties
+      TRANSACTION_DEVICE_DLQ_REPLAY_TLS_CONFIG_FILE: /run/onecard/rocketmq/tls-dlq-replay-client.properties
     volumes:
       - ${ROCKETMQ_TRANSACTION_SECRET_DIR:?Set ROCKETMQ_TRANSACTION_SECRET_DIR}:/run/secrets/rocketmq:ro
       - ./rocketmq-secure/tls-client.properties:/run/onecard/rocketmq/tls-client.properties:ro
+      - ./rocketmq-secure/tls-dlq-replay-client.properties:/run/onecard/rocketmq/tls-dlq-replay-client.properties:ro
 
   onecard-access-service:
     environment:

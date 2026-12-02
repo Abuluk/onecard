@@ -4,7 +4,7 @@
 
 ## 项目结构与职责（必须遵守）
 - 项目结构以 `docs/项目说明.md` 的 `Project Structure` 和本节为准；示例目录用于表达职责，不要求创建无实际用途的空类。若文档的目录示例与明确的架构禁令冲突，以明确禁令为准；发现其他无法判断的冲突时先说明并询问。
-- 根 `pom.xml` 聚合模块。`common/` 只放跨模块通用能力；`gateway/` 是独立网关；`apis/<service>-api/` 是跨服务契约；`services/<service>-service/` 是各自独立部署的业务实现。不得让一个业务服务依赖另一个业务服务的实现模块或直接访问其数据库。
+- 根 `pom.xml` 聚合模块。`common/` 只放跨模块通用能力；`gateway/` 是独立网关；`apis/<service>-api/` 是跨服务契约；`services/<service>-service/` 是各自独立部署的后端业务实现；`terminals/` 放在 POS/终端设备上运行的应用与后台服务，按终端目标平台独立构建。服务端设备接入微服务仍属于 `services/onecard-device-service/`。不得让一个业务服务依赖另一个业务服务的实现模块或直接访问其数据库。
 - 跨服务 Feign 接口、共享请求和响应类型放在所属的 `apis/*-api` 模块；共享 DTO 放在该模块的 `api/dto` 包。服务内部类型放在所属服务，禁止把业务实现或持久化实体放进契约模块。
 - 内部 Feign 请求 DTO 和响应 VO 均属于 `apis/*-api` 的服务间契约；面向前端的外部 HTTP 请求 DTO / Query 放在服务的 `dto` 包，响应 VO 放在 `vo` 包。外部接口不得直接复用内部契约作为展示模型，应按需转换并处理脱敏、展示名和聚合字段。
 - 服务包根目录只保留启动类等必须位于扫描根包的入口；业务代码按职责放在 `controller`、`service`、`mapper`、`entity`、`dto`、`vo`、`convert`、`config`、`feign` 等包。异常处理、过滤器等有明确职责的组件使用相应的 `exception`、`filter` 包。Java 包声明、文件路径和测试包必须一致。

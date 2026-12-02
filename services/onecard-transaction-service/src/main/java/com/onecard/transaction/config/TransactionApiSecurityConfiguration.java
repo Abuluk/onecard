@@ -39,7 +39,9 @@ public class TransactionApiSecurityConfiguration {
     @Order(0)
     SecurityFilterChain transactionApiSecurity(HttpSecurity http, JsonMapper json,
             @Value("#{'${onecard.transaction.api.allowed-clients:}'.split(',')}") List<String> debitClients,
-            @Value("#{'${onecard.transaction.credit.allowed-clients:}'.split(',')}") List<String> creditClients) throws Exception {
+            @Value("#{'${onecard.transaction.credit.allowed-clients:}'.split(',')}") List<String> creditClients,
+            @Value("#{'${onecard.transaction.device-consumer.dlq-replay.allowed-clients:}'.split(',')}")
+            List<String> dlqReplayClients) throws Exception {
         var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-transaction-service", json);
         var denied = ServletSecurityErrorHandlers.accessDeniedHandler("onecard-transaction-service", json);
         return http.securityMatcher("/api/transactions/internal/v1/**")
@@ -62,6 +64,14 @@ public class TransactionApiSecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/transactions/internal/v1/credits/*")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), creditClients, "onecard.transaction.credit")))
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/transactions/internal/v1/device-consumption-dlq/*/replays")
+                        .access((authentication, context) -> new AuthorizationDecision(allowed(authentication.get(),
+                                dlqReplayClients, "onecard.transaction.device-consumption.dlq.replay")))
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/transactions/internal/v1/device-consumption-dlq/*/replays/*")
+                        .access((authentication, context) -> new AuthorizationDecision(allowed(authentication.get(),
+                                dlqReplayClients, "onecard.transaction.device-consumption.dlq.replay")))
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(entry).accessDeniedHandler(denied))
                 .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(entry).accessDeniedHandler(denied).jwt(jwt -> { }))

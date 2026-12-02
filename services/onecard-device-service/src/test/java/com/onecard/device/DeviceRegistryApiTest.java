@@ -696,6 +696,97 @@ class DeviceRegistryApiTest {
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void auditEventsArePagedScopedFilteredAndOmitDetails() throws Exception {
+        String terminalId = "terminal-audit-query";
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration(terminalId, fingerprint('9'))).andExpect(status().isCreated());
+        jdbc.update("DELETE FROM device_audit_event WHERE tenant_id = ? AND terminal_id = ?", "school-a", terminalId);
+
+        Instant first = Instant.parse("2026-11-29T10:00:00Z");
+        Instant second = first.plusSeconds(60);
+        Instant third = second;
+        insertAuditEvent("00000000-0000-0000-0000-000000000001", terminalId, "DEVICE_SUSPENDED", "SUSPENDED",
+                "a".repeat(32), first, "{\"reasonCode\":\"MAINTENANCE\"}");
+        insertAuditEvent("00000000-0000-0000-0000-000000000002", terminalId, "DEVICE_COMMAND_CREATED", "PENDING",
+                "b".repeat(32), second, "{\"commandId\":\"command_audit_001\","
+                        + "\"private\":\"secret-audit-details\"}");
+        insertAuditEvent("00000000-0000-0000-0000-000000000003", terminalId, "DEVICE_SHADOW_REPORTED", "ACCEPTED",
+                "c".repeat(32), third, "{\"eventId\":\"event-audit-001\",\"localSeqNo\":42}");
+
+        String path = "/api/device/management/v1/tenants/school-a/devices/" + terminalId + "/audit-events";
+        mockMvc.perform(get(path).header("Authorization", managementToken).queryParam("page", "1")
+                        .queryParam("size", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.page").value(1))
+                .andExpect(jsonPath("$.data.size").value(2))
+                .andExpect(jsonPath("$.data.total").value(3))
+                .andExpect(jsonPath("$.data.items.length()").value(2))
+                .andExpect(jsonPath("$.data.items[0].auditEventId")
+                        .value("00000000-0000-0000-0000-000000000003"))
+                .andExpect(jsonPath("$.data.items[0].action").value("DEVICE_SHADOW_REPORTED"))
+                .andExpect(jsonPath("$.data.items[0].referenceType").value("EVENT"))
+                .andExpect(jsonPath("$.data.items[0].referenceId").value("event-audit-001"))
+                .andExpect(jsonPath("$.data.items[0].localSeqNo").value(42))
+                .andExpect(jsonPath("$.data.items[1].auditEventId")
+                        .value("00000000-0000-0000-0000-000000000002"))
+                .andExpect(jsonPath("$.data.items[1].traceId").value("b".repeat(32)))
+                .andExpect(jsonPath("$.data.items[1].referenceType").value("COMMAND"))
+                .andExpect(jsonPath("$.data.items[1].referenceId").value("command_audit_001"))
+                .andExpect(jsonPath("$.data.items[0].details").doesNotExist())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("secret-audit-details"))));
+
+        mockMvc.perform(get(path).header("Authorization", managementToken).queryParam("page", "1")
+                        .queryParam("size", "25").queryParam("action", "DEVICE_COMMAND_CREATED")
+                        .queryParam("outcome", "PENDING").queryParam("traceId", "b".repeat(32))
+                        .queryParam("referenceId", "command_audit_001")
+                        .queryParam("fromTime", second.toString()).queryParam("toTime", third.plusSeconds(1).toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].auditEventId")
+                        .value("00000000-0000-0000-0000-000000000002"));
+
+        mockMvc.perform(get(path).header("Authorization", managementToken).queryParam("page", "2")
+                        .queryParam("size", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].auditEventId")
+                        .value("00000000-0000-0000-0000-000000000001"))
+                .andExpect(jsonPath("$.data.items[0].reasonCode").value("MAINTENANCE"));
+        mockMvc.perform(get(path).header("Authorization", managementToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.page").value(1))
+                .andExpect(jsonPath("$.data.size").value(50))
+                .andExpect(jsonPath("$.data.total").value(3));
+
+        mockMvc.perform(get(path).header("Authorization", managementToken).queryParam("size", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        mockMvc.perform(get(path).header("Authorization", managementToken)
+                        .queryParam("fromTime", second.toString()).queryParam("toTime", second.toString()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        mockMvc.perform(get("/api/device/management/v1/tenants/school-a/devices/not-registered/audit-events")
+                        .header("Authorization", managementToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-b", "device-provisioner",
+                        "onecard.device.registry.manage"))))
+                .andExpect(status().isForbidden());
+    }
+
+    private void insertAuditEvent(String auditEventId, String terminalId, String action, String outcome,
+            String traceId, Instant createdAt, String details) {
+        jdbc.update("INSERT INTO device_audit_event (audit_event_id, tenant_id, terminal_id, actor_client_id, "
+                        + "action, outcome, trace_id, details, create_time, update_time) "
+                        + "VALUES (?, 'school-a', ?, 'device-provisioner', ?, ?, ?, ?, ?, ?)",
+                auditEventId, terminalId, action, outcome, traceId, details,
+                java.sql.Timestamp.from(createdAt), java.sql.Timestamp.from(createdAt));
+    }
+
     private org.springframework.test.web.servlet.ResultActions register(String path, String authorization, String body)
             throws Exception {
         MockHttpServletRequestBuilder request = post(path).header("Authorization", authorization)

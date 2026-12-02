@@ -99,7 +99,7 @@ CREATE TABLE device_inbox (
     event_type VARCHAR(24) NOT NULL,
     issued_at TIMESTAMP(6) NOT NULL,
     occurred_at TIMESTAMP(6) NOT NULL,
-    payload_json LONGVARCHAR NOT NULL,
+    payload_json LONGTEXT NOT NULL,
     receipt_status VARCHAR(16) NOT NULL,
     received_at TIMESTAMP(6) NOT NULL,
     create_time TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),

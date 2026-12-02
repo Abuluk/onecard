@@ -5,6 +5,8 @@ $suffix = [guid]::NewGuid().ToString("N").Substring(0, 12)
 $outputDirectory = Join-Path $repoRoot "artifacts/device-phase5-broker-fault-$suffix"
 $coordinationDirectory = Join-Path $outputDirectory "coordination"
 $brokerConfiguration = Join-Path $outputDirectory "broker.conf"
+$mavenCommand = Join-Path $outputDirectory "run-integration-tests.ps1"
+$mavenExitCodeFile = Join-Path $outputDirectory "maven-exit-code.txt"
 $network = "onecard-device-fault-$suffix"
 $namesrv = "onecard-device-fault-namesrv-$suffix"
 $broker = "onecard-device-fault-broker-$suffix"
@@ -58,6 +60,24 @@ function Wait-TcpPort([int] $Port, [int] $TimeoutSeconds) {
         Start-Sleep -Milliseconds 500
     }
     throw "Timed out waiting for RocketMQ port $Port."
+}
+
+function Wait-BrokerRegistration([int] $TimeoutSeconds) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        try {
+            $result = & docker exec $broker sh mqadmin clusterList -n fault-namesrv:9876 2>$null
+            $commandExitCode = $LASTEXITCODE
+        } catch {
+            $result = @()
+            $commandExitCode = 1
+        }
+        if ($commandExitCode -eq 0 -and (($result | Out-String) -match "DeviceFaultCluster")) {
+            return
+        }
+        Start-Sleep -Seconds 1
+    }
+    throw "RocketMQ broker did not register with the nameserver within $TimeoutSeconds seconds."
 }
 
 function Wait-Marker([string] $Name, [int] $TimeoutSeconds) {
@@ -122,6 +142,7 @@ flushDiskType=ASYNC_FLUSH
     $brokerCreated = $true
     Wait-TcpPort $namesrvPort 90
     Wait-TcpPort $brokerPort 120
+    Wait-BrokerRegistration 90
 
     foreach ($name in @("DEVICE_OUTBOX_FAULT_TEST_ENABLED", "DEVICE_OUTBOX_FAULT_TEST_NAMESRV_ADDR",
             "DEVICE_OUTBOX_FAULT_TEST_TOPIC", "DEVICE_OUTBOX_FAULT_TEST_COORDINATION_DIR",
@@ -148,12 +169,20 @@ flushDiskType=ASYNC_FLUSH
                 "-c", "DeviceFaultCluster", "-t", $topic, "-r", "4", "-w", "4")
     }
 
-    $arguments = "/c `"`"$maven`" --batch-mode --no-transfer-progress -pl services/onecard-device-service,services/onecard-access-service,services/onecard-transaction-service -am -Dtest=DeviceOutboxRelayRocketMqIntegrationTest,DeviceEventInboxRocketMqIntegrationTest,DeviceConsumptionRocketMqIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false test`""
+    $testLog = Join-Path $outputDirectory "test.log"
+    $testErrorLog = Join-Path $outputDirectory "test-error.log"
+    [IO.File]::WriteAllLines($mavenCommand, @(
+        "`$mavenArgs = @('--batch-mode', '--no-transfer-progress', '-pl', 'services/onecard-device-service,services/onecard-access-service,services/onecard-transaction-service', '-am', '-Dtest=DeviceOutboxRelayRocketMqIntegrationTest,DeviceEventInboxRocketMqIntegrationTest,DeviceConsumptionRocketMqIntegrationTest', '-Dsurefire.failIfNoSpecifiedTests=false', 'clean', 'test')",
+        "& '$maven' @mavenArgs",
+        '$mavenExitCode = $LASTEXITCODE',
+        "[IO.File]::WriteAllText('$mavenExitCodeFile', `$mavenExitCode.ToString())",
+        'exit $mavenExitCode'
+    ), [Text.Encoding]::ASCII)
     $testStartedAt = [DateTimeOffset]::Now
-    $testProcess = Start-Process -FilePath "cmd.exe" -ArgumentList $arguments -PassThru -WindowStyle Hidden `
-        -WorkingDirectory $repoRoot `
-        -RedirectStandardOutput (Join-Path $outputDirectory "test.log") `
-        -RedirectStandardError (Join-Path $outputDirectory "test-error.log")
+    $testProcess = Start-Process -FilePath "powershell.exe" `
+        -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $mavenCommand) -PassThru `
+        -WindowStyle Hidden -WorkingDirectory $repoRoot `
+        -RedirectStandardOutput $testLog -RedirectStandardError $testErrorLog
 
     Wait-Marker "ready" 180
     $null = Invoke-Docker @("stop", "-t", "5", $broker)
@@ -169,8 +198,13 @@ flushDiskType=ASYNC_FLUSH
     if (-not $testProcess.WaitForExit(600000)) {
         throw "Device outbox broker fault test timed out. See $outputDirectory."
     }
-    if ($testProcess.ExitCode -ne 0) {
-        throw "Device outbox broker fault test failed. See $outputDirectory."
+    if (-not (Test-Path -LiteralPath $mavenExitCodeFile)) {
+        throw "Maven did not write its exit code. See $outputDirectory."
+    }
+    $testExitCode = [int]::Parse([IO.File]::ReadAllText($mavenExitCodeFile).Trim())
+    if ($testExitCode -ne 0) {
+        $testOutputTail = (Get-Content $testLog -Tail 30 | Out-String).Trim()
+        throw "Maven exited with code $testExitCode. Last output:`n$testOutputTail"
     }
     Assert-PassingTestReport (Join-Path $repoRoot "services/onecard-device-service/target/surefire-reports/TEST-com.onecard.device.DeviceOutboxRelayRocketMqIntegrationTest.xml")
     Assert-PassingTestReport (Join-Path $repoRoot "services/onecard-access-service/target/surefire-reports/TEST-com.onecard.access.DeviceEventInboxRocketMqIntegrationTest.xml")
@@ -203,7 +237,7 @@ flushDiskType=ASYNC_FLUSH
         "- Actual: $deliveryResult; one message was received with its original message key, payload, and tenant/device metadata.",
         "- Access and verification consumers received messages from separate topics; a repeated ACCESS event was acknowledged without a second inbox row. All three gated Surefire suites ran without skips.",
         "- The transaction consumer retried one synthetic downstream failure, then processed a duplicate with the same operationId without a second debit call.",
-        "- A malformed synthetic consumption message exhausted the integration consumer's one retry and arrived on its consumer-group DLQ with the original key and body.",
+        "- A synthetic consumption event exhausted the integration consumer's one retry and arrived on its consumer-group DLQ with the original key and body. An audited replay read the broker-held body, completed the inbox operation, and a second idempotency key returned DUPLICATE without a second transaction submission.",
         "- The production consumption consumer uses a configurable finite retry limit (default 16, allowed range 1-100), 8 worker threads, and a 64-message per-queue pull cache.",
         "- The test used the service test-profile H2 database and synthetic data.",
         "- Test logs: test.log and test-error.log."

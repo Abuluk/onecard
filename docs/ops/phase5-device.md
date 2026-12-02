@@ -38,15 +38,79 @@ either `ACCESS_DEVICE_ACCESS_CONSUMER_ENABLED` or
 mount and set their file paths through environment variables. Do not put key
 material in Compose, Nacos, Git, or a Docker image.
 
+### Flyway Recovery
+
+If a migration fails, keep the affected service stopped and preserve the Flyway
+logs and schema history. Inspect the actual schema before retrying. Do not edit
+an applied migration or run `repair` blindly. When the failed migration left no
+partial DDL and its cause is corrected, run Flyway `repair` with the migration
+identity to clear the failed history entry, then rerun the corrected migration
+and verify the recorded version. If the database contains partial DDL, reconcile
+it with a forward corrective migration before repairing the history. Never
+delete Flyway history or roll additive migrations back with an application
+image. `DeviceRegistryMigrationTest` verifies failed-history repair and retry
+in H2; it does not simulate an OceanBase migration failure.
+
+The device outbox relay runs consumption events on a dedicated single-thread
+scheduler with a default batch size of 100 and a 100 ms fixed delay. ACCESS
+and VERIFICATION use a second single-thread scheduler with a default combined
+batch size of 25 and a 250 ms fixed delay. Override these development budgets
+with `DEVICE_OUTBOX_BATCH_SIZE`, `DEVICE_OUTBOX_POLL_DELAY_MS`,
+`DEVICE_OUTBOX_BACKGROUND_BATCH_SIZE`, and
+`DEVICE_OUTBOX_BACKGROUND_POLL_DELAY_MS`. They are queue isolation controls,
+not throughput guarantees or substitutes for the Phase 3 capacity gate.
+
 The transaction consumption consumer defaults to 16 reconsume attempts before
 RocketMQ routes a message to its consumer-group DLQ. Override this using
 `TRANSACTION_DEVICE_CONSUMER_MAX_RECONSUME_TIMES` only within the supported
 range of 1-100. Its intake is bounded to eight worker threads and a 64-message
 per-queue pull cache. Monitor the transaction consumer DLQ and inspect the
-original device message ID and transaction idempotency key before recovery. The
-repository does not yet provide an audited transaction DLQ replay endpoint. Keep
-the consumer disabled in environments where operators cannot inspect and
-recover DLQ messages. Do not increase the retry count to avoid DLQ handling.
+original device message ID and transaction idempotency key before recovery. An
+audited replay endpoint is available but disabled by default. Enable it only
+after the transaction Flyway V11 migration, broker ACL/TLS identity, and
+operator OAuth client have been provisioned. Set
+`TRANSACTION_DEVICE_DLQ_REPLAY_ENABLED=true` and explicitly list the operator
+client in `TRANSACTION_DEVICE_DLQ_REPLAY_ALLOWED_CLIENTS`. The client requires
+the `onecard.transaction.device-consumption.dlq.replay` scope.
+
+Give the separate `transaction-dlq-replay` RocketMQ ACL identity `SUB` only on
+`%DLQ%<TRANSACTION_DEVICE_CONSUMER_GROUP>`. Do not grant it publish rights,
+wildcards, default permissions, or admin rights. Store its access and secret
+keys as `/run/secrets/rocketmq/dlq-replay-access-key` and
+`/run/secrets/rocketmq/dlq-replay-secret-key` in the transaction service's
+external Secret directory. The replay API queries the broker-held message by
+the original event UUID. It does not accept an event body from the caller and
+records only the broker ID, source topic, body digest, caller, trace, status,
+attempt, and failure class in the audit table.
+The replay producer uses a dedicated client certificate configured by
+`/run/onecard/rocketmq/tls-dlq-replay-client.properties`. Store its
+`dlq-replay-client.crt` and `dlq-replay-client.key` beside the replay ACL key
+files in the transaction service's external Secret directory.
+
+POST `/api/transactions/internal/v1/device-consumption-dlq/{messageId}/replays`
+with an `Idempotency-Key` to replay. Reuse that key for request retries. A
+terminal `FAILED` result requires a new key for a later attempt. Read its result
+with GET `/api/transactions/internal/v1/device-consumption-dlq/{messageId}/replays/{idempotencyKey}`.
+`REPLAYED` means the existing transaction consumer handler processed the event
+inbox. It does not prove that the debit reached `COMPLETED`; check the durable
+transaction state using its unchanged operation ID before declaring financial
+completion. Do not increase the retry count to avoid DLQ handling.
+
+### DLQ Replay
+
+The transaction replay counter
+`onecard_transaction_device_consumption_dlq_replays_total` has only a fixed
+`result` label with values `REPLAYED`, `DUPLICATE`, or `FAILED`. It does not
+contain message IDs or operator identities. Categraf already scrapes the
+transaction Prometheus endpoint. The matching N9E failure alert is stored in
+`deploy/monitoring/n9e/onecard-transaction-alerts.json` and is disabled by
+default until the metric is visible and notification routing is confirmed.
+
+For a `FAILED` result, inspect the durable operation through its GET endpoint,
+check the transaction's stable operation ID before retrying, and keep the
+failure audit. A later replay must use a new `Idempotency-Key`; never alter or
+republish the broker-held payload. The dashboard groups aggregate counts by
+result and service only.
 
 `DEVICE_CONNECTION_MONITOR_ENABLED` defaults to `false`. Enable it only after
 `DEVICE_DB_ENABLED=true` has applied the device V9 migration. The monitor checks
@@ -72,6 +136,23 @@ the configured provisioning caller with `onecard.device.registry.manage` and a
 matching tenant claim. `POST /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/outbox/{eventId}/replays`
 only requeues `MANUAL_REVIEW` events. It records one audit entry and requires a
 stable `Idempotency-Key` for retries of the same operator action.
+
+## Audit query
+
+The management audit endpoint requires `ONECARD_DEVICE_REGISTRY_ENABLED=true`, an
+allowlisted provisioning client, the `onecard.device.registry.manage` scope,
+and a `tenant_id` claim matching the path. Query one device with
+`GET /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/audit-events`.
+The request uses flat query parameters such as `page`, `size`, `action`,
+`outcome`, `traceId`, `referenceId`, `fromTime`, and `toTime`. Pages are
+one-based, `size` is capped at 100, and results use stable descending
+`createTime` and `auditEventId` order.
+
+The response contains audit metadata and allowlisted correlation fields only.
+The persisted `details` JSON, certificate fingerprints, payload digests, and
+other request data are never returned. Use this endpoint for operator lookup
+and incident correlation. Do not query the audit table directly or delete
+audit, migration, inbox, or outbox history during recovery or rollback.
 
 ## RocketMQ ACL and Mutual TLS
 
@@ -129,6 +210,7 @@ The ACL account permission matrix is:
 | `device` | `onecard-device-consumption`, `onecard-device-access`, `onecard-device-verification` | none | `onecard-device-outbox` | none |
 | `account` | `onecard-account-events` | none | `onecard-account-outbox` | none |
 | `transaction` | none | `onecard-device-consumption`, `onecard-account-events` | none | `onecard-transaction-device-consumption`, `onecard-transaction-account-review` |
+| `transaction-dlq-replay` | none | `%DLQ%onecard-transaction-device-consumption` | none | none |
 | `access` | none | `onecard-device-access`, `onecard-device-verification` | none | `onecard-access-device-access`, `onecard-access-device-verification` |
 
 Represent publish and subscribe rights with the broker's `PUB` and `SUB`
@@ -155,6 +237,43 @@ paths for both identities and run with
 `ROCKETMQ_SECURE_INTEGRATION_TEST_ENABLED=true`. Never point this test at a
 broker carrying business traffic.
 
+The transaction `DeviceConsumptionSecureDlqQueryIntegrationTest` exercises the
+separate `transaction-dlq-replay` identity against a real secure broker. Enable
+it with `TRANSACTION_SECURE_DLQ_QUERY_TEST_ENABLED=true`. Configure
+`TRANSACTION_SECURE_DLQ_TEST_NAMESRV_ADDR`, `TRANSACTION_SECURE_DLQ_TEST_TOPIC`,
+and `TRANSACTION_SECURE_DLQ_TEST_CONSUMER_GROUP`, plus
+`TRANSACTION_SECURE_DLQ_TEST_DEVICE_GROUP`. Provide device publisher credentials
+through `TRANSACTION_SECURE_DLQ_TEST_DEVICE_ACCESS_KEY_FILE`,
+`TRANSACTION_SECURE_DLQ_TEST_DEVICE_SECRET_KEY_FILE`, and
+`TRANSACTION_SECURE_DLQ_TEST_DEVICE_TLS_CONFIG_FILE`. Provide transaction
+consumer credentials through `TRANSACTION_SECURE_DLQ_TEST_TRANSACTION_ACCESS_KEY_FILE`,
+`TRANSACTION_SECURE_DLQ_TEST_TRANSACTION_SECRET_KEY_FILE`, and
+`TRANSACTION_SECURE_DLQ_TEST_TRANSACTION_TLS_CONFIG_FILE`. Provide replay
+credentials through `TRANSACTION_SECURE_DLQ_TEST_REPLAY_ACCESS_KEY_FILE`,
+`TRANSACTION_SECURE_DLQ_TEST_REPLAY_SECRET_KEY_FILE`, and
+`TRANSACTION_SECURE_DLQ_TEST_REPLAY_TLS_CONFIG_FILE`. The topic, device group,
+and consumer group must match the isolated broker ACL. The query identity must
+have `SUB` only on `%DLQ%<consumer-group>`. The test publishes a unique
+synthetic message, forces it to that group's DLQ, verifies the replay identity
+can query it, then verifies the same identity cannot query the source topic or
+publish to it. The synthetic message remains in the DLQ, so never run this
+test against a broker carrying business traffic.
+
+Run the gated test after exporting the role-specific credential and TLS file
+paths listed above:
+
+```powershell
+$env:TRANSACTION_SECURE_DLQ_QUERY_TEST_ENABLED = 'true'
+.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-transaction-service -am '-Dtest=DeviceConsumptionSecureDlqQueryIntegrationTest' '-Dsurefire.failIfNoSpecifiedTests=false' test
+```
+
+For a repeatable secure-broker test on Docker Desktop, add
+`docker-compose.rocketmq-secure-smoke.yml` to the compose command. It publishes
+NameServer and broker ports on loopback only and uses a broker config that
+advertises `127.0.0.1`. Run it only with synthetic ACL credentials and an
+isolated broker. This overlay is for workstation tests and must not be used for
+the deployed development stack.
+
 ## Development Broker Outage Smoke
 
 Run `scripts/device-phase5-broker-fault-smoke.ps1` from PowerShell with Docker
@@ -167,21 +286,31 @@ relay retries. This smoke uses the unsecured development broker profile. ACL
 and mTLS are covered by the gated secure broker test above. It also starts the
 Access ACCESS and VERIFICATION consumers with separate groups and topics,
 publishes a duplicate ACCESS envelope, and verifies the inbox retains one row
-for that message identity. It also sends a synthetic CONSUMPTION event to the
-transaction consumer, injects one downstream failure, and verifies RocketMQ
-retry plus inbox deduplication against the H2 test database. The transaction
-service is mocked in this scenario, so it does not verify a real debit commit.
+for that message identity. It also sends synthetic CONSUMPTION events to the
+transaction consumer, verifies finite retry and inbox deduplication, then
+replays the original broker-held DLQ body through the audited service. A second
+idempotency key must return `DUPLICATE` without another transaction submission.
+The transaction service is mocked in this scenario, so it does not verify a
+real debit commit.
 
 The script removes its temporary containers and Docker network on success or
 failure. It retains the test logs, broker logs on failure, and a report under
 `artifacts/device-phase5-broker-fault-*/`. The transaction test injects a
-malformed synthetic consumption message and confirms finite retries route it to
-the consumer-group DLQ with its original key and body.
+synthetic event that fails downstream processing, confirms finite retries
+route the original key and body to the consumer-group DLQ, then verifies the
+audited replay writes durable status without storing the raw body. The script
+waits for broker registration before creating topics and records the Maven
+wrapper exit code in its retained report directory.
 
 ## Verify
 
 Check service health, migration version, private-network membership, and the
 absence of published ports before sending simulator traffic.
+
+On the test server, the rollback Access image validated OceanBase V1 and started
+Tomcat after 282.7 seconds. Allow at least five minutes for cold Spring service
+starts before treating an initial health check as a deployment failure. The
+Compose health check uses a five-minute startup period.
 
 With `DEVICE_DB_ENABLED=true`, wait for the 15-second device metrics refresh,
 then inspect `/actuator/prometheus` for `onecard_device_connected_devices`,
@@ -206,11 +335,18 @@ test terminal, set that variable to its next expected device message sequence.
 Confirm Prometheus metrics are visible before enabling the N9E templates in
 `deploy/monitoring/n9e/`.
 
+The 150-terminal development load baseline is documented in `scripts/README.md`.
+It runs with an embedded HTTPS listener and H2, records 3,300 consumption and
+2,000 older background events, then verifies consumption drains first and both
+categories drain through the relay using a successful publisher stub. It samples
+JVM and Hikari metrics. It does not measure OceanBase locks, RocketMQ backlog,
+concurrent low-priority competition, or broker recovery drain under load.
+
 ## Rollback
 
 Record the previous image IDs before deployment. Roll back by restoring those
-image tags and restarting only the changed services. Device V1-V13, Access V1,
-and transaction V10 migrations are additive and remain in place during
+image tags and restarting only the changed services. Device V1-V14, Access V1,
+and transaction V1-V11 migrations are additive and remain in place during
 application rollback.
 
 ```powershell

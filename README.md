@@ -1,8 +1,9 @@
 # OneCard Platform
 
-Spring Cloud monorepo for the eight services listed in
-[`docs/微服务划分.md`](docs/微服务划分.md). Each service is an independent Maven
-module under `services/`; shared Feign contracts live under `apis/`.
+Spring Cloud monorepo for the eight backend services listed in
+[`docs/微服务划分.md`](docs/微服务划分.md). Backend service modules live under
+`services/`, POS-side applications and processes live under `terminals/`, and
+shared Feign contracts live under `apis/`.
 
 Prerequisites are JDK 25, the checked-in Maven wrapper, Docker Compose v2, and
 k6 for the full local smoke. Build and test all modules:

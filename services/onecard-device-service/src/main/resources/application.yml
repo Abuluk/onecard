@@ -39,8 +39,10 @@ onecard:
       access-topic: ${DEVICE_ACCESS_TOPIC:onecard-device-access}
       verification-topic: ${DEVICE_VERIFICATION_TOPIC:onecard-device-verification}
       batch-size: ${DEVICE_OUTBOX_BATCH_SIZE:100}
+      background-batch-size: ${DEVICE_OUTBOX_BACKGROUND_BATCH_SIZE:25}
       manual-review-after: ${DEVICE_OUTBOX_MANUAL_REVIEW_AFTER:20}
       poll-delay-ms: ${DEVICE_OUTBOX_POLL_DELAY_MS:100}
+      background-poll-delay-ms: ${DEVICE_OUTBOX_BACKGROUND_POLL_DELAY_MS:250}
     protocol:
       enabled: false
       clock-skew-seconds: 120

@@ -1005,7 +1005,7 @@ class DeviceProtocolApiTest {
         doThrow(new IllegalStateException("broker offline")).when(producer).send(any(Message.class));
         SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
         DeviceOutboxRelay relay = new DeviceOutboxRelay(outboxMapper, producer, "consumption-topic", "access-topic",
-                "verification-topic", 10, 2, 100, meterRegistry);
+                "verification-topic", 10, 3, 2, 100, 250, meterRegistry);
 
         try {
             relay.publishPending();

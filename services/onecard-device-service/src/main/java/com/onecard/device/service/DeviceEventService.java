@@ -1,7 +1,6 @@
 package com.onecard.device.service;
 
 import com.onecard.common.exception.BizException;
-import com.onecard.device.api.dto.DeviceEventDTO;
 import com.onecard.device.api.dto.DeviceStatus;
 import com.onecard.device.dto.SubmitDeviceEventDTO;
 import com.onecard.device.entity.DeviceRecord;

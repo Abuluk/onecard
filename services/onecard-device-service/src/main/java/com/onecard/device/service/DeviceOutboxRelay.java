@@ -27,7 +27,8 @@ public class DeviceOutboxRelay {
     private final String consumptionTopic;
     private final String accessTopic;
     private final String verificationTopic;
-    private final int batchSize;
+    private final int consumptionBatchSize;
+    private final int backgroundBatchSize;
     private final int manualReviewAfter;
     private final Counter publishSuccesses;
     private final Counter publishFailures;
@@ -35,9 +36,12 @@ public class DeviceOutboxRelay {
     private final Counter manualReviews;
 
     public DeviceOutboxRelay(DeviceOutboxMapper mapper, DefaultMQProducer producer, String consumptionTopic,
-            String accessTopic, String verificationTopic, int batchSize, int manualReviewAfter, long pollDelayMs,
+            String accessTopic, String verificationTopic, int consumptionBatchSize, int backgroundBatchSize,
+            int manualReviewAfter, long consumptionPollDelayMs, long backgroundPollDelayMs,
             MeterRegistry meterRegistry) {
-        if (batchSize < 1 || batchSize > 500 || manualReviewAfter < 1 || pollDelayMs < 10) {
+        if (consumptionBatchSize < 1 || consumptionBatchSize > 500 || backgroundBatchSize < 1
+                || backgroundBatchSize > 500 || manualReviewAfter < 1 || consumptionPollDelayMs < 10
+                || backgroundPollDelayMs < 10) {
             throw new IllegalArgumentException("Device outbox settings are invalid");
         }
         this.mapper = mapper;
@@ -45,7 +49,8 @@ public class DeviceOutboxRelay {
         this.consumptionTopic = consumptionTopic;
         this.accessTopic = accessTopic;
         this.verificationTopic = verificationTopic;
-        this.batchSize = batchSize;
+        this.consumptionBatchSize = consumptionBatchSize;
+        this.backgroundBatchSize = backgroundBatchSize;
         this.manualReviewAfter = manualReviewAfter;
         this.publishSuccesses = Counter.builder("onecard_device_outbox_publish_successes_total")
                 .description("Device outbox events persisted as published").register(meterRegistry);
@@ -57,10 +62,21 @@ public class DeviceOutboxRelay {
                 .description("Device outbox events moved to manual review").register(meterRegistry);
     }
 
-    @Scheduled(fixedDelayString = "${onecard.device.outbox.poll-delay-ms:100}")
+    @Scheduled(fixedDelayString = "${onecard.device.outbox.poll-delay-ms:100}",
+            scheduler = "deviceConsumptionOutboxScheduler")
     public void publishPending() {
         Instant now = Instant.now();
-        List<Pending> pending = mapper.pending(batchSize, now);
+        publish(mapper.pendingConsumption(consumptionBatchSize, now), now);
+    }
+
+    @Scheduled(fixedDelayString = "${onecard.device.outbox.background-poll-delay-ms:250}",
+            scheduler = "deviceBackgroundOutboxScheduler")
+    public void publishBackgroundPending() {
+        Instant now = Instant.now();
+        publish(mapper.pendingBackground(backgroundBatchSize, now), now);
+    }
+
+    private void publish(List<Pending> pending, Instant now) {
         for (Pending item : pending) {
             if (!mapper.claim(item, now, CLAIM_SECONDS)) continue;
             try {

@@ -9,12 +9,23 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class DeviceEventInboxMigrationTest {
+
+    @Test
+    void migrationUsesTextTypeSupportedByOceanBaseMySqlMode() throws Exception {
+        try (InputStream migration = getClass().getResourceAsStream("/db/migration/V1__device_event_inbox.sql")) {
+            assertThat(migration).isNotNull();
+            assertThat(new String(migration.readAllBytes(), StandardCharsets.UTF_8))
+                    .doesNotContain("LONGVARCHAR");
+        }
+    }
 
     @Test
     void migratesAccessInboxAndDeduplicatesByMessageIdentityAndDigest() throws Exception {

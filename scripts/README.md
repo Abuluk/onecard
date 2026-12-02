@@ -247,6 +247,21 @@ node terminals/onecard-terminal-common/tools/device-phase5-simulator.mjs
 The simulator does not create registry records or persist credentials. Register
 and activate each terminal through the management workflow before running it.
 
+For the development-only four-site load baseline, the gated TLS integration test
+generates 150 independent test certificates, submits 3,300 synthetic consumption
+events, and reports event latency, JVM CPU/heap/GC/thread data, Hikari activity,
+and pending outbox age. It also adds 2,000 ten-minute-old ACCESS/VERIFICATION
+events, drains consumption first while background events remain pending, then
+drains the background batch through the production relay and mapper state
+transitions using a successful publisher stub. It runs against embedded HTTPS
+and H2, so it does not represent OceanBase or RocketMQ capacity.
+
+```powershell
+$env:DEVICE_LOAD_BASELINE_ENABLED = 'true'
+$env:DEVICE_SIMULATOR_CERTIFICATE_COUNT = '150'
+.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service -am '-Dtest=DeviceProtocolTlsHandshakeTest#recordsFourSiteOneHundredFiftyDeviceConsumptionLoadBaseline' '-Dsurefire.failIfNoSpecifiedTests=false' test
+```
+
 `device-phase5-simulator-smoke.ps1` runs the simulator against the device service's
 embedded HTTPS listener with generated test-only certificates and the H2 test
 database. It repeats the full test by default and writes a redacted count-only

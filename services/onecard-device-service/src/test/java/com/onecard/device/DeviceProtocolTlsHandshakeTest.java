@@ -7,8 +7,18 @@ import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.onecard.device.api.dto.DeviceEventType;
 import com.onecard.device.dto.SetDeviceShadowDTO;
+import com.onecard.device.entity.DeviceOutboxEvent;
+import com.onecard.device.mapper.DeviceOutboxMapper;
+import com.onecard.device.service.DeviceOutboxRelay;
 import com.onecard.device.service.DeviceShadowService;
+import com.zaxxer.hikari.HikariDataSource;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.apache.rocketmq.client.producer.DefaultMQProducer;
+import org.apache.rocketmq.client.producer.SendResult;
+import org.apache.rocketmq.client.producer.SendStatus;
+import org.apache.rocketmq.common.message.Message;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.AfterAll;
@@ -26,6 +36,9 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.IOException;
+import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -40,6 +53,7 @@ import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -49,9 +63,15 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "onecard.device.protocol.enabled=true",
@@ -68,16 +88,24 @@ class DeviceProtocolTlsHandshakeTest {
     private static final TlsMaterial TLS = createTlsMaterial();
 
     private final JdbcTemplate jdbc;
+    private final DeviceOutboxMapper deviceOutboxMapper;
     private final DeviceShadowService shadowService;
+    private final HikariDataSource dataSource;
+    private final MeterRegistry meterRegistry;
 
     @Autowired
-    DeviceProtocolTlsHandshakeTest(JdbcTemplate jdbc, DeviceShadowService shadowService) {
+    DeviceProtocolTlsHandshakeTest(JdbcTemplate jdbc, DeviceOutboxMapper deviceOutboxMapper,
+            DeviceShadowService shadowService, HikariDataSource dataSource, MeterRegistry meterRegistry) {
         this.jdbc = jdbc;
+        this.deviceOutboxMapper = deviceOutboxMapper;
         this.shadowService = shadowService;
+        this.dataSource = dataSource;
+        this.meterRegistry = meterRegistry;
     }
 
     @DynamicPropertySource
     static void tlsProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> "jdbc:h2:mem:device_protocol_tls;MODE=MySQL;DB_CLOSE_DELAY=-1");
         registry.add("onecard.device.protocol.listener.port", () -> TLS.port());
         registry.add("onecard.device.protocol.listener.key-store", () -> TLS.serverKeyStore().toString());
         registry.add("onecard.device.protocol.listener.key-store-password", () -> new String(STORE_PASSWORD));
@@ -196,6 +224,148 @@ class DeviceProtocolTlsHandshakeTest {
         }
     }
 
+    @Test
+    @EnabledIfEnvironmentVariable(named = "DEVICE_LOAD_BASELINE_ENABLED", matches = "true")
+    void recordsFourSiteOneHundredFiftyDeviceConsumptionLoadBaseline() throws Exception {
+        List<SimulatorDevice> devices = TLS.simulatorDevices();
+        assertThat(devices).hasSize(150);
+        String runId = UUID.randomUUID().toString().substring(0, 8);
+        List<String> siteIds = List.of("phase5-load-site-1-" + runId, "phase5-load-site-2-" + runId,
+                "phase5-load-site-3-" + runId, "phase5-load-site-4-" + runId);
+        List<String> tenantIds = new ArrayList<>(150);
+        List<String> terminalIds = new ArrayList<>(150);
+        try {
+            for (int index = 0; index < devices.size(); index++) {
+                String tenantId = siteIds.get(index % siteIds.size());
+                String terminalId = "terminal-" + String.format("%03d", index + 1);
+                tenantIds.add(tenantId);
+                terminalIds.add(terminalId);
+                registerSimulatorDevice(tenantId, terminalId, devices.get(index).certificate());
+            }
+            var operatingSystem = (com.sun.management.OperatingSystemMXBean)
+                    ManagementFactory.getOperatingSystemMXBean();
+            ThreadMXBean threadBean = ManagementFactory.getThreadMXBean();
+            long cpuBefore = operatingSystem.getProcessCpuTime();
+            long heapBefore = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
+            long[] gcBefore = garbageCollectionTotals();
+            AtomicInteger peakActiveConnections = new AtomicInteger();
+            AtomicInteger peakThreadCount = new AtomicInteger(threadBean.getThreadCount());
+            ScheduledExecutorService sampler = Executors.newSingleThreadScheduledExecutor();
+            sampler.scheduleAtFixedRate(() -> {
+                peakActiveConnections.accumulateAndGet(dataSource.getHikariPoolMXBean().getActiveConnections(),
+                        Math::max);
+                peakThreadCount.accumulateAndGet(threadBean.getThreadCount(), Math::max);
+            }, 0, 25, TimeUnit.MILLISECONDS);
+            SimulatorRun run;
+            try {
+                run = runSimulator(tenantIds, terminalIds, "CONSUMPTION", 2, false, 0, 22, true);
+            } finally {
+                sampler.shutdownNow();
+                sampler.awaitTermination(5, TimeUnit.SECONDS);
+            }
+            JsonNode summary = run.summary();
+            assertThat(summary.path("terminalCount").asInt()).isEqualTo(150);
+            assertThat(summary.path("eventCount").asInt()).isEqualTo(3300);
+            assertThat(summary.path("acceptedEvents").asInt()).isEqualTo(3300);
+            assertThat(summary.path("elapsedMs").asDouble()).isLessThanOrEqualTo(60_000);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox WHERE tenant_id IN (?, ?, ?, ?)",
+                    Integer.class, siteIds.toArray())).isEqualTo(3300);
+            seedBackgroundOutbox(tenantIds, terminalIds, 1000);
+            java.sql.Timestamp oldestPending = jdbc.queryForObject("SELECT MIN(create_time) FROM device_outbox "
+                    + "WHERE delivery_status = 'PENDING' AND tenant_id IN (?, ?, ?, ?)",
+                    java.sql.Timestamp.class, siteIds.toArray());
+            long[] gcAfter = garbageCollectionTotals();
+            Map<String, Object> report = new java.util.LinkedHashMap<>();
+            report.put("sites", 4);
+            report.put("terminals", 150);
+            report.put("workload", summary);
+            report.put("processCpuTimeDeltaNanos", operatingSystem.getProcessCpuTime() - cpuBefore);
+            report.put("availableProcessors", operatingSystem.getAvailableProcessors());
+            report.put("heapUsedBeforeBytes", heapBefore);
+            report.put("heapUsedAfterBytes", ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed());
+            report.put("gcCollectionCountDelta", gcAfter[0] - gcBefore[0]);
+            report.put("gcCollectionTimeDeltaMs", gcAfter[1] - gcBefore[1]);
+            report.put("peakJvmThreadCount", peakThreadCount.get());
+            report.put("hikariMaximumPoolSize", dataSource.getMaximumPoolSize());
+            report.put("peakHikariActiveConnections", peakActiveConnections.get());
+            report.put("consumptionOutboxEvents", 3300);
+            report.put("backgroundOutboxEvents", 2000);
+            report.put("pendingOutboxEvents", 5300);
+            report.put("oldestPendingAgeMs", Duration.between(oldestPending.toInstant(), Instant.now()).toMillis());
+            long recoveryStartedAt = System.nanoTime();
+            int pendingConsumption = pendingOutboxCount("CONSUMPTION");
+            DefaultMQProducer producer = mock(DefaultMQProducer.class);
+            SendResult sendResult = mock(SendResult.class);
+            when(sendResult.getSendStatus()).thenReturn(SendStatus.SEND_OK);
+            when(producer.send(any(Message.class))).thenReturn(sendResult);
+            DeviceOutboxRelay relay = new DeviceOutboxRelay(deviceOutboxMapper, producer,
+                    "onecard-device-consumption", "onecard-device-access", "onecard-device-verification",
+                    100, 25, 20, 100, 250, meterRegistry);
+            int batches = 0;
+            while (pendingConsumption > 0 && batches < 1000) {
+                relay.publishPending();
+                batches++;
+                pendingConsumption = pendingOutboxCount("CONSUMPTION");
+            }
+            assertThat(pendingConsumption).isZero();
+            int pendingBackground = jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox "
+                    + "WHERE delivery_status = 'PENDING' AND event_type IN ('ACCESS', 'VERIFICATION')",
+                    Integer.class);
+            assertThat(pendingBackground).isEqualTo(2000);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox WHERE tenant_id IN (?, ?, ?, ?) "
+                    + "AND delivery_status = 'PUBLISHED' AND event_type = 'CONSUMPTION'", Integer.class,
+                    siteIds.toArray())).isEqualTo(3300);
+            report.put("mockConsumptionRecoveryDrainMs", (System.nanoTime() - recoveryStartedAt) / 1_000_000);
+
+            recoveryStartedAt = System.nanoTime();
+            batches = 0;
+            while (pendingBackground > 0 && batches < 1000) {
+                relay.publishBackgroundPending();
+                batches++;
+                pendingBackground = jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox "
+                        + "WHERE delivery_status = 'PENDING' AND event_type IN ('ACCESS', 'VERIFICATION')",
+                        Integer.class);
+            }
+            assertThat(pendingBackground).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox WHERE tenant_id IN (?, ?, ?, ?) "
+                    + "AND delivery_status = 'PUBLISHED' AND event_type IN ('ACCESS', 'VERIFICATION')",
+                    Integer.class, siteIds.toArray())).isEqualTo(2000);
+            report.put("mockBackgroundRecoveryDrainMs", (System.nanoTime() - recoveryStartedAt) / 1_000_000);
+            report.put("remainingPendingOutboxEvents", pendingConsumption + pendingBackground);
+            System.out.println("DEVICE_PHASE5_LOAD_REPORT=" + JsonMapper.builder().build().writeValueAsString(report));
+        } finally {
+            siteIds.forEach(this::cleanupSimulatorTenant);
+        }
+    }
+
+    private void seedBackgroundOutbox(List<String> tenantIds, List<String> terminalIds, int eventsPerType) {
+        Instant createdAt = Instant.now().minusSeconds(600);
+        for (int eventIndex = 0; eventIndex < eventsPerType; eventIndex++) {
+            int deviceIndex = eventIndex % terminalIds.size();
+            for (DeviceEventType eventType : List.of(DeviceEventType.ACCESS, DeviceEventType.VERIFICATION)) {
+                DeviceOutboxEvent event = new DeviceOutboxEvent(UUID.randomUUID(), tenantIds.get(deviceIndex),
+                        terminalIds.get(deviceIndex), UUID.randomUUID(), 10_000L + eventIndex, eventType, 1,
+                        "{\"baseline\":true}", createdAt);
+                deviceOutboxMapper.insert(event, createdAt);
+            }
+        }
+    }
+
+    private int pendingOutboxCount(String eventType) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox WHERE delivery_status = 'PENDING' "
+                + "AND event_type = ?", Integer.class, eventType);
+    }
+
+    private static long[] garbageCollectionTotals() {
+        long count = 0;
+        long time = 0;
+        for (GarbageCollectorMXBean collector : ManagementFactory.getGarbageCollectorMXBeans()) {
+            if (collector.getCollectionCount() >= 0) count += collector.getCollectionCount();
+            if (collector.getCollectionTime() >= 0) time += collector.getCollectionTime();
+        }
+        return new long[]{count, time};
+    }
+
     private void registerSimulatorDevice(String tenantId, String terminalId, X509Certificate certificate)
             throws Exception {
         String fingerprint = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
@@ -232,6 +402,13 @@ class DeviceProtocolTlsHandshakeTest {
     private Map<String, Map<String, JsonNode>> runSimulator(String tenantId, List<String> terminalIds,
             String eventType, long firstBusinessSequence, boolean invalidSignature, int clockOffsetSeconds)
             throws Exception {
+        return runSimulator(java.util.Collections.nCopies(terminalIds.size(), tenantId), terminalIds, eventType,
+                firstBusinessSequence, invalidSignature, clockOffsetSeconds, 1, false).responses();
+    }
+
+    private SimulatorRun runSimulator(List<String> tenantIds, List<String> terminalIds, String eventType,
+            long firstBusinessSequence, boolean invalidSignature, int clockOffsetSeconds, int eventCount,
+            boolean eventOnly) throws Exception {
         Path repositoryRoot = Path.of(System.getProperty("user.dir")).getParent().getParent();
         Path simulator = repositoryRoot.resolve("terminals/onecard-terminal-common/tools/device-phase5-simulator.mjs");
         Path output = TLS.directory().resolve("simulator-" + eventType + "-" + clockOffsetSeconds + ".log");
@@ -243,7 +420,8 @@ class DeviceProtocolTlsHandshakeTest {
         List<String> privateKeyFiles = new ArrayList<>();
         for (SimulatorDevice device : devices) privateKeyFiles.add(device.privateKeyFile().toString());
         environment.put("BASE_URL", "https://localhost:" + TLS.port());
-        environment.put("TENANT_ID", tenantId);
+        environment.put("TENANT_ID", tenantIds.getFirst());
+        environment.put("TERMINAL_TENANT_IDS", String.join(",", tenantIds));
         environment.put("TERMINAL_IDS", String.join(",", terminalIds));
         environment.put("DEVICE_CERT_FILES", String.join(",", devices.stream()
                 .map(device -> device.certificateFile().toString()).toList()));
@@ -252,6 +430,12 @@ class DeviceProtocolTlsHandshakeTest {
         environment.put("SIMULATOR_FIRST_BUSINESS_SEQ_NO", Long.toString(firstBusinessSequence));
         environment.put("SIMULATOR_INVALID_SIGNATURE", Boolean.toString(invalidSignature));
         environment.put("SIMULATOR_CLOCK_OFFSET_SECONDS", Integer.toString(clockOffsetSeconds));
+        environment.put("SIMULATOR_EVENT_COUNT", Integer.toString(eventCount));
+        environment.put("SIMULATOR_EVENT_ONLY", Boolean.toString(eventOnly));
+        if (eventOnly) {
+            environment.put("SIMULATOR_DUPLICATES", "false");
+            environment.put("SIMULATOR_STALE", "false");
+        }
         environment.put("EVENT_TYPE", eventType);
 
         Process process = processBuilder.start();
@@ -264,10 +448,15 @@ class DeviceProtocolTlsHandshakeTest {
 
         JsonMapper jsonMapper = JsonMapper.builder().build();
         Map<String, Map<String, JsonNode>> responses = new HashMap<>();
+        JsonNode summary = null;
         Set<String> responseNames = Set.of("activation", "heartbeat", "event", "shadowReport", "duplicate",
                 "delayedHeartbeat", "staleHeartbeat", "commands", "acknowledgement");
         for (String line : processOutput.lines().toList()) {
             JsonNode result = jsonMapper.readTree(line);
+            if ("load-summary".equals(result.path("type").asText())) {
+                summary = result;
+                continue;
+            }
             String terminalId = result.path("terminalId").asText();
             for (String responseName : responseNames) {
                 if (result.has(responseName)) {
@@ -277,7 +466,10 @@ class DeviceProtocolTlsHandshakeTest {
                 }
             }
         }
-        return responses;
+        return new SimulatorRun(responses, summary);
+    }
+
+    private record SimulatorRun(Map<String, Map<String, JsonNode>> responses, JsonNode summary) {
     }
 
     private void assertSimulatorRun(Map<String, Map<String, JsonNode>> results, List<String> terminalIds,
@@ -419,7 +611,12 @@ class DeviceProtocolTlsHandshakeTest {
             importCertificate(serverTrustStore, "server", serverCertificate);
             importCertificate(serverTrustStore, "device", deviceCertificate);
             importCertificate(deviceTrustStore, "server", serverCertificate);
-            for (int index = 1; index <= 3; index++) {
+            int simulatorDeviceCount = Integer.parseInt(System.getenv()
+                    .getOrDefault("DEVICE_SIMULATOR_CERTIFICATE_COUNT", "3"));
+            if (simulatorDeviceCount < 3 || simulatorDeviceCount > 1000) {
+                throw new IllegalArgumentException("DEVICE_SIMULATOR_CERTIFICATE_COUNT must be between 3 and 1000");
+            }
+            for (int index = 1; index <= simulatorDeviceCount; index++) {
                 String alias = "simulator-device-" + index;
                 Path simulatorKeyStore = directory.resolve(alias + ".p12");
                 Path simulatorCertificate = directory.resolve(alias + ".crt");

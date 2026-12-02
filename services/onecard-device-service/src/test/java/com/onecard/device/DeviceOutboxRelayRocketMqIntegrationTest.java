@@ -92,7 +92,7 @@ class DeviceOutboxRelayRocketMqIntegrationTest {
 
             waitForMarker(coordinationDirectory, "broker-stopped", 90);
             DeviceOutboxRelay relay = new DeviceOutboxRelay(outboxMapper, producer, topic, topic, topic,
-                    10, 20, 100, meterRegistry);
+                    10, 3, 20, 100, 250, meterRegistry);
             relay.publishPending();
 
             assertThat(jdbc.queryForObject("SELECT delivery_status FROM device_outbox WHERE event_id = ?",

@@ -7,7 +7,7 @@ CREATE TABLE device_event_inbox (
     schema_version INT NOT NULL,
     payload_digest CHAR(64) NOT NULL,
     event_digest CHAR(64) NOT NULL,
-    payload_json LONGVARCHAR NOT NULL,
+    payload_json LONGTEXT NOT NULL,
     issued_at TIMESTAMP(6) NOT NULL,
     occurred_at TIMESTAMP(6) NOT NULL,
     accepted_at TIMESTAMP(6) NOT NULL,

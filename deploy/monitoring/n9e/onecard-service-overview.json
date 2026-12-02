@@ -64,6 +64,26 @@
         "transformations": [{"id": "organize", "options": {}}],
         "links": [],
         "maxPerRow": 2
+      },
+      {
+        "id": "7e809d8f-33c9-47f6-b63a-b5bda2977e7d",
+        "name": "Device consumption DLQ replay outcomes",
+        "type": "timeseries",
+        "version": "3.0.0",
+        "datasourceCate": "prometheus",
+        "datasourceValue": "${datasource}",
+        "layout": {"i": "7e809d8f-33c9-47f6-b63a-b5bda2977e7d", "x": 0, "y": 12, "w": 24, "h": 8, "isResizable": true},
+        "custom": {"drawStyle": "lines", "fillOpacity": 0.2, "lineInterpolation": "linear", "lineWidth": 2, "scaleDistribution": {"type": "linear"}, "spanNulls": false, "stack": "off"},
+        "options": {
+          "legend": {"displayMode": "list"},
+          "standardOptions": {},
+          "thresholds": {"steps": [{"color": "#634CD9", "type": "base", "value": null}]},
+          "tooltip": {"mode": "all", "sort": "none"}
+        },
+        "targets": [{"expr": "sum by (application, result) (rate(onecard_transaction_device_consumption_dlq_replays_total{application=~\"$application\"}[5m]))", "legend": "{{application}} {{result}}", "refId": "A"}],
+        "transformations": [{"id": "organize", "options": {}}],
+        "links": [],
+        "maxPerRow": 2
       }
     ],
     "var": [

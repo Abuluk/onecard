@@ -4,6 +4,7 @@ import com.onecard.device.service.DeviceOutboxRelay;
 import com.onecard.common.messaging.RocketMqClientSecurity;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -14,6 +15,22 @@ import java.nio.file.Path;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "onecard.device.outbox.enabled", havingValue = "true")
 public class DeviceOutboxConfiguration {
+
+    @Bean(name = "deviceConsumptionOutboxScheduler")
+    ThreadPoolTaskScheduler deviceConsumptionOutboxScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("device-outbox-consumption-");
+        return scheduler;
+    }
+
+    @Bean(name = "deviceBackgroundOutboxScheduler")
+    ThreadPoolTaskScheduler deviceBackgroundOutboxScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("device-outbox-background-");
+        return scheduler;
+    }
 
     @Bean(initMethod = "start", destroyMethod = "shutdown")
     DefaultMQProducer deviceOutboxProducer(@Value("${onecard.device.outbox.namesrv-addr}") String namesrvAddr,
@@ -34,11 +51,14 @@ public class DeviceOutboxConfiguration {
             @Value("${onecard.device.outbox.consumption-topic:onecard-device-consumption}") String consumptionTopic,
             @Value("${onecard.device.outbox.access-topic:onecard-device-access}") String accessTopic,
             @Value("${onecard.device.outbox.verification-topic:onecard-device-verification}") String verificationTopic,
-            @Value("${onecard.device.outbox.batch-size:100}") int batchSize,
+            @Value("${onecard.device.outbox.batch-size:100}") int consumptionBatchSize,
+            @Value("${onecard.device.outbox.background-batch-size:25}") int backgroundBatchSize,
             @Value("${onecard.device.outbox.manual-review-after:20}") int manualReviewAfter,
-            @Value("${onecard.device.outbox.poll-delay-ms:100}") long pollDelayMs,
+            @Value("${onecard.device.outbox.poll-delay-ms:100}") long consumptionPollDelayMs,
+            @Value("${onecard.device.outbox.background-poll-delay-ms:250}") long backgroundPollDelayMs,
             MeterRegistry meterRegistry) {
-        return new DeviceOutboxRelay(mapper, producer, consumptionTopic, accessTopic, verificationTopic, batchSize,
-                manualReviewAfter, pollDelayMs, meterRegistry);
+        return new DeviceOutboxRelay(mapper, producer, consumptionTopic, accessTopic, verificationTopic,
+                consumptionBatchSize, backgroundBatchSize, manualReviewAfter, consumptionPollDelayMs,
+                backgroundPollDelayMs, meterRegistry);
     }
 }

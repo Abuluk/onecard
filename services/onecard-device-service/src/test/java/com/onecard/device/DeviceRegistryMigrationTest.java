@@ -1,17 +1,37 @@
 package com.onecard.device;
 
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DeviceRegistryMigrationTest {
+
+    @Test
+    void payloadMigrationsUseTextTypesSupportedByOceanBaseMySqlMode() throws Exception {
+        for (String fileName : List.of("V1__device_registry.sql", "V2__device_commands.sql",
+                "V5__device_shadow.sql", "V6__device_outbox.sql", "V7__device_shadow_reports.sql")) {
+            try (InputStream migration = getClass().getResourceAsStream("/db/migration/" + fileName)) {
+                assertThat(migration).isNotNull();
+                assertThat(new String(migration.readAllBytes(), StandardCharsets.UTF_8))
+                        .as(fileName)
+                        .doesNotContain("LONGVARCHAR");
+            }
+        }
+    }
 
     @Test
     void createsRegistryAndCommandSchemaWithTenantAndCertificateUniqueness() {
@@ -21,7 +41,7 @@ class DeviceRegistryMigrationTest {
         try {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
             flyway.migrate();
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("13");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("14");
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
             String fingerprint = "a".repeat(64);
@@ -72,6 +92,48 @@ class DeviceRegistryMigrationTest {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.indexes "
                     + "WHERE table_name = 'DEVICE_OUTBOX' AND index_name = 'IDX_DEVICE_OUTBOX_STATUS_CREATED'",
                     Integer.class)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.indexes "
+                    + "WHERE table_name = 'DEVICE_OUTBOX' AND index_name = 'IDX_DEVICE_OUTBOX_PRIORITY_DELIVERY'",
+                    Integer.class)).isEqualTo(1);
+        } finally {
+            dataSource.destroy();
+        }
+    }
+
+    @Test
+    void repairsFailedMigrationAndContinuesFromLastSuccessfulVersion(@TempDir Path migrationDirectory) throws Exception {
+        String database = "device_registry_recovery_" + UUID.randomUUID().toString().replace("-", "");
+        SingleConnectionDataSource dataSource = new SingleConnectionDataSource(
+                "jdbc:h2:mem:" + database + ";MODE=MySQL", "sa", "", true);
+        Path firstMigration = migrationDirectory.resolve("V1__create_migration_probe.sql");
+        Path failedMigration = migrationDirectory.resolve("V2__add_recovered_column.sql");
+        Files.writeString(firstMigration, "CREATE TABLE migration_probe (id INT PRIMARY KEY)");
+        Files.writeString(failedMigration, "ALTER TABLE missing_migration_probe ADD COLUMN recovered INT");
+        String location = "filesystem:" + migrationDirectory.toAbsolutePath().toString().replace("\\", "/");
+
+        try {
+            Flyway flyway = Flyway.configure().dataSource(dataSource).locations(location).load();
+            assertThatThrownBy(flyway::migrate).isInstanceOf(FlywayException.class);
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("2");
+            assertThat(flyway.info().all())
+                    .filteredOn(migration -> "2".equals(migration.getVersion().getVersion()))
+                    .singleElement()
+                    .extracting(migration -> migration.getState().name())
+                    .isEqualTo("FAILED");
+
+            Files.writeString(failedMigration, "ALTER TABLE migration_probe ADD COLUMN recovered INT");
+            flyway.repair();
+
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("1");
+            assertThat(flyway.info().all())
+                    .filteredOn(migration -> "2".equals(migration.getVersion().getVersion())
+                            && migration.getState().name().contains("FAILED"))
+                    .isEmpty();
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
+            JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns "
+                    + "WHERE table_name = 'MIGRATION_PROBE' AND column_name = 'RECOVERED'", Integer.class))
+                    .isEqualTo(1);
         } finally {
             dataSource.destroy();
         }

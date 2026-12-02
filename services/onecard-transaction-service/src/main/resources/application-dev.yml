@@ -66,6 +66,14 @@ onecard:
       consumer-group: ${TRANSACTION_DEVICE_CONSUMER_GROUP:onecard-transaction-device-consumption}
       topic: ${TRANSACTION_DEVICE_CONSUMER_TOPIC:onecard-device-consumption}
       max-reconsume-times: ${TRANSACTION_DEVICE_CONSUMER_MAX_RECONSUME_TIMES:16}
+      dlq-replay:
+        enabled: ${TRANSACTION_DEVICE_DLQ_REPLAY_ENABLED:false}
+        namesrv-addr: ${TRANSACTION_DEVICE_DLQ_REPLAY_NAMESRV_ADDR:${TRANSACTION_ROCKETMQ_NAMESRV_ADDR:onecard-rocketmq-namesrv:9876}}
+        allowed-clients: ${TRANSACTION_DEVICE_DLQ_REPLAY_ALLOWED_CLIENTS:}
+        producer-group: ${TRANSACTION_DEVICE_DLQ_REPLAY_PRODUCER_GROUP:onecard-transaction-device-consumption-dlq-replay}
+        access-key-file: ${TRANSACTION_DEVICE_DLQ_REPLAY_ACCESS_KEY_FILE:/run/secrets/rocketmq/dlq-replay-access-key}
+        secret-key-file: ${TRANSACTION_DEVICE_DLQ_REPLAY_SECRET_KEY_FILE:/run/secrets/rocketmq/dlq-replay-secret-key}
+        tls-config-file: ${TRANSACTION_DEVICE_DLQ_REPLAY_TLS_CONFIG_FILE:${ONECARD_MESSAGING_ROCKETMQ_TLS_CONFIG_FILE:/run/secrets/rocketmq/client-tls.properties}}
     credit:
       allowed-clients: ${TRANSACTION_CREDIT_ALLOWED_CLIENTS:onecard-payment-adapter-to-transaction}
     recovery:

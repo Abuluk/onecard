@@ -2,9 +2,14 @@ package com.onecard.transaction;
 
 import com.onecard.account.api.dto.DebitFundsDTO;
 import com.onecard.transaction.mapper.DeviceConsumptionInboxMapper;
+import com.onecard.transaction.mapper.DeviceConsumptionDlqReplayMapper;
 import com.onecard.transaction.service.DeviceConsumptionEventHandler;
+import com.onecard.transaction.service.DeviceConsumptionDlqReplayService;
 import com.onecard.transaction.service.DeviceConsumptionMessageListener;
+import com.onecard.transaction.service.RocketMqDeviceConsumptionDeadLetterReader;
+import com.onecard.transaction.vo.DeviceConsumptionDlqReplayVO;
 import com.onecard.transaction.service.TransactionDebitService;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
 import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
 import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
@@ -52,7 +57,10 @@ class DeviceConsumptionRocketMqIntegrationTest {
         String topic = requiredEnvironment("TRANSACTION_DEVICE_ROCKETMQ_TEST_TOPIC");
         UUID messageId = UUID.randomUUID();
         String operationId = "phase5-school:" + "terminal-consumer:" + messageId;
+        UUID poisonMessageId = UUID.randomUUID();
+        String poisonOperationId = "phase5-school:terminal-consumer:" + poisonMessageId;
         byte[] body = event(messageId);
+        byte[] poisonBody = event(poisonMessageId);
         String databaseName = "transaction_device_mq_it_" + UUID.randomUUID().toString().replace("-", "");
         SingleConnectionDataSource dataSource = new SingleConnectionDataSource(
                 "jdbc:h2:mem:" + databaseName + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "", true);
@@ -62,14 +70,24 @@ class DeviceConsumptionRocketMqIntegrationTest {
             if (migration == null) throw new IllegalStateException("V10 device inbox migration was not found");
             Files.copy(migration, migrationFile);
         }
+        Path replayMigrationFile = migrationDirectory.resolve("V11__device_consumption_dlq_replay.sql");
+        try (InputStream migration = getClass().getResourceAsStream("/db/migration/V11__device_consumption_dlq_replay.sql")) {
+            if (migration == null) throw new IllegalStateException("V11 DLQ replay migration was not found");
+            Files.copy(migration, replayMigrationFile);
+        }
         String migrationLocation = "filesystem:" + migrationDirectory.toAbsolutePath().toString().replace("\\", "/");
         Flyway.configure().dataSource(dataSource).locations(migrationLocation).load().migrate();
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         DeviceConsumptionInboxMapper inboxMapper = new DeviceConsumptionInboxMapper(jdbc);
         TransactionDebitService transactionService = Mockito.mock(TransactionDebitService.class);
         AtomicInteger debitAttempts = new AtomicInteger();
+        AtomicInteger poisonAttempts = new AtomicInteger();
         doAnswer(invocation -> {
-            if (debitAttempts.incrementAndGet() == 1) {
+            DebitFundsDTO debit = invocation.getArgument(0);
+            if (poisonOperationId.equals(debit.operationId()) && poisonAttempts.incrementAndGet() <= 2) {
+                throw new IllegalStateException("synthetic poison event failure");
+            }
+            if (operationId.equals(debit.operationId()) && debitAttempts.incrementAndGet() == 1) {
                 throw new IllegalStateException("synthetic downstream failure");
             }
             return null;
@@ -144,18 +162,59 @@ class DeviceConsumptionRocketMqIntegrationTest {
             assertThat(debitRequest.getAllValues()).extracting(DebitFundsDTO::operationId)
                     .containsExactly(operationId, operationId);
 
-            UUID poisonMessageId = UUID.randomUUID();
-            byte[] poisonBody = "invalid-consumption-payload".getBytes(StandardCharsets.UTF_8);
             producer.send(message(topic, poisonMessageId, poisonBody));
             MessageExt deadLetter = deadLetterMessages.poll(90, TimeUnit.SECONDS);
             assertThat(deadLetter).isNotNull();
             assertThat(deadLetter.getKeys()).isEqualTo(poisonMessageId.toString());
             assertThat(deadLetter.getBody()).isEqualTo(poisonBody);
+
+            var queriedDeadLetter = new RocketMqDeviceConsumptionDeadLetterReader(producer, consumerGroup, topic)
+                    .find(poisonMessageId);
+            assertThat(queriedDeadLetter).isPresent();
+            assertThat(queriedDeadLetter.orElseThrow().messageKey()).isEqualTo(poisonMessageId.toString());
+            assertThat(queriedDeadLetter.orElseThrow().retryTopic()).isEqualTo(topic);
+            assertThat(queriedDeadLetter.orElseThrow().body()).isEqualTo(poisonBody);
+
+            DeviceConsumptionDlqReplayMapper replayMapper = new DeviceConsumptionDlqReplayMapper(jdbc);
+            DeviceConsumptionDlqReplayService replayService = new DeviceConsumptionDlqReplayService(
+                    new RocketMqDeviceConsumptionDeadLetterReader(producer, consumerGroup, topic), replayMapper,
+                    handler, java.time.Clock.systemUTC(), new SimpleMeterRegistry());
+            DeviceConsumptionDlqReplayVO replay = replayService.replay(poisonMessageId,
+                    "dlq-replay-key-" + UUID.randomUUID(), "integration-operator");
+            assertThat(replay.replayStatus()).isEqualTo("REPLAYED");
+            assertThat(jdbc.queryForObject("SELECT processing_status FROM device_consumption_inbox "
+                    + "WHERE message_id = ?", String.class, poisonMessageId.toString())).isEqualTo("PROCESSED");
+            assertThat(jdbc.queryForObject("SELECT attempts FROM device_consumption_inbox WHERE message_id = ?",
+                    Integer.class, poisonMessageId.toString())).isEqualTo(2);
+            assertThat(poisonAttempts.get()).isEqualTo(3);
+
+            String replayIdempotencyKey = "dlq-replay-key-" + UUID.randomUUID();
+            DeviceConsumptionDlqReplayVO duplicateReplay = replayService.replay(poisonMessageId,
+                    replayIdempotencyKey, "integration-operator");
+            assertThat(duplicateReplay.replayStatus()).isEqualTo("DUPLICATE");
+            assertThat(poisonAttempts.get()).isEqualTo(3);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_consumption_dlq_replay_operation "
+                    + "WHERE message_id = ?", Integer.class, poisonMessageId.toString())).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_consumption_dlq_replay_operation "
+                    + "WHERE message_id = ? AND actor_client_id = ? AND replay_status = 'REPLAYED'",
+                    Integer.class, poisonMessageId.toString(), "integration-operator")).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_consumption_dlq_replay_operation "
+                    + "WHERE message_id = ? AND source_topic = ? AND payload_digest = ?",
+                    Integer.class, poisonMessageId.toString(), topic, sha256(poisonBody))).isEqualTo(2);
+
+            ArgumentCaptor<DebitFundsDTO> allDebitRequests = ArgumentCaptor.forClass(DebitFundsDTO.class);
+            verify(transactionService, times(5)).submit(allDebitRequests.capture());
+            assertThat(allDebitRequests.getAllValues()).extracting(DebitFundsDTO::operationId)
+                    .containsExactly(operationId, operationId, poisonOperationId, poisonOperationId,
+                            poisonOperationId);
         } finally {
             if (deadLetterConsumerStarted) deadLetterConsumer.shutdown();
             if (consumerStarted) consumer.shutdown();
             if (producerStarted) producer.shutdown();
             jdbc.update("DELETE FROM device_consumption_inbox WHERE message_id = ?", messageId.toString());
+            jdbc.update("DELETE FROM device_consumption_inbox WHERE message_id = ?", poisonMessageId.toString());
+            jdbc.update("DELETE FROM device_consumption_dlq_replay_operation WHERE message_id = ?",
+                    poisonMessageId.toString());
             dataSource.destroy();
         }
     }
@@ -178,8 +237,11 @@ class DeviceConsumptionRocketMqIntegrationTest {
     }
 
     private static String sha256(String value) throws Exception {
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                .digest(value.getBytes(StandardCharsets.UTF_8)));
+        return sha256(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String sha256(byte[] value) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
     }
 
     private static String requiredEnvironment(String name) {

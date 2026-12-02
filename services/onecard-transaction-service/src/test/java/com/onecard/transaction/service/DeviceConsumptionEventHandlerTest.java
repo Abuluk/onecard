@@ -1,5 +1,6 @@
 package com.onecard.transaction.service;
 
+import com.onecard.common.exception.BizException;
 import com.onecard.transaction.mapper.DeviceConsumptionInboxMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -101,6 +102,17 @@ class DeviceConsumptionEventHandlerTest {
         assertThatThrownBy(() -> handler.handle(body.getBytes(StandardCharsets.UTF_8)))
                 .hasMessageContaining("payload digest");
         verify(inboxMapper, never()).claim(any(), any(), any(), anyLong(), any(), any(), any());
+    }
+
+    @Test
+    void rejectsAnEventLargerThanTheDeviceProtocolLimit() {
+        byte[] oversizedEvent = new byte[256 * 1024 + 1];
+
+        assertThatThrownBy(() -> handler.handle(oversizedEvent))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("256 KiB");
+        verify(inboxMapper, never()).claim(any(), any(), any(), anyLong(), any(), any(), any());
+        verify(transactionService, never()).submit(any());
     }
 
     private static String event(String payload) {

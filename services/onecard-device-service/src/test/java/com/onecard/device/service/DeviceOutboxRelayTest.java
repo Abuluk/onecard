@@ -18,6 +18,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.scheduling.annotation.Scheduled;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -29,6 +30,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -60,7 +62,11 @@ class DeviceOutboxRelayTest {
     void publishesToTheEventTypeTopicWithStableMessageMetadata(DeviceEventType eventType) throws Exception {
         DeviceOutboxEvent event = event(eventType);
         Pending pending = new Pending(event, 0);
-        when(mapper.pending(eq(10), any(Instant.class))).thenReturn(List.of(pending));
+        if (eventType == DeviceEventType.CONSUMPTION) {
+            when(mapper.pendingConsumption(eq(10), any(Instant.class))).thenReturn(List.of(pending));
+        } else {
+            when(mapper.pendingBackground(eq(3), any(Instant.class))).thenReturn(List.of(pending));
+        }
         when(mapper.claim(eq(pending), any(Instant.class), eq(60))).thenReturn(true);
         SendResult sendResult = mock(SendResult.class);
         when(sendResult.getSendStatus()).thenReturn(SendStatus.SEND_OK);
@@ -68,7 +74,7 @@ class DeviceOutboxRelayTest {
         when(mapper.published(eq(pending), any(Instant.class))).thenReturn(true);
         DeviceOutboxRelay relay = relay(10);
 
-        relay.publishPending();
+        publish(relay, eventType);
 
         ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
         verify(producer).send(sent.capture());
@@ -88,7 +94,7 @@ class DeviceOutboxRelayTest {
     @Test
     void schedulesRetryAndPreservesPendingStateWhenBrokerPublishFails() throws Exception {
         Pending pending = new Pending(event(DeviceEventType.CONSUMPTION), 0);
-        when(mapper.pending(eq(10), any(Instant.class))).thenReturn(List.of(pending));
+        when(mapper.pendingConsumption(eq(10), any(Instant.class))).thenReturn(List.of(pending));
         when(mapper.claim(eq(pending), any(Instant.class), eq(60))).thenReturn(true);
         doThrow(new IllegalStateException("broker offline")).when(producer).send(any(Message.class));
         when(mapper.failed(eq(pending), any(Instant.class), eq(1), eq("PENDING"), eq("IllegalStateException")))
@@ -105,13 +111,13 @@ class DeviceOutboxRelayTest {
     @Test
     void movesRetryExhaustedEventToManualReview() throws Exception {
         Pending pending = new Pending(event(DeviceEventType.ACCESS), 1);
-        when(mapper.pending(eq(10), any(Instant.class))).thenReturn(List.of(pending));
+        when(mapper.pendingBackground(eq(3), any(Instant.class))).thenReturn(List.of(pending));
         when(mapper.claim(eq(pending), any(Instant.class), eq(60))).thenReturn(true);
         doThrow(new IllegalStateException("broker offline")).when(producer).send(any(Message.class));
         when(mapper.failed(eq(pending), any(Instant.class), eq(2), eq("MANUAL_REVIEW"), eq("IllegalStateException")))
                 .thenReturn(true);
 
-        relay(2).publishPending();
+        relay(2).publishBackgroundPending();
 
         verify(mapper).failed(eq(pending), any(Instant.class), eq(2), eq("MANUAL_REVIEW"), eq("IllegalStateException"));
         assertThat(meterRegistry.get("onecard_device_outbox_publish_failures_total").counter().count()).isEqualTo(1);
@@ -119,9 +125,57 @@ class DeviceOutboxRelayTest {
         assertThat(meterRegistry.get("onecard_device_outbox_manual_review_total").counter().count()).isEqualTo(1);
     }
 
+    @Test
+    void pollsConsumptionAndBackgroundEventsThroughSeparateBatches() throws Exception {
+        Pending consumption = new Pending(event(DeviceEventType.CONSUMPTION), 0);
+        Pending access = new Pending(event(DeviceEventType.ACCESS), 0);
+        when(mapper.pendingConsumption(eq(10), any(Instant.class))).thenReturn(List.of(consumption));
+        when(mapper.pendingBackground(eq(3), any(Instant.class))).thenReturn(List.of(access));
+        when(mapper.claim(any(Pending.class), any(Instant.class), eq(60))).thenReturn(true);
+        when(mapper.published(any(Pending.class), any(Instant.class))).thenReturn(true);
+        SendResult sendResult = mock(SendResult.class);
+        when(sendResult.getSendStatus()).thenReturn(SendStatus.SEND_OK);
+        when(producer.send(any(Message.class))).thenReturn(sendResult);
+        DeviceOutboxRelay relay = relay(10, 3);
+
+        relay.publishPending();
+        relay.publishBackgroundPending();
+
+        verify(mapper).pendingConsumption(eq(10), any(Instant.class));
+        verify(mapper).pendingBackground(eq(3), any(Instant.class));
+        ArgumentCaptor<Message> sent = ArgumentCaptor.forClass(Message.class);
+        verify(producer, times(2)).send(sent.capture());
+        assertThat(sent.getAllValues()).extracting(Message::getTopic)
+                .containsExactly("device-consumption", "device-access");
+    }
+
+    @Test
+    void schedulesConsumptionAndBackgroundBatchesOnSeparateSchedulers() throws Exception {
+        Scheduled consumptionSchedule = DeviceOutboxRelay.class.getMethod("publishPending")
+                .getAnnotation(Scheduled.class);
+        Scheduled backgroundSchedule = DeviceOutboxRelay.class.getMethod("publishBackgroundPending")
+                .getAnnotation(Scheduled.class);
+
+        assertThat(consumptionSchedule.scheduler()).isEqualTo("deviceConsumptionOutboxScheduler");
+        assertThat(backgroundSchedule.scheduler()).isEqualTo("deviceBackgroundOutboxScheduler");
+    }
+
     private DeviceOutboxRelay relay(int manualReviewAfter) {
         return new DeviceOutboxRelay(mapper, producer, "device-consumption", "device-access",
-                "device-verification", 10, manualReviewAfter, 100, meterRegistry);
+                "device-verification", 10, 3, manualReviewAfter, 100, 250, meterRegistry);
+    }
+
+    private DeviceOutboxRelay relay(int consumptionBatchSize, int backgroundBatchSize) {
+        return new DeviceOutboxRelay(mapper, producer, "device-consumption", "device-access",
+                "device-verification", consumptionBatchSize, backgroundBatchSize, 20, 100, 250, meterRegistry);
+    }
+
+    private static void publish(DeviceOutboxRelay relay, DeviceEventType eventType) {
+        if (eventType == DeviceEventType.CONSUMPTION) {
+            relay.publishPending();
+        } else {
+            relay.publishBackgroundPending();
+        }
     }
 
     private static DeviceOutboxEvent event(DeviceEventType eventType) {

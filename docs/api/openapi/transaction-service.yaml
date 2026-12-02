@@ -11,6 +11,8 @@ tags:
     description: Durable debit acceptance and result lookup.
   - name: Credits
     description: Credit intent tracking, account outcome recording, and result lookup.
+  - name: Device Consumption DLQ
+    description: Authorized replay of original device-consumption events from the transaction consumer group DLQ.
 paths:
   /api/transactions/internal/v1/debits:
     post:
@@ -129,6 +131,64 @@ paths:
       x-onecard-idempotency: {mode: not_applicable, description: Read-only lookup does not change the transaction.}
       x-onecard-error-codes:
         - {code: NOT_FOUND, httpStatus: 400, meaning: Intent not found., trigger: No durable transaction matches operationId., retryable: false}
+  /api/transactions/internal/v1/device-consumption-dlq/{messageId}/replays:
+    post:
+      operationId: replayDeviceConsumptionDlqMessage
+      summary: Replay an original device-consumption DLQ message
+      description: Enabled only when the transaction API and device-consumption DLQ replay feature are enabled. Requires a separately allowlisted operator client and onecard.transaction.device-consumption.dlq.replay scope. The service retrieves the original payload from the configured consumer-group DLQ by message key, verifies its original topic and event identity, then invokes the existing transaction consumer handler. The request cannot supply or alter the payload. The original messageId and derived transaction operationId are preserved.
+      tags: [Device Consumption DLQ]
+      security: [{transactionOAuth: [onecard.transaction.device-consumption.dlq.replay]}]
+      parameters:
+        - {name: messageId, in: path, required: true, description: Original UUID event key written by the device outbox and retained in the RocketMQ DLQ., schema: {type: string, format: uuid}, example: 33333333-3333-3333-3333-333333333333}
+        - {name: Idempotency-Key, in: header, required: true, description: Stable operator-generated key reused for retries of this replay request; 8-128 characters matching the documented safe-character set., schema: {type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}, example: dlq-replay-33333333-attempt-1}
+      requestBody:
+        required: false
+        description: Optional empty JSON object only. The original event body is loaded from RocketMQ and cannot be supplied or changed by the caller.
+        content:
+          application/json:
+            schema:
+              type: object
+              maxProperties: 0
+              additionalProperties: false
+              description: Empty object with no properties.
+            example: {}
+      responses:
+        '200':
+          description: Replay completed, was already processed, or failed through the existing transaction handler. Inspect data.replayStatus; HTTP success alone does not mean the debit completed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceConsumptionDlqReplayResultVO'}
+              example: {code: SUCCESS, message: success, data: {messageId: 33333333-3333-3333-3333-333333333333, replayStatus: REPLAYED, attempt: 1, completedAt: '2026-12-01T12:00:00Z', failureType: null}}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: Operates on exactly one DLQ message.}
+      x-onecard-idempotency: {mode: required, description: Idempotency-Key is persisted with the original message ID and payload digest; identical retries return the stored result. A failed attempt requires a new key.}
+      x-onecard-error-codes:
+        - {code: NOT_FOUND, httpStatus: 400, meaning: DLQ message not found., trigger: No matching key exists in the configured transaction consumer DLQ., retryable: false}
+        - {code: DEVICE_EVENT_CONFLICT, httpStatus: 400, meaning: DLQ event identity or source topic is invalid., trigger: The broker key, retry source topic, and event envelope do not agree., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 400, meaning: Idempotency key was reused for another DLQ message., trigger: The stored key has a different message ID, actor, or payload digest., retryable: false}
+        - {code: DEVICE_DLQ_REPLAY_IN_PROGRESS, httpStatus: 400, meaning: Another replay of this message is in progress., trigger: A non-expired replay lease exists for the message., retryable: true}
+  /api/transactions/internal/v1/device-consumption-dlq/{messageId}/replays/{idempotencyKey}:
+    get:
+      operationId: getDeviceConsumptionDlqReplay
+      summary: Read a device-consumption DLQ replay result
+      description: Reads the durable replay operation without querying the broker or changing transaction state. Requires the same allowlisted operator client and dedicated replay scope as the write operation. Returns no event payload.
+      tags: [Device Consumption DLQ]
+      security: [{transactionOAuth: [onecard.transaction.device-consumption.dlq.replay]}]
+      parameters:
+        - {name: messageId, in: path, required: true, description: Original UUID event key., schema: {type: string, format: uuid}, example: 33333333-3333-3333-3333-333333333333}
+        - {name: idempotencyKey, in: path, required: true, description: Stable Idempotency-Key used by the replay request., schema: {type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}, example: dlq-replay-33333333-attempt-1}
+      responses:
+        '200': {$ref: '#/components/responses/DeviceConsumptionDlqReplayResult'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '400': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: Reads exactly one idempotent replay operation.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only lookup does not advance the replay or transaction.}
+      x-onecard-error-codes:
+        - {code: NOT_FOUND, httpStatus: 400, meaning: Replay operation not found., trigger: No matching message ID and idempotency key exist., retryable: false}
 components:
   securitySchemes:
     transactionOAuth:
@@ -140,6 +200,7 @@ components:
           scopes:
             onecard.transaction.debit: Submit and query debit intents.
             onecard.transaction.credit: Submit and query confirmed credit intents from the approved funding-source client.
+            onecard.transaction.device-consumption.dlq.replay: Replay and inspect transaction consumer DLQ messages through the audited operator path.
   responses:
     DebitResult:
       description: Durable transaction state; pending is not financial success.
@@ -153,6 +214,12 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/TransactionCreditResultVO'}
           example: {code: SUCCESS, message: success, data: {operationId: credit-001, state: CREDIT_PENDING, journalId: null, accountReason: null}}
+    DeviceConsumptionDlqReplayResult:
+      description: Durable replay state without the original consumption payload. REPLAYED means the existing consumer handler accepted or confirmed the original event; inspect the debit result before declaring financial completion.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/DeviceConsumptionDlqReplayResultVO'}
+          example: {code: SUCCESS, message: success, data: {messageId: 33333333-3333-3333-3333-333333333333, replayStatus: REPLAYED, attempt: 1, completedAt: '2026-12-01T12:00:00Z', failureType: null}}
     Error:
       description: Uniform Result error with null data. Invalid input is VALIDATION_ERROR; authentication is AUTHENTICATION_REQUIRED; authorization is ACCESS_DENIED; missing intent is NOT_FOUND with HTTP 400 under the current business-exception mapping; conflicts are IDEMPOTENCY_CONFLICT; downstream uncertainty may use TRANSACTION_UNAVAILABLE and must remain retryable; unexpected failures are INTERNAL_ERROR.
       content:
@@ -228,6 +295,24 @@ components:
         journalId: {type: [string, 'null'], format: uuid, description: Confirmed account journal when known.}
         riskReason: {type: [string, 'null'], description: Stable risk reason code when recorded.}
         accountReason: {type: [string, 'null'], description: Stable account rejection code when recorded.}
+    DeviceConsumptionDlqReplayResultVO:
+      type: object
+      description: Redacted replay operation result; original payload and personal financial identifiers are never returned.
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: SUCCESS for a handled replay request.}
+        message: {type: string, description: Safe human-readable summary.}
+        data: {$ref: '#/components/schemas/DeviceConsumptionDlqReplayVO', description: Durable replay state.}
+    DeviceConsumptionDlqReplayVO:
+      type: object
+      description: Audited replay state keyed by original device event ID and Idempotency-Key.
+      required: [messageId, replayStatus, attempt, completedAt, failureType]
+      properties:
+        messageId: {type: string, format: uuid, description: Original event key preserved from the device outbox.}
+        replayStatus: {type: string, enum: [IN_PROGRESS, REPLAYED, DUPLICATE, FAILED], description: Replay handler result; REPLAYED does not by itself confirm the transaction debit reached COMPLETED.}
+        attempt: {type: integer, minimum: 1, description: 'Number of claims for this idempotency key, including lease recovery.'}
+        completedAt: {type: [string, 'null'], format: date-time, description: Time the replay attempt reached a terminal result.}
+        failureType: {type: [string, 'null'], maxLength: 64, description: Exception class name only; no message or payload data.}
     ErrorResultVO:
       type: object
       description: Uniform safe error envelope.
