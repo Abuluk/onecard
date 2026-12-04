@@ -8,27 +8,38 @@ provided. Management remains on the private 8089 port.
 
 ## Deploy
 
-Run the required Maven verification locally, then build the changed service
-images through the remote Docker engine.
+Run Maven verification and build the service image on the development machine.
+Upload the built image to the server Docker engine through its SSH Docker
+context. This keeps Dockerfile package installation on the local builder. The
+device development datasource initializes each Hikari connection with an
+OceanBase UTC session so SQL `TIMESTAMP` values and Java `Instant` comparisons
+use the same time basis.
 
 Before replacing containers, tag the exact images used by the running
 containers. The Compose `latest` tag may not match the image currently running.
 
 ```powershell
-.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service,services/onecard-transaction-service,services/onecard-access-service -am package
-$env:DOCKER_HOST = 'ssh://admin1@192.168.0.41'
-$env:COMPOSE_PROJECT_NAME = 'onecard-dev'
+.\mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-device-service -am verify
+$local = 'desktop-linux'
+$remote = 'onecard-oceanbase-smoke-context-9a620d96cbbc'
 $releaseId = '<short-commit-sha>'
-$previousDeviceImage = docker inspect onecard-dev-onecard-device-service-1 --format '{{.Image}}'
-docker image tag $previousDeviceImage "onecard-dev-onecard-device-service:rollback-device-$releaseId"
-$previousTransactionImage = docker inspect onecard-dev-onecard-transaction-service-1 --format '{{.Image}}'
-docker image tag $previousTransactionImage "onecard-dev-onecard-transaction-service:rollback-transaction-$releaseId"
-$previousAccessImage = docker inspect onecard-dev-onecard-access-service-1 --format '{{.Image}}'
-docker image tag $previousAccessImage "onecard-dev-onecard-access-service:rollback-access-$releaseId"
-docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml build onecard-device-service onecard-transaction-service onecard-access-service
-docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml up -d --no-deps onecard-device-service onecard-transaction-service onecard-access-service
-docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml ps onecard-device-service onecard-transaction-service onecard-access-service
+$previousDeviceImage = docker --context $remote inspect onecard-dev-onecard-device-service-1 --format '{{.Image}}'
+docker --context $remote image tag $previousDeviceImage "onecard-dev-onecard-device-service:rollback-device-$releaseId"
+docker --context $local build --platform linux/amd64 -t "onecard-dev-onecard-device-service:$releaseId" -f services/onecard-device-service/Dockerfile services/onecard-device-service
+docker --context $local image save "onecard-dev-onecard-device-service:$releaseId" | docker --context $remote image load
+docker --context $remote image tag "onecard-dev-onecard-device-service:$releaseId" onecard-dev-onecard-device-service:latest
+Push-Location deploy/monitoring
+docker --context $remote compose --project-name onecard-dev --env-file ..\..\.env up -d --no-deps --force-recreate onecard-device-service
+docker --context $remote compose --project-name onecard-dev --env-file ..\..\.env ps onecard-device-service
+Pop-Location
+docker --context $remote inspect onecard-dev-onecard-device-service-1 --format '{{.Image}} {{.State.Health.Status}}'
+docker --context $remote exec onecard-dev-onecard-device-service-1 wget -qO- http://127.0.0.1:8089/actuator/health
 ```
+
+For rollback, tag `rollback-device-$releaseId` as `latest`, recreate the device
+service with the same Compose command, and verify health, liveness, and
+readiness. Record both image digests. Build and transfer transaction or access
+images the same way when their code changes.
 
 Enable `DEVICE_DB_ENABLED`, `DEVICE_OUTBOX_ENABLED`, and
 `TRANSACTION_DEVICE_CONSUMER_ENABLED` only after the corresponding OceanBase
@@ -51,14 +62,24 @@ delete Flyway history or roll additive migrations back with an application
 image. `DeviceRegistryMigrationTest` verifies failed-history repair and retry
 in H2; it does not simulate an OceanBase migration failure.
 
-The device outbox relay runs consumption events on a dedicated single-thread
-scheduler with a default batch size of 100 and a 100 ms fixed delay. ACCESS
-and VERIFICATION use a second single-thread scheduler with a default combined
-batch size of 25 and a 250 ms fixed delay. Override these development budgets
-with `DEVICE_OUTBOX_BATCH_SIZE`, `DEVICE_OUTBOX_POLL_DELAY_MS`,
-`DEVICE_OUTBOX_BACKGROUND_BATCH_SIZE`, and
-`DEVICE_OUTBOX_BACKGROUND_POLL_DELAY_MS`. They are queue isolation controls,
-not throughput guarantees or substitutes for the Phase 3 capacity gate.
+The device outbox relay runs CONSUMPTION, ACCESS/VERIFICATION, DEVICE_STATE,
+and DEVICE_COMMAND on four dedicated single-thread schedulers. Defaults are
+100/100 ms for consumption, 25/250 ms for access and verification combined,
+25/250 ms for state changes, and 25/100 ms for command notifications. Configure
+topics with `DEVICE_CONSUMPTION_TOPIC`, `DEVICE_ACCESS_TOPIC`,
+`DEVICE_VERIFICATION_TOPIC`, `DEVICE_STATE_TOPIC`, and `DEVICE_COMMAND_TOPIC`.
+Configure batch and polling budgets with the matching `DEVICE_OUTBOX_*`
+variables in Compose. These are queue isolation controls, not throughput
+guarantees or substitutes for the Phase 3 capacity gate.
+
+`onecard-device-state` messages announce desired/reported shadow version
+changes and connection transitions. They contain the terminal identity,
+version, and state digest. A terminal fetches current state through its
+authenticated device API instead of receiving the full shadow on the broker.
+`onecard-device-command` carries a command ID, version, expiry, expected shadow
+version, and payload digest. The payload stays in the authenticated command
+poll response. State and command notifications must not share the consumption,
+access, or verification consumer groups.
 
 The transaction consumption consumer defaults to 16 reconsume attempts before
 RocketMQ routes a message to its consumer-group DLQ. Override this using
@@ -207,11 +228,12 @@ The ACL account permission matrix is:
 
 | Service identity | Publish topics | Subscribe topics | Publish groups | Subscribe groups |
 |---|---|---|---|---|
-| `device` | `onecard-device-consumption`, `onecard-device-access`, `onecard-device-verification` | none | `onecard-device-outbox` | none |
+| `device` | `onecard-device-consumption`, `onecard-device-access`, `onecard-device-verification`, `onecard-device-state`, `onecard-device-command` | none | `onecard-device-outbox` | none |
 | `account` | `onecard-account-events` | none | `onecard-account-outbox` | none |
 | `transaction` | none | `onecard-device-consumption`, `onecard-account-events` | none | `onecard-transaction-device-consumption`, `onecard-transaction-account-review` |
 | `transaction-dlq-replay` | none | `%DLQ%onecard-transaction-device-consumption` | none | none |
 | `access` | none | `onecard-device-access`, `onecard-device-verification` | none | `onecard-access-device-access`, `onecard-access-device-verification` |
+| `terminal` | none | `onecard-device-state`, `onecard-device-command` | none | terminal-specific subscription groups |
 
 Represent publish and subscribe rights with the broker's `PUB` and `SUB`
 permissions. Do not grant `admin`, wildcards, or default permissions. Keep all

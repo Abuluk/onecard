@@ -1,6 +1,6 @@
 # 阶段 5：设备接入与可靠投递实施计划
 
-**状态**：开发进行中；登记管理首个垂直切片已实现，协议接入与可靠投递任务仍待完成
+**状态**：阶段 5 开发任务 0–14 已完成验收；阶段 3 容量出口及生产启用条件仍为独立门禁
 
 **计划日期**：2026-11-23
 
@@ -27,23 +27,35 @@
 - 阶段 1 的开发平台、网络隔离、默认拒绝、Nacos、服务身份框架、统一错误和可观测性开发基线已完成。
 - 阶段 2 的账户、卡务、账本和 outbox 开发验收已通过。设备服务只能通过契约把消费或设备事件交给交易/访问等所属服务，不能写账户库。
 - 阶段 4 的在线交易编排、消费状态机、充值编排、未知结果恢复和交易契约已完成。设备服务负责接入和可靠投递，不复制交易状态机。
-- `onecard-device-api`、`onecard-device-service` 已在 Maven 聚合工程中。当前已有设备登记内部契约、管理登记/查询/停用/吊销/证书指纹轮换、独立 Flyway 初始迁移和对应 OpenAPI；设备协议入口、影子、命令、事件可靠投递和模拟器仍未实现。
+- `onecard-device-api`、`onecard-device-service` 已在 Maven 聚合工程中。设备登记、协议入口、影子、连接状态、命令生命周期、事件可靠投递及模拟器均已有实现和开发测试。任务 6–9 的开发验收证据已于 2026-12-04 补齐，生产通知、正式 CA/硬件/站点以及 Phase 3 容量仍未通过。
 
 ### 当前开发进度
 
-阶段 5 正按任务顺序增量实施。已完成代码与测试的登记管理切片包括：默认关闭的管理/内部读取入口、OIDC issuer/audience/scope/调用方 allowlist/租户绑定校验、自然键登记幂等、管理操作幂等键与结果快照、设备行锁下的状态变更、审计事务、停用/吊销、证书历史和指纹轮换。轮换后旧证书指纹在 `device_certificate` 中保留并禁止重新绑定，ACTIVE 轮换使用 ADR-0015 配置的有限重叠窗口。设备 proof-of-possession 激活入口已实现，要求当前未过期证书及绑定精确请求 envelope 的 ES256 JWS，V10 持久化 proof identity/body digest 并占用 device-wide 序号，设备行锁保护状态和 cursor，nonce 防止重放，proof、激活审计、序号游标与状态更新同事务提交；SUSPENDED 只能经管理端幂等恢复到 REGISTERED，再由设备以 nextExpected 重新证明。模拟器已先激活再发 heartbeat/event/shadow，并安排序号缺口以验证延迟/乱序 heartbeat。真实 mTLS 连接器和 CA 链尚未进行测试服务器握手验收。
+阶段 5 正按任务顺序增量实施。已完成代码与测试的登记管理切片包括：默认关闭的管理/内部读取入口、OIDC issuer/audience/scope/调用方 allowlist/租户绑定校验、自然键登记幂等、管理操作幂等键与结果快照、设备行锁下的状态变更、审计事务、停用/吊销、证书历史和指纹轮换。轮换后旧证书指纹在 `device_certificate` 中保留并禁止重新绑定，ACTIVE 轮换使用 ADR-0015 配置的有限重叠窗口。设备 proof-of-possession 激活入口已实现，要求当前未过期证书及绑定精确请求 envelope 的 ES256 JWS，V10 持久化 proof identity/body digest 并占用 device-wide 序号，设备行锁保护状态和 cursor，nonce 防止重放，proof、激活审计、序号游标与状态更新同事务提交；SUSPENDED 只能经管理端幂等恢复到 REGISTERED，再由设备以 nextExpected 重新证明。模拟器已先激活再发 heartbeat/event/shadow，并安排序号缺口以验证延迟/乱序 heartbeat。测试服务器隔离 sidecar 已完成测试 CA 双向 TLS 握手；生产/厂商 CA 链和站点网络仍待验收。
 
 任务 0 和任务 1 的准入证据与开发边界已登记。ADR-0015 固定 HTTPS/JSON v1 的报文、签名、freshness、nonce 和限流开发基线，并给出管理、内部调用、设备协议、Actuator 和 Gateway 的入口矩阵。真实生产网络和厂商终止位置仍保持禁用，须在硬件/站点评审后再冻结生产配置。
 
-设备 API 契约和 OpenAPI 当前覆盖登记管理、内部读取、事件信封、命令轮询和确认语义。迁移目前仅在 H2/MySQL 兼容模式验证，尚未在 OceanBase 或正式 MySQL 环境验证。设备协议认证、影子、命令持久化、RocketMQ、outbox/inbox、下游业务事件、监控告警、模拟器、故障及性能基线均保持未完成。
+设备 API 契约和 OpenAPI 当前覆盖登记管理、内部读取、事件信封、命令轮询和确认语义；`docs/api/device-messaging.md` 记录命令通知和状态通知 topic 的契约。测试服务器运行 OceanBase device V14、transaction V11、access V1；设备 HTTPS/mTLS、影子、连接状态、命令、outbox/inbox 和下游消费者均有本地或服务器证据。2026-12-04 已补充独立 OceanBase 命令租约竞争/恢复、真实 RocketMQ 故障与 DLQ 回放、交易 recovery 到 COMPLETED，以及原始 backlog/manual-review 指标告警触发/恢复证据。150 设备 H2 开发负载及超时后的并发重连风暴基线已完成，不能替代 Phase 3 容量门禁或生产流量 SLO。
 
-任务 2 的契约冻结已完成：`onecard-device-api` 包含带租户、终端、消息 ID、本地序号、摘要和版本的事件信封、版本化设备命令、命令确认和明确的投递/确认状态；设备服务拥有独立的协议请求 DTO 和响应 VO。`device-service.yaml` 已补充设备事件上报、命令轮询、命令确认的鉴权、mTLS/JWS 约束、幂等、游标、错误码和示例。协议端点仍是计划中的默认关闭入口，任务 4/6 负责实际实现。
+任务 2 的契约冻结已完成：`onecard-device-api` 包含带租户、终端、消息 ID、本地序号、摘要和版本的事件信封、版本化设备命令、命令确认和明确的投递/确认状态；设备服务拥有独立的协议请求 DTO 和响应 VO。`device-service.yaml` 已补充设备事件上报、命令轮询、命令确认的鉴权、mTLS/JWS 约束、幂等、游标、错误码和示例。协议、管理和 outbox 功能保持默认关闭，实际代码和验证按任务 4–13 推进。
 
-任务 4 已开始实现协议入口首个切片：在显式开启 flag 的测试环境中，设备事件通过 X509 证书指纹、ES256 JWS、freshness、nonce、body digest 和租户/终端绑定校验后写入 inbox；同消息重试、nonce 重放和序号冲突有明确结果，缺口不会被静默补齐。真实 TLS listener、证书链、生产限流和下游投递仍待后续任务。
+任务 4 已完成开发入口切片：Controller 通过 `DeviceProtocolAdapter` 调用 HTTPS/JSON 实现 `HttpsJsonDeviceProtocolAdapter`。mTLS、ES256 JWS、证书绑定、freshness、nonce、body digest、租户/终端绑定、统一序号、请求上限和限流均有负向与 TLS 握手测试。厂商网关断言、厂商协议输入、生产 CA 和现场网络仍为外部接入门禁。
 
-任务 6 已补充持久投递尝试和状态查询：现有 GET 命令查询保持无投递状态副作用，设备通过新增且默认关闭的签名 POST `/commands/poll` 领取命令；V11 保存每次 attempt 和租约，60 秒未 ACK 后按有界指数退避重试，最多六次进入死信。命令状态与投递历史的恢复/确认/过期/取消均在数据库事务内推进，受管理端权限保护的 GET `/commands/{commandId}` 返回最终状态和投递次数但不含 payload，模拟器覆盖新领取入口。测试服务器的 V11 OceanBase 迁移、独立 JVM 竞争和真实设备网络联测尚未执行。
+任务 6 已完成持久投递尝试和状态查询：现有 GET 命令查询保持无投递状态副作用，设备通过新增且默认关闭的签名 POST `/commands/poll` 领取命令；V11 保存每次 attempt 和租约，60 秒未 ACK 后按有界指数退避重试，最多六次进入死信。命令状态与投递历史的恢复/确认/过期/取消均在数据库事务内推进，受管理端权限保护的 GET `/commands/{commandId}` 返回最终状态和投递次数但不含 payload，模拟器覆盖新领取入口。2026-12-04 在开发 OceanBase 由两个独立会话争抢同一命令并仅生成一个有效 attempt，另由独立 lifecycle worker 恢复过期 ACK 租约至 `RETRY_WAIT`，验证跨会话互斥和服务实例恢复。真实终端网络仍是现场门禁。
 
-任务 7 已补充 MANUAL_REVIEW 回放：V12 以设备维度 Idempotency-Key 记录每次操作，回放、队列重置和管理审计在一个事务中完成。管理路由受 registry/outbox flags、caller allowlist、scope 和 tenant claim 保护；实际 RocketMQ ACL/TLS 与 broker 故障演练仍待测试服务器运行环境。
+任务 7 已完成 MANUAL_REVIEW 回放：V12 以设备维度 Idempotency-Key 记录每次操作，回放、队列重置和管理审计在一个事务中完成。管理路由受 registry/outbox flags、caller allowlist、scope 和 tenant claim 保护；测试服务器隔离 mTLS/ACL broker 已实测 device outbox 发布及 transaction/Access 消费；本机真实 broker 故障套件覆盖停机恢复、topic/group 隔离、重试、DLQ、重复消费和审计回放。独立消费调度器与阻塞背景发送测试验证消费补传优先级。持续真实负载下的资源曲线属于 Phase 3/生产容量门禁。
+
+2026-12-03 在测试服务器隔离 sidecar 中验证了真实 OceanBase/RocketMQ 消息路径：设备 outbox 使用 mTLS/ACL 发布三类事件，transaction consumer 经真实账户服务完成借记且同一 messageId 的重复 broker 投递不重复记账，Access consumer 写入 ACCESS/VERIFICATION inbox。测试数据和临时 sidecar 已清理。交易状态仍有 `POSTED_PENDING_CONFIRMATION`，RocketMQ 低优先级竞争/反压和 DLQ 回放也未验收，因此任务 7/8 与阶段 5 退出保持未完成。
+
+2026-12-03 补上开发栈交易恢复配置：本机 H2 集成测试把消费事件处理、真实交易状态机和 recovery worker 串联，覆盖一次风险确认超时后的 `POSTED_PENDING_CONFIRMATION` 恢复到 `COMPLETED`，并验证重复事件不会再次调用账户借记。开发 Compose 默认开启 transaction recovery；只重建 transaction 容器后服务器恢复开关为 true、health 为 UP，OceanBase transaction schema 为 V11，测试交易表为空。此前那条 RocketMQ 消费事件在清理前仍为 pending，本轮未重新产生同一 broker 事件，因此任务 8 仍待真实 broker 到终态复验。
+
+2026-12-03 新增真实 RocketMQ 交易恢复集成：国内 1Panel RocketMQ 5.3.1 临时 broker 通过 transaction consumer listener 投递消费事件，H2 V11 下真实 inbox、交易状态机和 recovery worker 完成 `POSTED_PENDING_CONFIRMATION` 到 `COMPLETED`，同 messageId 重投不重复调用账户命令。该项补齐本地真实 broker 到交易终态的可重复证据，但不替代测试服务器生产 ACL/TLS broker 上同一事件的复验，任务 8 仍保留服务器验收门槛。
+
+2026-12-03 完成实现/部署更新：设备协议 controller 已接入 `DeviceProtocolAdapter`/`HttpsJsonDeviceProtocolAdapter`；影子及连接变化和命令创建在业务事务内写入独立 `DEVICE_STATE`、`DEVICE_COMMAND` outbox 类别，分别路由至状态/命令 topic 和单线程调度预算。API 模块增加终端消费所需消息契约，`docs/api/device-messaging.md` 和 Compose/运维配置已同步。真实 RocketMQ 5.3.1 集成测试验证状态/命令各自 topic、tag、message key 和独立消费者组，broker 故障恢复脚本通过，报告在 `artifacts/device-phase5-broker-fault-59ad5a7791d2/report.md`。根 Maven `verify` 为 19 模块、107 suites / 447 tests / 0 failures / 0 errors / 40 环境门控跳过；apigen 4 项测试、OpenAPI lint、模拟器语法和 secure Compose 配置检查通过。
+
+2026-12-03 新镜像 `sha256:5821dccd793deea2fabf3c305d47252662b80e4f70015caa74f22c05c6d81d2c` 已部署至开发服务器。旧运行 digest `sha256:c0f97591d42030daa10119da25b767d3b6ab9674e27d9646e53711ba9f76f4db` 保存为 `rollback-phase5-pre-state-command-20261203`，实际回滚并通过 health/Actuator 后恢复新镜像，Actuator health/liveness/readiness 均为 UP，OceanBase schema 保持 device V14。协议、registry 和 outbox 入口仍关闭。任务 6–9 仍待跨实例命令竞争、服务器交易事件终态、远端优先级/反压和原始告警 PromQL；阶段 3 容量出口继续单独延期。
+
+2026-12-04 最终开发验收和部署：任务 6 在服务器 OceanBase 通过两个独立数据库会话竞争同一命令行锁，并通过临时生命周期 worker 验证过期 ACK 恢复为 `RETRY_WAIT`；任务 7 使用本机国内 RocketMQ 5.3.1 故障套件验证隔离、重试、DLQ、回放和 18.7 秒恢复排空；任务 8 使用真实 RocketMQ listener/transaction recovery 集成验证 `POSTED_PENDING_CONFIRMATION` 到 `COMPLETED` 及重复消息幂等；任务 9 验证原始 backlog-age/manual-review PromQL 从真实 OceanBase 样本触发并恢复，另修复应用/数据库时区差导致的 gauge 错误。根 Maven `verify` 通过 19 模块、107 suites / 449 tests / 0 failures / 0 errors / 41 gated skips；apigen、OpenAPI lint/diff、模拟器语法和普通/secure Compose config 通过。设备镜像 `sha256:f53419117d7a6c3d565ee7bdbbb649102d83c4582b3589f92d0a050b74cf9c0c` 已在 `192.168.0.41` 运行，旧镜像 `sha256:8d7c0fb0db696eeb4d6773d29aea04aed04e876cf7800cddeb39c1b461581bd4` 标记为 `rollback-phase5-device-utc-clock-20261203`；实际回滚并恢复后 health/liveness/readiness 均 UP。三个服务均 healthy 且无宿主端口，数据库版本 device V14/transaction V11/access V1，临时数据清零。生产通知渠道、生产 CA、真实终端/厂商和现场网络、合规及 Phase 3 容量继续作为后续门禁。
 
 ### 2.2 必须在本阶段收敛的前序遗留项
 
@@ -88,7 +100,7 @@
 
 ### 3.3 内部可靠投递
 
-- RocketMQ 为开发基线内部消息总线。设备服务使用独立 topic 和消费者组：`onecard-device-consumption`、`onecard-device-access`、`onecard-device-verification`、`onecard-device-command`；实际名称通过配置注入并按环境隔离。
+- RocketMQ 为开发基线内部消息总线。设备服务使用独立 topic 和消费者组：`onecard-device-consumption`、`onecard-device-access`、`onecard-device-verification`、`onecard-device-state`、`onecard-device-command`；实际名称通过配置注入并按环境隔离。终端状态和命令通知不得共用业务事件消费者组。
 - 消费补传拥有最高优先级、独立线程池和独立限流预算。通行、核验和设备影子更新不能共享消费补传的消费者组、重试计时器或死信队列。
 - 发布采用至少一次。消息以事件 ID 和业务幂等键去重，不能因重复投递直接返回业务成功。发送成功但状态确认失败时允许重发，由消费者保证幂等。
 - 默认退避采用 `1s, 2s, 5s, 10s, 30s`，之后带抖动且间隔不超过 60 秒。超过重试预算进入 DLQ 并告警，禁止静默丢弃、无限制快速重试或伪造已送达。

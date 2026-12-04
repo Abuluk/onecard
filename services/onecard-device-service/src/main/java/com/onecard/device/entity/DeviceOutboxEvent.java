@@ -11,8 +11,14 @@ public record DeviceOutboxEvent(
         String terminalId,
         UUID messageId,
         long localSeqNo,
-        DeviceEventType eventType,
+        DeviceOutboxType eventType,
         int schemaVersion,
         String payloadJson,
         Instant occurredAt) {
+
+    public DeviceOutboxEvent(UUID eventId, String tenantId, String terminalId, UUID messageId, long localSeqNo,
+            DeviceEventType eventType, int schemaVersion, String payloadJson, Instant occurredAt) {
+        this(eventId, tenantId, terminalId, messageId, localSeqNo,
+                DeviceOutboxType.valueOf(eventType.name()), schemaVersion, payloadJson, occurredAt);
+    }
 }

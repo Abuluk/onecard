@@ -131,6 +131,18 @@ class DeviceProtocolApiTest {
     }
 
     @Test
+    void rejectsOversizedEventBeforeParsingItsJsonBody() throws Exception {
+        byte[] body = new byte[256 * 1024 + 1];
+
+        mockMvc.perform(post(PATH).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", nonce("oversized-event"))
+                        .header("X-Device-Signature", "0".repeat(64))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.code").value("PAYLOAD_TOO_LARGE"));
+    }
+
+    @Test
     void acceptsAndDeduplicatesSignedDeviceEvents() throws Exception {
         String body = eventBody(1, "message-1");
         String nonce = nonce("nonce-1");
@@ -609,7 +621,10 @@ class DeviceProtocolApiTest {
         mockMvc.perform(post(heartbeatPath).contentType(MediaType.APPLICATION_JSON).content(body)
                         .header("X-Device-Nonce", nonce)
                         .header("X-Device-Signature", sign(heartbeatPath, body, nonce,
-                                messageId("heartbeat-without-cert"), 1)))
+                                messageId("heartbeat-without-cert"), 1))
+                        .header("X-Forwarded-Client-Cert", "Hash=attacker-controlled")
+                        .header("X-SSL-Client-Cert", "attacker-controlled")
+                        .header("X-Gateway-Assertion", "attacker-controlled"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("DEVICE_AUTHENTICATION_FAILED"));
     }

@@ -55,13 +55,16 @@ class DeviceCommandServiceTest {
     @Mock
     private DeviceAuditMapper auditMapper;
 
+    @Mock
+    private DeviceSignalOutboxWriter signalOutboxWriter;
+
     private DeviceCommandService service;
 
     @BeforeEach
     void setUp() {
         JsonMapper jsonMapper = JsonMapper.builder().build();
         service = new DeviceCommandService(commandMapper, registryMapper, shadowMapper, auditMapper,
-                new DevicePayloadCodec(jsonMapper));
+                new DevicePayloadCodec(jsonMapper), signalOutboxWriter);
     }
 
     @Test
@@ -82,6 +85,7 @@ class DeviceCommandServiceTest {
         assertThat(command.getValue().createdBy()).isEqualTo("provisioner");
         assertThat(command.getValue().requestDigest()).hasSize(64);
         assertThat(command.getValue().commandVersion()).isEqualTo(1L);
+        verify(signalOutboxWriter).commandCreated(eq(command.getValue()), any(Instant.class));
         verify(auditMapper).append("school-a", "terminal-a", "provisioner", "DEVICE_COMMAND_CREATED", "PENDING",
                 null, "{\"commandId\":\"" + command.getValue().commandId() + "\",\"commandVersion\":1,"
                         + "\"payloadDigest\":\"" + command.getValue().payloadDigest() + "\"}");

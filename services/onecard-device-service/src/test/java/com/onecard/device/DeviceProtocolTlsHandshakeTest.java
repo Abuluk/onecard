@@ -268,8 +268,8 @@ class DeviceProtocolTlsHandshakeTest {
             assertThat(summary.path("eventCount").asInt()).isEqualTo(3300);
             assertThat(summary.path("acceptedEvents").asInt()).isEqualTo(3300);
             assertThat(summary.path("elapsedMs").asDouble()).isLessThanOrEqualTo(60_000);
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox WHERE tenant_id IN (?, ?, ?, ?)",
-                    Integer.class, siteIds.toArray())).isEqualTo(3300);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox WHERE tenant_id IN (?, ?, ?, ?) "
+                    + "AND event_type = 'CONSUMPTION'", Integer.class, siteIds.toArray())).isEqualTo(3300);
             seedBackgroundOutbox(tenantIds, terminalIds, 1000);
             java.sql.Timestamp oldestPending = jdbc.queryForObject("SELECT MIN(create_time) FROM device_outbox "
                     + "WHERE delivery_status = 'PENDING' AND tenant_id IN (?, ?, ?, ?)",
@@ -289,8 +289,9 @@ class DeviceProtocolTlsHandshakeTest {
             report.put("hikariMaximumPoolSize", dataSource.getMaximumPoolSize());
             report.put("peakHikariActiveConnections", peakActiveConnections.get());
             report.put("consumptionOutboxEvents", 3300);
+            report.put("stateOutboxEvents", 150);
             report.put("backgroundOutboxEvents", 2000);
-            report.put("pendingOutboxEvents", 5300);
+            report.put("pendingOutboxEvents", 5450);
             report.put("oldestPendingAgeMs", Duration.between(oldestPending.toInstant(), Instant.now()).toMillis());
             long recoveryStartedAt = System.nanoTime();
             int pendingConsumption = pendingOutboxCount("CONSUMPTION");
@@ -318,6 +319,18 @@ class DeviceProtocolTlsHandshakeTest {
             report.put("mockConsumptionRecoveryDrainMs", (System.nanoTime() - recoveryStartedAt) / 1_000_000);
 
             recoveryStartedAt = System.nanoTime();
+            int pendingState = pendingOutboxCount("DEVICE_STATE");
+            assertThat(pendingState).isEqualTo(150);
+            batches = 0;
+            while (pendingState > 0 && batches < 1000) {
+                relay.publishPendingDeviceState();
+                batches++;
+                pendingState = pendingOutboxCount("DEVICE_STATE");
+            }
+            assertThat(pendingState).isZero();
+            report.put("mockStateRecoveryDrainMs", (System.nanoTime() - recoveryStartedAt) / 1_000_000);
+
+            recoveryStartedAt = System.nanoTime();
             batches = 0;
             while (pendingBackground > 0 && batches < 1000) {
                 relay.publishBackgroundPending();
@@ -331,8 +344,106 @@ class DeviceProtocolTlsHandshakeTest {
                     + "AND delivery_status = 'PUBLISHED' AND event_type IN ('ACCESS', 'VERIFICATION')",
                     Integer.class, siteIds.toArray())).isEqualTo(2000);
             report.put("mockBackgroundRecoveryDrainMs", (System.nanoTime() - recoveryStartedAt) / 1_000_000);
-            report.put("remainingPendingOutboxEvents", pendingConsumption + pendingBackground);
+            report.put("remainingPendingOutboxEvents", pendingConsumption + pendingBackground + pendingState);
             System.out.println("DEVICE_PHASE5_LOAD_REPORT=" + JsonMapper.builder().build().writeValueAsString(report));
+        } finally {
+            siteIds.forEach(this::cleanupSimulatorTenant);
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "DEVICE_LOAD_BASELINE_ENABLED", matches = "true")
+    void recordsOneHundredFiftyDeviceReconnectStormBaseline() throws Exception {
+        List<SimulatorDevice> devices = TLS.simulatorDevices();
+        assertThat(devices).hasSize(150);
+        String runId = UUID.randomUUID().toString().substring(0, 8);
+        List<String> siteIds = List.of("phase5-reconnect-site-1-" + runId,
+                "phase5-reconnect-site-2-" + runId, "phase5-reconnect-site-3-" + runId,
+                "phase5-reconnect-site-4-" + runId);
+        List<String> tenantIds = new ArrayList<>(150);
+        List<String> terminalIds = new ArrayList<>(150);
+        try {
+            for (int index = 0; index < devices.size(); index++) {
+                String tenantId = siteIds.get(index % siteIds.size());
+                String terminalId = "terminal-" + String.format("%03d", index + 1);
+                tenantIds.add(tenantId);
+                terminalIds.add(terminalId);
+                registerSimulatorDevice(tenantId, terminalId, devices.get(index).certificate());
+            }
+            runSimulator(tenantIds, terminalIds, "CONSUMPTION", 2, false, 0, 1, true);
+            Instant offlineSince = Instant.now().minusSeconds(120);
+            int expiredConnections = jdbc.update("UPDATE device_connection_state SET last_heartbeat_at = ? "
+                            + "WHERE tenant_id IN (?, ?, ?, ?)", java.sql.Timestamp.from(offlineSince),
+                    siteIds.get(0), siteIds.get(1), siteIds.get(2), siteIds.get(3));
+            assertThat(expiredConnections).isEqualTo(150);
+
+            var operatingSystem = (com.sun.management.OperatingSystemMXBean)
+                    ManagementFactory.getOperatingSystemMXBean();
+            long cpuBefore = operatingSystem.getProcessCpuTime();
+            long heapBefore = ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed();
+            long[] gcBefore = garbageCollectionTotals();
+            ThreadMXBean threadBean = ManagementFactory.getThreadMXBean();
+            int threadsBefore = threadBean.getThreadCount();
+            AtomicInteger peakActiveConnections = new AtomicInteger(dataSource.getHikariPoolMXBean()
+                    .getActiveConnections());
+            AtomicInteger peakThreadCount = new AtomicInteger(threadsBefore);
+            ScheduledExecutorService sampler = Executors.newSingleThreadScheduledExecutor();
+            sampler.scheduleAtFixedRate(() -> {
+                peakActiveConnections.accumulateAndGet(dataSource.getHikariPoolMXBean().getActiveConnections(),
+                        Math::max);
+                peakThreadCount.accumulateAndGet(threadBean.getThreadCount(), Math::max);
+            }, 0, 25, TimeUnit.MILLISECONDS);
+            Instant reconnectStartedAt = Instant.now();
+            long reconnectStartedAtNanos = System.nanoTime();
+            SimulatorRun run;
+            try {
+                run = runSimulator(tenantIds, terminalIds, "HEARTBEAT_ONLY", 100, false, 0, 1, true);
+            } finally {
+                sampler.shutdownNow();
+                sampler.awaitTermination(5, TimeUnit.SECONDS);
+            }
+            long reconnectElapsedMs = (System.nanoTime() - reconnectStartedAtNanos) / 1_000_000;
+
+            for (String terminalId : terminalIds) {
+                assertStatus(run.responses(), terminalId, "heartbeat", 202);
+            }
+            assertThat(run.summary().path("eventCount").asInt()).isZero();
+            assertThat(run.summary().path("heartbeatCount").asInt()).isEqualTo(150);
+            assertThat(run.summary().path("acceptedHeartbeats").asInt()).isEqualTo(150);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_connection_state "
+                    + "WHERE tenant_id IN (?, ?, ?, ?) AND last_heartbeat_at > ?", Integer.class,
+                    siteIds.get(0), siteIds.get(1), siteIds.get(2), siteIds.get(3),
+                    java.sql.Timestamp.from(offlineSince))).isEqualTo(150);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_audit_event WHERE tenant_id IN (?, ?, ?, ?) "
+                    + "AND action = 'DEVICE_RECONNECTED' AND create_time >= ?", Integer.class,
+                    siteIds.get(0), siteIds.get(1), siteIds.get(2), siteIds.get(3),
+                    java.sql.Timestamp.from(offlineSince))).isEqualTo(150);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox WHERE tenant_id IN (?, ?, ?, ?) "
+                    + "AND event_type = 'DEVICE_STATE' AND payload_json LIKE '%CONNECTION_ONLINE%' "
+                    + "AND create_time >= ?", Integer.class, siteIds.get(0), siteIds.get(1), siteIds.get(2),
+                    siteIds.get(3), java.sql.Timestamp.from(reconnectStartedAt))).isEqualTo(150);
+
+            long[] gcAfter = garbageCollectionTotals();
+            Map<String, Object> report = new java.util.LinkedHashMap<>();
+            report.put("sites", siteIds.size());
+            report.put("terminals", terminalIds.size());
+            report.put("timedOutConnections", expiredConnections);
+            report.put("reconnectedConnections", 150);
+            report.put("elapsedMs", reconnectElapsedMs);
+            report.put("heartbeatsPerSecond", 150_000.0 / reconnectElapsedMs);
+            report.put("heartbeatLatencyMs", JsonMapper.builder().build()
+                    .readTree(run.summary().path("heartbeatLatencyMs").toString()));
+            report.put("processCpuTimeDeltaNanos", operatingSystem.getProcessCpuTime() - cpuBefore);
+            report.put("heapUsedBeforeBytes", heapBefore);
+            report.put("heapUsedAfterBytes", ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed());
+            report.put("gcCollectionCountDelta", gcAfter[0] - gcBefore[0]);
+            report.put("gcCollectionTimeDeltaMs", gcAfter[1] - gcBefore[1]);
+            report.put("jvmThreadCountBefore", threadsBefore);
+            report.put("peakJvmThreadCount", peakThreadCount.get());
+            report.put("peakHikariActiveConnections", peakActiveConnections.get());
+            report.put("stateNotifications", 150);
+            System.out.println("DEVICE_PHASE5_RECONNECT_STORM_REPORT="
+                    + JsonMapper.builder().build().writeValueAsString(report));
         } finally {
             siteIds.forEach(this::cleanupSimulatorTenant);
         }
@@ -432,6 +543,8 @@ class DeviceProtocolTlsHandshakeTest {
         environment.put("SIMULATOR_CLOCK_OFFSET_SECONDS", Integer.toString(clockOffsetSeconds));
         environment.put("SIMULATOR_EVENT_COUNT", Integer.toString(eventCount));
         environment.put("SIMULATOR_EVENT_ONLY", Boolean.toString(eventOnly));
+        environment.put("SIMULATOR_HEARTBEAT_ONLY", Boolean.toString("HEARTBEAT_ONLY".equals(eventType)));
+        environment.put("SIMULATOR_HEARTBEAT_ONLY", Boolean.toString("HEARTBEAT_ONLY".equals(eventType)));
         if (eventOnly) {
             environment.put("SIMULATOR_DUPLICATES", "false");
             environment.put("SIMULATOR_STALE", "false");

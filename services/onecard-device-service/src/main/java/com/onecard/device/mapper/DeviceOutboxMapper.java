@@ -1,8 +1,8 @@
 package com.onecard.device.mapper;
 
-import com.onecard.device.api.dto.DeviceEventType;
 import com.onecard.device.entity.DeviceOutboxEvent;
 import com.onecard.device.entity.DeviceOutboxState;
+import com.onecard.device.entity.DeviceOutboxType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -28,6 +28,25 @@ public class DeviceOutboxMapper {
                 event.terminalId(), event.messageId().toString(), event.localSeqNo(), event.eventType().name(),
                 event.schemaVersion(), event.payloadJson(), Timestamp.from(event.occurredAt()), Timestamp.from(now),
                 Timestamp.from(now));
+    }
+
+    public void insertAll(List<DeviceOutboxEvent> events, Instant now) {
+        if (events.isEmpty()) return;
+        jdbc.batchUpdate("INSERT INTO device_outbox (event_id, tenant_id, terminal_id, message_id, local_seq_no, "
+                        + "event_type, schema_version, payload_json, occurred_at, create_time, update_time) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", events, events.size(), (statement, event) -> {
+                            statement.setString(1, event.eventId().toString());
+                            statement.setString(2, event.tenantId());
+                            statement.setString(3, event.terminalId());
+                            statement.setString(4, event.messageId().toString());
+                            statement.setLong(5, event.localSeqNo());
+                            statement.setString(6, event.eventType().name());
+                            statement.setInt(7, event.schemaVersion());
+                            statement.setString(8, event.payloadJson());
+                            statement.setTimestamp(9, Timestamp.from(event.occurredAt()));
+                            statement.setTimestamp(10, Timestamp.from(now));
+                            statement.setTimestamp(11, Timestamp.from(now));
+                        });
     }
 
     public DeviceOutboxState findForReplayForUpdate(String tenantId, String terminalId, UUID eventId) {
@@ -79,11 +98,28 @@ public class DeviceOutboxMapper {
                 Timestamp.from(now), Timestamp.from(now), limit);
     }
 
+    public List<Pending> pendingDeviceState(int limit, Instant now) {
+        return pendingType("DEVICE_STATE", limit, now);
+    }
+
+    public List<Pending> pendingCommands(int limit, Instant now) {
+        return pendingType("DEVICE_COMMAND", limit, now);
+    }
+
+    private List<Pending> pendingType(String eventType, int limit, Instant now) {
+        return jdbc.query("SELECT event_id, tenant_id, terminal_id, message_id, local_seq_no, event_type, "
+                        + "schema_version, payload_json, occurred_at, attempts FROM device_outbox "
+                        + "WHERE delivery_status = 'PENDING' AND event_type = ? "
+                        + "AND next_attempt_at <= ? AND (claimed_until IS NULL OR claimed_until <= ?) "
+                        + "ORDER BY next_attempt_at, event_id LIMIT ?", DeviceOutboxMapper::mapPending,
+                eventType, Timestamp.from(now), Timestamp.from(now), limit);
+    }
+
     private static Pending mapPending(java.sql.ResultSet resultSet, int rowNumber) throws java.sql.SQLException {
         return new Pending(new DeviceOutboxEvent(UUID.fromString(resultSet.getString("event_id")),
                 resultSet.getString("tenant_id"), resultSet.getString("terminal_id"),
                 UUID.fromString(resultSet.getString("message_id")), resultSet.getLong("local_seq_no"),
-                DeviceEventType.valueOf(resultSet.getString("event_type")), resultSet.getInt("schema_version"),
+                DeviceOutboxType.valueOf(resultSet.getString("event_type")), resultSet.getInt("schema_version"),
                 resultSet.getString("payload_json"), resultSet.getTimestamp("occurred_at").toInstant()),
                 resultSet.getInt("attempts"));
     }
@@ -100,12 +136,10 @@ public class DeviceOutboxMapper {
         return count == null ? 0 : count;
     }
 
-    public Instant oldestPendingCreatedAt() {
-        return jdbc.queryForObject("SELECT MIN(create_time) FROM device_outbox WHERE delivery_status = 'PENDING'",
-                (resultSet, rowNumber) -> {
-                    Timestamp createdAt = resultSet.getTimestamp(1);
-                    return createdAt == null ? null : createdAt.toInstant();
-                });
+    public long oldestPendingAgeSeconds() {
+        Long ageSeconds = jdbc.queryForObject("SELECT TIMESTAMPDIFF(SECOND, MIN(create_time), CURRENT_TIMESTAMP(6)) "
+                + "FROM device_outbox WHERE delivery_status = 'PENDING'", Long.class);
+        return ageSeconds == null ? 0 : Math.max(0, ageSeconds);
     }
 
     public boolean claim(Pending pending, Instant now, int claimSeconds) {

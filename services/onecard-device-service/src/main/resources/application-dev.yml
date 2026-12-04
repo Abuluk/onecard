@@ -7,6 +7,7 @@ spring:
     password: ${DEVICE_DB_PASSWORD:}
     hikari:
       initialization-fail-timeout: -1
+      connection-init-sql: SET time_zone = '+00:00'
   flyway:
     enabled: ${DEVICE_DB_ENABLED:false}
     url: ${DEVICE_DB_MIGRATION_URL:${DEVICE_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_device}}

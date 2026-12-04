@@ -2,6 +2,7 @@ package com.onecard.device.service;
 
 import com.onecard.common.exception.BizException;
 import com.onecard.device.api.dto.DeviceStatus;
+import com.onecard.device.api.dto.DeviceStateSignalType;
 import com.onecard.device.dto.DeviceShadowReportDTO;
 import com.onecard.device.entity.DeviceRecord;
 import com.onecard.device.entity.DeviceShadowRecord;
@@ -45,12 +46,13 @@ public class DeviceShadowReportService {
     private final DeviceMessageVerificationService messageVerifier;
     private final DevicePayloadCodec payloadCodec;
     private final Clock clock;
+    private final DeviceSignalOutboxWriter signalOutboxWriter;
 
     public DeviceShadowReportService(DeviceShadowReportMapper reportMapper,
             DeviceMessageSequenceMapper sequenceMapper, DeviceRegistryMapper registryMapper,
             DeviceCertificateMapper certificateMapper, DeviceNonceMapper nonceMapper, DeviceShadowMapper shadowMapper,
             DeviceAuditMapper auditMapper, DeviceMessageVerificationService messageVerifier,
-            DevicePayloadCodec payloadCodec, Clock clock) {
+            DevicePayloadCodec payloadCodec, Clock clock, DeviceSignalOutboxWriter signalOutboxWriter) {
         this.reportMapper = reportMapper;
         this.sequenceMapper = sequenceMapper;
         this.registryMapper = registryMapper;
@@ -61,6 +63,7 @@ public class DeviceShadowReportService {
         this.messageVerifier = messageVerifier;
         this.payloadCodec = payloadCodec;
         this.clock = clock;
+        this.signalOutboxWriter = signalOutboxWriter;
     }
 
     @Transactional
@@ -144,6 +147,8 @@ public class DeviceShadowReportService {
                 MDC.get("traceId"), "{\"messageId\":\"" + request.messageId() + "\",\"localSeqNo\":"
                         + request.localSeqNo() + ",\"reportedVersion\":" + request.reportedVersion()
                         + ",\"reportedDigest\":\"" + stateDigest + "\"}");
+        signalOutboxWriter.stateChanged(tenantId, terminalId, DeviceStateSignalType.REPORTED_SHADOW_UPDATED,
+                request.reportedVersion(), stateDigest, now);
         return receipt(accepted, DeviceShadowReportReceiptStatus.ACCEPTED);
     }
 

@@ -66,8 +66,7 @@ public class DeviceOperationalMetricsService {
             long connected = heartbeatMapper.countOnlineConnections(now.minusSeconds(onlineTimeoutSeconds));
             long pending = outboxMapper.countPending();
             long manualReview = outboxMapper.countManualReview();
-            Instant oldestPending = outboxMapper.oldestPendingCreatedAt();
-            long oldestAge = oldestPending == null ? 0 : Math.max(0, Duration.between(oldestPending, now).toSeconds());
+            long oldestAge = outboxMapper.oldestPendingAgeSeconds();
 
             recordRecoveryDrain(pending, now);
             connectedDevices.set(connected);

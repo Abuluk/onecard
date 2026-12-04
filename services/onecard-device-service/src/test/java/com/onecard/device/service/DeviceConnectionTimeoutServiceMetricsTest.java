@@ -30,6 +30,9 @@ class DeviceConnectionTimeoutServiceMetricsTest {
     @Mock
     private DeviceAuditMapper auditMapper;
 
+    @Mock
+    private DeviceSignalOutboxWriter signalOutboxWriter;
+
     @Test
     void incrementsTimeoutMetricByNumberOfAuditedConnections() {
         List<DeviceConnectionRecord> expiredConnections = List.of(
@@ -38,12 +41,13 @@ class DeviceConnectionTimeoutServiceMetricsTest {
         when(heartbeatMapper.markOfflineAudited(expiredConnections, NOW)).thenReturn(expiredConnections);
         SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
         DeviceConnectionTimeoutService service = new DeviceConnectionTimeoutService(heartbeatMapper, auditMapper,
-                meterRegistry, Clock.fixed(NOW, ZoneOffset.UTC), 90, 10);
+                meterRegistry, Clock.fixed(NOW, ZoneOffset.UTC), 90, 10, signalOutboxWriter);
 
         service.recordExpiredConnections();
 
         assertThat(meterRegistry.counter("onecard_device_connection_timeouts_total").count()).isEqualTo(2);
         verify(auditMapper).appendConnectionTimeouts(expiredConnections, NOW);
+        verify(signalOutboxWriter).connectionsOffline(expiredConnections, NOW);
     }
 
     private static DeviceConnectionRecord connection(String terminalId) {

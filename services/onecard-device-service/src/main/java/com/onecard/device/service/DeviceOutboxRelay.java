@@ -1,6 +1,7 @@
 package com.onecard.device.service;
 
 import com.onecard.device.entity.DeviceOutboxEvent;
+import com.onecard.device.entity.DeviceOutboxType;
 import com.onecard.device.mapper.DeviceOutboxMapper;
 import com.onecard.device.mapper.DeviceOutboxMapper.Pending;
 import io.micrometer.core.instrument.Counter;
@@ -27,8 +28,12 @@ public class DeviceOutboxRelay {
     private final String consumptionTopic;
     private final String accessTopic;
     private final String verificationTopic;
+    private final String deviceStateTopic;
+    private final String commandTopic;
     private final int consumptionBatchSize;
     private final int backgroundBatchSize;
+    private final int stateBatchSize;
+    private final int commandBatchSize;
     private final int manualReviewAfter;
     private final Counter publishSuccesses;
     private final Counter publishFailures;
@@ -39,9 +44,22 @@ public class DeviceOutboxRelay {
             String accessTopic, String verificationTopic, int consumptionBatchSize, int backgroundBatchSize,
             int manualReviewAfter, long consumptionPollDelayMs, long backgroundPollDelayMs,
             MeterRegistry meterRegistry) {
+        this(mapper, producer, consumptionTopic, accessTopic, verificationTopic, "onecard-device-state",
+                "onecard-device-command", consumptionBatchSize, backgroundBatchSize, backgroundBatchSize,
+                backgroundBatchSize, manualReviewAfter, consumptionPollDelayMs, backgroundPollDelayMs,
+                backgroundPollDelayMs, backgroundPollDelayMs, meterRegistry);
+    }
+
+    public DeviceOutboxRelay(DeviceOutboxMapper mapper, DefaultMQProducer producer, String consumptionTopic,
+            String accessTopic, String verificationTopic, String deviceStateTopic, String commandTopic,
+            int consumptionBatchSize, int backgroundBatchSize, int stateBatchSize, int commandBatchSize,
+            int manualReviewAfter, long consumptionPollDelayMs, long backgroundPollDelayMs,
+            long statePollDelayMs, long commandPollDelayMs, MeterRegistry meterRegistry) {
         if (consumptionBatchSize < 1 || consumptionBatchSize > 500 || backgroundBatchSize < 1
-                || backgroundBatchSize > 500 || manualReviewAfter < 1 || consumptionPollDelayMs < 10
-                || backgroundPollDelayMs < 10) {
+                || backgroundBatchSize > 500 || stateBatchSize < 1 || stateBatchSize > 500
+                || commandBatchSize < 1 || commandBatchSize > 500 || manualReviewAfter < 1
+                || consumptionPollDelayMs < 10 || backgroundPollDelayMs < 10
+                || statePollDelayMs < 10 || commandPollDelayMs < 10) {
             throw new IllegalArgumentException("Device outbox settings are invalid");
         }
         this.mapper = mapper;
@@ -49,8 +67,12 @@ public class DeviceOutboxRelay {
         this.consumptionTopic = consumptionTopic;
         this.accessTopic = accessTopic;
         this.verificationTopic = verificationTopic;
+        this.deviceStateTopic = deviceStateTopic;
+        this.commandTopic = commandTopic;
         this.consumptionBatchSize = consumptionBatchSize;
         this.backgroundBatchSize = backgroundBatchSize;
+        this.stateBatchSize = stateBatchSize;
+        this.commandBatchSize = commandBatchSize;
         this.manualReviewAfter = manualReviewAfter;
         this.publishSuccesses = Counter.builder("onecard_device_outbox_publish_successes_total")
                 .description("Device outbox events persisted as published").register(meterRegistry);
@@ -74,6 +96,20 @@ public class DeviceOutboxRelay {
     public void publishBackgroundPending() {
         Instant now = Instant.now();
         publish(mapper.pendingBackground(backgroundBatchSize, now), now);
+    }
+
+    @Scheduled(fixedDelayString = "${onecard.device.outbox.state-poll-delay-ms:250}",
+            scheduler = "deviceStateOutboxScheduler")
+    public void publishPendingDeviceState() {
+        Instant now = Instant.now();
+        publish(mapper.pendingDeviceState(stateBatchSize, now), now);
+    }
+
+    @Scheduled(fixedDelayString = "${onecard.device.outbox.command-poll-delay-ms:100}",
+            scheduler = "deviceCommandOutboxScheduler")
+    public void publishPendingCommands() {
+        Instant now = Instant.now();
+        publish(mapper.pendingCommands(commandBatchSize, now), now);
     }
 
     private void publish(List<Pending> pending, Instant now) {
@@ -113,6 +149,8 @@ public class DeviceOutboxRelay {
             case CONSUMPTION -> consumptionTopic;
             case ACCESS -> accessTopic;
             case VERIFICATION -> verificationTopic;
+            case DEVICE_STATE -> deviceStateTopic;
+            case DEVICE_COMMAND -> commandTopic;
         };
         Message message = new Message(topic, event.eventType().name(), event.messageId().toString(),
                 event.payloadJson().getBytes(StandardCharsets.UTF_8));

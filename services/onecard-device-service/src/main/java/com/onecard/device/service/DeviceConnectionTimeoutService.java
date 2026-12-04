@@ -27,11 +27,13 @@ public class DeviceConnectionTimeoutService {
     private final long onlineTimeoutSeconds;
     private final int batchSize;
     private final Counter timeoutCounter;
+    private final DeviceSignalOutboxWriter signalOutboxWriter;
 
     public DeviceConnectionTimeoutService(DeviceHeartbeatMapper heartbeatMapper, DeviceAuditMapper auditMapper,
             MeterRegistry meterRegistry, Clock clock,
             @Value("${onecard.device.connection.online-timeout-seconds:90}") long onlineTimeoutSeconds,
-            @Value("${onecard.device.connection.monitor.batch-size:100}") int batchSize) {
+            @Value("${onecard.device.connection.monitor.batch-size:100}") int batchSize,
+            DeviceSignalOutboxWriter signalOutboxWriter) {
         if (onlineTimeoutSeconds < 5 || onlineTimeoutSeconds > 600) {
             throw new IllegalArgumentException("Device online timeout must be between 5 and 600 seconds");
         }
@@ -44,6 +46,7 @@ public class DeviceConnectionTimeoutService {
         this.onlineTimeoutSeconds = onlineTimeoutSeconds;
         this.batchSize = batchSize;
         this.timeoutCounter = meterRegistry.counter("onecard_device_connection_timeouts_total");
+        this.signalOutboxWriter = signalOutboxWriter;
     }
 
     @Scheduled(fixedDelayString = "${onecard.device.connection.monitor.poll-delay-ms:5000}")
@@ -57,6 +60,7 @@ public class DeviceConnectionTimeoutService {
         List<DeviceConnectionRecord> marked = heartbeatMapper.markOfflineAudited(candidates, now);
         if (marked.isEmpty()) return;
         auditMapper.appendConnectionTimeouts(marked, now);
+        signalOutboxWriter.connectionsOffline(marked, now);
         timeoutCounter.increment(marked.size());
     }
 }

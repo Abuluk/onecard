@@ -9,12 +9,8 @@ import com.onecard.device.dto.PollDeviceCommandsDTO;
 import com.onecard.device.dto.DeviceShadowReportDTO;
 import com.onecard.device.dto.SubmitDeviceEventDTO;
 import com.onecard.device.security.DeviceMessageVerificationException;
-import com.onecard.device.service.DeviceEventService;
-import com.onecard.device.service.DeviceHeartbeatService;
 import com.onecard.device.service.DeviceCommandAckOutcome;
-import com.onecard.device.service.DeviceCommandProtocolService;
-import com.onecard.device.service.DeviceActivationService;
-import com.onecard.device.service.DeviceShadowReportService;
+import com.onecard.device.adapter.DeviceProtocolAdapter;
 import com.onecard.device.vo.DeviceActivationVO;
 import com.onecard.device.vo.DeviceCommandAckVO;
 import com.onecard.device.vo.DeviceCommandBatchVO;
@@ -54,23 +50,12 @@ public class DeviceProtocolController {
 
     private static final int MAX_BODY_BYTES = 256 * 1024;
 
-    private final DeviceEventService eventService;
-    private final DeviceActivationService activationService;
-    private final DeviceHeartbeatService heartbeatService;
-    private final DeviceCommandProtocolService commandProtocolService;
-    private final DeviceShadowReportService shadowReportService;
+    private final DeviceProtocolAdapter protocolAdapter;
     private final JsonMapper jsonMapper;
     private final Validator validator;
 
-    public DeviceProtocolController(DeviceEventService eventService, DeviceActivationService activationService,
-            DeviceHeartbeatService heartbeatService,
-            DeviceCommandProtocolService commandProtocolService, DeviceShadowReportService shadowReportService,
-            JsonMapper jsonMapper, Validator validator) {
-        this.eventService = eventService;
-        this.activationService = activationService;
-        this.heartbeatService = heartbeatService;
-        this.commandProtocolService = commandProtocolService;
-        this.shadowReportService = shadowReportService;
+    public DeviceProtocolController(DeviceProtocolAdapter protocolAdapter, JsonMapper jsonMapper, Validator validator) {
+        this.protocolAdapter = protocolAdapter;
         this.jsonMapper = jsonMapper;
         this.validator = validator;
     }
@@ -90,7 +75,7 @@ public class DeviceProtocolController {
         }
         DeviceActivationDTO activation = parseAndValidate(rawBody, DeviceActivationDTO.class);
         try {
-            return Result.success(activationService.activate(tenantId, terminalId, activation, rawBody, nonce,
+            return Result.success(protocolAdapter.activate(tenantId, terminalId, activation, rawBody, nonce,
                     signature, requestCertificate(request)));
         } catch (DeviceMessageVerificationException exception) {
             throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
@@ -111,7 +96,7 @@ public class DeviceProtocolController {
             throw new BizException("VALIDATION_ERROR", "Command poll cursor or limit is invalid");
         }
         try {
-            return Result.success(commandProtocolService.poll(tenantId, terminalId, afterVersion, limit,
+            return Result.success(protocolAdapter.pollCommands(tenantId, terminalId, afterVersion, limit,
                     bodyOrEmpty(rawBody), nonce, signature, requestCertificate(request), requestPath(request)));
         } catch (DeviceMessageVerificationException exception) {
             throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
@@ -131,7 +116,7 @@ public class DeviceProtocolController {
         }
         PollDeviceCommandsDTO poll = parseAndValidate(rawBody, PollDeviceCommandsDTO.class);
         try {
-            return Result.success(commandProtocolService.claim(tenantId, terminalId, poll.afterVersion(), poll.limit(),
+            return Result.success(protocolAdapter.claimCommands(tenantId, terminalId, poll.afterVersion(), poll.limit(),
                     rawBody, nonce, signature, requestCertificate(request), requestPath(request)));
         } catch (DeviceMessageVerificationException exception) {
             throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
@@ -150,7 +135,7 @@ public class DeviceProtocolController {
         if (rawBody.length > MAX_BODY_BYTES) throw new BizException("PAYLOAD_TOO_LARGE", "Command result is too large");
         AcknowledgeDeviceCommandDTO acknowledgement = parseAndValidate(rawBody, AcknowledgeDeviceCommandDTO.class);
         try {
-            DeviceCommandAckOutcome outcome = commandProtocolService.acknowledge(tenantId, terminalId, commandId,
+            DeviceCommandAckOutcome outcome = protocolAdapter.acknowledgeCommand(tenantId, terminalId, commandId,
                     acknowledgement, rawBody, nonce, signature, requestCertificate(request), requestPath(request));
             return ResponseEntity.status(outcome.recorded() ? HttpStatus.ACCEPTED : HttpStatus.OK)
                     .body(Result.success(outcome.acknowledgement()));
@@ -175,7 +160,7 @@ public class DeviceProtocolController {
         SubmitDeviceEventDTO event = parseAndValidate(rawBody, SubmitDeviceEventDTO.class);
         X509Certificate certificate = requestCertificate(request);
         try {
-            DeviceEventReceiptVO receipt = eventService.submit(tenantId, terminalId, event, rawBody, nonce,
+            DeviceEventReceiptVO receipt = protocolAdapter.submitEvent(tenantId, terminalId, event, rawBody, nonce,
                     signature, certificate);
             HttpStatus status = receipt.receiptStatus() == DeviceEventReceiptStatus.ACCEPTED
                     ? HttpStatus.ACCEPTED : HttpStatus.OK;
@@ -201,7 +186,7 @@ public class DeviceProtocolController {
         DeviceHeartbeatDTO heartbeat = parseAndValidate(rawBody, DeviceHeartbeatDTO.class);
         X509Certificate certificate = requestCertificate(request);
         try {
-            DeviceHeartbeatReceiptVO receipt = heartbeatService.submit(tenantId, terminalId, heartbeat, rawBody,
+            DeviceHeartbeatReceiptVO receipt = protocolAdapter.submitHeartbeat(tenantId, terminalId, heartbeat, rawBody,
                     nonce, signature, certificate);
             HttpStatus status = receipt.receiptStatus() == DeviceHeartbeatReceiptStatus.ACCEPTED
                     ? HttpStatus.ACCEPTED : HttpStatus.OK;
@@ -226,7 +211,7 @@ public class DeviceProtocolController {
         }
         DeviceShadowReportDTO report = parseAndValidate(rawBody, DeviceShadowReportDTO.class);
         try {
-            DeviceShadowReportReceiptVO receipt = shadowReportService.submit(tenantId, terminalId, report, rawBody,
+            DeviceShadowReportReceiptVO receipt = protocolAdapter.submitShadowReport(tenantId, terminalId, report, rawBody,
                     nonce, signature, requestCertificate(request));
             HttpStatus status = receipt.receiptStatus() == DeviceShadowReportReceiptStatus.ACCEPTED
                     ? HttpStatus.ACCEPTED : HttpStatus.OK;

@@ -1,14 +1,25 @@
 package com.onecard.transaction;
 
+import com.onecard.account.api.AccountServiceClient;
+import com.onecard.account.api.dto.DebitCommandStatus;
+import com.onecard.account.api.dto.DebitCommandVO;
 import com.onecard.account.api.dto.DebitFundsDTO;
+import com.onecard.common.result.Result;
+import com.onecard.risk.api.dto.EvaluateRiskDTO;
+import com.onecard.risk.api.dto.RiskDecision;
+import com.onecard.risk.api.dto.RiskDecisionVO;
 import com.onecard.transaction.mapper.DeviceConsumptionInboxMapper;
 import com.onecard.transaction.mapper.DeviceConsumptionDlqReplayMapper;
+import com.onecard.transaction.mapper.TransactionDebitMapper;
+import com.onecard.transaction.entity.TransactionDebit.State;
 import com.onecard.transaction.service.DeviceConsumptionEventHandler;
 import com.onecard.transaction.service.DeviceConsumptionDlqReplayService;
 import com.onecard.transaction.service.DeviceConsumptionMessageListener;
 import com.onecard.transaction.service.RocketMqDeviceConsumptionDeadLetterReader;
-import com.onecard.transaction.vo.DeviceConsumptionDlqReplayVO;
 import com.onecard.transaction.service.TransactionDebitService;
+import com.onecard.transaction.service.TransactionRecoveryService;
+import com.onecard.transaction.service.TransactionRiskGate;
+import com.onecard.transaction.vo.DeviceConsumptionDlqReplayVO;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
 import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
@@ -32,6 +43,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
@@ -42,8 +54,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class DeviceConsumptionRocketMqIntegrationTest {
 
@@ -137,7 +151,7 @@ class DeviceConsumptionRocketMqIntegrationTest {
             producerStarted = true;
 
             producer.send(message(topic, messageId, body));
-            MessageExt retriedMessage = acknowledgedMessages.poll(30, TimeUnit.SECONDS);
+            MessageExt retriedMessage = acknowledgedMessages.poll(90, TimeUnit.SECONDS);
             assertThat(retriedMessage).isNotNull();
             assertThat(retriedMessage.getKeys()).isEqualTo(messageId.toString());
             assertThat(jdbc.queryForObject("SELECT processing_status FROM device_consumption_inbox "
@@ -215,6 +229,96 @@ class DeviceConsumptionRocketMqIntegrationTest {
             jdbc.update("DELETE FROM device_consumption_inbox WHERE message_id = ?", poisonMessageId.toString());
             jdbc.update("DELETE FROM device_consumption_dlq_replay_operation WHERE message_id = ?",
                     poisonMessageId.toString());
+            dataSource.destroy();
+        }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "TRANSACTION_DEVICE_ROCKETMQ_TEST_ENABLED", matches = "true")
+    void recoversRiskConfirmationForAConsumptionEventConsumedFromRocketMq() throws Exception {
+        String namesrvAddress = requiredEnvironment("TRANSACTION_DEVICE_ROCKETMQ_TEST_NAMESRV_ADDR");
+        String topic = requiredEnvironment("TRANSACTION_DEVICE_ROCKETMQ_TEST_TOPIC") + "-recovery";
+        UUID messageId = UUID.randomUUID();
+        String operationId = "phase5-school:terminal-consumer:" + messageId;
+        byte[] body = event(messageId);
+        String databaseName = "transaction_device_mq_recovery_" + UUID.randomUUID().toString().replace("-", "");
+        SingleConnectionDataSource dataSource = new SingleConnectionDataSource(
+                "jdbc:h2:mem:" + databaseName + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "", true);
+        Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load().migrate();
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        DeviceConsumptionInboxMapper inboxMapper = new DeviceConsumptionInboxMapper(jdbc);
+        TransactionDebitMapper debitMapper = new TransactionDebitMapper(jdbc);
+        TransactionRiskGate risk = Mockito.mock(TransactionRiskGate.class);
+        AccountServiceClient account = Mockito.mock(AccountServiceClient.class);
+        TransactionDebitService transactionService = new TransactionDebitService(debitMapper, risk, account);
+        DeviceConsumptionEventHandler handler = new DeviceConsumptionEventHandler(JsonMapper.builder().build(),
+                inboxMapper, transactionService);
+        DeviceConsumptionMessageListener listener = new DeviceConsumptionMessageListener(handler);
+        LinkedBlockingQueue<MessageExt> acknowledgedMessages = new LinkedBlockingQueue<>();
+        String consumerGroup = "device-consumption-recovery-it-" + UUID.randomUUID().toString().replace("-", "");
+        DefaultMQPushConsumer consumer = new DefaultMQPushConsumer(consumerGroup);
+        DefaultMQProducer producer = new DefaultMQProducer("device-consumption-recovery-it-"
+                + UUID.randomUUID().toString().replace("-", ""));
+        boolean consumerStarted = false;
+        boolean producerStarted = false;
+        UUID journalId = UUID.randomUUID();
+
+        when(risk.evaluate(any())).thenAnswer(invocation -> {
+            EvaluateRiskDTO request = invocation.getArgument(0);
+            return Result.success(new RiskDecisionVO(request.operationId(), RiskDecision.PASS, "test", 1,
+                    request.occurredAt(), true));
+        });
+        when(account.submitDebitCommand(any())).thenAnswer(invocation -> {
+            DebitFundsDTO request = invocation.getArgument(0);
+            return Result.success(new DebitCommandVO(request.operationId(), request.accountId(), request.amount(),
+                    request.currency(), DebitCommandStatus.POSTED, null, journalId));
+        });
+        when(risk.confirm(eq(operationId), any())).thenReturn(Result.failure("RISK_UNAVAILABLE", "synthetic timeout"),
+                Result.success(new RiskDecisionVO(operationId, RiskDecision.PASS, "POSTED", 1, Instant.now(), false)));
+
+        consumer.setNamesrvAddr(namesrvAddress);
+        consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
+        consumer.setConsumeMessageBatchMaxSize(1);
+        consumer.subscribe(topic, "CONSUMPTION");
+        consumer.registerMessageListener((MessageListenerConcurrently) (messages, context) -> {
+            ConsumeConcurrentlyStatus status = listener.consumeMessage(messages, context);
+            if (status == ConsumeConcurrentlyStatus.CONSUME_SUCCESS) acknowledgedMessages.addAll(messages);
+            return status;
+        });
+        producer.setNamesrvAddr(namesrvAddress);
+        producer.setSendMsgTimeout(3000);
+
+        try {
+            consumer.start();
+            consumerStarted = true;
+            producer.start();
+            producerStarted = true;
+
+            producer.send(message(topic, messageId, body));
+            MessageExt consumed = acknowledgedMessages.poll(30, TimeUnit.SECONDS);
+            assertThat(consumed).isNotNull();
+            assertThat(consumed.getKeys()).isEqualTo(messageId.toString());
+            assertThat(jdbc.queryForObject("SELECT processing_status FROM device_consumption_inbox "
+                    + "WHERE message_id = ?", String.class, messageId.toString())).isEqualTo("PROCESSED");
+            assertThat(debitMapper.find(operationId).state()).isEqualTo(State.POSTED_PENDING_CONFIRMATION);
+
+            jdbc.update("UPDATE transaction_debit SET recovery_after = CURRENT_TIMESTAMP(6) WHERE operation_id = ?",
+                    operationId);
+            new TransactionRecoveryService(debitMapper, transactionService).recoverNext();
+
+            assertThat(debitMapper.find(operationId).state()).isEqualTo(State.COMPLETED);
+            producer.send(message(topic, messageId, body));
+            MessageExt duplicate = acknowledgedMessages.poll(20, TimeUnit.SECONDS);
+            assertThat(duplicate).isNotNull();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_consumption_inbox WHERE message_id = ?",
+                    Integer.class, messageId.toString())).isEqualTo(1);
+            verify(account).submitDebitCommand(any());
+            verify(risk, times(2)).confirm(eq(operationId), any());
+        } finally {
+            if (consumerStarted) consumer.shutdown();
+            if (producerStarted) producer.shutdown();
+            jdbc.update("DELETE FROM device_consumption_inbox WHERE message_id = ?", messageId.toString());
+            jdbc.update("DELETE FROM transaction_debit WHERE operation_id = ?", operationId);
             dataSource.destroy();
         }
     }

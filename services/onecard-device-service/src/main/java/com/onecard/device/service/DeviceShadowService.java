@@ -2,6 +2,7 @@ package com.onecard.device.service;
 
 import com.onecard.common.exception.BizException;
 import com.onecard.device.api.dto.DeviceStatus;
+import com.onecard.device.api.dto.DeviceStateSignalType;
 import com.onecard.device.dto.SetDeviceShadowDTO;
 import com.onecard.device.entity.DeviceRecord;
 import com.onecard.device.entity.DeviceShadowOperationRecord;
@@ -33,15 +34,18 @@ public class DeviceShadowService {
     private final DevicePayloadCodec payloadCodec;
     private final JsonMapper jsonMapper;
     private final Clock clock;
+    private final DeviceSignalOutboxWriter signalOutboxWriter;
 
     public DeviceShadowService(DeviceShadowMapper shadowMapper, DeviceRegistryMapper registryMapper,
-            DeviceAuditMapper auditMapper, DevicePayloadCodec payloadCodec, JsonMapper jsonMapper, Clock clock) {
+            DeviceAuditMapper auditMapper, DevicePayloadCodec payloadCodec, JsonMapper jsonMapper, Clock clock,
+            DeviceSignalOutboxWriter signalOutboxWriter) {
         this.shadowMapper = shadowMapper;
         this.registryMapper = registryMapper;
         this.auditMapper = auditMapper;
         this.payloadCodec = payloadCodec;
         this.jsonMapper = jsonMapper;
         this.clock = clock;
+        this.signalOutboxWriter = signalOutboxWriter;
     }
 
     @Transactional
@@ -88,6 +92,8 @@ public class DeviceShadowService {
         auditMapper.append(tenantId, terminalId, actorClientId, "DEVICE_SHADOW_DESIRED_UPDATED",
                 Long.toString(nextVersion), MDC.get("traceId"), "{\"desiredVersion\":" + nextVersion
                         + ",\"desiredDigest\":\"" + stateDigest + "\"}");
+        signalOutboxWriter.stateChanged(tenantId, terminalId, DeviceStateSignalType.DESIRED_SHADOW_UPDATED,
+                nextVersion, stateDigest, now);
         return toDesiredVO(operation);
     }
 

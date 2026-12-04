@@ -11,6 +11,7 @@ import com.onecard.device.entity.DeviceShadowRecord;
 import com.onecard.device.mapper.DeviceAuditMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
 import com.onecard.device.mapper.DeviceShadowMapper;
+import com.onecard.device.api.dto.DeviceStateSignalType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -43,6 +44,9 @@ class DeviceShadowServiceTest {
     @Mock
     private DeviceAuditMapper auditMapper;
 
+    @Mock
+    private DeviceSignalOutboxWriter signalOutboxWriter;
+
     private DevicePayloadCodec payloadCodec;
     private DeviceShadowService service;
 
@@ -50,7 +54,7 @@ class DeviceShadowServiceTest {
     void setUp() {
         payloadCodec = new DevicePayloadCodec(JsonMapper.builder().build());
         service = new DeviceShadowService(shadowMapper, registryMapper, auditMapper, payloadCodec,
-                JsonMapper.builder().build(), Clock.systemUTC());
+                JsonMapper.builder().build(), Clock.systemUTC(), signalOutboxWriter);
     }
 
     @Test
@@ -72,6 +76,8 @@ class DeviceShadowServiceTest {
         assertThat(operation.getValue().resultVersion()).isEqualTo(1);
         verify(auditMapper).append(eq("school-a"), eq("terminal-a"), eq("device-provisioner"),
                 eq("DEVICE_SHADOW_DESIRED_UPDATED"), eq("1"), any(), any());
+        verify(signalOutboxWriter).stateChanged(eq("school-a"), eq("terminal-a"),
+                eq(DeviceStateSignalType.DESIRED_SHADOW_UPDATED), eq(1L), any(), any(Instant.class));
     }
 
     @Test

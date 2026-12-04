@@ -77,4 +77,5 @@ onecard:
     credit:
       allowed-clients: ${TRANSACTION_CREDIT_ALLOWED_CLIENTS:onecard-payment-adapter-to-transaction}
     recovery:
+      enabled: ${TRANSACTION_RECOVERY_ENABLED:false}
       worker-count: ${TRANSACTION_RECOVERY_WORKER_COUNT:8}

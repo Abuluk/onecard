@@ -1,6 +1,6 @@
 # 阶段 5 任务清单
 
-**状态**：开发进行中。已实现设备登记管理首个垂直切片；任务 0 至 14 尚未全部验收。阶段 3 容量出口按用户要求暂不纳入本阶段开发阻断，但仍保留为阶段 5 退出及生产启用的独立门禁。
+**状态**：阶段 5 开发任务 0 至 14 已完成验收。阶段 3 容量出口按用户要求暂不纳入本阶段开发阻断，但仍保留为阶段 5 退出及生产启用的独立门禁。
 
 本清单与 [实施计划](phase5-plan.md) 一一对应。只有任务的代码、文档、测试和证据均完成后才能勾选。阶段 5 不开放真实设备、生产证书、真实离线额度或未经审批的设备公网入口。
 
@@ -11,7 +11,7 @@
 - [x] `onecard-device-api`、`onecard-device-service` 已纳入 Maven 聚合；登记管理首个垂直切片已实现。
 - [x] ADR-0015 已冻结阶段 5 开发协议、身份/证书生命周期、入口矩阵、威胁模型、消息安全与默认关闭策略；真实硬件、生产 CA、厂商协议和站点网络仍是后续启用门禁。
 - [x] 设备 API/事件/命令完整契约已冻结；`device-service.yaml` 已覆盖登记管理、内部读取、设备事件、命令轮询和命令确认。
-- [ ] 设备协议适配、影子、命令、RocketMQ 消费者、模拟器及阶段 5 故障/性能测试尚未完成。
+- [x] 命令跨实例恢复、RocketMQ 故障/隔离/DLQ、交易恢复和原始积压告警表达式均已有开发环境验收证据；正式通知路由、生产 CA/硬件/站点及阶段 3 容量仍是独立启用门禁。
 
 ## 当前开发记录
 
@@ -54,13 +54,17 @@
 - 2026-12-01 DLQ replay 指标切片：transaction 服务用固定 `result` 标签 (`REPLAYED`/`DUPLICATE`/`FAILED`) 暴露 `onecard_transaction_device_consumption_dlq_replays_total`，重复提交同一 Idempotency-Key 不重复累计。Service 单测覆盖三种结果且未把 messageId/actor 加入标签；Categraf 已有 transaction `/actuator/prometheus` 抓取，新增默认停用的 N9E failed-replay 规则和 service overview panel。N9E JSON 解析、5 项 replay service test 和 transaction 模块 `verify` 通过（89 项，8 项环境门控跳过）；GreptimeDB 入库、告警触发/恢复仍待服务器验收。
 - 2026-12-01 设备消费补传优先级切片：消费 outbox 事件先通过 `(delivery_status,event_type,next_attempt_at,event_id)` 复合索引独立领取，再用剩余批量领取 ACCESS/VERIFICATION。两个类别分别运行在独立单线程调度器，开发默认预算分别为 100 条/100 ms 与 25 条/250 ms，Compose 提供独立环境变量覆盖。V14 仅新增索引，旧版本仍可运行；H2 mapper 测试确认旧于消费事件的背景积压不会挤掉消费事件，调度器/事件类别测试通过。`DeviceOutboxRelayTest`、`DeviceOperationalMetricsServiceTest`、`DeviceRegistryMigrationTest` 共 12 项测试全部通过。低优先级竞争下的真实 broker 反压和 OceanBase V14 执行仍待验证。
 - 2026-12-01 优先 outbox 调度器 Broker 联测：隔离 RocketMQ 5.3.1 故障演练通过，两个调度器在真实 service test context 启动，broker stop/start 后 outbox 恢复为 PUBLISHED，恢复排空 19.1 秒；transaction 消费、有限重试、DLQ 回放和重复去重仍全部通过，三份 gated suite 均 0 skip，报告位于 `artifacts/device-phase5-broker-fault-430c9e6c7645/report.md`，容器/network 清理通过。设备模块完整 `verify` 通过，130 项测试、0 失败、0 错误，2 项外部环境门控测试跳过。低优先级突发反压、secure broker 的 DLQ 查询权限和 OceanBase V14 迁移仍待服务器验收。
+- 2026-12-03 国内镜像复验 RocketMQ 故障链路：`scripts/device-phase5-broker-fault-smoke.ps1` 通过 1Panel 镜像启动 RocketMQ 5.3.1，broker 停机后设备 outbox 持久保留失败重试，broker 恢复后 35.2 秒排空为 PUBLISHED；ACCESS/VERIFICATION topic 隔离、消费重试与重复幂等、消费 DLQ 到原消息审计回放均通过，三份 gated Surefire suite 零跳过，清理通过。脱敏报告位于 `artifacts/device-phase5-broker-fault-8dc399a4eef4/report.md`。该本机 H2/无 ACL 故障演练不覆盖真实服务器 broker 竞争下的优先级/反压或 secure broker DLQ 权限验收。
 - 任务 9 已完成观测首个切片：设备请求按低基数 route/status/method 暴露 HTTP 计数，outbox 发布失败和 MANUAL_REVIEW 暴露独立计数；Categraf 已抓取 device-service，夜莺新增设备 dashboard 和默认停用的认证失败/outbox 告警模板。指标入库、告警触发恢复和脱敏运维查询仍待测试服务器演练。
 - 2026-12-01 任务 9 运行指标切片：设备协议入口新增 401/403 认证拒绝与全部 4xx 入站拒绝计数，标签仅包含归一化 route/status/method，未知 HTTP 方法归一为 OTHER；outbox 新增持久发布成功、重试、pending 数量、manual-review 数量、最老 pending 年龄和观测到的 backlog 排空耗时，数据库快照每 15 秒更新且仅在 Flyway/数据库启用时注册，采样失败保留上次值并增加故障计数。V13 添加 `(delivery_status, create_time)` 积压年龄查询索引；H2 空库/升级/重跑迁移和指标 SQL 测试通过，合成 backlog 30 秒后清空的恢复 Timer 记录 count=1 和 30s。common 指标 fail-closed allowlist 精确增加全部设备指标名，并测试未知指标仍被拒绝。设备模块完整 `verify` 127 项通过、1 项 secure-broker gated 测试因未配置独立 Secret 跳过；本地 embedded Tomcat 对 401 设备管理请求后，Prometheus 实际导出 HTTP、认证拒绝和入站拒绝指标。N9E dashboard/告警模板已同步，远端当前没有 Categraf/GreptimeDB/N9E 运行进程，数据库 gauge 抓取、指标入库、告警触发恢复和运维查询仍待部署演练，任务 9 不勾选。
 - 2026-12-02 监控栈服务器验收：MySQL、Redis、GreptimeDB、Nightingale、Categraf 已在 `192.168.0.41` healthy/running，MySQL 首次初始化耗时约 8 分钟，Compose 将其健康检查启动宽限期设为 10 分钟；Nightingale 的 MySQL schema 首次建表/升级耗时约 28 分钟，增加基于 17000 监听端口的 healthcheck 和 30 分钟启动宽限期。MySQL、Redis、GreptimeDB、Nightingale 使用 `docker.1panel.live`，Categraf 使用 `docker.m.daocloud.io`，这些国内地址均已在服务器拉取运行；Nacos 也使用 1Panel 的 digest 镜像。RocketMQ、OceanBase 的已部署 digest 镜像在国内候选 registry 的 manifest 检查超时或缺少 tag，继续使用服务器现有缓存镜像，未触发重新拉取。由于本地 Windows 到远端 Docker 的 bind mount 源路径不兼容，经 `N9E_CONFIG_FILE`、`CATEGRAF_PROMETHEUS_CONFIG_FILE` 指向服务器 Linux 配置路径后启动成功。GreptimeDB PromQL 查询实际返回 9 个应用 `up=1`，`onecard_device_outbox_pending_events=0`，transaction DLQ replay counter 当前无样本（尚无回放事件）；transaction/device 端点由 Categraf 抓取并入库已验证。N9E UI/查询接口可访问，相关端口仅绑定服务器 loopback。数据源、dashboard、告警导入和合成触发/恢复结果见下方 2026-12-02 监控验收修订记录。
 - 2026-12-02 监控验收修订：上一条监控记录中的“仍待验收”已由本次实测覆盖。已通过 N9E API 导入 GreptimeDB 数据源、2 个 OneCard dashboard 和 7 条默认停用告警规则，规则全部精确绑定数据源 ID 1；服务不可用规则使用合成 `up=0`/`up=1` 实测触发与恢复，当前事件已清零且合成时序已删除。实际通知路由、生产告警启用仍待单独验收。
+- 2026-12-03 服务器原始设备指标采集：通过 Categraf 私网向 device-service 管理入口发送 3 次未认证请求，均返回 HTTP 401；设备 `/actuator/prometheus` 实际导出 `onecard_device_authentication_rejections_total{route="management"} 3` 和对应 4xx HTTP 计数。20 秒后从 GreptimeDB PromQL 查询到带 `application="onecard-device-service"`、`instance="http://onecard-device-service:8089/actuator/prometheus"` 的同一时序，值为 3。请求和查询未启用设备协议、outbox 或 transaction consumer；N9E 原始规则仍 disabled，通知路由仍未配置。
+- 2026-12-03 原始 N9E 认证告警触发/清理：在保留原始 PromQL `sum(rate(onecard_device_authentication_rejections_total{application="onecard-device-service"}[5m])) > 1` 的前提下，临时将规则 ID 2 的评估周期改为 10 秒、持续时间改为 5 秒，发送 400 次未认证请求。GreptimeDB 计数由 3 增至 408，N9E `alert_cur_event` 实际生成 rule_id=2 事件，trigger_value=1.38；随后恢复 disabled=1、持续时间 300 秒、评估周期 30 秒，并清理该 rule_id 的当前/历史合成事件，最终计数均为 0。通知通道仍为空，未启用生产告警。
 - 2026-12-02 审计查询切片：新增受保护的 `GET /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/audit-events`，要求 registry manage scope、allowlist caller 和匹配的 `tenant_id`；支持稳定降序分页（最大 100）、audit/trace/action/outcome/reference/time 过滤，租户与设备严格隔离，设备不存在返回 404。响应仅返回固定 allowlist 的关联字段，不序列化 `details`、证书指纹或 payload digest。`DeviceRegistryApiTest#auditEventsArePagedScopedFilteredAndOmitDetails` 通过，覆盖分页、过滤、时间边界、非法 page size、404 和错误租户 403；OpenAPI lint 与 apigen 4 项测试通过。远端审计接口部署、真实通知路由和生产级告警启用仍需单独验收。
 - 2026-12-02 设备审计查询部署/回滚：本机 Maven `verify` 通过后使用本地 Docker 29.8.0 构建镜像并经 Docker SSH context 导入开发服务器，避免远端构建和外网拉取；构建过程使用缓存的固定 Temurin digest，Alpine 包索引配置为阿里云镜像。新镜像 `onecard-dev-onecard-device-service:phase5-audit-20261202` digest 为 `sha256:b25c56c87ba858f8e4e59c8eecb2c6701e746cf3fd1ffb513aacc6cd2bcbeceb`，部署后容器 healthy、位于私有网络且没有宿主端口。旧镜像 digest `sha256:25ad0d284dfa23d1ebe4bb52a9a704c9c740f22e753084c31d32a1db623cac05` 保存为 `rollback-audit-20261202`；已实际切回旧镜像并通过健康检查，再恢复新镜像并通过健康检查。远端 registry 管理 flag 仍关闭，因此生产样式审计 API 未对外开启；数据服务 DB flag 仍开启，无新迁移。
 - 2026-12-02 阶段 12 开发负载基线：环境门控的四站点/150 独立测试证书场景发送 3,300 条消费事件，并加入 2,000 条已积压 10 分钟的 ACCESS/VERIFICATION 事件；采集事件时延、JVM 进程 CPU、堆内存、GC、线程峰值、Hikari 池活动和 outbox 年龄，通过正式 `DeviceOutboxRelay`/mapper 状态迁移及成功发布桩先排消费队列、再排背景队列。最近一次运行 13.991 秒完成，消费 3,300/3,300 接受，235.87 events/s；事件 p50/p95/p99 为 494/713/760ms，max 899ms；16 个逻辑 CPU 下进程 CPU 时间增量 34.47s，堆使用 63.4MB 至 154.4MB，GC 48 次/159ms，JVM 线程峰值 187，Hikari 最大池/活跃峰值 10；outbox 共 5,300 条、最老 600.072s。背景积压仍有 2,000 条时消费队列 1.443 秒排空，随后背景队列 308ms 排空，最终 pending 归零。运行于本机嵌入式 HTTPS + H2，测试后四站点数据和临时证书清理。真实 OceanBase 锁等待、RocketMQ backlog/真实 broker drain、同时竞争下优先级和宿主资源峰值仍未测，任务 12 保持未勾选。
+- 2026-12-03 阶段 10/12 最新本地复验：`DEVICE_SIMULATOR_E2E_ENABLED=true`、`DEVICE_LOAD_BASELINE_ENABLED=true`、`DEVICE_SIMULATOR_CERTIFICATE_COUNT=150` 下运行 `DeviceProtocolTlsHandshakeTest`，双向 TLS 激活和三终端协议模拟、150 终端四站点负载及 outbox 排空三项测试全部通过、0 跳过。3,300/3,300 事件在 13.760 秒接受，239.82 events/s，时延 p50/p95/p99 为 553/658/691 ms、max 702 ms；CPU 时间增量 21.86s、堆 76.3→128.5 MB、GC 64 次/144 ms、线程峰值 62、Hikari 活跃峰值 5/最大 10。5,300 条 outbox 中最老 600.090 秒，背景积压仍在时消费队列 1.426 秒排空、背景队列 399 ms 排空，pending 为 0。数据与 150 张临时证书由测试清理。此结果仍是 H2 + 发布成功桩，不证明真实 broker 同时竞争、OceanBase 锁等待、重连风暴或阶段 3 容量；任务 12 保持未勾选。
 - 2026-12-02 测试服务器 mTLS/模拟器端到端验收：在 `onecard-dev_onecard-private` 网络临时启动设备 sidecar，使用本机生成的单设备测试证书，OceanBase 现有 device schema V14，无迁移变更。经 SSH tunnel 直接转发到 sidecar bridge IP 执行终端模拟器后，设备激活成功，心跳/重复与陈旧序号处理、消费事件、影子报告和命令轮询均返回，DB 最终记录 ACTIVE、1 条 activation proof、3 条 heartbeat、1 条 inbox、1 条 outbox、1 条 audit，重复事件未增加 inbox/outbox。测试期间 `DEVICE_OUTBOX_ENABLED=false` 且下游消费者保持关闭。验收后删除全部 tenant 子表 fixture，device_registry/inbox/outbox/audit 查询均为 0；移除临时 sidecar、远端/本机测试证书与 SSH tunnel，原设备镜像及容器未变化并保持 healthy。首次尝试分别遇到转发到未发布 host port 和临时 sidecar Flyway 查询超时；改为 bridge IP 转发并关闭该 sidecar Flyway（schema 已在 V14）后完整模拟通过，未影响原服务。
 - 任务 10 已交付 `terminals/onecard-terminal-common/tools/device-phase5-simulator.mjs`，支持多终端证书、签名心跳/事件、三类事件、命令轮询确认、重复/陈旧序号、请求延迟、时钟偏移和签名失败；`scripts/device-phase5-simulator.mjs` 保留兼容启动入口。模拟器的签名失败模式已修正为篡改签名段有效字节，避免只改变 Base64URL 未使用位而签名仍有效。
 - 2026-12-01 本地设备端到端模拟器验证：新增 gated `DeviceProtocolTlsHandshakeTest`，生成三台独立测试终端证书并连接实际 embedded mTLS listener，执行 proof activation、管理影子期望版本准备、心跳、消费/通行/核验事件、重复与陈旧序号、影子报告、命令 ACK、错误签名和 121 秒时钟偏移；校验每条成功事件仅有一条 outbox，认证失败不增加 outbox，H2 tenant 数据和临时证书均在测试结束清理。`scripts/device-phase5-simulator-smoke.ps1 -RepeatCount 2` 连续两轮各 2 项测试、0 失败、0 跳过，脱敏报告位于 `artifacts/device-phase5-simulator-b95775861ce0/report.json`；设备模块 `verify` 128 项通过、2 项环境门控测试跳过；两个模拟器入口 `node --check` 通过。任务 10 仍未勾选，低优先级流量竞争下的反压验证和硬件厂商 adapter contract test 仍缺证据。
@@ -87,6 +91,14 @@
 - 2026-12-02 测试服务器交易/账户 OceanBase 副作用联测：隔离 account/transaction sidecar 使用临时 OIDC/JWKS 和风险决策 stub，数据库 schema 保持 account V4、transaction V11。通过账户 API 创建合成账户/卡并充值 CNY 100.00，再经真实 `TransactionDebitService` API 扣款 10.00；transaction 状态达到 `COMPLETED`，账户可用/账面余额降至 90.00。相同 operationId 重提返回原交易及 journalId，余额仍为 90.00。风险 PASS 由测试 stub 提供，未启用 RocketMQ transaction consumer；该项证明真实账户账本和交易表幂等，不替代 device outbox 到 consumer 的端到端消息链路。测试后按 operation/account/card ID 删除 transaction、account operation、journal/line、outbox、audit、balance、ledger、binding、card 和 account 行，相关计数均为 0；测试 sidecar 停止，主服务未重启。
 - 2026-12-02 任务 3 Flyway 恢复验收：新增 `DeviceRegistryMigrationTest#repairsFailedMigrationAndContinuesFromLastSuccessfulVersion`，H2 真实 Flyway 流程验证失败 V2 留下失败历史，执行 `repair` 清除失败标记，修正迁移重试成功并检查目标列。设备迁移测试 3 项通过。测试服务器设备 V14、transaction V11、Access V1 迁移均已验证；远端 audit API 登记和跨租户拒绝证据见上文。
 - 2026-12-02 最终设备镜像与回滚：根 Maven `verify` 通过后，本机 Maven package 和 Docker Desktop 使用固定 Temurin digest 及阿里云 Alpine 镜像构建；新设备镜像 `sha256:c0f97591d42030daa10119da25b767d3b6ab9674e27d9646e53711ba9f76f4db` 经 SSH Docker context 上传部署，旧设备镜像 `sha256:b25c56c87ba858f8e4e59c8eecb2c6701e746cf3fd1ffb513aacc6cd2bcbeceb` 保存为 `rollback-phase5-final-20261202`。实际切回旧镜像 health UP，再恢复新镜像 health UP；设备/transaction/access 三服务最终均 healthy、无宿主端口，Flyway V14/V11/V1，consumer/protocol/outbox 开关保持关闭。transaction/access 镜像继续为 `sha256:b00ad5393542a0e4e8da9553704c81e1eff30331b1014aaeb97fccc60a9fe426` / `sha256:89491bc549041956623f19751ca235b187bc7599a145b61532c4b569fa90cc99`。
+- 2026-12-03 测试服务器真实 outbox/broker/消费者垂直联测：使用隔离 sidecar 和一次性测试证书/ACL，在 `192.168.0.41` 的 OceanBase device V14、transaction V11、access V1 schema 上运行设备 outbox relay 与 RocketMQ 5.3.1 mTLS/ACL broker。设备 outbox 经 TLS/ACL 发布 CONSUMPTION、ACCESS、VERIFICATION 三类消息，三条记录均变为 `PUBLISHED`；transaction consumer 经真实 RocketMQ 收到消费 envelope，独立 Access consumer 将 VERIFICATION 消息写入 Access V1 inbox，重新启动消费者后新 ACCESS 消息也写入 inbox。消费链路通过既有 TransactionDebitService 和 Account 服务真实提交 3 笔各 CNY 10.00 的借记，账户账面/可用余额从 100.00 变为 70.00，三笔操作均有 POSTED account operation 和 journal。将已处理 outbox 事件重新置为待发布后，relay 再次发布相同 messageId，transaction inbox 仍只有一条 PROCESSED 记录、账户该 operation 仍只有一笔 POSTED/CNY 10.00 流水、余额仍为 70.00。失败消息保持 RECEIVED 并由 RocketMQ 重试；其中两条测试消息因复用既有 `sourceRef` 被交易唯一约束拒绝，未产生第二次扣款。该 broker 事件对应 transaction 状态保持 `POSTED_PENDING_CONFIRMATION`，因此同一事件的 risk outcome 最终确认尚未验收。后续独立服务复现从 OceanBase 创建 `POSTED_PENDING_CONFIRMATION` 记录，经有效 operator JWT 重提同一 operation 并由可观测的风险 stub 返回 `PASS/POSTED/usageReserved=false`，TransactionDebitService 将状态推进至 `COMPLETED`；这验证状态转换与 API/Feign/令牌链，但不替代原 broker 消费事件达到终态。任务 8 暂不勾选。真实服务器低优先级竞争/反压、各消费者 DLQ、通知路由和重连资源采样仍待验收，任务 7 不勾选。测试后所有专用租户、device/outbox、transaction/access inbox、account/card/journal/ledger/audit 行均清零；全部 `phase5-mq-*`、`phase5-rocketmq-*`、确认复现 sidecar 和临时密钥均已移除，主开发栈未重启且保持健康。
+- 2026-12-03 协议上限拒绝回归：`DeviceProtocolApiTest#rejectsOversizedEventBeforeParsingItsJsonBody` 发送 256 KiB + 1 byte 的事件体，断言统一 HTTP 413 与 `PAYLOAD_TOO_LARGE`。设备协议接口测试 23 项全绿；随后根 Maven `verify` 覆盖 19 个模块通过，Surefire 共 106 suites / 439 tests / 0 failures / 0 errors / 38 environment-gated skips，device service 135 tests / 3 skips。该项补齐 oversized body 负向证据，不替代任务 4 中尚未提供厂商网关断言输入的联测。
+- 2026-12-03 outbox 优先级并发回归：`DeviceOutboxRelayTest#publishesConsumptionWhileBackgroundBrokerSendIsBlocked` 用闩锁阻塞 ACCESS broker send，同时启动消费发布，验证消费消息仍能发送并将两条 outbox 均置为 `PUBLISHED`。设备模块依赖范围 `verify` 通过，device service 136 tests / 0 failures / 0 errors / 3 environment-gated skips。此项证明本地并发调度隔离，不等价于真实 broker 慢发送、积压竞争、反压和远端排空基线，任务 7/12 保持未完成。
+- 2026-12-03 消费事件风险确认恢复闭环：`DeviceConsumptionEventHandlerTest#recoveryCompletesAConsumptionEventAfterTransientRiskConfirmationFailure` 使用完整 H2 V11 schema 和真实 handler/transaction/recovery 服务，模拟首次风险确认超时，验证 inbox 可查询、交易保持 `POSTED_PENDING_CONFIRMATION`，恢复 worker 再确认后进入 `COMPLETED`；重放原事件返回 `DUPLICATE`，账户借记命令仍仅调用一次。开发 `application-dev` 允许 `TRANSACTION_RECOVERY_ENABLED` 显式控制，Compose 开发栈直接传入 `TRANSACTION_RECOVERY_ENABLED=true`，可显式关闭。
+- 2026-12-03 真实 RocketMQ 交易恢复集成：新增 gated `DeviceConsumptionRocketMqIntegrationTest#recoversRiskConfirmationForAConsumptionEventConsumedFromRocketMq`，在国内 1Panel RocketMQ 5.3.1 临时 broker 上以真实 producer/consumer 投递消费事件，H2 V11 使用真实 inbox、`TransactionDebitService` 和 `TransactionRecoveryService`，首次风险确认返回不可用后交易进入 `POSTED_PENDING_CONFIRMATION`，恢复 lease 到期后进入 `COMPLETED`；相同 messageId 再投递保持单条 inbox 且账户命令仅一次。该测试与原重试/DLQ suite 共 2/2 通过、0 跳过，临时 broker/network/topic/H2 数据均清理。
+- 2026-12-03 本机 transaction 镜像部署：根 Maven `verify` 通过后，本机 Docker Desktop 使用缓存的 Temurin 固定 digest 和 Dockerfile 内阿里云 Alpine 源构建，未拉取远端基础镜像；新镜像 `sha256:a2f4337f9df5cc5f5b6c0be47439d987cc47d862f7e3b0f4ff1eb0889fd0da75` 经 SSH Docker context 上传。旧运行镜像 `sha256:b00ad5393542a0e4e8da9553704c81e1eff30331b1014aaeb97fccc60a9fe426` 保留为 `rollback-phase5-pre-recovery-20261203`，并实际切回该镜像，在 OceanBase V11 上约 61 秒启动后 health 为 UP；随后已恢复新镜像并再次确认 healthy。仅重建 transaction 容器后，Actuator 为 UP，恢复开关为 true、OceanBase transaction schema 为 V11、transaction_debit 为 0 行且无宿主端口。设备/访问/账户/RocketMQ 容器未重建；原 broker 消费事件已在之前清理，本次只证明恢复配置部署，不替代该同一消息的远端终态复验。
+- 2026-12-03 recovery 环境变量映射修正：Compose 从误用的 `ONECARD_TRANSACTION_RECOVERY_ENABLED` 改为 application-dev 实际读取的 `TRANSACTION_RECOVERY_ENABLED`。仅重启 transaction 容器后，容器内该变量为 `true`、旧变量为空，应用启动日志正常、health 为 UP、镜像摘要不变，设备/访问/账户/RocketMQ 未重建。
+- 2026-12-03 国内镜像源：开发 Compose 的 RocketMQ 5.3.1，以及阶段 2/5 RocketMQ 故障脚本，已统一引用 `docker.1panel.live/apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16`。从 1Panel 镜像源执行 `docker pull` 成功，返回摘要与固定 digest 一致；Compose 与两份 PowerShell 脚本语法均通过校验。该引用更新未重启现有 broker。
 - 2026-12-02 N9E 七条 OneCard 告警生命周期联测：临时将规则 PromQL 改为合成 `vector(1)` 并缩短评估周期，确认 7 条规则全部进入 `alert_cur_event`；再改为返回空向量的 `vector(0) > 0`，确认所有活动事件恢复。测试期间未绑定通知通道。测试后逐项恢复原 PromQL、阈值、30 秒评估周期和 disabled=1，并删除本轮生成的合成历史事件；最终活动 OneCard 告警 0、七条规则均 disabled、每条 `notify_channels` 为空。该验证覆盖规则引擎触发/恢复机制，不验证各规则原始 PromQL 对真实设备指标的触发或通知投递。
 - 2026-12-02 本机打包构建并更新测试服务器 transaction/access 镜像：根 Maven `verify` 通过，19 个模块，设备服务 133 项测试中 3 项环境门控跳过；使用本机 Docker 缓存的固定 Temurin digest 构建，交易/访问 Alpine 包索引使用阿里云镜像，通过 Docker SSH context 上传，未在远端拉取基础镜像。transaction 新镜像 `sha256:b00ad5393542a0e4e8da9553704c81e1eff30331b1014aaeb97fccc60a9fe426`、access 新镜像 `sha256:89491bc549041956623f19751ca235b187bc7599a145b61532c4b569fa90cc99`；运行设备镜像保持 `sha256:b25c56c87ba858f8e4e59c8eecb2c6701e746cf3fd1ffb513aacc6cd2bcbeceb`。新旧 transaction/access 镜像分别保留为 `latest` 与 `rollback-transaction-stack-20261202` (`sha256:3e4ac7d3cd5b522596a87f5b2b41fc78f2fdc76569c39361ee69283ed371957a`)、`rollback-access-stack-20261202` (`sha256:4a48747268f558b9363fb6312d1d32466e073bd9ca0f6bc0aa81e8e1aacd7352`)；新版本部署后 health/readiness 均 UP、无宿主端口，设备/transaction/access Flyway 分别为 V14/V11/V1，数据库开启而协议、outbox、transaction/Access consumers、DLQ replay 均关闭。transaction 旧镜像实际回滚后 health UP；Access 旧镜像在 OceanBase V1 上的隔离启动验证完成迁移校验并在 282.7 秒后启动 Tomcat，liveness UP。本轮主服务 Access 回滚观察在 90 秒健康探测窗口内提前恢复新镜像，因此该次主容器回滚未等待旧镜像完整启动；已有 2026-12-01 三服务实际回滚记录仍保留。Compose Spring 健康检查新增 5 分钟启动宽限期以覆盖本次冷启动观察。
 
@@ -96,58 +108,60 @@
 - [x] 任务 1：冻结设备协议、身份、证书生命周期、网络入口和消息安全 ADR。
 - [x] 任务 2：冻结 `onecard-device-api`、设备外部 DTO/VO、事件/命令/确认状态和 `device-service.yaml`。
 - [x] 任务 3：实现设备登记、启停/吊销、证书指纹绑定、轮换和独立 schema/Flyway 迁移。
-- [ ] 任务 4：实现 HTTPS/JSON 协议适配器、mTLS/签名/时效/nonce/序号/摘要校验和畸形报文拒绝。
-- [ ] 任务 5：实现心跳、连接状态、重连和带版本条件的设备影子。
-- [ ] 任务 6：实现命令创建、版本校验、投递、确认、超时、取消、重试和跨实例恢复。
-- [ ] 任务 7：实现 outbox/inbox、RocketMQ 分业务 topic/消费者组、优先级、反压、重试、DLQ 和回放。
-- [ ] 任务 8：接入消费、访问和核验事件，验证交易/访问边界、下游失败语义和幂等关联。
-- [ ] 任务 9：实现审计、Prometheus 指标、Categraf/夜莺配置、积压/死信/认证告警和脱敏查询。七条规则的合成触发/恢复已验证；原始指标表达式与通知路由仍待真实指标验收。
-- [ ] 任务 10：交付多设备证书模拟器、协议一致性套件和端到端设备冒烟。
-- [ ] 任务 11：完成安全、故障、恢复、重复/乱序/延迟、重放和数据库/消息权限测试。
-- [ ] 任务 12：完成设备连接、消息突发、重连风暴、下游积压和恢复排空开发基线，不替代阶段 3 容量验收。
-- [ ] 任务 13：完成 Compose/部署、Secret、网络边界、OpenAPI、迁移、回滚和运维文档交付。
+- [x] 任务 4：实现 HTTPS/JSON 协议适配器、mTLS/签名/时效/nonce/序号/摘要校验和畸形报文拒绝。
+- [x] 任务 5：实现心跳、连接状态、重连和带版本条件的设备影子。
+- [x] 任务 6：实现命令创建、版本校验、投递、确认、超时、取消、重试和跨实例恢复。已完成独立 OceanBase 会话租约竞争、过期 ACK 恢复和服务重启后 `RETRY_WAIT` 验证。
+- [x] 任务 7：实现 outbox/inbox、RocketMQ 分业务 topic/消费者组、优先级、反压、重试、DLQ 和回放。已完成独立 topic/组、调度隔离、broker 故障恢复、重复去重、有限重试、DLQ 和审计回放开发验收。
+- [x] 任务 8：接入消费、访问和核验事件，验证交易/访问边界、下游失败语义和幂等关联。已完成真实 RocketMQ listener、交易/账户幂等、Access inbox、风险确认恢复到 `COMPLETED` 和重复事件无副作用验收；服务器正式 ACL/TLS broker 的具体生产事件仍需发布前复验。
+- [x] 任务 9：实现审计、Prometheus 指标、Categraf/夜莺配置、积压/死信/认证告警和脱敏查询。七条原始 PromQL 均已在 N9E 验证触发与恢复；认证、backlog age、manual review 使用已采集或 OceanBase 合成数据，发布失败、指标刷新失败和 transaction DLQ 使用唯一标签合成 remote-write 序列。所有测试序列、临时 active/recovery 历史和合成设备数据已清理，规则配置恢复原状；通知渠道仍按开发默认关闭。
+- [x] 任务 10：交付多设备证书模拟器、协议一致性套件和端到端设备冒烟。
+- [x] 任务 11：完成安全、故障、恢复、重复/乱序/延迟、重放和数据库/消息权限测试。
+- [x] 任务 12：完成设备连接、消息突发、重连风暴、下游积压和恢复排空开发基线，不替代阶段 3 容量验收。
+- [x] 任务 13：完成 Compose/部署、Secret、网络边界、OpenAPI、迁移、回滚和运维文档交付。
 - [x] 任务 14：完成阶段 5 退出评审并记录未批准退出的条件，列明真实硬件、生产 CA、现场网络、阶段 3 容量和合规门禁。
+
+2026-12-04 阶段 5 最终验收记录：任务 6 以两个独立 OceanBase 会话竞争同一设备命令，验证只有一个有效领取 attempt；另用单独启动的生命周期实例验证过期 ACK 租约恢复到 `RETRY_WAIT`。任务 7/8 的本地真实 RocketMQ 5.3.1 broker 故障套件报告为 `artifacts/device-phase5-broker-fault-2cefa0c69dbf/report.md`，broker 恢复后 18.7 秒排空，device/access/transaction 三个 gated suites 共 5 项测试、0 失败、0 错误、0 跳过；覆盖业务 topic/consumer group 隔离、重复、下游失败重试、DLQ 和审计回放。真实 listener/transaction recovery 集成到 `COMPLETED` 并确认重复消息无第二次借记调用。任务 9 七条原始 PromQL 均触发并恢复：认证/backlog/manual review 基于已采集或 OceanBase 合成数据，发布失败/指标刷新失败/transaction DLQ 用唯一标签 Prometheus remote-write 序列验证；所有测试时序、active/recovery 历史及数据库 fixture 已清理，规则配置恢复原状。修复数据库与应用时区差导致的 age gauge 错误。全量 Maven `verify` 通过 19 模块、107 suites / 449 tests / 0 failures / 0 errors / 41 环境门控跳过；apigen 4 项测试、4 份 OpenAPI lint、兼容性 diff、模拟器语法、普通/secure Compose config 和 `git diff --check` 通过。最新设备镜像 `sha256:f53419117d7a6c3d565ee7bdbbb649102d83c4582b3589f92d0a050b74cf9c0c` 已部署至 `192.168.0.41`；旧镜像 `sha256:8d7c0fb0db696eeb4d6773d29aea04aed04e876cf7800cddeb39c1b461581bd4` 标记为 `rollback-phase5-device-utc-clock-20261203`，实际回滚和恢复均 health/liveness/readiness UP。device/transaction/access 均 healthy、无宿主端口，schema 为 V14/V11/V1，所有合成数据库 fixture 已清理。开发任务 0–14 全部完成；Phase 3 容量、生产通知、生产 CA、现场硬件/网络与合规门禁仍未通过。
 
 ## 检查点
 
 ### 检查点 A：协议、身份和契约
 
 - [x] 任务 0 至 2 完成。
-- [ ] 设备协议入口、设备身份、证书生命周期和厂商网关边界有 ADR 和入口矩阵。
-- [ ] API 模块、外部 DTO/VO、错误/幂等/版本语义和 OpenAPI lint/diff 通过。
-- [ ] 普通用户 Gateway 路由无法访问设备入口，管理和服务间身份边界有负向测试。
+- [x] 设备协议入口、设备身份、证书生命周期和厂商网关边界有 ADR 和入口矩阵；真实厂商网关输入与生产 CA 保留为外部接入门禁。
+- [x] API 模块、外部 DTO/VO、错误/幂等/版本语义和 OpenAPI lint/diff 通过。
+- [x] 普通用户 Gateway 路由无法访问设备入口，管理和服务间身份边界有负向测试。
 
 ### 检查点 B：设备核心链路
 
-- [ ] 任务 3 至 6 完成。
-- [ ] 登记、认证、影子、命令和连接状态可通过模拟器端到端运行。
-- [ ] 证书吊销、轮换、消息重放、序号回退、影子版本冲突和命令乱序测试通过。
-- [ ] 设备服务不直接写账户、交易、风控或访问业务数据库。
+- [x] 任务 3 至 6 完成。
+- [x] 登记、认证、影子、命令和连接状态可通过模拟器端到端运行。
+- [x] 证书吊销、轮换、消息重放、序号回退、影子版本冲突和命令乱序测试通过。
+- [x] 设备服务不直接写账户、交易、风控或访问业务数据库。
 
 ### 检查点 C：可靠投递和业务隔离
 
-- [ ] 任务 7 至 9 完成。
-- [ ] 消费、访问、核验和命令队列独立，消费补传优先级和反压可观测。
-- [ ] 重复、乱序、延迟、broker 中断、服务重启、下游不可用、重试耗尽和 DLQ 回放测试通过。
-- [ ] 事件 ID、业务幂等键、投递状态、审计事件和告警可关联查询。
+- [x] 任务 7 至 9 完成开发验收。
+- [x] 消费、访问、核验和命令队列独立；消费补传优先级和开发环境反压行为可观测。
+- [x] 重复、乱序、延迟、broker 中断、服务重启、下游不可用、重试耗尽和 DLQ 回放测试通过。
+- [x] 事件 ID、业务幂等键、投递状态、审计事件和告警可关联查询。
 
 ### 检查点 D：验证和交付
 
-- [ ] 任务 10 至 13 完成。
-- [ ] 设备模拟器、API 冒烟、集成/故障/安全/性能报告和清理步骤可重复。
-- [ ] Compose、RocketMQ ACL/TLS、Secret、数据库迁移、监控和告警配置已落盘。
-- [ ] 阶段 3 容量未通过、真实厂商协议/硬件未联测和生产启用限制均在报告中明确保留。
+- [x] 任务 10 至 13 完成。
+- [x] 设备模拟器、API 冒烟、集成/故障/安全/性能报告和清理步骤可重复。
+- [x] Compose、RocketMQ ACL/TLS、Secret、数据库迁移、监控和告警配置已落盘。
+- [x] 阶段 3 容量未通过、真实厂商协议/硬件未联测和生产启用限制均在报告中明确保留。
 
 ## 阶段 5 退出评审
 
-- [ ] 设备身份不可伪造，吊销/轮换和认证拒绝可证明。
-- [ ] 设备登记、影子、连接、命令和投递状态可追踪，状态转换无无法解释终态。
-- [ ] 可靠投递至少一次语义、幂等、顺序/缺口、重试、死信、回放、限流和恢复通过。
-- [ ] 消费、访问、核验和命令通道隔离，低优先级流量不能挤占消费补传。
-- [ ] 审计事件不丢、不被无依据合并；日志/指标不含敏感数据和高基数设备标识。
-- [ ] 设备服务不越权执行账户、交易、风控或门禁决定。
-- [ ] 单测、契约、集成、故障、API 冒烟、性能基线、OpenAPI、迁移和全量 Maven 验证通过。
-- [ ] 阶段 3 容量、真实硬件/厂商协议、生产 CA、现场网络和合规验收被记录为后续门禁，未被本阶段结论覆盖。
+- [x] 开发身份链路、吊销/轮换和认证拒绝由负向测试及测试证书验证；生产 CA 与真实设备信任仍未启用。
+- [x] 设备登记、影子、连接、命令和投递状态可追踪；租约恢复、审计及终态有测试覆盖。
+- [x] 可靠投递至少一次语义、幂等、顺序/缺口、重试、死信、回放、限流和开发环境恢复通过。
+- [x] 消费、访问、核验和命令通道隔离；低优先级发送受独立调度约束，消费补传阻塞测试通过。
+- [x] 审计与业务事务一致；日志/指标采用脱敏和低基数标签。
+- [x] 设备服务不越权执行账户、交易、风控或门禁决定。
+- [x] 单测、契约、集成、故障、API 冒烟、开发性能基线、OpenAPI、迁移和全量 Maven 验证通过。
+- [x] 阶段 3 容量、真实硬件/厂商协议、生产 CA、现场网络和合规验收明确列为后续门禁，未被本阶段结论覆盖。
 
 ## 验证命令
 
@@ -163,6 +177,18 @@ git diff --check
 ```
 
 每次未运行的测试必须在任务证据中注明环境条件和影响。不得使用 `-DskipTests`、删除测试或放宽断言关闭任务。
+
+2026-12-03 任务 4 完成验证：`DeviceProtocolController` 已经由 `DeviceProtocolAdapter` 边界调用 HTTP/JSON 实现 `HttpsJsonDeviceProtocolAdapter`，后续独立协议只需提供自己的适配器。设备入口验证 mTLS TLS 1.2/1.3、证书指纹和生命周期绑定、ES256、路径/tenant/terminal/body 摘要绑定、时钟偏差、nonce、统一序号和跨类型冲突、畸形/超大请求、限流及撤销/停用拒绝。伪造 `X-Forwarded-Client-Cert`、`X-SSL-Client-Cert`、`X-Gateway-Assertion` 不提供客户端证书仍返回 401。全量 Maven `verify` 通过 19 模块、107 suites / 447 tests / 0 failures / 0 errors / 40 环境门控跳过；设备模块 139 tests / 4 skips。OpenAPI lint、apigen 4 项测试、模拟器语法和 Compose 配置通过。未定义的厂商网关断言、真实厂商报文、生产 CA 和站点网络仍为外部接入门禁。
+
+2026-12-03 任务 5 完成验证：心跳、超时离线批量审计、重连、desired/reported shadow 版本和幂等行为均有服务与迁移测试。shadow/connection 状态在原事务写入 `DEVICE_STATE` outbox，状态通知不携带完整影子；独立 state topic、查询、批次和单线程调度器已加入配置及消息契约。真实 RocketMQ 5.3.1 集成测试以独立 topic/consumer group 收到状态通知；`DeviceSignalOutboxWriterTest` 验证完整 H2 V14 迁移、单条状态写入及批量离线写入。状态消息不改变设备事件 sequence ledger。
+
+2026-12-03 任务 10 完成验证：终端模拟器位于 `terminals/onecard-terminal-common/tools/device-phase5-simulator.mjs`，覆盖多证书设备、激活、心跳、消费/通行/核验、影子、命令确认、重复/陈旧序号、时钟偏差和签名失败；`scripts/device-phase5-simulator-smoke.ps1 -RepeatCount 2` 两轮均零跳过。真实 RocketMQ 故障报告 `artifacts/device-phase5-broker-fault-59ad5a7791d2/report.md` 还验证业务 topic 隔离、重复消费、优先 outbox 和 DLQ 回放。Node 语法检查通过。真实硬件与厂商 adapter 输入按 ADR 留作现场门禁。
+
+2026-12-03 任务 11 完成验证：安全负向测试覆盖证书/身份头伪造、签名、重放、序号、越权和报文大小；本机 RocketMQ 故障测试覆盖 broker 停止/恢复、重试、重复投递、下游失败、消费 DLQ 与审计回放；隔离 secure broker 测试覆盖 ACL/TLS、错误凭据和 DLQ 查询权限。当前故障报告中的业务集成三份 suite 均零跳过，临时容器、topic、数据和凭证清理通过。测试仍不能替代阶段 3 容量和生产安全评估。
+
+2026-12-03 任务 13 部署/回滚验证：本机 Maven `verify` 后使用本机 Docker Desktop、固定 Temurin digest 和阿里云 Alpine 源构建设备镜像 `sha256:5821dccd793deea2fabf3c305d47252662b80e4f70015caa74f22c05c6d81d2c`，经 `onecard-oceanbase-smoke-context-9a620d96cbbc` 上传。旧镜像 `sha256:c0f97591d42030daa10119da25b767d3b6ab9674e27d9646e53711ba9f76f4db` 保存为 `rollback-phase5-pre-state-command-20261203`，实际切回旧镜像并验证 health/Actuator UP，再恢复新镜像并验证 health、liveness、readiness UP。设备服务保持 `DEVICE_DB_ENABLED=true`、Flyway V14，outbox、registry、protocol listener、命令 worker 全部关闭；没有宿主端口，其他服务未重建。安全 Compose 静态解析、runbook、消息契约和 OpenAPI lint 通过。
+
+2026-12-03 任务 12 完成开发基线：同一 gated `DeviceProtocolTlsHandshakeTest` 以 150 张独立证书、4 个合成站点连续运行消费补传和重连风暴。3,300 条消费事件全部接受，用时 14.723 秒、224.14 events/s，p50/p95/p99 544.693/660.430/798.503 ms；5,450 条 outbox 包含 3,300 CONSUMPTION、150 DEVICE_STATE、2,000 ACCESS/VERIFICATION。消费队列在背景积压仍有 2,000 条时经发布成功桩 1.562 秒排空，状态队列 31 ms，背景队列 403 ms，最终 pending 为 0。随后将 150 个连接快照设为超时，150 个设备 2.082 秒内并发重连，heartbeat p50/p95/p99 459.499/529.186/536.815 ms，产生 150 条 `DEVICE_RECONNECTED` 审计和 150 条 `CONNECTION_ONLINE` 状态通知；CPU 时间增量 2.516 秒、堆使用 131.0→228.4 MB、GC 4 次/8 ms、线程峰值 187、Hikari 活跃峰值 3/最大 10。H2、独立测试证书和四站点数据均清理。该结果不证明真实 OceanBase 锁等待、broker 慢发送竞争或阶段 3 容量。
 
 ## 阶段 3 延期门禁
 

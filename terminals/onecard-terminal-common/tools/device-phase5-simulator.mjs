@@ -64,6 +64,7 @@ function nonce() {
 }
 
 function percentile(samples, fraction) {
+  if (samples.length === 0) return 0;
   const sorted = [...samples].sort((left, right) => left - right);
   return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * fraction) - 1)];
 }
@@ -137,6 +138,7 @@ function request(method, path, body, tenantId, terminalId, cert, key) {
 }
 
 const eventResults = [];
+const heartbeatResults = [];
 async function runTerminal(terminalId, index) {
   const tenantId = terminalTenantIds[index];
   const cert = fs.readFileSync(certificateFiles[index % certificateFiles.length]);
@@ -153,7 +155,10 @@ async function runTerminal(terminalId, index) {
   const heartbeatBody = canonical(heartbeat);
   const eventPayload = process.env.CONSUMPTION_PAYLOAD_JSON ? JSON.parse(process.env.CONSUMPTION_PAYLOAD_JSON) : { simulator: true, terminalId };
   console.log(JSON.stringify({ terminalId, activation: await request('POST', activationPath, activationBody, tenantId, terminalId, cert, key) }));
-  console.log(JSON.stringify({ terminalId, heartbeat: await request('POST', heartbeatPath, heartbeatBody, tenantId, terminalId, cert, key) }));
+  const heartbeatResult = await request('POST', heartbeatPath, heartbeatBody, tenantId, terminalId, cert, key);
+  heartbeatResults.push(heartbeatResult);
+  console.log(JSON.stringify({ terminalId, heartbeat: heartbeatResult }));
+  if (process.env.SIMULATOR_HEARTBEAT_ONLY === 'true') return;
   if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
   let eventBody;
   for (let eventIndex = 0; eventIndex < eventCount; eventIndex++) {
@@ -203,8 +208,14 @@ const runStartedAt = performance.now();
 await Promise.all(terminals.map(runTerminal));
 const elapsedMs = Number((performance.now() - runStartedAt).toFixed(3));
 const eventLatencies = eventResults.map(result => result.elapsedMs);
+const heartbeatLatencies = heartbeatResults.map(result => result.elapsedMs);
 console.log(JSON.stringify({ type: 'load-summary', terminalCount: terminals.length,
+  heartbeatOnly: process.env.SIMULATOR_HEARTBEAT_ONLY === 'true',
+  heartbeatCount: heartbeatResults.length,
+  acceptedHeartbeats: heartbeatResults.filter(result => result.status === 202).length,
+  heartbeatLatencyMs: { p50: percentile(heartbeatLatencies, 0.50), p95: percentile(heartbeatLatencies, 0.95),
+    p99: percentile(heartbeatLatencies, 0.99), max: heartbeatLatencies.length ? Math.max(...heartbeatLatencies) : 0 },
   eventCount: eventResults.length, acceptedEvents: eventResults.filter(result => result.status === 202).length,
   elapsedMs, eventsPerSecond: Number((eventResults.length * 1000 / elapsedMs).toFixed(2)),
   eventLatencyMs: { p50: percentile(eventLatencies, 0.50), p95: percentile(eventLatencies, 0.95),
-    p99: percentile(eventLatencies, 0.99), max: Math.max(...eventLatencies) } }));
+    p99: percentile(eventLatencies, 0.99), max: eventLatencies.length ? Math.max(...eventLatencies) : 0 } }));

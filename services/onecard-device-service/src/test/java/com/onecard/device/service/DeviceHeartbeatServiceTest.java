@@ -3,6 +3,7 @@ package com.onecard.device.service;
 import com.onecard.common.exception.BizException;
 import com.onecard.device.api.dto.DeviceProtocol;
 import com.onecard.device.api.dto.DeviceStatus;
+import com.onecard.device.api.dto.DeviceStateSignalType;
 import com.onecard.device.api.dto.DeviceType;
 import com.onecard.device.dto.DeviceHeartbeatDTO;
 import com.onecard.device.entity.DeviceConnectionRecord;
@@ -67,12 +68,15 @@ class DeviceHeartbeatServiceTest {
     @Mock
     private DeviceMessageVerificationService messageVerifier;
 
+    @Mock
+    private DeviceSignalOutboxWriter signalOutboxWriter;
+
     private DeviceHeartbeatService service;
 
     @BeforeEach
     void setUp() {
         service = new DeviceHeartbeatService(heartbeatMapper, sequenceMapper, registryMapper, certificateMapper, nonceMapper,
-                auditMapper, messageVerifier, Clock.fixed(NOW, ZoneOffset.UTC), 90);
+                auditMapper, messageVerifier, Clock.fixed(NOW, ZoneOffset.UTC), 90, signalOutboxWriter);
     }
 
     @Test
@@ -102,6 +106,8 @@ class DeviceHeartbeatServiceTest {
         verify(heartbeatMapper).insertHeartbeat(heartbeat.capture());
         assertThat(heartbeat.getValue().payloadDigest()).isEqualTo("a".repeat(64));
         verify(heartbeatMapper).insertConnection(any(DeviceConnectionRecord.class), eq(NOW));
+        verify(signalOutboxWriter).stateChanged(eq("school-a"), eq("terminal-a"),
+                eq(DeviceStateSignalType.CONNECTION_ONLINE), eq(1L), eq(null), eq(NOW));
         verify(auditMapper, never()).append(any(), any(), any(), any(), any(), any(), any());
     }
 

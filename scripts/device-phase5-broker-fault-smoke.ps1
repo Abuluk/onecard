@@ -10,7 +10,7 @@ $mavenExitCodeFile = Join-Path $outputDirectory "maven-exit-code.txt"
 $network = "onecard-device-fault-$suffix"
 $namesrv = "onecard-device-fault-namesrv-$suffix"
 $broker = "onecard-device-fault-broker-$suffix"
-$image = "apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16"
+$image = "docker.1panel.live/apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16"
 $maven = Join-Path $repoRoot "mvnw.cmd"
 $savedEnvironment = @{}
 $testProcess = $null
@@ -145,7 +145,8 @@ flushDiskType=ASYNC_FLUSH
     Wait-BrokerRegistration 90
 
     foreach ($name in @("DEVICE_OUTBOX_FAULT_TEST_ENABLED", "DEVICE_OUTBOX_FAULT_TEST_NAMESRV_ADDR",
-            "DEVICE_OUTBOX_FAULT_TEST_TOPIC", "DEVICE_OUTBOX_FAULT_TEST_COORDINATION_DIR",
+            "DEVICE_OUTBOX_FAULT_TEST_TOPIC", "DEVICE_OUTBOX_FAULT_TEST_STATE_TOPIC",
+            "DEVICE_OUTBOX_FAULT_TEST_COMMAND_TOPIC", "DEVICE_OUTBOX_FAULT_TEST_COORDINATION_DIR",
             "DEVICE_EVENT_ROCKETMQ_TEST_ENABLED", "DEVICE_EVENT_ROCKETMQ_TEST_NAMESRV_ADDR",
             "DEVICE_EVENT_ROCKETMQ_ACCESS_TOPIC", "DEVICE_EVENT_ROCKETMQ_VERIFICATION_TOPIC",
             "TRANSACTION_DEVICE_ROCKETMQ_TEST_ENABLED", "TRANSACTION_DEVICE_ROCKETMQ_TEST_NAMESRV_ADDR",
@@ -155,6 +156,8 @@ flushDiskType=ASYNC_FLUSH
     $env:DEVICE_OUTBOX_FAULT_TEST_ENABLED = "true"
     $env:DEVICE_OUTBOX_FAULT_TEST_NAMESRV_ADDR = "127.0.0.1:$namesrvPort"
     $env:DEVICE_OUTBOX_FAULT_TEST_TOPIC = "onecard-phase5-device-fault-$suffix"
+    $env:DEVICE_OUTBOX_FAULT_TEST_STATE_TOPIC = "onecard-phase5-device-state-$suffix"
+    $env:DEVICE_OUTBOX_FAULT_TEST_COMMAND_TOPIC = "onecard-phase5-device-command-$suffix"
     $env:DEVICE_OUTBOX_FAULT_TEST_COORDINATION_DIR = $coordinationDirectory
     $env:DEVICE_EVENT_ROCKETMQ_TEST_ENABLED = "true"
     $env:DEVICE_EVENT_ROCKETMQ_TEST_NAMESRV_ADDR = "127.0.0.1:$namesrvPort"
@@ -164,6 +167,7 @@ flushDiskType=ASYNC_FLUSH
     $env:TRANSACTION_DEVICE_ROCKETMQ_TEST_NAMESRV_ADDR = "127.0.0.1:$namesrvPort"
     $env:TRANSACTION_DEVICE_ROCKETMQ_TEST_TOPIC = "onecard-phase5-device-consumption-$suffix"
     foreach ($topic in @($env:DEVICE_OUTBOX_FAULT_TEST_TOPIC, $env:DEVICE_EVENT_ROCKETMQ_ACCESS_TOPIC,
+            $env:DEVICE_OUTBOX_FAULT_TEST_STATE_TOPIC, $env:DEVICE_OUTBOX_FAULT_TEST_COMMAND_TOPIC,
             $env:DEVICE_EVENT_ROCKETMQ_VERIFICATION_TOPIC, $env:TRANSACTION_DEVICE_ROCKETMQ_TEST_TOPIC)) {
         $null = Invoke-Docker @("exec", $broker, "sh", "mqadmin", "updateTopic", "-n", "fault-namesrv:9876",
                 "-c", "DeviceFaultCluster", "-t", $topic, "-r", "4", "-w", "4")

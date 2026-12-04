@@ -2,6 +2,7 @@ package com.onecard.device.service;
 
 import com.onecard.common.exception.BizException;
 import com.onecard.device.api.dto.DeviceStatus;
+import com.onecard.device.api.dto.DeviceStateSignalType;
 import com.onecard.device.dto.DeviceHeartbeatDTO;
 import com.onecard.device.entity.DeviceConnectionRecord;
 import com.onecard.device.entity.DeviceHeartbeatRecord;
@@ -43,12 +44,14 @@ public class DeviceHeartbeatService {
     private final DeviceMessageVerificationService messageVerifier;
     private final Clock clock;
     private final long onlineTimeoutSeconds;
+    private final DeviceSignalOutboxWriter signalOutboxWriter;
 
     public DeviceHeartbeatService(DeviceHeartbeatMapper heartbeatMapper, DeviceMessageSequenceMapper sequenceMapper,
             DeviceRegistryMapper registryMapper, DeviceCertificateMapper certificateMapper,
             DeviceNonceMapper nonceMapper, DeviceAuditMapper auditMapper,
             DeviceMessageVerificationService messageVerifier, Clock clock,
-            @Value("${onecard.device.connection.online-timeout-seconds:90}") long onlineTimeoutSeconds) {
+            @Value("${onecard.device.connection.online-timeout-seconds:90}") long onlineTimeoutSeconds,
+            DeviceSignalOutboxWriter signalOutboxWriter) {
         if (onlineTimeoutSeconds < 5 || onlineTimeoutSeconds > 600) {
             throw new IllegalArgumentException("Device online timeout must be between 5 and 600 seconds");
         }
@@ -61,6 +64,7 @@ public class DeviceHeartbeatService {
         this.messageVerifier = messageVerifier;
         this.clock = clock;
         this.onlineTimeoutSeconds = onlineTimeoutSeconds;
+        this.signalOutboxWriter = signalOutboxWriter;
     }
 
     @Transactional
@@ -126,6 +130,10 @@ public class DeviceHeartbeatService {
                 auditMapper.append(tenantId, terminalId, "device", "DEVICE_RECONNECTED", "ONLINE",
                         MDC.get("traceId"), "{\"messageId\":\"" + request.messageId()
                                 + "\",\"localSeqNo\":" + request.localSeqNo() + "}");
+            }
+            if (connection == null || reconnected) {
+                signalOutboxWriter.stateChanged(tenantId, terminalId, DeviceStateSignalType.CONNECTION_ONLINE,
+                        request.localSeqNo(), null, now);
             }
             return receipt(heartbeat, receiptStatus, updated, device.status(), now);
         }

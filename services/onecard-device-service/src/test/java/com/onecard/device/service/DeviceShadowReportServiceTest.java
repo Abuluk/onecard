@@ -2,6 +2,7 @@ package com.onecard.device.service;
 
 import com.onecard.device.api.dto.DeviceProtocol;
 import com.onecard.device.api.dto.DeviceStatus;
+import com.onecard.device.api.dto.DeviceStateSignalType;
 import com.onecard.device.api.dto.DeviceType;
 import com.onecard.device.dto.DeviceShadowReportDTO;
 import com.onecard.device.entity.DeviceRecord;
@@ -56,6 +57,8 @@ class DeviceShadowReportServiceTest {
     private DeviceAuditMapper auditMapper;
     @Mock
     private DeviceMessageVerificationService messageVerifier;
+    @Mock
+    private DeviceSignalOutboxWriter signalOutboxWriter;
 
     private DeviceShadowReportService service;
     private final Instant now = Instant.parse("2026-11-30T00:00:00Z");
@@ -68,7 +71,7 @@ class DeviceShadowReportServiceTest {
         JsonMapper jsonMapper = JsonMapper.builder().build();
         service = new DeviceShadowReportService(reportMapper, sequenceMapper, registryMapper, certificateMapper, nonceMapper,
                 shadowMapper, auditMapper, messageVerifier, new DevicePayloadCodec(jsonMapper),
-                Clock.fixed(now, ZoneOffset.UTC));
+                Clock.fixed(now, ZoneOffset.UTC), signalOutboxWriter);
         when(certificate.getEncoded()).thenReturn(new byte[] {1, 2, 3});
         when(certificate.getPublicKey()).thenReturn(publicKey);
         when(certificateMapper.matchesForProtocol(eq("school-a"), eq("terminal-a"), any(), eq(now))).thenReturn(true);
@@ -94,6 +97,8 @@ class DeviceShadowReportServiceTest {
 
         assertThat(receipt.receiptStatus()).isEqualTo(DeviceShadowReportReceiptStatus.ACCEPTED);
         assertThat(receipt.reportedVersion()).isEqualTo(12);
+        org.mockito.Mockito.verify(signalOutboxWriter).stateChanged(eq("school-a"), eq("terminal-a"),
+                eq(DeviceStateSignalType.REPORTED_SHADOW_UPDATED), eq(12L), any(), eq(now));
     }
 
     @Test

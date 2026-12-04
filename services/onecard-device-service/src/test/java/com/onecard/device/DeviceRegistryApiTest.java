@@ -90,6 +90,8 @@ class DeviceRegistryApiTest {
 
     @BeforeEach
     void clearRegistry() {
+        jdbc.update("DELETE FROM device_outbox_replay_operation");
+        jdbc.update("DELETE FROM device_outbox");
         jdbc.update("DELETE FROM device_shadow_operation");
         jdbc.update("DELETE FROM device_shadow");
         jdbc.update("DELETE FROM device_command_delivery");

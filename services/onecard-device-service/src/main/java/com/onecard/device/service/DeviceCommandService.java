@@ -34,14 +34,17 @@ public class DeviceCommandService {
     private final DeviceShadowMapper shadowMapper;
     private final DeviceAuditMapper auditMapper;
     private final DevicePayloadCodec payloadCodec;
+    private final DeviceSignalOutboxWriter signalOutboxWriter;
 
     public DeviceCommandService(DeviceCommandMapper commandMapper, DeviceRegistryMapper registryMapper,
-            DeviceShadowMapper shadowMapper, DeviceAuditMapper auditMapper, DevicePayloadCodec payloadCodec) {
+            DeviceShadowMapper shadowMapper, DeviceAuditMapper auditMapper, DevicePayloadCodec payloadCodec,
+            DeviceSignalOutboxWriter signalOutboxWriter) {
         this.commandMapper = commandMapper;
         this.registryMapper = registryMapper;
         this.shadowMapper = shadowMapper;
         this.auditMapper = auditMapper;
         this.payloadCodec = payloadCodec;
+        this.signalOutboxWriter = signalOutboxWriter;
     }
 
     @Transactional
@@ -94,6 +97,7 @@ public class DeviceCommandService {
             if (raced != null) return replayOrConflict(raced, requestDigest);
             throw duplicate;
         }
+        signalOutboxWriter.commandCreated(command, now);
         auditMapper.append(tenantId, terminalId, actorClientId, "DEVICE_COMMAND_CREATED", "PENDING", MDC.get("traceId"),
                 "{\"commandId\":\"" + command.commandId() + "\",\"commandVersion\":" + commandVersion
                         + ",\"payloadDigest\":\"" + payloadDigest + "\"}");

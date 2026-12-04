@@ -103,7 +103,7 @@ services:
     restart: unless-stopped
 
   onecard-rocketmq-namesrv:
-    image: apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16
+    image: docker.1panel.live/apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16
     profiles: [business-messaging]
     command: ["sh", "mqnamesrv"]
     networks: [onecard-private]
@@ -119,7 +119,7 @@ services:
     restart: unless-stopped
 
   onecard-rocketmq-store-init:
-    image: apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16
+    image: docker.1panel.live/apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16
     profiles: [business-messaging]
     user: "0:0"
     entrypoint: ["sh", "-c"]
@@ -129,7 +129,7 @@ services:
       - rocketmq-data:/store
 
   onecard-rocketmq-broker:
-    image: apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16
+    image: docker.1panel.live/apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16
     profiles: [business-messaging]
     command: ["sh", "mqbroker", "-n", "onecard-rocketmq-namesrv:9876"]
     networks: [onecard-private]
@@ -231,6 +231,7 @@ services:
       TRANSACTION_DB_MIGRATION_USERNAME: ${TRANSACTION_DB_MIGRATION_USERNAME:-onecard_transaction_migrator@onecard}
       TRANSACTION_DB_MIGRATION_PASSWORD: ${TRANSACTION_DB_MIGRATION_PASSWORD:-}
       TRANSACTION_DB_SCHEMA: ${TRANSACTION_DB_SCHEMA:-onecard_transaction}
+      TRANSACTION_RECOVERY_ENABLED: ${TRANSACTION_RECOVERY_ENABLED:-true}
       TRANSACTION_DEVICE_CONSUMER_ENABLED: ${TRANSACTION_DEVICE_CONSUMER_ENABLED:-false}
       TRANSACTION_ROCKETMQ_NAMESRV_ADDR: ${TRANSACTION_ROCKETMQ_NAMESRV_ADDR:-onecard-rocketmq-namesrv:9876}
       TRANSACTION_DEVICE_CONSUMER_GROUP: ${TRANSACTION_DEVICE_CONSUMER_GROUP:-onecard-transaction-device-consumption}
@@ -350,11 +351,17 @@ services:
       DEVICE_REGISTRY_MANAGE_CLIENTS: ${DEVICE_REGISTRY_MANAGE_CLIENTS:-}
       DEVICE_REGISTRY_READ_CLIENTS: ${DEVICE_REGISTRY_READ_CLIENTS:-}
       DEVICE_OUTBOX_ENABLED: ${DEVICE_OUTBOX_ENABLED:-false}
+      DEVICE_STATE_TOPIC: ${DEVICE_STATE_TOPIC:-onecard-device-state}
+      DEVICE_COMMAND_TOPIC: ${DEVICE_COMMAND_TOPIC:-onecard-device-command}
       DEVICE_OUTBOX_BATCH_SIZE: ${DEVICE_OUTBOX_BATCH_SIZE:-100}
       DEVICE_OUTBOX_BACKGROUND_BATCH_SIZE: ${DEVICE_OUTBOX_BACKGROUND_BATCH_SIZE:-25}
+      DEVICE_OUTBOX_STATE_BATCH_SIZE: ${DEVICE_OUTBOX_STATE_BATCH_SIZE:-25}
+      DEVICE_OUTBOX_COMMAND_BATCH_SIZE: ${DEVICE_OUTBOX_COMMAND_BATCH_SIZE:-25}
       DEVICE_OUTBOX_MANUAL_REVIEW_AFTER: ${DEVICE_OUTBOX_MANUAL_REVIEW_AFTER:-20}
       DEVICE_OUTBOX_POLL_DELAY_MS: ${DEVICE_OUTBOX_POLL_DELAY_MS:-100}
       DEVICE_OUTBOX_BACKGROUND_POLL_DELAY_MS: ${DEVICE_OUTBOX_BACKGROUND_POLL_DELAY_MS:-250}
+      DEVICE_OUTBOX_STATE_POLL_DELAY_MS: ${DEVICE_OUTBOX_STATE_POLL_DELAY_MS:-250}
+      DEVICE_OUTBOX_COMMAND_POLL_DELAY_MS: ${DEVICE_OUTBOX_COMMAND_POLL_DELAY_MS:-100}
       DEVICE_COMMAND_LIFECYCLE_ENABLED: ${DEVICE_COMMAND_LIFECYCLE_ENABLED:-false}
       DEVICE_COMMAND_LIFECYCLE_POLL_DELAY_MS: ${DEVICE_COMMAND_LIFECYCLE_POLL_DELAY_MS:-1000}
       DEVICE_ROCKETMQ_NAMESRV_ADDR: ${DEVICE_ROCKETMQ_NAMESRV_ADDR:-onecard-rocketmq-namesrv:9876}

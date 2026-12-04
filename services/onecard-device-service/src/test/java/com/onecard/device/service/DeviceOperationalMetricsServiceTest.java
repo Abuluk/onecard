@@ -1,6 +1,7 @@
 package com.onecard.device.service;
 
 import com.onecard.device.api.dto.DeviceEventType;
+import com.onecard.device.entity.DeviceOutboxType;
 import com.onecard.device.mapper.DeviceHeartbeatMapper;
 import com.onecard.device.mapper.DeviceOutboxMapper;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -32,7 +33,7 @@ class DeviceOperationalMetricsServiceTest {
         when(heartbeatMapper.countOnlineConnections(NOW.minusSeconds(90))).thenReturn(3L);
         when(outboxMapper.countPending()).thenReturn(2L);
         when(outboxMapper.countManualReview()).thenReturn(1L);
-        when(outboxMapper.oldestPendingCreatedAt()).thenReturn(NOW.minusSeconds(45));
+        when(outboxMapper.oldestPendingAgeSeconds()).thenReturn(45L);
         DeviceOperationalMetricsService service = new DeviceOperationalMetricsService(heartbeatMapper, outboxMapper,
                 meterRegistry, Clock.fixed(NOW, ZoneOffset.UTC), 90);
 
@@ -56,7 +57,7 @@ class DeviceOperationalMetricsServiceTest {
         when(heartbeatMapper.countOnlineConnections(NOW.plusSeconds(30).minusSeconds(90))).thenReturn(0L);
         when(outboxMapper.countPending()).thenReturn(1L, 0L);
         when(outboxMapper.countManualReview()).thenReturn(0L, 0L);
-        when(outboxMapper.oldestPendingCreatedAt()).thenReturn(NOW.minusSeconds(10), null);
+        when(outboxMapper.oldestPendingAgeSeconds()).thenReturn(10L, 0L);
         DeviceOperationalMetricsService service = new DeviceOperationalMetricsService(heartbeatMapper, outboxMapper,
                 meterRegistry, clock, 90);
 
@@ -76,19 +77,20 @@ class DeviceOperationalMetricsServiceTest {
         try {
             Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load().migrate();
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+            Instant metricsNow = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
             insertRegistry(jdbc, "terminal-online", "ACTIVE");
             insertRegistry(jdbc, "terminal-expired", "ACTIVE");
             insertRegistry(jdbc, "terminal-suspended", "SUSPENDED");
-            insertConnection(jdbc, "terminal-online", NOW.minusSeconds(30));
-            insertConnection(jdbc, "terminal-expired", NOW.minusSeconds(180));
-            insertConnection(jdbc, "terminal-suspended", NOW.minusSeconds(30));
+            insertConnection(jdbc, "terminal-online", metricsNow.minusSeconds(30));
+            insertConnection(jdbc, "terminal-expired", metricsNow.minusSeconds(180));
+            insertConnection(jdbc, "terminal-suspended", metricsNow.minusSeconds(30));
             DeviceOutboxMapper outboxMapper = new DeviceOutboxMapper(jdbc);
-            assertThat(outboxMapper.oldestPendingCreatedAt()).isNull();
-            insertOutbox(jdbc, "terminal-online", "PENDING", NOW.minusSeconds(45));
-            insertOutbox(jdbc, "terminal-online", "MANUAL_REVIEW", NOW.minusSeconds(90));
+            assertThat(outboxMapper.oldestPendingAgeSeconds()).isZero();
+            insertOutbox(jdbc, "terminal-online", "PENDING", metricsNow.minusSeconds(45));
+            insertOutbox(jdbc, "terminal-online", "MANUAL_REVIEW", metricsNow.minusSeconds(90));
             SimpleMeterRegistry registry = new SimpleMeterRegistry();
             DeviceOperationalMetricsService service = new DeviceOperationalMetricsService(
-                    new DeviceHeartbeatMapper(jdbc), outboxMapper, registry, Clock.fixed(NOW, ZoneOffset.UTC), 90);
+                    new DeviceHeartbeatMapper(jdbc), outboxMapper, registry, Clock.fixed(metricsNow, ZoneOffset.UTC), 90);
 
             service.refresh();
 
@@ -98,10 +100,44 @@ class DeviceOperationalMetricsServiceTest {
             assertThat(registry.get("onecard_device_outbox_oldest_pending_age_seconds").gauge().value())
                     .isEqualTo(45);
 
-            insertOutbox(jdbc, "terminal-online", DeviceEventType.ACCESS, "PENDING", NOW.minusSeconds(60));
-            insertOutbox(jdbc, "terminal-online", DeviceEventType.VERIFICATION, "PENDING", NOW.minusSeconds(90));
-            assertThat(outboxMapper.pending(2, NOW)).extracting(pending -> pending.event().eventType())
-                    .containsExactly(DeviceEventType.CONSUMPTION, DeviceEventType.VERIFICATION);
+            insertOutbox(jdbc, "terminal-online", DeviceEventType.ACCESS, "PENDING", metricsNow.minusSeconds(60));
+            insertOutbox(jdbc, "terminal-online", DeviceEventType.VERIFICATION, "PENDING", metricsNow.minusSeconds(90));
+            insertOutbox(jdbc, "terminal-online", DeviceOutboxType.DEVICE_STATE, "PENDING", metricsNow.minusSeconds(30));
+            insertOutbox(jdbc, "terminal-online", DeviceOutboxType.DEVICE_COMMAND, "PENDING", metricsNow.minusSeconds(20));
+            assertThat(outboxMapper.pending(2, metricsNow)).extracting(pending -> pending.event().eventType())
+                    .containsExactly(DeviceOutboxType.CONSUMPTION, DeviceOutboxType.VERIFICATION);
+            assertThat(outboxMapper.pendingDeviceState(10, metricsNow)).extracting(pending -> pending.event().eventType())
+                    .containsExactly(DeviceOutboxType.DEVICE_STATE);
+            assertThat(outboxMapper.pendingCommands(10, metricsNow)).extracting(pending -> pending.event().eventType())
+                    .containsExactly(DeviceOutboxType.DEVICE_COMMAND);
+            assertThat(outboxMapper.pendingBackground(10, metricsNow)).extracting(pending -> pending.event().eventType())
+                    .containsExactly(DeviceOutboxType.VERIFICATION, DeviceOutboxType.ACCESS);
+        } finally {
+            dataSource.destroy();
+        }
+    }
+
+    @Test
+    void calculatesPendingAgeFromDatabaseClockWhenApplicationClockDiffers() {
+        String database = "device_operational_metrics_clock_" + UUID.randomUUID().toString().replace("-", "");
+        SingleConnectionDataSource dataSource = new SingleConnectionDataSource(
+                "jdbc:h2:mem:" + database + ";MODE=MySQL", "sa", "", true);
+        try {
+            Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load().migrate();
+            JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+            Instant databaseNow = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+            insertRegistry(jdbc, "terminal-clock-skew", "ACTIVE");
+            insertOutbox(jdbc, "terminal-clock-skew", "PENDING", databaseNow.minusSeconds(120));
+
+            SimpleMeterRegistry registry = new SimpleMeterRegistry();
+            DeviceOperationalMetricsService service = new DeviceOperationalMetricsService(
+                    new DeviceHeartbeatMapper(jdbc), new DeviceOutboxMapper(jdbc), registry,
+                    Clock.fixed(databaseNow.minusSeconds(8 * 60 * 60), ZoneOffset.UTC), 90);
+
+            service.refresh();
+
+            assertThat(registry.get("onecard_device_outbox_oldest_pending_age_seconds").gauge().value())
+                    .isBetween(120.0, 122.0);
         } finally {
             dataSource.destroy();
         }
@@ -147,12 +183,22 @@ class DeviceOperationalMetricsServiceTest {
 
     private static void insertOutbox(JdbcTemplate jdbc, String terminalId, DeviceEventType eventType, String status,
             Instant createdAt) {
+        insertOutbox(jdbc, terminalId, eventType.name(), status, createdAt);
+    }
+
+    private static void insertOutbox(JdbcTemplate jdbc, String terminalId, DeviceOutboxType eventType, String status,
+            Instant createdAt) {
+        insertOutbox(jdbc, terminalId, eventType.name(), status, createdAt);
+    }
+
+    private static void insertOutbox(JdbcTemplate jdbc, String terminalId, String eventType, String status,
+            Instant createdAt) {
         Timestamp timestamp = Timestamp.from(createdAt);
         jdbc.update("INSERT INTO device_outbox (event_id, tenant_id, terminal_id, message_id, local_seq_no, "
                         + "event_type, schema_version, payload_json, occurred_at, delivery_status, attempts, "
                         + "next_attempt_at, create_time, update_time) "
                         + "VALUES (?, 'school-a', ?, ?, 1, ?, 1, '{}', ?, ?, 1, ?, ?, ?)",
-                UUID.randomUUID().toString(), terminalId, UUID.randomUUID().toString(), eventType.name(), timestamp,
+                UUID.randomUUID().toString(), terminalId, UUID.randomUUID().toString(), eventType, timestamp,
                 status, timestamp, timestamp, timestamp);
     }
 }

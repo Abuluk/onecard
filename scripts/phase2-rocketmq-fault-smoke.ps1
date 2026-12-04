@@ -56,7 +56,7 @@ try {
         $config = "brokerClusterName=DefaultCluster`nbrokerName=broker-a`nbrokerId=0`nbrokerIP1=127.0.0.1`nlistenPort=$brokerPort`nautoCreateTopicEnable=true`n"
         $config | ssh -o BatchMode=yes $SshTarget "cat > '$remoteDir/broker.conf'"
         if ($LASTEXITCODE -ne 0) { throw "Unable to transfer broker configuration." }
-        $image = "apache/rocketmq:5.3.1"
+        $image = "docker.1panel.live/apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16"
         Invoke-Remote "docker run -d --name '$namesrv' --network '$network' --network-alias fault-namesrv --memory 512m -e 'HEAP_OPTS=-Xms128m -Xmx256m -Xmn128m -XX:MaxDirectMemorySize=128m' '$image' sh mqnamesrv" | Out-Null
         Invoke-Remote "docker run -d --name '$broker' --network '$network' --memory 1g -e 'HEAP_OPTS=-Xms256m -Xmx512m -Xmn128m -XX:MaxDirectMemorySize=256m' -v '$remoteDir/broker.conf:/home/rocketmq/broker.conf:ro' '$image' sh mqbroker -n fault-namesrv:9876 -c /home/rocketmq/broker.conf" | Out-Null
     }
