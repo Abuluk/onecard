@@ -13,6 +13,10 @@ SPEC.loader.exec_module(phase3)
 
 
 class ThreeServiceReportTest(unittest.TestCase):
+    def test_fixture_load_is_bounded_for_mechanical_storage(self):
+        self.assertEqual(phase3.FIXTURE_CONCURRENCY, 32)
+        self.assertEqual(phase3.FIXTURE_REQUEST_TIMEOUT_SECONDS, 90)
+
     def test_request_uses_configured_timeout(self):
         with patch.object(phase3.urllib.request, "urlopen") as urlopen:
             response = urlopen.return_value.__enter__.return_value
@@ -21,6 +25,70 @@ class ThreeServiceReportTest(unittest.TestCase):
             phase3.request("http://service/debits", "POST", {}, timeout=90)
 
         self.assertEqual(urlopen.call_args.kwargs["timeout"], 90)
+
+    def test_database_url_sets_test_session_query_timeout(self):
+        self.assertEqual(
+            phase3.database_url("p3_risk_test"),
+            "jdbc:mysql://onecard-oceanbase:2881/p3_risk_test?sessionVariables=ob_query_timeout=60000000")
+
+    def test_database_queries_use_the_test_session_query_timeout(self):
+        with patch.object(phase3, "command", return_value="60000000") as command:
+            self.assertEqual(phase3.sql("SELECT @@ob_query_timeout"), "60000000")
+
+        command.assert_called_once_with(
+            "docker", "exec", "-i", "onecard-dev-onecard-oceanbase-1", "obclient",
+            "--init-command=SET SESSION ob_query_timeout=60000000", "-h", "127.0.0.1",
+            "-u", "root@onecard", "-P", "2881", "-N", data="SELECT @@ob_query_timeout")
+
+    def test_host_io_snapshot_reports_pressure_and_disk_counters(self):
+        pressure = (
+            "some avg10=12.50 avg60=10.25 avg300=8.75 total=12345\n"
+            "full avg10=5.00 avg60=4.50 avg300=3.75 total=6789\n")
+        diskstats = "8 0 sda 100 2 3000 40 200 3 5000 80 1 120 160 0 0 0 0\n"
+
+        snapshot = phase3.parse_host_io(pressure, diskstats)
+
+        self.assertEqual(snapshot["io_pressure"]["some"]["avg10"], 12.5)
+        self.assertEqual(snapshot["io_pressure"]["full"]["total"], 6789)
+        self.assertEqual(snapshot["disk_stats"]["sda"]["sectors_written"], 5000)
+        self.assertEqual(snapshot["disk_stats"]["sda"]["io_ms"], 120)
+
+    def test_oceanbase_wait_summary_parses_scoped_audit_rows(self):
+        audit = "sync tx commiting wait\t3\t200\t10\t180\t150\t2\t1"
+        with patch.object(phase3, "sql", return_value=audit) as sql:
+            summary = phase3.oceanbase_sql_wait_summary(100, 200)
+
+        self.assertEqual(summary, [{
+            "event": "sync tx commiting wait",
+            "count": 3,
+            "avg_elapsed_us": 200.0,
+            "avg_queue_us": 10.0,
+            "avg_execute_us": 180.0,
+            "avg_user_io_wait_us": 150.0,
+            "disk_reads": 2,
+            "retries": 1,
+        }])
+        self.assertIn("REQUEST_TIME >= 100 AND REQUEST_TIME <= 200", sql.call_args.args[0])
+
+    def test_service_wait_allows_a_slow_cold_start(self):
+        with patch.object(phase3, "request", side_effect=[ConnectionError(), (200, {})]), \
+             patch.object(phase3.time, "monotonic", side_effect=[0, 1000, 1001]), \
+             patch.object(phase3.time, "sleep") as sleep:
+            phase3.wait("http://service/actuator/health",
+                        seconds=phase3.SERVICE_STARTUP_TIMEOUT_SECONDS)
+
+        sleep.assert_called_once_with(2)
+
+    def test_wait_stops_when_container_exits_before_readiness(self):
+        with patch.object(phase3, "request", side_effect=ConnectionError()), \
+             patch.object(phase3, "command", return_value="false") as command, \
+             patch.object(phase3.time, "sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "onecard-p3-account exited before readiness"):
+                phase3.wait("http://account/actuator/health", container_name="onecard-p3-account")
+
+        command.assert_called_once_with(
+            "docker", "inspect", "-f", "{{.State.Running}}", "onecard-p3-account")
+        sleep.assert_not_called()
 
     def test_client_token_retries_until_identity_import_is_ready(self):
         with patch.object(phase3, "request", side_effect=[(401, {}), (200, {"access_token": "token"})]), \
@@ -115,6 +183,17 @@ class ThreeServiceReportTest(unittest.TestCase):
             "type": "TimeoutError",
             "message": "smoke request timed out",
         })
+
+    def test_startup_failure_saves_phase_and_container_logs(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(phase3, "command", return_value="Flyway startup failed"):
+            phase3.save_startup_failure(Path(directory), "run-id", "risk_startup",
+                RuntimeError("Service startup timed out"), ["onecard-p3-risk-run-id"])
+            report = json.loads((Path(directory) / "startup-failure.json").read_text())
+
+        self.assertEqual(report["phase"], "risk_startup")
+        self.assertEqual(report["execution_error"]["message"], "Service startup timed out")
+        self.assertEqual(report["container_logs"]["onecard-p3-risk-run-id"], "Flyway startup failed")
 
     def test_recovery_waits_until_all_transactions_are_terminal(self):
         unresolved = iter((2, 1, 0))

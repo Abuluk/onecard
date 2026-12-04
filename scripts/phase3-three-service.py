@@ -20,6 +20,12 @@ import urllib.parse
 import urllib.request
 import uuid
 
+KEYCLOAK_STARTUP_TIMEOUT_SECONDS = 1800
+SERVICE_STARTUP_TIMEOUT_SECONDS = 1800
+OCEANBASE_QUERY_TIMEOUT_MICROSECONDS = 60_000_000
+FIXTURE_CONCURRENCY = 32
+FIXTURE_REQUEST_TIMEOUT_SECONDS = 90
+
 
 def command(*args, data=None):
     result = subprocess.run(args, input=data, text=True, capture_output=True)
@@ -29,8 +35,73 @@ def command(*args, data=None):
 
 
 def sql(statement):
-    return command("docker", "exec", "-i", "onecard-dev-onecard-oceanbase-1", "obclient", "-h", "127.0.0.1",
-                   "-u", "root@onecard", "-P", "2881", "-N", data=statement)
+    return command("docker", "exec", "-i", "onecard-dev-onecard-oceanbase-1", "obclient",
+                   "--init-command=SET SESSION ob_query_timeout=" + str(OCEANBASE_QUERY_TIMEOUT_MICROSECONDS),
+                   "-h", "127.0.0.1", "-u", "root@onecard", "-P", "2881", "-N", data=statement)
+
+
+def database_url(schema):
+    return (f"jdbc:mysql://onecard-oceanbase:2881/{schema}"
+            f"?sessionVariables=ob_query_timeout={OCEANBASE_QUERY_TIMEOUT_MICROSECONDS}")
+
+
+def oceanbase_sql_wait_summary(start_time_microseconds, end_time_microseconds):
+    rows = sql(
+        "SELECT COALESCE(EVENT,''),COUNT(*),COALESCE(AVG(ELAPSED_TIME),0),COALESCE(AVG(QUEUE_TIME),0),"
+        "COALESCE(AVG(EXECUTE_TIME),0),COALESCE(AVG(USER_IO_WAIT_TIME),0),COALESCE(SUM(DISK_READS),0),"
+        "COALESCE(SUM(RETRY_CNT),0) FROM oceanbase.GV$OB_SQL_AUDIT "
+        f"WHERE TENANT_ID=1002 AND REQUEST_TIME >= {start_time_microseconds} "
+        f"AND REQUEST_TIME <= {end_time_microseconds} GROUP BY EVENT ORDER BY COUNT(*) DESC LIMIT 20;")
+    summary = []
+    for row in rows.splitlines():
+        fields = row.split("\t")
+        if len(fields) == 8:
+            summary.append({
+                "event": "" if fields[0] == "NULL" else fields[0],
+                "count": int(fields[1]),
+                "avg_elapsed_us": float(fields[2]),
+                "avg_queue_us": float(fields[3]),
+                "avg_execute_us": float(fields[4]),
+                "avg_user_io_wait_us": float(fields[5]),
+                "disk_reads": int(fields[6]),
+                "retries": int(fields[7]),
+            })
+    return summary
+
+
+def parse_host_io(pressure_text, diskstats_text):
+    pressure = {}
+    for line in pressure_text.splitlines():
+        fields = line.split()
+        pressure[fields[0]] = {
+            key: float(value) if key.startswith("avg") else int(value)
+            for key, value in (item.split("=", 1) for item in fields[1:])}
+
+    disk_stats = {}
+    for line in diskstats_text.splitlines():
+        fields = line.split()
+        if fields[2] == "sda":
+            disk_stats[fields[2]] = {
+                "reads_completed": int(fields[3]),
+                "sectors_read": int(fields[5]),
+                "read_ms": int(fields[6]),
+                "writes_completed": int(fields[7]),
+                "sectors_written": int(fields[9]),
+                "write_ms": int(fields[10]),
+                "io_in_progress": int(fields[11]),
+                "io_ms": int(fields[12]),
+                "weighted_io_ms": int(fields[13]),
+            }
+    return {"io_pressure": pressure, "disk_stats": disk_stats}
+
+
+def keycloak_image():
+    return os.environ.get("PHASE3_KEYCLOAK_IMAGE") or command(
+        "docker", "inspect", "-f", "{{.Config.Image}}", "onecard-dev-keycloak-phase2")
+
+
+def host_io_snapshot():
+    return parse_host_io(Path("/proc/pressure/io").read_text(), Path("/proc/diskstats").read_text())
 
 
 def request(url, method="GET", body=None, token=None, form=False, timeout=20):
@@ -59,7 +130,8 @@ def client_token(token_url, name, secret, scopes, timeout_seconds=60):
     deadline = time.monotonic() + timeout_seconds
     while True:
         status, result = request(token_url, "POST", {"grant_type": "client_credentials", "client_id": name,
-            "client_secret": secret, "scope": " ".join(scopes)}, form=True)
+            "client_secret": secret, "scope": " ".join(scopes)}, form=True,
+            timeout=FIXTURE_REQUEST_TIMEOUT_SECONDS)
         if status == 200:
             return result["access_token"]
         if time.monotonic() >= deadline:
@@ -71,7 +143,7 @@ def address(name):
     return command("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name)
 
 
-def wait(url, seconds=360):
+def wait(url, seconds=360, container_name=None):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
@@ -79,6 +151,9 @@ def wait(url, seconds=360):
                 return
         except (OSError, ValueError):
             pass
+        if container_name and command(
+                "docker", "inspect", "-f", "{{.State.Running}}", container_name) != "true":
+            raise RuntimeError(container_name + " exited before readiness")
         time.sleep(2)
     raise RuntimeError("Service startup timed out")
 
@@ -192,6 +267,21 @@ def run_with_report(root, report, operation):
         raise
 
 
+def save_startup_failure(root, run, phase, error, containers):
+    report = {
+        "run": run,
+        "phase": phase,
+        "execution_error": {"type": type(error).__name__, "message": str(error)[:500]},
+        "container_logs": {},
+    }
+    for name in containers:
+        try:
+            report["container_logs"][name] = command("docker", "logs", "--tail", "120", name)
+        except RuntimeError as log_error:
+            report["container_logs"][name] = "log capture failed: " + str(log_error)
+    (root / "startup-failure.json").write_text(json.dumps(report, indent=2))
+
+
 def wait_for_recovery(unresolved_count, timeout_seconds=7200, poll_seconds=5):
     started = time.monotonic()
     deadline = started + timeout_seconds
@@ -216,13 +306,13 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
     preparation_started = time.monotonic()
     def fixture(i):
         key = f"fixture-{run}-{i}"
-        account = success(account_url + "/accounts", "POST", {"operationId": key, "subjectSource": "phase3", "subjectRef": key, "currency": "CNY"}, fixture_token)
-        card = success(account_url + "/cards", "POST", {"operationId": key + "-card", "issuer": "phase3", "cardToken": "synthetic-" + key}, fixture_token)
+        account = success(account_url + "/accounts", "POST", {"operationId": key, "subjectSource": "phase3", "subjectRef": key, "currency": "CNY"}, fixture_token, timeout=FIXTURE_REQUEST_TIMEOUT_SECONDS)
+        card = success(account_url + "/cards", "POST", {"operationId": key + "-card", "issuer": "phase3", "cardToken": "synthetic-" + key}, fixture_token, timeout=FIXTURE_REQUEST_TIMEOUT_SECONDS)
         aid, cid = account["accountId"], card["cardId"]
-        success(f"{account_url}/accounts/{aid}/cards/{cid}", "PUT", {"operationId": key + "-bind", "reason": "fixture"}, fixture_token)
-        success(account_url + "/funds/credits", "POST", {"operationId": key + "-credit", "accountId": aid, "amount": "1000.00", "currency": "CNY", "sourceType": "TOP_UP", "sourceRef": key}, fixture_token)
-        current = success(f"{account_url}/accounts/{aid}", token=fixture_token)
-        binding = success(f"{account_url}/cards/{cid}", token=fixture_token)
+        success(f"{account_url}/accounts/{aid}/cards/{cid}", "PUT", {"operationId": key + "-bind", "reason": "fixture"}, fixture_token, timeout=FIXTURE_REQUEST_TIMEOUT_SECONDS)
+        success(account_url + "/funds/credits", "POST", {"operationId": key + "-credit", "accountId": aid, "amount": "1000.00", "currency": "CNY", "sourceType": "TOP_UP", "sourceRef": key}, fixture_token, timeout=FIXTURE_REQUEST_TIMEOUT_SECONDS)
+        current = success(f"{account_url}/accounts/{aid}", token=fixture_token, timeout=FIXTURE_REQUEST_TIMEOUT_SECONDS)
+        binding = success(f"{account_url}/cards/{cid}", token=fixture_token, timeout=FIXTURE_REQUEST_TIMEOUT_SECONDS)
         assert current["status"] == "ACTIVE" and binding["status"] == "ACTIVE" and binding["accountId"] == aid
         return aid, cid
     initial_fixture_count = min(2, args.accounts) if args.duration else 2
@@ -256,7 +346,7 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
         if args.accounts > len(fixtures):
             report["phase"] = "fixture_expansion"
             save_report(root, report)
-            with concurrent.futures.ThreadPoolExecutor(max_workers=128) as preparation:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=FIXTURE_CONCURRENCY) as preparation:
                 fixtures.extend(preparation.map(fixture, range(len(fixtures), args.accounts)))
         report.update(accounts=len(fixtures),
             preparation_and_warmup_seconds=round(time.monotonic() - preparation_started, 2),
@@ -278,12 +368,14 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
             names.append("onecard-dev-onecard-oceanbase-1")
             while not monitor_stop.is_set():
                 snapshot = command("docker", "stats", "--no-stream", "--format", "{{json .}}", *names)
-                resource_samples.append({"time": time.time(), "containers": [json.loads(line) for line in snapshot.splitlines()],
+                resource_samples.append({"time": time.time(), "host_io": host_io_snapshot(),
+                    "containers": [json.loads(line) for line in snapshot.splitlines()],
                     "application_metrics": runtime_snapshot(urls)})
                 (root / "resources.json").write_text(json.dumps(resource_samples))
-                monitor_stop.wait(30)
+                monitor_stop.wait(10)
         monitoring = threading.Thread(target=monitor, daemon=True)
         monitoring.start()
+        load_started_at_us = int(time.time() * 1_000_000)
         started = time.monotonic()
         total = round(args.duration * args.rate)
         slots = threading.BoundedSemaphore(args.concurrency)
@@ -335,8 +427,11 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
                             "reason": failure_reason})
         monitor_stop.set()
         monitoring.join(10)
+        load_finished_at_us = int(time.time() * 1_000_000)
         report.update(requests=total, requests_sent=len(futures), dropped_requests=dropped,
             concurrency=args.concurrency, seconds=round(time.monotonic() - started, 2),
+            load_started_at_epoch_microseconds=load_started_at_us,
+            load_finished_at_epoch_microseconds=load_finished_at_us,
             failures=len(post_failure_ids | dropped_ids),
             failure_reasons=dict(failure_reasons), failure_samples=failure_samples,
             dispatch_seconds=round(dispatch_seconds, 2), queue_p95_ms=percentile(queue_delays, .95),
@@ -405,6 +500,11 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
             buckets = {key: value - risk_before.get(key, 0) for key, value in risk_after.items()}
             report["risk_http_buckets"] = buckets
             report["risk_http_p95_below_500ms"] = risk_p95_below_500ms(buckets)
+            try:
+                report["oceanbase_sql_waits"] = oceanbase_sql_wait_summary(
+                    load_started_at_us, load_finished_at_us)
+            except (RuntimeError, ValueError) as error:
+                report["oceanbase_sql_waits_error"] = type(error).__name__ + ": " + str(error)
         assert report["account_journal_count"] == report["transaction_completed"], \
             "Account debit journal count does not match completed transactions"
         if args.duration:
@@ -469,15 +569,18 @@ def main():
         state = json.loads((root / "runtime.json").read_text())
         realm = json.loads((root / "realm.json").read_text())
         clients = {c["clientId"]: (c["secret"], c["optionalClientScopes"]) for c in realm["clients"] if "secret" in c}
-        for _, url in state["urls"].values():
-            wait(url + "/actuator/health")
+        for module, (_, url) in state["urls"].items():
+            wait(url + "/actuator/health", seconds=SERVICE_STARTUP_TIMEOUT_SECONDS,
+                 container_name=f"onecard-p3-{module}-{state['run']}")
         runtime_configuration = dict(state.get("runtime_configuration", {"services": "reused by --resume"}))
         runtime_configuration.update(driver_concurrency=args.concurrency, arrival_rate_per_second=args.rate,
             application_pool_size=args.application_pool_size,
             transaction_pool_size=args.transaction_pool_size,
             transaction_recovery_worker_count=args.transaction_recovery_workers,
             downstream_concurrency=args.downstream_concurrency,
-            post_timeout_seconds=args.post_timeout_seconds)
+            post_timeout_seconds=args.post_timeout_seconds,
+            oceanbase_query_timeout_microseconds=OCEANBASE_QUERY_TIMEOUT_MICROSECONDS,
+            application_startup_timeout_seconds=SERVICE_STARTUP_TIMEOUT_SECONDS)
         report = {"run": state["run"], "runtime_configuration": runtime_configuration}
         run_with_report(root, report, lambda: exercise(args, root, state["run"], state["schemas"],
             state["urls"], clients, state["token_url"], report))
@@ -530,13 +633,15 @@ def main():
         command(*cmd)
         return address(name)
 
+    phase = "identity_startup"
     try:
-        image = command("docker", "inspect", "-f", "{{.Config.Image}}", "onecard-dev-keycloak-phase2")
+        image = keycloak_image()
         idp_ip = start(idp, image, {"KC_HTTP_ENABLED": "true", "KC_HTTP_HOST": "0.0.0.0",
             "KC_HOSTNAME": f"http://{idp}:8080",
             "KC_HOSTNAME_STRICT": "false", "JAVA_OPTS_APPEND": "-Xms256m -Xmx640m"})
         token_url = f"http://{idp_ip}:8080/realms/phase3/protocol/openid-connect/token"
-        wait(f"http://{idp_ip}:8080/realms/phase3/.well-known/openid-configuration")
+        wait(f"http://{idp_ip}:8080/realms/phase3/.well-known/openid-configuration",
+            seconds=KEYCLOAK_STARTUP_TIMEOUT_SECONDS, container_name=idp)
         print("Isolated identity ready", flush=True)
 
         def token(name):
@@ -550,6 +655,7 @@ def main():
             "SERVICE_OIDC_TOKEN_URI": token_url,
             "OIDC_ISSUER_URI": issuer, "OIDC_JWK_SET_URI": f"http://{idp_ip}:8080/realms/phase3/protocol/openid-connect/certs"}
         urls = {}
+        phase = "schema_setup"
         for module, port in [("account", 8082), ("risk", 8088), ("transaction", 8083)]:
             schema = f"p3_{module}_{run}"
             user = f"p3_{module[:3]}_{run}"
@@ -560,8 +666,9 @@ def main():
                 f"GRANT SELECT,INSERT,UPDATE,DELETE ON {schema}.* TO '{user}';")
             prefix = module.upper()
             env = dict(common, **{f"{prefix}_DB_ENABLED": "true", f"{prefix}_DB_SCHEMA": schema,
-                f"{prefix}_DB_URL": f"jdbc:mysql://onecard-oceanbase:2881/{schema}",
+                f"{prefix}_DB_URL": database_url(schema),
                 f"{prefix}_DB_USERNAME": user + "@onecard", f"{prefix}_DB_PASSWORD": password,
+                f"{prefix}_DB_MIGRATION_URL": database_url(schema),
                 f"{prefix}_DB_MIGRATION_USERNAME": "root@onecard", f"{prefix}_DB_MIGRATION_PASSWORD": ""})
             env["SERVER_PORT"] = str(port)
             hosts = {}
@@ -598,10 +705,13 @@ def main():
                 env["SPRING_APPLICATION_JSON"] = json.dumps(overrides)
             name = f"onecard-p3-{module}-{run}"
             memory_limit = args.transaction_memory_limit if module == "transaction" else "1g"
+            phase = module + "_startup"
             ip = start(name, base_image, env, module + ".jar", hosts, memory_limit)
             urls[module] = (ip, f"http://{ip}:{port}")
-            wait(urls[module][1] + "/actuator/health")
+            wait(urls[module][1] + "/actuator/health", seconds=SERVICE_STARTUP_TIMEOUT_SECONDS,
+                 container_name=name)
             print(module + " ready", flush=True)
+        phase = "fixture_setup"
         risk_schema = schemas[1]
         sql(f"INSERT INTO {risk_schema}.risk_rule_version (version_id,account_single,account_daily,account_count,card_single,card_daily,card_count,actor_id,change_reason) "
             "VALUES(1,0.05,10000,1000000,0.05,10000,1000000,'fixture','Isolated test fixture'); "
@@ -612,11 +722,16 @@ def main():
             "transaction_recovery_worker_count": args.transaction_recovery_workers,
             "downstream_concurrency": args.downstream_concurrency,
             "driver_concurrency": args.concurrency, "arrival_rate_per_second": args.rate,
-            "post_timeout_seconds": args.post_timeout_seconds}
+            "post_timeout_seconds": args.post_timeout_seconds,
+            "oceanbase_query_timeout_microseconds": OCEANBASE_QUERY_TIMEOUT_MICROSECONDS,
+            "application_startup_timeout_seconds": SERVICE_STARTUP_TIMEOUT_SECONDS}
         (root / "runtime.json").write_text(json.dumps({"run": run, "schemas": schemas, "urls": urls,
             "token_url": token_url, "runtime_configuration": runtime_configuration}))
         report = {"run": run, "runtime_configuration": runtime_configuration}
         run_with_report(root, report, lambda: exercise(args, root, run, schemas, urls, clients, token_url, report))
+    except Exception as error:
+        save_startup_failure(root, run, phase, error, containers)
+        raise
     finally:
         if not args.keep:
             for name in reversed(containers):

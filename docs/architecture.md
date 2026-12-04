@@ -100,3 +100,22 @@ Domain endpoints, schemas, and external provider integrations are added when
 their contracts are defined; this architecture scaffold does not invent them.
 The implementation order and per-stage verification gates are documented in
 `docs/开发阶段规划.md`.
+
+## Development Stage Status
+
+Stage 3 is not complete. The user requires a successful 96,000-transaction,
+30-minute run, terminal p95 reporting, accounting reconciliation, and further
+optimization until the remaining bottleneck is confirmed to be the hardware
+path. The development VM reports `/dev/sda` as `QEMU HARDDISK` with `ROTA=1` and
+`mq-deadline`, alongside sustained I/O pressure, but the host's physical media
+and the cause of the previously observed terminal p95 are unverified. Recent
+real three-service retests did not reach business traffic because of Flyway
+metadata timeouts and Keycloak cold-start delays. See `tasks/phase3-todo.md` and
+`docs/阶段3-联测与容量验证.md`.
+
+Stage 6 is gated on Stage 3 closure and terminal/vendor compatibility evidence.
+The repository has a Stage 5 device-protocol simulator, but no
+consumption-terminal implementation or vendor/client compatibility evidence,
+and it does not yet have a Stage 6 plan or task list. Hardware-facing acceptance
+still needs that evidence, and offline payment remains disabled with a zero
+allowance until terminal durability and funds-recovery tests pass.

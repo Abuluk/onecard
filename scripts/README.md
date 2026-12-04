@@ -193,7 +193,11 @@ account, risk and transaction executable jars in that private directory as
 identity and application containers, separate OceanBase schemas and DML users,
 then sends real authenticated debit requests at 3,200/minute. Five percent hit
 the configured single-transaction limit. It records POST latencies, driver queue
-delays, risk HTTP buckets when enabled, container resources and financial invariants.
+delays, risk HTTP buckets when enabled, container resources, host I/O pressure,
+block-device counters and OceanBase wait-event summaries. The runner allows up
+to 30 minutes for Keycloak and application cold starts. Startup failures preserve
+a private `startup-failure.json` with the failed phase and the last 120 log lines
+from started containers.
 The bounded driver slot covers only the POST request. Terminal latency is measured
 after recovery from the persisted transaction update time, so status polling does not
 prevent new planned requests from being submitted. `--resume` reuses the directory's

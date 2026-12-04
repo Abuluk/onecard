@@ -1,6 +1,6 @@
 # 阶段 5 任务清单
 
-**状态**：阶段 5 开发任务 0 至 14 已完成验收。阶段 3 容量出口按用户要求暂不纳入本阶段开发阻断，但仍保留为阶段 5 退出及生产启用的独立门禁。
+**状态**：阶段 5 开发任务 0 至 14 已完成验收。阶段 3 完整 96,000 笔负载和终态 p95 未通过或未完成，用户最新要求将其恢复为阶段 3 硬门槛；阶段 6 开始前须等待阶段 3 完成，生产容量与设备启用仍须各自验证。
 
 本清单与 [实施计划](phase5-plan.md) 一一对应。只有任务的代码、文档、测试和证据均完成后才能勾选。阶段 5 不开放真实设备、生产证书、真实离线额度或未经审批的设备公网入口。
 
@@ -11,7 +11,7 @@
 - [x] `onecard-device-api`、`onecard-device-service` 已纳入 Maven 聚合；登记管理首个垂直切片已实现。
 - [x] ADR-0015 已冻结阶段 5 开发协议、身份/证书生命周期、入口矩阵、威胁模型、消息安全与默认关闭策略；真实硬件、生产 CA、厂商协议和站点网络仍是后续启用门禁。
 - [x] 设备 API/事件/命令完整契约已冻结；`device-service.yaml` 已覆盖登记管理、内部读取、设备事件、命令轮询和命令确认。
-- [x] 命令跨实例恢复、RocketMQ 故障/隔离/DLQ、交易恢复和原始积压告警表达式均已有开发环境验收证据；正式通知路由、生产 CA/硬件/站点及阶段 3 容量仍是独立启用门禁。
+- [x] 命令跨实例恢复、RocketMQ 故障/隔离/DLQ、交易恢复和原始积压告警表达式均已有开发环境验收证据；正式通知路由、生产 CA/硬件/站点及生产容量仍是独立启用门禁。
 
 ## 当前开发记录
 
@@ -87,7 +87,7 @@
 - 2026-12-01 secure broker reader 行为验证：隔离 broker 上测试首次证实原 topic publish ACL、TLS 与交易 consumer SUB 成功，当前 DLQ route 尚未创建时 broker 返回 `TOPIC_NOT_EXIST`；reader 修正为 `QUERY_NOT_FOUND`/`TOPIC_NOT_EXIST` 返回空结果后，gated `DeviceConsumptionSecureDlqQueryIntegrationTest` 通过 1/1，完整走过 DLQ 生成、独立回放身份查询及对原 topic 查询/发布的拒绝断言。模拟器测试只使用生成证书与合成消息，所有临时资源已清理。
 - 2026-12-01 最终本地验证：`mvnw verify` 通过，19 个模块成功，汇总 435 项测试、0 失败、0 错误、37 项环境门控跳过；apigen 4 项测试、5 份 OpenAPI lint 和基于 `1c520f3` 的兼容性 diff、模拟器 Node 语法检查、business-messaging 与 secure-smoke Compose 配置、`git diff --check` 均通过。
 - 2026-12-01 transaction reader 最终镜像部署/回滚：远端镜像 `sha256:3e4ac7d3cd5b522596a87f5b2b41fc78f2fdc76569c39361ee69283ed371957a` 已部署健康，旧镜像 `sha256:b8cbc856d640476c3c98aa14450c9f6f31a16c298dfa1df95f2e7cb177b2f6c8` 保存为 `rollback-reader-final-20261201`。旧镜像在 transaction V11 schema 上实际回退并达到 healthy，再恢复最终 reader 镜像并 healthy；OceanBase 迁移保持 V11，transaction consumer 和 DLQ replay flags 均关闭。
-- 2026-12-02 退出评审更新：测试服务器隔离 audit-management sidecar 使用临时 RSA/JWKS 和租户绑定管理 JWT，在 OceanBase V14 上通过 API 登记合成终端并查询到 1 条 `DEVICE_REGISTRATION_CREATED` 审计记录，详情字段缺失；同 token 跨 tenant 查询返回 403。测试后 registry/certificate/audit 行计数均为 0，sidecar 与 JWKS 服务已移除。主设备服务 registry flag 仍关闭。阶段 5 仍未批准退出，待完成项改为真实 transaction/access 消费者及交易副作用链路、各类设备/transaction 告警分别触发恢复与通知路由、OceanBase/RocketMQ 条件下低优先级竞争和恢复 drain、重连风暴资源采样及逐笔访问副作用联测。阶段 3 的 96,000 笔容量出口、资源调优和生产容量报告继续作为独立延期门禁。
+- 2026-12-02 退出评审更新：测试服务器隔离 audit-management sidecar 使用临时 RSA/JWKS 和租户绑定管理 JWT，在 OceanBase V14 上通过 API 登记合成终端并查询到 1 条 `DEVICE_REGISTRATION_CREATED` 审计记录，详情字段缺失；同 token 跨 tenant 查询返回 403。测试后 registry/certificate/audit 行计数均为 0，sidecar 与 JWKS 服务已移除。主设备服务 registry flag 仍关闭。阶段 5 仍未批准退出，待完成项改为真实 transaction/access 消费者及交易副作用链路、各类设备/transaction 告警分别触发恢复与通知路由、OceanBase/RocketMQ 条件下低优先级竞争和恢复 drain、重连风暴资源采样及逐笔访问副作用联测。阶段 3 的 96,000 笔容量出口、资源调优和生产容量报告继续作为独立门禁。
 - 2026-12-02 测试服务器交易/账户 OceanBase 副作用联测：隔离 account/transaction sidecar 使用临时 OIDC/JWKS 和风险决策 stub，数据库 schema 保持 account V4、transaction V11。通过账户 API 创建合成账户/卡并充值 CNY 100.00，再经真实 `TransactionDebitService` API 扣款 10.00；transaction 状态达到 `COMPLETED`，账户可用/账面余额降至 90.00。相同 operationId 重提返回原交易及 journalId，余额仍为 90.00。风险 PASS 由测试 stub 提供，未启用 RocketMQ transaction consumer；该项证明真实账户账本和交易表幂等，不替代 device outbox 到 consumer 的端到端消息链路。测试后按 operation/account/card ID 删除 transaction、account operation、journal/line、outbox、audit、balance、ledger、binding、card 和 account 行，相关计数均为 0；测试 sidecar 停止，主服务未重启。
 - 2026-12-02 任务 3 Flyway 恢复验收：新增 `DeviceRegistryMigrationTest#repairsFailedMigrationAndContinuesFromLastSuccessfulVersion`，H2 真实 Flyway 流程验证失败 V2 留下失败历史，执行 `repair` 清除失败标记，修正迁移重试成功并检查目标列。设备迁移测试 3 项通过。测试服务器设备 V14、transaction V11、Access V1 迁移均已验证；远端 audit API 登记和跨租户拒绝证据见上文。
 - 2026-12-02 最终设备镜像与回滚：根 Maven `verify` 通过后，本机 Maven package 和 Docker Desktop 使用固定 Temurin digest 及阿里云 Alpine 镜像构建；新设备镜像 `sha256:c0f97591d42030daa10119da25b767d3b6ab9674e27d9646e53711ba9f76f4db` 经 SSH Docker context 上传部署，旧设备镜像 `sha256:b25c56c87ba858f8e4e59c8eecb2c6701e746cf3fd1ffb513aacc6cd2bcbeceb` 保存为 `rollback-phase5-final-20261202`。实际切回旧镜像 health UP，再恢复新镜像 health UP；设备/transaction/access 三服务最终均 healthy、无宿主端口，Flyway V14/V11/V1，consumer/protocol/outbox 开关保持关闭。transaction/access 镜像继续为 `sha256:b00ad5393542a0e4e8da9553704c81e1eff30331b1014aaeb97fccc60a9fe426` / `sha256:89491bc549041956623f19751ca235b187bc7599a145b61532c4b569fa90cc99`。
@@ -104,7 +104,7 @@
 
 ## 开发任务
 
-- [x] 任务 0：阶段准入和前序遗留项登记。输出阶段 5 证据索引、阶段 3 延期门禁和当前骨架盘点。
+- [x] 任务 0：阶段准入和前序遗留项登记。输出阶段 5 证据索引、阶段 3 I/O 压力证据及待复核性能归因、生产门禁和当前骨架盘点。
 - [x] 任务 1：冻结设备协议、身份、证书生命周期、网络入口和消息安全 ADR。
 - [x] 任务 2：冻结 `onecard-device-api`、设备外部 DTO/VO、事件/命令/确认状态和 `device-service.yaml`。
 - [x] 任务 3：实现设备登记、启停/吊销、证书指纹绑定、轮换和独立 schema/Flyway 迁移。
@@ -118,7 +118,7 @@
 - [x] 任务 11：完成安全、故障、恢复、重复/乱序/延迟、重放和数据库/消息权限测试。
 - [x] 任务 12：完成设备连接、消息突发、重连风暴、下游积压和恢复排空开发基线，不替代阶段 3 容量验收。
 - [x] 任务 13：完成 Compose/部署、Secret、网络边界、OpenAPI、迁移、回滚和运维文档交付。
-- [x] 任务 14：完成阶段 5 退出评审并记录未批准退出的条件，列明真实硬件、生产 CA、现场网络、阶段 3 容量和合规门禁。
+- [x] 任务 14：完成阶段 5 退出评审并记录未批准退出的条件，列明真实硬件、生产 CA、现场网络、生产容量和合规门禁。
 
 2026-12-04 阶段 5 最终验收记录：任务 6 以两个独立 OceanBase 会话竞争同一设备命令，验证只有一个有效领取 attempt；另用单独启动的生命周期实例验证过期 ACK 租约恢复到 `RETRY_WAIT`。任务 7/8 的本地真实 RocketMQ 5.3.1 broker 故障套件报告为 `artifacts/device-phase5-broker-fault-2cefa0c69dbf/report.md`，broker 恢复后 18.7 秒排空，device/access/transaction 三个 gated suites 共 5 项测试、0 失败、0 错误、0 跳过；覆盖业务 topic/consumer group 隔离、重复、下游失败重试、DLQ 和审计回放。真实 listener/transaction recovery 集成到 `COMPLETED` 并确认重复消息无第二次借记调用。任务 9 七条原始 PromQL 均触发并恢复：认证/backlog/manual review 基于已采集或 OceanBase 合成数据，发布失败/指标刷新失败/transaction DLQ 用唯一标签 Prometheus remote-write 序列验证；所有测试时序、active/recovery 历史及数据库 fixture 已清理，规则配置恢复原状。修复数据库与应用时区差导致的 age gauge 错误。全量 Maven `verify` 通过 19 模块、107 suites / 449 tests / 0 failures / 0 errors / 41 环境门控跳过；apigen 4 项测试、4 份 OpenAPI lint、兼容性 diff、模拟器语法、普通/secure Compose config 和 `git diff --check` 通过。最新设备镜像 `sha256:f53419117d7a6c3d565ee7bdbbb649102d83c4582b3589f92d0a050b74cf9c0c` 已部署至 `192.168.0.41`；旧镜像 `sha256:8d7c0fb0db696eeb4d6773d29aea04aed04e876cf7800cddeb39c1b461581bd4` 标记为 `rollback-phase5-device-utc-clock-20261203`，实际回滚和恢复均 health/liveness/readiness UP。device/transaction/access 均 healthy、无宿主端口，schema 为 V14/V11/V1，所有合成数据库 fixture 已清理。开发任务 0–14 全部完成；Phase 3 容量、生产通知、生产 CA、现场硬件/网络与合规门禁仍未通过。
 
@@ -150,7 +150,7 @@
 - [x] 任务 10 至 13 完成。
 - [x] 设备模拟器、API 冒烟、集成/故障/安全/性能报告和清理步骤可重复。
 - [x] Compose、RocketMQ ACL/TLS、Secret、数据库迁移、监控和告警配置已落盘。
-- [x] 阶段 3 容量未通过、真实厂商协议/硬件未联测和生产启用限制均在报告中明确保留。
+- [x] 阶段 3 完整负载未通过、I/O 压力证据和待复核的性能归因已如实保留；真实厂商协议/硬件未联测和生产启用限制仍明确列为门禁。
 
 ## 阶段 5 退出评审
 
@@ -161,7 +161,7 @@
 - [x] 审计与业务事务一致；日志/指标采用脱敏和低基数标签。
 - [x] 设备服务不越权执行账户、交易、风控或门禁决定。
 - [x] 单测、契约、集成、故障、API 冒烟、开发性能基线、OpenAPI、迁移和全量 Maven 验证通过。
-- [x] 阶段 3 容量、真实硬件/厂商协议、生产 CA、现场网络和合规验收明确列为后续门禁，未被本阶段结论覆盖。
+- [x] 阶段 3 的 96,000 笔结果未伪报为通过；生产容量、真实硬件/厂商协议、生产 CA、现场网络和合规验收仍未被本阶段结论覆盖。
 
 ## 验证命令
 
@@ -190,11 +190,13 @@ git diff --check
 
 2026-12-03 任务 12 完成开发基线：同一 gated `DeviceProtocolTlsHandshakeTest` 以 150 张独立证书、4 个合成站点连续运行消费补传和重连风暴。3,300 条消费事件全部接受，用时 14.723 秒、224.14 events/s，p50/p95/p99 544.693/660.430/798.503 ms；5,450 条 outbox 包含 3,300 CONSUMPTION、150 DEVICE_STATE、2,000 ACCESS/VERIFICATION。消费队列在背景积压仍有 2,000 条时经发布成功桩 1.562 秒排空，状态队列 31 ms，背景队列 403 ms，最终 pending 为 0。随后将 150 个连接快照设为超时，150 个设备 2.082 秒内并发重连，heartbeat p50/p95/p99 459.499/529.186/536.815 ms，产生 150 条 `DEVICE_RECONNECTED` 审计和 150 条 `CONNECTION_ONLINE` 状态通知；CPU 时间增量 2.516 秒、堆使用 131.0→228.4 MB、GC 4 次/8 ms、线程峰值 187、Hikari 活跃峰值 3/最大 10。H2、独立测试证书和四站点数据均清理。该结果不证明真实 OceanBase 锁等待、broker 慢发送竞争或阶段 3 容量。
 
-## 阶段 3 延期门禁
+## 阶段 3 与生产门禁状态
 
-- [ ] 阶段 3 真实 96,000 笔容量出口通过。
-- [ ] 阶段 3 OceanBase 资源调优和生产容量报告通过。
-- [ ] 阶段 3 风险业务、正式 IdP、终端可信时间/序号协议和生产消息安全门禁通过。
+阶段 3 的完整 96,000 笔负载和终态 p95 是阶段 3 硬门槛，当前尚未通过或实测完成。阶段 5 代码验收独立完成，不得把阶段 5 开发测试代替容量/性能出口。生产容量报告需待目标环境和获批 SLO 后另行验证。
 
-上述条目不阻断本阶段的协议、契约、模拟器和设备可靠投递开发，但在阶段 5 退出及生产启用时必须重新检查，不能从本清单删除或标记为已完成。
+- [ ] 生产容量、风险业务、正式 IdP、终端可信时间/序号协议和生产消息安全门禁通过。
+
+这些生产门禁不改变阶段 5 的开发验收结论，也不允许据阶段 5 的开发证据启用真实离线额度或生产设备入口。
+
+2026-12-04 阶段 3 出口范围更新：用户最新要求完整 96,000 笔和终态 p95 必须通过，且优化后确认剩余瓶颈在硬件路径。此前的负载豁免已被覆盖。当前开发服务器的 I/O 压力使存储路径成为待验证假设，终态 p95 尚无成功复测，物理介质与因果关系未确认；阶段 6 等待该门槛关闭。生产容量 SLO、终端厂商/客户端兼容、真实硬件、生产 CA、现场网络和合规仍各自保持门禁。
 
