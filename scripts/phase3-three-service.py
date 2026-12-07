@@ -11,6 +11,10 @@ import json
 import os
 import re
 from pathlib import Path
+try:
+    import resource
+except ImportError:
+    resource = None
 import secrets
 import subprocess
 import threading
@@ -25,6 +29,15 @@ SERVICE_STARTUP_TIMEOUT_SECONDS = 1800
 OCEANBASE_QUERY_TIMEOUT_MICROSECONDS = 60_000_000
 FIXTURE_CONCURRENCY = 32
 FIXTURE_REQUEST_TIMEOUT_SECONDS = 90
+DRIVER_CONCURRENCY_CHOICES = (50, 100, 200, 250, 500, 750, 1000, 1500, 2000, 3000)
+TRANSACTION_RECOVERY_WORKER_CHOICES = (4, 8, 16, 24, 32, 48, 64, 96, 128)
+TRANSACTION_ACCOUNT_SCOPES = [
+    "onecard.account.balance.read",
+    "onecard.account.funds.debit",
+    "onecard.account.funds.reverse",
+    "onecard.account.reserve.manage",
+]
+MINIMUM_FILE_DESCRIPTOR_LIMIT = 8192
 
 
 def command(*args, data=None):
@@ -32,6 +45,17 @@ def command(*args, data=None):
     if result.returncode:
         raise RuntimeError("Development command failed: " + args[0])
     return result.stdout.strip()
+
+
+def ensure_file_descriptor_limit(concurrency):
+    if resource is None:
+        return None
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    desired = max(MINIMUM_FILE_DESCRIPTOR_LIMIT, concurrency + 2048)
+    if soft >= desired or hard < desired:
+        return soft
+    resource.setrlimit(resource.RLIMIT_NOFILE, (desired, hard))
+    return desired
 
 
 def sql(statement):
@@ -43,6 +67,21 @@ def sql(statement):
 def database_url(schema):
     return (f"jdbc:mysql://onecard-oceanbase:2881/{schema}"
             f"?sessionVariables=ob_query_timeout={OCEANBASE_QUERY_TIMEOUT_MICROSECONDS}")
+
+
+def downstream_overrides(concurrency, timeout_seconds):
+    overrides = {}
+    for downstream in ("onecard-account-service", "onecard-risk-service"):
+        overrides[f"spring.cloud.openfeign.client.config.{downstream}.connectTimeout"] = 2000
+        overrides[f"spring.cloud.openfeign.client.config.{downstream}.readTimeout"] = timeout_seconds * 1000
+        overrides[f"resilience4j.timelimiter.instances.{downstream}.timeoutDuration"] = f"{timeout_seconds}s"
+        overrides[f"resilience4j.bulkhead.instances.{downstream}.maxConcurrentCalls"] = concurrency
+    return overrides
+
+
+def transaction_java_options(memory_limit):
+    heap_limit = {"1g": "512m", "1536m": "768m", "2g": "1024m"}[memory_limit]
+    return f"-Xms256m -Xmx{heap_limit}"
 
 
 def oceanbase_sql_wait_summary(start_time_microseconds, end_time_microseconds):
@@ -119,7 +158,7 @@ def request(url, method="GET", body=None, token=None, form=False, timeout=20):
         return error.code, json.loads(error.read())
 
 
-def success(url, method="GET", body=None, token=None, timeout=20):
+def success(url, method="GET", body=None, token=None, timeout=FIXTURE_REQUEST_TIMEOUT_SECONDS):
     status, result = request(url, method, body, token, timeout=timeout)
     if status not in (200, 201) or result.get("code") != "SUCCESS":
         raise AssertionError(f"Business request failed: HTTP {status} code={result.get('code')}")
@@ -247,6 +286,10 @@ def save_report(root, report):
     (root / "report.json").write_text(json.dumps(report, indent=2))
 
 
+def save_load_request_starts(root, request_started_at):
+    (root / "load-request-starts.json").write_text(json.dumps(request_started_at))
+
+
 def verify_and_save_report(root, report, verify):
     try:
         verify()
@@ -315,9 +358,15 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
         binding = success(f"{account_url}/cards/{cid}", token=fixture_token, timeout=FIXTURE_REQUEST_TIMEOUT_SECONDS)
         assert current["status"] == "ACTIVE" and binding["status"] == "ACTIVE" and binding["accountId"] == aid
         return aid, cid
-    initial_fixture_count = min(2, args.accounts) if args.duration else 2
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as preparation:
-        fixtures = list(preparation.map(fixture, range(initial_fixture_count)))
+    fixture_file = root / "fixtures.json"
+    if args.reuse_fixtures:
+        fixtures = [tuple(item) for item in json.loads(fixture_file.read_text())]
+        if len(fixtures) < args.accounts:
+            raise ValueError(f"fixture file contains {len(fixtures)} accounts, {args.accounts} required")
+    else:
+        initial_fixture_count = min(2, args.accounts) if args.duration else 2
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as preparation:
+            fixtures = list(preparation.map(fixture, range(initial_fixture_count)))
     report.update(accounts=len(fixtures), phase="three_service_smoke")
     save_report(root, report)
     def debit(i, amount="0.01", operation_run=run):
@@ -342,18 +391,34 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
     report.update(three_service_smoke="passed", runtime_database_permissions="DML only")
     save_report(root, report)
     print("Real three-service authenticated debit and retry passed", flush=True)
-    if args.duration:
+    if args.prepare_only:
         if args.accounts > len(fixtures):
             report["phase"] = "fixture_expansion"
             save_report(root, report)
             with concurrent.futures.ThreadPoolExecutor(max_workers=FIXTURE_CONCURRENCY) as preparation:
                 fixtures.extend(preparation.map(fixture, range(len(fixtures), args.accounts)))
+        fixture_file.write_text(json.dumps(fixtures))
+        report.update(accounts=len(fixtures),
+            preparation_and_warmup_seconds=round(time.monotonic() - preparation_started, 2),
+            phase="fixture_ready")
+        save_report(root, report)
+        print(json.dumps(report), flush=True)
+        return
+    if args.duration:
+        if args.accounts > len(fixtures) and not args.reuse_fixtures:
+            report["phase"] = "fixture_expansion"
+            save_report(root, report)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=FIXTURE_CONCURRENCY) as preparation:
+                fixtures.extend(preparation.map(fixture, range(len(fixtures), args.accounts)))
+        fixture_file.write_text(json.dumps(fixtures))
         report.update(accounts=len(fixtures),
             preparation_and_warmup_seconds=round(time.monotonic() - preparation_started, 2),
             phase="load")
         save_report(root, report)
         risk_before = risk_timings(urls["risk"][1])
         load_run = uuid.uuid4().hex[:10]
+        report["load_run"] = load_run
+        save_report(root, report)
         post_durations, queue_delays = [], []
         request_started_at = {}
         expected_states = {}
@@ -428,6 +493,7 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
         monitor_stop.set()
         monitoring.join(10)
         load_finished_at_us = int(time.time() * 1_000_000)
+        save_load_request_starts(root, request_started_at)
         report.update(requests=total, requests_sent=len(futures), dropped_requests=dropped,
             concurrency=args.concurrency, seconds=round(time.monotonic() - started, 2),
             load_started_at_epoch_microseconds=load_started_at_us,
@@ -439,6 +505,11 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
             p50_ms=None, p95_ms=None, p99_ms=None,
             post_p50_ms=percentile(post_durations, .5), post_p95_ms=percentile(post_durations, .95),
             post_p99_ms=percentile(post_durations, .99), end_to_end_p95_target_ms=500)
+        try:
+            report["oceanbase_sql_waits"] = oceanbase_sql_wait_summary(
+                load_started_at_us, load_finished_at_us)
+        except (RuntimeError, ValueError) as error:
+            report["oceanbase_sql_waits_error"] = type(error).__name__ + ": " + str(error)
     save_report(root, report)
     print(json.dumps(report), flush=True)
 
@@ -500,11 +571,6 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
             buckets = {key: value - risk_before.get(key, 0) for key, value in risk_after.items()}
             report["risk_http_buckets"] = buckets
             report["risk_http_p95_below_500ms"] = risk_p95_below_500ms(buckets)
-            try:
-                report["oceanbase_sql_waits"] = oceanbase_sql_wait_summary(
-                    load_started_at_us, load_finished_at_us)
-            except (RuntimeError, ValueError) as error:
-                report["oceanbase_sql_waits_error"] = type(error).__name__ + ": " + str(error)
         assert report["account_journal_count"] == report["transaction_completed"], \
             "Account debit journal count does not match completed transactions"
         if args.duration:
@@ -547,22 +613,35 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
     print(json.dumps(report), flush=True)
 
 
+def resume_runtime_configuration(service_configuration, args):
+    runtime_configuration = dict(service_configuration)
+    runtime_configuration.update(driver_concurrency=args.concurrency, arrival_rate_per_second=args.rate,
+        post_timeout_seconds=args.post_timeout_seconds,
+        application_startup_timeout_seconds=SERVICE_STARTUP_TIMEOUT_SECONDS)
+    return runtime_configuration
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--directory", required=True)
     parser.add_argument("--duration", type=int, default=0)
     parser.add_argument("--rate", type=float, default=3200 / 60)
     parser.add_argument("--accounts", type=int, default=400)
-    parser.add_argument("--concurrency", type=int, choices=(50, 100, 200, 250, 500, 750, 1000), default=500)
+    parser.add_argument("--concurrency", type=int, choices=DRIVER_CONCURRENCY_CHOICES, default=500)
     parser.add_argument("--application-pool-size", type=int, choices=(32, 64, 96, 128), default=64)
     parser.add_argument("--transaction-pool-size", type=int, choices=(32, 64, 96, 128, 192, 256), default=64)
-    parser.add_argument("--transaction-recovery-workers", type=int, choices=(4, 8, 16, 24), default=8)
+    parser.add_argument("--transaction-recovery-workers", type=int,
+        choices=TRANSACTION_RECOVERY_WORKER_CHOICES, default=8)
     parser.add_argument("--downstream-concurrency", type=int, choices=(16, 32, 64), default=32)
+    parser.add_argument("--downstream-timeout-seconds", type=int, choices=(5, 10, 15, 30, 60), default=5)
     parser.add_argument("--transaction-memory-limit", choices=("1g", "1536m", "2g"), default="1536m")
     parser.add_argument("--post-timeout-seconds", type=int, choices=(20, 30, 60, 90, 120), default=90)
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--reuse-fixtures", action="store_true")
     args = parser.parse_args()
+    ensure_file_descriptor_limit(args.concurrency)
     root = Path(args.directory).resolve()
     os.umask(0o077)
     if args.resume:
@@ -572,15 +651,8 @@ def main():
         for module, (_, url) in state["urls"].items():
             wait(url + "/actuator/health", seconds=SERVICE_STARTUP_TIMEOUT_SECONDS,
                  container_name=f"onecard-p3-{module}-{state['run']}")
-        runtime_configuration = dict(state.get("runtime_configuration", {"services": "reused by --resume"}))
-        runtime_configuration.update(driver_concurrency=args.concurrency, arrival_rate_per_second=args.rate,
-            application_pool_size=args.application_pool_size,
-            transaction_pool_size=args.transaction_pool_size,
-            transaction_recovery_worker_count=args.transaction_recovery_workers,
-            downstream_concurrency=args.downstream_concurrency,
-            post_timeout_seconds=args.post_timeout_seconds,
-            oceanbase_query_timeout_microseconds=OCEANBASE_QUERY_TIMEOUT_MICROSECONDS,
-            application_startup_timeout_seconds=SERVICE_STARTUP_TIMEOUT_SECONDS)
+        runtime_configuration = resume_runtime_configuration(
+            state.get("runtime_configuration", {"services": "reused by --resume"}), args)
         report = {"run": state["run"], "runtime_configuration": runtime_configuration}
         run_with_report(root, report, lambda: exercise(args, root, state["run"], state["schemas"],
             state["urls"], clients, state["token_url"], report))
@@ -603,7 +675,7 @@ def main():
                         "access.token.claim": "true", "id.token.claim": "false"}}]}
 
     realm_clients = [client("onecard-risk-to-account", "onecard-account-service", ["onecard.account.balance.read"]),
-        client("onecard-transaction-to-account", "onecard-account-service", ["onecard.account.balance.read", "onecard.account.funds.debit"]),
+        client("onecard-transaction-to-account", "onecard-account-service", TRANSACTION_ACCOUNT_SCOPES),
         client("onecard-transaction-to-risk", "onecard-risk-service", ["onecard.risk.evaluate", "onecard.risk.outcome"]),
         client("phase3-fixture", "onecard-account-service", ["onecard.account.card.manage", "onecard.account.funds.credit", "onecard.account.balance.read"]),
         client("phase3-terminal", "onecard-transaction-service", ["onecard.transaction.debit"])]
@@ -681,6 +753,7 @@ def main():
                     SPRING_CLOUD_OPENFEIGN_OAUTH2_ENABLED="true", ONECARD_RISK_API_ENABLED="true",
                     SPRING_CLOUD_OPENFEIGN_CLIENT_CONFIG_ONECARDACCOUNTSERVICE_URL="http://onecard-account-service:8082")
             if module == "transaction":
+                env["JAVA_TOOL_OPTIONS"] = transaction_java_options(args.transaction_memory_limit)
                 hosts = {"onecard-account-service": urls["account"][0], "onecard-risk-service": urls["risk"][0]}
                 env.update(SERVICE_ACCOUNT_CLIENT_SECRET=clients["onecard-transaction-to-account"][0],
                     SERVICE_ACCOUNT_CLIENT_ID="onecard-transaction-to-account",
@@ -695,13 +768,10 @@ def main():
                 env["SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE"] = str(args.transaction_pool_size)
             if module in ("risk", "transaction"):
                 overrides = {"spring.cloud.openfeign.client.config.onecard-account-service.url": "http://onecard-account-service:8082"}
+                overrides.update(downstream_overrides(args.downstream_concurrency,
+                    args.downstream_timeout_seconds))
                 if module == "transaction":
                     overrides["spring.cloud.openfeign.client.config.onecard-risk-service.url"] = "http://onecard-risk-service:8088"
-                    overrides["spring.security.oauth2.client.registration.onecard-account-service.scope"] = ["onecard.account.balance.read", "onecard.account.funds.debit"]
-                    for downstream in ("onecard-account-service", "onecard-risk-service"):
-                        overrides[f"resilience4j.timelimiter.instances.{downstream}.timeoutDuration"] = "5s"
-                        overrides[f"resilience4j.bulkhead.instances.{downstream}.maxConcurrentCalls"] = \
-                            args.downstream_concurrency
                 env["SPRING_APPLICATION_JSON"] = json.dumps(overrides)
             name = f"onecard-p3-{module}-{run}"
             memory_limit = args.transaction_memory_limit if module == "transaction" else "1g"
@@ -719,8 +789,10 @@ def main():
         runtime_configuration = {"application_pool_size": args.application_pool_size,
             "transaction_pool_size": args.transaction_pool_size,
             "transaction_memory_limit": args.transaction_memory_limit,
+            "transaction_java_options": transaction_java_options(args.transaction_memory_limit),
             "transaction_recovery_worker_count": args.transaction_recovery_workers,
             "downstream_concurrency": args.downstream_concurrency,
+            "downstream_timeout_seconds": args.downstream_timeout_seconds,
             "driver_concurrency": args.concurrency, "arrival_rate_per_second": args.rate,
             "post_timeout_seconds": args.post_timeout_seconds,
             "oceanbase_query_timeout_microseconds": OCEANBASE_QUERY_TIMEOUT_MICROSECONDS,

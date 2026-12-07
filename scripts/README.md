@@ -184,9 +184,9 @@ reconciliation. All other services using that development database experience
 an outage during the test. The script removes its isolated schema afterward.
 
 `phase3-three-service.py --directory <private-directory> --duration 1800
---accounts 8000 --concurrency 750 --application-pool-size 64
---transaction-pool-size 64 --transaction-recovery-workers 8
---downstream-concurrency 32 --post-timeout-seconds 90
+--accounts 8000 --concurrency 3000 --application-pool-size 64
+--transaction-pool-size 64 --transaction-recovery-workers 24
+--downstream-concurrency 32 --downstream-timeout-seconds 30 --post-timeout-seconds 90
 --transaction-memory-limit 1536m` runs **on the development Docker host**. Put the current
 account, risk and transaction executable jars in that private directory as
 `account.jar`, `risk.jar` and `transaction.jar`. The runner starts isolated
@@ -198,6 +198,14 @@ block-device counters and OceanBase wait-event summaries. The runner allows up
 to 30 minutes for Keycloak and application cold starts. Startup failures preserve
 a private `startup-failure.json` with the failed phase and the last 120 log lines
 from started containers.
+Use `--prepare-only --keep --accounts 8000` to create the fixture set once, then
+`--resume --reuse-fixtures` for measured runs. The runner writes the random
+`load_run` identifier and exact dispatched request start times to private
+`report.json` and `load-request-starts.json` files. `--downstream-timeout-seconds`
+sets both Feign read timeouts and Resilience4j TimeLimiter values for risk and
+transaction service calls. Transaction heap is capped at 512 MiB, 768 MiB, or
+1 GiB for 1 GiB, 1536 MiB, or 2 GiB containers, leaving memory for native JVM
+and container overhead. Recovery worker choices include up to 128.
 The bounded driver slot covers only the POST request. Terminal latency is measured
 after recovery from the persisted transaction update time, so status polling does not
 prevent new planned requests from being submitted. `--resume` reuses the directory's

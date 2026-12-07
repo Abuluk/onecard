@@ -64,7 +64,7 @@ public class TransactionDebitMapper {
         return jdbc.query("SELECT operation_id FROM transaction_debit WHERE state IN "
                         + "('RISK_PENDING', 'DEBIT_PENDING', 'DEBIT_UNKNOWN', 'POSTED_PENDING_CONFIRMATION', "
                         + "'REJECTED_PENDING_CONFIRMATION') AND (recovery_after IS NULL OR recovery_after <= ?) "
-                        + "ORDER BY update_time ASC, operation_id ASC LIMIT ?",
+                        + "ORDER BY recovery_after ASC, update_time ASC, operation_id ASC LIMIT ?",
                 (rs, row) -> rs.getString(1), Timestamp.from(now), limit);
     }
 

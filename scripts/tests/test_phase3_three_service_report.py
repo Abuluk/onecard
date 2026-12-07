@@ -2,6 +2,7 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +14,68 @@ SPEC.loader.exec_module(phase3)
 
 
 class ThreeServiceReportTest(unittest.TestCase):
+    def test_driver_concurrency_choices_cover_measured_post_latency(self):
+        self.assertIn(3000, phase3.DRIVER_CONCURRENCY_CHOICES)
+
+    def test_driver_concurrency_raises_linux_file_descriptor_limit(self):
+        fake_resource = SimpleNamespace(RLIMIT_NOFILE=7, getrlimit=lambda _: (1024, 65536))
+        fake_resource.setrlimit = lambda key, value: setattr(fake_resource, "setrlimit_args", (key, value))
+        with patch.object(phase3, "resource", fake_resource):
+            phase3.ensure_file_descriptor_limit(3000)
+
+        self.assertEqual(fake_resource.setrlimit_args, (7, (8192, 65536)))
+
+    def test_recovery_worker_choices_include_measured_recovery_capacity(self):
+        self.assertIn(128, phase3.TRANSACTION_RECOVERY_WORKER_CHOICES)
+
+    def test_resume_keeps_reused_service_configuration(self):
+        service_configuration = {
+            "application_pool_size": 64,
+            "transaction_pool_size": 128,
+            "transaction_recovery_worker_count": 16,
+            "downstream_concurrency": 64,
+            "downstream_timeout_seconds": 60,
+            "oceanbase_query_timeout_microseconds": 60000000,
+        }
+        args = SimpleNamespace(concurrency=3000, rate=53.3333333333, post_timeout_seconds=90,
+            application_pool_size=64, transaction_pool_size=128, transaction_recovery_workers=128,
+            downstream_concurrency=64, downstream_timeout_seconds=60)
+
+        configuration = phase3.resume_runtime_configuration(service_configuration, args)
+
+        self.assertEqual(configuration["transaction_recovery_worker_count"], 16)
+        self.assertEqual(configuration["oceanbase_query_timeout_microseconds"], 60000000)
+        self.assertEqual(configuration["driver_concurrency"], 3000)
+        self.assertEqual(configuration["arrival_rate_per_second"], 53.3333333333)
+        self.assertEqual(configuration["post_timeout_seconds"], 90)
+
+    def test_transaction_service_scopes_match_development_configuration(self):
+        self.assertEqual(phase3.TRANSACTION_ACCOUNT_SCOPES, [
+            "onecard.account.balance.read",
+            "onecard.account.funds.debit",
+            "onecard.account.funds.reverse",
+            "onecard.account.reserve.manage",
+        ])
+
+    def test_downstream_timeout_is_applied_to_both_feign_clients(self):
+        overrides = phase3.downstream_overrides(32, 30)
+
+        self.assertEqual(overrides, {
+            "spring.cloud.openfeign.client.config.onecard-account-service.connectTimeout": 2000,
+            "spring.cloud.openfeign.client.config.onecard-account-service.readTimeout": 30000,
+            "resilience4j.timelimiter.instances.onecard-account-service.timeoutDuration": "30s",
+            "resilience4j.bulkhead.instances.onecard-account-service.maxConcurrentCalls": 32,
+            "spring.cloud.openfeign.client.config.onecard-risk-service.connectTimeout": 2000,
+            "spring.cloud.openfeign.client.config.onecard-risk-service.readTimeout": 30000,
+            "resilience4j.timelimiter.instances.onecard-risk-service.timeoutDuration": "30s",
+            "resilience4j.bulkhead.instances.onecard-risk-service.maxConcurrentCalls": 32,
+        })
+
+    def test_transaction_heap_reserves_container_memory_for_native_overhead(self):
+        self.assertEqual(phase3.transaction_java_options("1g"), "-Xms256m -Xmx512m")
+        self.assertEqual(phase3.transaction_java_options("1536m"), "-Xms256m -Xmx768m")
+        self.assertEqual(phase3.transaction_java_options("2g"), "-Xms256m -Xmx1024m")
+
     def test_fixture_load_is_bounded_for_mechanical_storage(self):
         self.assertEqual(phase3.FIXTURE_CONCURRENCY, 32)
         self.assertEqual(phase3.FIXTURE_REQUEST_TIMEOUT_SECONDS, 90)
@@ -166,6 +229,26 @@ class ThreeServiceReportTest(unittest.TestCase):
             saved = json.loads((Path(directory) / "report.json").read_text())
 
         self.assertTrue(saved["accounting_consistent"])
+
+    def test_load_request_start_times_are_persisted_for_terminal_analysis(self):
+        with tempfile.TemporaryDirectory() as directory:
+            phase3.save_load_request_starts(Path(directory), {"debit-run-1": 100.25})
+            saved = json.loads((Path(directory) / "load-request-starts.json").read_text())
+
+        self.assertEqual(saved, {"debit-run-1": 100.25})
+
+    def test_reused_fixture_file_must_cover_requested_account_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "fixtures.json").write_text(json.dumps([["account-1", "card-1"]]))
+            args = SimpleNamespace(reuse_fixtures=True, accounts=2, duration=60, prepare_only=False)
+            clients = {"phase3-fixture": ("secret", []), "phase3-terminal": ("secret", [])}
+            urls = {"account": ("127.0.0.1", "http://account"),
+                    "transaction": ("127.0.0.1", "http://transaction")}
+
+            with patch.object(phase3, "client_token", return_value="token"):
+                with self.assertRaisesRegex(ValueError, "1 accounts, 2 required"):
+                    phase3.exercise(args, root, "run", [], urls, clients, "http://token", {})
 
     def test_early_runtime_error_is_saved_before_it_is_raised(self):
         report = {"run": "test-run", "phase": "authenticated_smoke"}

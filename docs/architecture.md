@@ -103,17 +103,29 @@ The implementation order and per-stage verification gates are documented in
 
 ## Development Stage Status
 
-Stage 3 is not complete. The user requires a successful 96,000-transaction,
-30-minute run, terminal p95 reporting, accounting reconciliation, and further
-optimization until the remaining bottleneck is confirmed to be the hardware
-path. The development VM reports `/dev/sda` as `QEMU HARDDISK` with `ROTA=1` and
-`mq-deadline`, alongside sustained I/O pressure, but the host's physical media
-and the cause of the previously observed terminal p95 are unverified. Recent
-real three-service retests did not reach business traffic because of Flyway
-metadata timeouts and Keycloak cold-start delays. See `tasks/phase3-todo.md` and
+Stage 3 is complete for the current development server's measured sustainable
+rate. The user clarified that 96,000 transactions in 30 minutes is not a hard
+acceptance target because the current server cannot sustain that workload. The
+1 TPS, 600-request real-transaction run delivered all requests, had zero POST
+failures and zero unresolved transactions, and recorded terminal p95/p99 of
+30.430/35.813 seconds with accounting reconciliation. A clean 1.5 TPS short
+window completed 180 requests with p95/p99 of 47.818/63.177 seconds. The long
+1.5 TPS run had POST timeouts after the previous overload and is retained as a
+boundary result. The 2 TPS run dropped 10 driver requests and recorded terminal
+p95/p99 of 122.883/158.058 seconds, so it is an overload comparison. The
+3,000-concurrency 96,000-request overload run sent 72,978, dropped 23,022, and
+recorded 89,460 failures. POST p95 was 90.091 seconds and its full terminal p95
+did not exist. The transaction service exhausted its 640 MiB heap, and
+OceanBase reported `6325 ob clog disk hang`. The tested transaction container
+uses a 1 GiB heap, 2 GiB memory limit, and Hikari pool 256. Load-window
+statistics show database/storage-path saturation. The VM reports `/dev/sda` as
+`QEMU HARDDISK` with `ROTA=1` and `mq-deadline`, but the host's physical media
+is unverified. See `tasks/phase3-todo.md` and
 `docs/阶段3-联测与容量验证.md`.
 
-Stage 6 is gated on Stage 3 closure and terminal/vendor compatibility evidence.
+Stage 6's Stage 3 performance dependency is satisfied at the measured 1 TPS
+development-server rate. Stage 6 still requires terminal/vendor compatibility
+evidence, a Stage 6 plan and task list, and hardware-facing acceptance evidence.
 The repository has a Stage 5 device-protocol simulator, but no
 consumption-terminal implementation or vendor/client compatibility evidence,
 and it does not yet have a Stage 6 plan or task list. Hardware-facing acceptance

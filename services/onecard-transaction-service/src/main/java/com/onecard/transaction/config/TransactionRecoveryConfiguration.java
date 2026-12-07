@@ -33,8 +33,10 @@ public class TransactionRecoveryConfiguration {
 
     @Bean
     TransactionRecoveryService transactionRecoveryService(TransactionDebitMapper mapper, TransactionDebitService debitService,
-            ThreadPoolTaskExecutor transactionRecoveryExecutor) {
-        return new TransactionRecoveryService(mapper, debitService, java.time.Clock.systemUTC(), transactionRecoveryExecutor);
+            ThreadPoolTaskExecutor transactionRecoveryExecutor,
+            @Value("${onecard.transaction.recovery.worker-count:8}") int workerCount) {
+        return new TransactionRecoveryService(mapper, debitService, java.time.Clock.systemUTC(), transactionRecoveryExecutor,
+                workerCount);
     }
 
     @Bean
