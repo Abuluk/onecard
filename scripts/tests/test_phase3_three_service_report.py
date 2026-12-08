@@ -103,6 +103,47 @@ class ThreeServiceReportTest(unittest.TestCase):
             "--init-command=SET SESSION ob_query_timeout=60000000", "-h", "127.0.0.1",
             "-u", "root@onecard", "-P", "2881", "-N", data="SELECT @@ob_query_timeout")
 
+    def test_database_queries_use_an_explicit_local_oceanbase_container(self):
+        with patch.dict(phase3.os.environ, {"PHASE3_OCEANBASE_CONTAINER": "phase3-local-ob",
+                                           "PHASE3_DATABASE_TENANT": "sys"}):
+            with patch.object(phase3, "command", return_value="1") as command:
+                self.assertEqual(phase3.sql("SELECT 1"), "1")
+
+        self.assertEqual(command.call_args.args[3], "phase3-local-ob")
+        self.assertIn("root@sys", command.call_args.args)
+
+    def test_default_database_tenant_preserves_development_server_behavior(self):
+        with patch.dict(phase3.os.environ, {}, clear=True):
+            self.assertEqual(phase3.database_tenant_name(), "onecard")
+
+    def test_local_published_url_uses_the_loopback_binding(self):
+        with patch.object(phase3, "command", return_value="127.0.0.1:49152\n") as command:
+            url = phase3.local_published_url("phase3-local-account", 8082)
+
+        self.assertEqual(url, "http://127.0.0.1:49152")
+        command.assert_called_once_with("docker", "port", "phase3-local-account", "8082/tcp")
+
+    def test_local_published_url_rejects_non_loopback_bindings(self):
+        with patch.object(phase3, "command", return_value="0.0.0.0:49152"):
+            with self.assertRaisesRegex(RuntimeError, "not bound to loopback"):
+                phase3.local_published_url("phase3-local-account", 8082)
+
+    def test_local_docker_mode_rejects_remote_docker_contexts(self):
+        with patch.object(phase3, "command", return_value="ssh://user@remote"):
+            with self.assertRaisesRegex(RuntimeError, "requires a local Docker engine"):
+                phase3.require_local_docker_engine()
+
+    def test_local_docker_mode_accepts_windows_named_pipes(self):
+        with patch.object(phase3, "command", return_value="npipe:////./pipe/dockerDesktopLinuxEngine"):
+            self.assertEqual(phase3.require_local_docker_engine(),
+                             "npipe:////./pipe/dockerDesktopLinuxEngine")
+
+    def test_host_io_snapshot_reports_unavailability_on_non_linux_hosts(self):
+        with patch.object(phase3.Path, "read_text", side_effect=FileNotFoundError):
+            snapshot = phase3.host_io_snapshot()
+
+        self.assertEqual(snapshot["available"], False)
+
     def test_host_io_snapshot_reports_pressure_and_disk_counters(self):
         pressure = (
             "some avg10=12.50 avg60=10.25 avg300=8.75 total=12345\n"

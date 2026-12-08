@@ -59,9 +59,15 @@ def ensure_file_descriptor_limit(concurrency):
 
 
 def sql(statement):
-    return command("docker", "exec", "-i", "onecard-dev-onecard-oceanbase-1", "obclient",
+    container = os.environ.get("PHASE3_OCEANBASE_CONTAINER", "onecard-dev-onecard-oceanbase-1")
+    tenant = database_tenant_name()
+    return command("docker", "exec", "-i", container, "obclient",
                    "--init-command=SET SESSION ob_query_timeout=" + str(OCEANBASE_QUERY_TIMEOUT_MICROSECONDS),
-                   "-h", "127.0.0.1", "-u", "root@onecard", "-P", "2881", "-N", data=statement)
+                   "-h", "127.0.0.1", "-u", f"root@{tenant}", "-P", "2881", "-N", data=statement)
+
+
+def database_tenant_name():
+    return os.environ.get("PHASE3_DATABASE_TENANT", "onecard")
 
 
 def database_url(schema):
@@ -89,7 +95,8 @@ def oceanbase_sql_wait_summary(start_time_microseconds, end_time_microseconds):
         "SELECT COALESCE(EVENT,''),COUNT(*),COALESCE(AVG(ELAPSED_TIME),0),COALESCE(AVG(QUEUE_TIME),0),"
         "COALESCE(AVG(EXECUTE_TIME),0),COALESCE(AVG(USER_IO_WAIT_TIME),0),COALESCE(SUM(DISK_READS),0),"
         "COALESCE(SUM(RETRY_CNT),0) FROM oceanbase.GV$OB_SQL_AUDIT "
-        f"WHERE TENANT_ID=1002 AND REQUEST_TIME >= {start_time_microseconds} "
+        f"WHERE TENANT_ID={1 if database_tenant_name() == 'sys' else 1002} "
+        f"AND REQUEST_TIME >= {start_time_microseconds} "
         f"AND REQUEST_TIME <= {end_time_microseconds} GROUP BY EVENT ORDER BY COUNT(*) DESC LIMIT 20;")
     summary = []
     for row in rows.splitlines():
@@ -140,7 +147,29 @@ def keycloak_image():
 
 
 def host_io_snapshot():
-    return parse_host_io(Path("/proc/pressure/io").read_text(), Path("/proc/diskstats").read_text())
+    try:
+        return parse_host_io(Path("/proc/pressure/io").read_text(), Path("/proc/diskstats").read_text())
+    except OSError:
+        return {"available": False, "reason": "Linux host I/O pressure and diskstats are unavailable"}
+
+
+def local_published_url(container_name, container_port):
+    result = subprocess.run(["docker", "port", container_name, f"{container_port}/tcp"],
+                            text=True, capture_output=True)
+    if result.returncode:
+        message = result.stderr.strip().replace("\r", " ").replace("\n", " ")[:300]
+        raise RuntimeError(f"Unable to resolve {container_name}:{container_port} loopback port: {message}")
+    mapping = result.stdout.splitlines()
+    if not mapping or not mapping[0].startswith("127.0.0.1:"):
+        raise RuntimeError(f"{container_name}:{container_port} is not bound to loopback")
+    return "http://" + mapping[0]
+
+
+def require_local_docker_engine():
+    endpoint = command("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+    if endpoint.startswith(("ssh://", "tcp://")):
+        raise RuntimeError("--local-docker requires a local Docker engine, not a remote Docker context")
+    return endpoint
 
 
 def request(url, method="GET", body=None, token=None, form=False, timeout=20):
@@ -430,7 +459,7 @@ def exercise(args, root, run, schemas, urls, clients, token_url, report):
         monitor_stop = threading.Event()
         def monitor():
             names = [f"onecard-p3-{module}-{run}" for module in ("account", "risk", "transaction", "idp")]
-            names.append("onecard-dev-onecard-oceanbase-1")
+            names.append(os.environ.get("PHASE3_OCEANBASE_CONTAINER", "onecard-dev-onecard-oceanbase-1"))
             while not monitor_stop.is_set():
                 snapshot = command("docker", "stats", "--no-stream", "--format", "{{json .}}", *names)
                 resource_samples.append({"time": time.time(), "host_io": host_io_snapshot(),
@@ -640,7 +669,11 @@ def main():
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--reuse-fixtures", action="store_true")
+    parser.add_argument("--local-docker", action="store_true",
+        help="run isolated application containers through loopback-published ports on the local Docker engine")
     args = parser.parse_args()
+    if args.local_docker:
+        require_local_docker_engine()
     ensure_file_descriptor_limit(args.concurrency)
     root = Path(args.directory).resolve()
     os.umask(0o077)
@@ -659,8 +692,10 @@ def main():
         return
     run = uuid.uuid4().hex[:10]
     containers, schemas, users = [], [], []
-    base_image = command("docker", "inspect", "-f", "{{.Config.Image}}", "onecard-dev-account-phase2")
-    network = "onecard-dev_onecard-private"
+    base_image = os.environ.get("PHASE3_APPLICATION_IMAGE") or command(
+        "docker", "inspect", "-f", "{{.Config.Image}}", "onecard-dev-account-phase2")
+    network = os.environ.get("PHASE3_DOCKER_NETWORK", "onecard-dev_onecard-private")
+    database_tenant = database_tenant_name()
     idp = "onecard-p3-idp-" + run
     issuer = f"http://{idp}:8080/realms/phase3"
     clients = {}
@@ -687,11 +722,14 @@ def main():
                          for scope in sorted({s for _, scopes in clients.values() for s in scopes})]}
     (root / "realm.json").write_text(json.dumps(realm))
 
-    def start(name, image, env, jar=None, hosts=None, memory_limit="1g"):
+    def start(name, image, env, jar=None, hosts=None, memory_limit="1g", container_port=8080):
         env_path = root / (name + ".env")
         env_path.write_text("\n".join(f"{key}={value}" for key, value in env.items()) + "\n")
         cmd = ["docker", "run", "-d", "--name", name, "--network", network, "--memory", memory_limit,
                "--env-file", str(env_path)]
+        if args.local_docker:
+            cmd += ["--publish", f"127.0.0.1::{container_port}"]
+            print(f"Local loopback mapping requested for {name}:{container_port}", flush=True)
         if jar:
             cmd += ["-v", f"{root / jar}:/app/app.jar:ro"]
         else:
@@ -703,6 +741,9 @@ def main():
             cmd += ["start-dev", "--import-realm"]
         containers.append(name)
         command(*cmd)
+        if args.local_docker:
+            bindings = command("docker", "inspect", "--format", "{{json .HostConfig.PortBindings}}", name)
+            print(f"Local loopback mapping configured for {name}: {bindings}", flush=True)
         return address(name)
 
     phase = "identity_startup"
@@ -711,9 +752,11 @@ def main():
         idp_ip = start(idp, image, {"KC_HTTP_ENABLED": "true", "KC_HTTP_HOST": "0.0.0.0",
             "KC_HOSTNAME": f"http://{idp}:8080",
             "KC_HOSTNAME_STRICT": "false", "JAVA_OPTS_APPEND": "-Xms256m -Xmx640m"})
-        token_url = f"http://{idp_ip}:8080/realms/phase3/protocol/openid-connect/token"
+        service_token_url = f"http://{idp}:8080/realms/phase3/protocol/openid-connect/token"
         wait(f"http://{idp_ip}:8080/realms/phase3/.well-known/openid-configuration",
             seconds=KEYCLOAK_STARTUP_TIMEOUT_SECONDS, container_name=idp)
+        external_idp_url = local_published_url(idp, 8080) if args.local_docker else f"http://{idp_ip}:8080"
+        token_url = external_idp_url + "/realms/phase3/protocol/openid-connect/token"
         print("Isolated identity ready", flush=True)
 
         def token(name):
@@ -724,7 +767,7 @@ def main():
             "SPRING_CLOUD_NACOS_DISCOVERY_ENABLED": "false", "JAVA_TOOL_OPTIONS": "-Xms128m -Xmx640m",
             "SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE": str(args.application_pool_size),
             "SPRING_THREADS_VIRTUAL_ENABLED": "true",
-            "SERVICE_OIDC_TOKEN_URI": token_url,
+            "SERVICE_OIDC_TOKEN_URI": service_token_url,
             "OIDC_ISSUER_URI": issuer, "OIDC_JWK_SET_URI": f"http://{idp_ip}:8080/realms/phase3/protocol/openid-connect/certs"}
         urls = {}
         phase = "schema_setup"
@@ -739,9 +782,10 @@ def main():
             prefix = module.upper()
             env = dict(common, **{f"{prefix}_DB_ENABLED": "true", f"{prefix}_DB_SCHEMA": schema,
                 f"{prefix}_DB_URL": database_url(schema),
-                f"{prefix}_DB_USERNAME": user + "@onecard", f"{prefix}_DB_PASSWORD": password,
+                f"{prefix}_DB_USERNAME": user + "@" + database_tenant, f"{prefix}_DB_PASSWORD": password,
                 f"{prefix}_DB_MIGRATION_URL": database_url(schema),
-                f"{prefix}_DB_MIGRATION_USERNAME": "root@onecard", f"{prefix}_DB_MIGRATION_PASSWORD": ""})
+                f"{prefix}_DB_MIGRATION_USERNAME": "root@" + database_tenant,
+                f"{prefix}_DB_MIGRATION_PASSWORD": ""})
             env["SERVER_PORT"] = str(port)
             hosts = {}
             if module == "account":
@@ -776,10 +820,11 @@ def main():
             name = f"onecard-p3-{module}-{run}"
             memory_limit = args.transaction_memory_limit if module == "transaction" else "1g"
             phase = module + "_startup"
-            ip = start(name, base_image, env, module + ".jar", hosts, memory_limit)
-            urls[module] = (ip, f"http://{ip}:{port}")
-            wait(urls[module][1] + "/actuator/health", seconds=SERVICE_STARTUP_TIMEOUT_SECONDS,
+            ip = start(name, base_image, env, module + ".jar", hosts, memory_limit, port)
+            wait(f"http://{ip}:{port}/actuator/health", seconds=SERVICE_STARTUP_TIMEOUT_SECONDS,
                  container_name=name)
+            external_url = local_published_url(name, port) if args.local_docker else f"http://{ip}:{port}"
+            urls[module] = (ip, external_url)
             print(module + " ready", flush=True)
         phase = "fixture_setup"
         risk_schema = schemas[1]
@@ -795,6 +840,8 @@ def main():
             "downstream_timeout_seconds": args.downstream_timeout_seconds,
             "driver_concurrency": args.concurrency, "arrival_rate_per_second": args.rate,
             "post_timeout_seconds": args.post_timeout_seconds,
+            "local_docker": args.local_docker,
+            "database_tenant": database_tenant,
             "oceanbase_query_timeout_microseconds": OCEANBASE_QUERY_TIMEOUT_MICROSECONDS,
             "application_startup_timeout_seconds": SERVICE_STARTUP_TIMEOUT_SECONDS}
         (root / "runtime.json").write_text(json.dumps({"run": run, "schemas": schemas, "urls": urls,

@@ -23,6 +23,25 @@ spring:
     validate-on-migrate: true
   security:
     oauth2:
+      client:
+        registration:
+          onecard-account-service:
+            provider: service-identity
+            client-id: ${SERVICE_ACCOUNT_CLIENT_ID:onecard-device-to-account}
+            client-secret: ${SERVICE_ACCOUNT_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
+            scope:
+              - onecard.account.reserve.manage
+          onecard-transaction-service:
+            provider: service-identity
+            client-id: ${SERVICE_TRANSACTION_CLIENT_ID:onecard-device-to-transaction}
+            client-secret: ${SERVICE_TRANSACTION_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
+            scope:
+              - onecard.transaction.debit
+        provider:
+          service-identity:
+            token-uri: ${SERVICE_OIDC_TOKEN_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/token}
       resourceserver:
         jwt:
           jwk-set-uri: ${OIDC_JWK_SET_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}

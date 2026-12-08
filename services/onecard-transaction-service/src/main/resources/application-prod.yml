@@ -54,5 +54,8 @@ spring:
             token-uri: ${SERVICE_OIDC_TOKEN_URI}
 onecard:
   transaction:
+    api:
+      enabled: ${TRANSACTION_API_ENABLED}
+      allowed-clients: ${TRANSACTION_API_ALLOWED_CLIENTS}
     credit:
       allowed-clients: ${TRANSACTION_CREDIT_ALLOWED_CLIENTS}

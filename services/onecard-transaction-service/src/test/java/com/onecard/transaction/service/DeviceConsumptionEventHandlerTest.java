@@ -6,10 +6,14 @@ import com.onecard.account.api.dto.DebitCommandVO;
 import com.onecard.account.api.dto.DebitFundsDTO;
 import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
+import com.onecard.device.api.DeviceConsumptionDigest;
 import com.onecard.risk.api.dto.RiskDecision;
 import com.onecard.risk.api.dto.RiskDecisionVO;
 import com.onecard.transaction.mapper.DeviceConsumptionInboxMapper;
+import com.onecard.transaction.mapper.OfflineTransactionMapper;
+import com.onecard.transaction.dto.OfflineAcceptedDTO;
 import com.onecard.transaction.mapper.TransactionDebitMapper;
+import com.onecard.transaction.api.dto.TransactionDeviceConsumptionDTO;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,12 +24,15 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.JsonNode;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -41,17 +48,22 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class DeviceConsumptionEventHandlerTest {
 
+    private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
+
     @Mock
     private DeviceConsumptionInboxMapper inboxMapper;
 
     @Mock
     private TransactionDebitService transactionService;
 
+    @Mock
+    private OfflineReviewService offlineReviewService;
+
     private DeviceConsumptionEventHandler handler;
 
     @BeforeEach
     void setUp() {
-        handler = new DeviceConsumptionEventHandler(JsonMapper.builder().build(), inboxMapper, transactionService);
+        handler = new DeviceConsumptionEventHandler(JSON_MAPPER, inboxMapper, transactionService, offlineReviewService);
     }
 
     @Test
@@ -61,7 +73,7 @@ class DeviceConsumptionEventHandlerTest {
                 + "\"currency\":\"CNY\",\"sourceRef\":\"receipt-1\"}";
         String body = event(payload);
         when(inboxMapper.claim(eq("33333333-3333-3333-3333-333333333333"), eq("school-a"), eq("terminal-a"),
-                eq(7L), any(), eq("school-a:terminal-a:33333333-3333-3333-3333-333333333333"), any()))
+                eq(7L), any(), eq("school-a:terminal-a:33333333-3333-3333-3333-333333333333"), any(), any()))
                 .thenReturn(DeviceConsumptionInboxMapper.Claim.NEW);
 
         handler.handle(body.getBytes(StandardCharsets.UTF_8));
@@ -76,11 +88,164 @@ class DeviceConsumptionEventHandlerTest {
     }
 
     @Test
+    void synchronousOnlineDebitValidatesItsServerIssuedReservationBeforeSubmission() throws Exception {
+        UUID messageId = UUID.fromString("33333333-3333-3333-3333-333333333333");
+        String operationId = "school-a:terminal-a:" + messageId;
+        String payload = "{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
+                + "\"cardId\":\"22222222-2222-2222-2222-222222222222\",\"amount\":\"10.00\","
+                + "\"currency\":\"CNY\",\"sourceRef\":\"receipt-1\",\"mode\":\"ONLINE\","
+                + "\"reservationId\":\"44444444-4444-4444-8444-444444444444\",\"tokenVersion\":3}";
+        JsonNode payloadNode = JSON_MAPPER.readTree(payload);
+        String digest = DeviceConsumptionDigest.calculate(payloadNode, JSON_MAPPER);
+        TransactionDeviceConsumptionDTO request = new TransactionDeviceConsumptionDTO("school-a", "terminal-a",
+                messageId, 1, 7, digest, java.time.Instant.parse("2026-12-08T00:00:00Z"),
+                java.time.Instant.parse("2026-12-08T00:00:00Z"), payloadNode);
+        var debit = new com.onecard.transaction.entity.TransactionDebit(operationId,
+                UUID.fromString("11111111-1111-1111-1111-111111111111"),
+                UUID.fromString("22222222-2222-2222-2222-222222222222"), new java.math.BigDecimal("10.00"),
+                com.onecard.account.api.dto.CurrencyCode.CNY, "DEVICE_CONSUMPTION", "receipt-1",
+                request.occurredAt(), com.onecard.transaction.entity.TransactionDebit.State.RISK_PENDING, null, null,
+                com.onecard.transaction.entity.TransactionDebit.AccountProtocol.COMMAND, null);
+        when(inboxMapper.claim(eq(messageId.toString()), eq("school-a"), eq("terminal-a"), eq(7L),
+                eq(digest), eq(operationId), eq("ONLINE"), any())).thenReturn(DeviceConsumptionInboxMapper.Claim.NEW);
+        when(transactionService.get(operationId)).thenReturn(debit);
+
+        assertThat(handler.submitOnline(request)).isEqualTo(debit);
+
+        ArgumentCaptor<OfflineAcceptedDTO> authorization = ArgumentCaptor.forClass(OfflineAcceptedDTO.class);
+        verify(offlineReviewService).validateReservationAuthorization(authorization.capture());
+        assertThat(authorization.getValue().reservationId())
+                .isEqualTo(UUID.fromString("44444444-4444-4444-8444-444444444444"));
+        assertThat(authorization.getValue().tokenVersion()).isEqualTo(3);
+        verify(transactionService).submit(any(DebitFundsDTO.class));
+    }
+
+    @Test
+    void unavailableOfflineReservationProducesDurableRejectionWithoutCallingRiskOrAccount() throws Exception {
+        UUID messageId = UUID.fromString("33333333-3333-3333-3333-333333333333");
+        String operationId = "school-a:terminal-a:" + messageId;
+        String payload = "{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
+                + "\"cardId\":\"22222222-2222-2222-2222-222222222222\",\"amount\":\"10.00\","
+                + "\"currency\":\"CNY\",\"sourceRef\":\"receipt-1\",\"mode\":\"ONLINE\","
+                + "\"reservationId\":\"44444444-4444-4444-8444-444444444444\",\"tokenVersion\":3}";
+        JsonNode payloadNode = JSON_MAPPER.readTree(payload);
+        String digest = DeviceConsumptionDigest.calculate(payloadNode, JSON_MAPPER);
+        TransactionDeviceConsumptionDTO request = new TransactionDeviceConsumptionDTO("school-a", "terminal-a",
+                messageId, 1, 7, digest, java.time.Instant.parse("2026-12-08T00:00:00Z"),
+                java.time.Instant.parse("2026-12-08T00:00:00Z"), payloadNode);
+        var rejected = new com.onecard.transaction.entity.TransactionDebit(operationId,
+                UUID.fromString("11111111-1111-1111-1111-111111111111"),
+                UUID.fromString("22222222-2222-2222-2222-222222222222"), new java.math.BigDecimal("10.00"),
+                com.onecard.account.api.dto.CurrencyCode.CNY, "DEVICE_CONSUMPTION", "receipt-1",
+                request.occurredAt(), com.onecard.transaction.entity.TransactionDebit.State.REJECTED, null, null,
+                com.onecard.transaction.entity.TransactionDebit.AccountProtocol.COMMAND,
+                "OFFLINE_RESERVATION_UNAVAILABLE");
+        when(inboxMapper.claim(eq(messageId.toString()), eq("school-a"), eq("terminal-a"), eq(7L),
+                eq(digest), eq(operationId), eq("ONLINE"), any())).thenReturn(DeviceConsumptionInboxMapper.Claim.NEW);
+        doThrow(new BizException("OFFLINE_RESERVATION_UNAVAILABLE", "Offline reservation is unavailable"))
+                .when(offlineReviewService).validateReservationAuthorization(any());
+        when(transactionService.reject(any(), eq("OFFLINE_RESERVATION_UNAVAILABLE"))).thenReturn(rejected);
+        when(transactionService.get(operationId)).thenReturn(rejected);
+
+        assertThat(handler.submitOnline(request).state())
+                .isEqualTo(com.onecard.transaction.entity.TransactionDebit.State.REJECTED);
+
+        verify(transactionService).reject(any(), eq("OFFLINE_RESERVATION_UNAVAILABLE"));
+        verify(transactionService, never()).submit(any());
+        verify(inboxMapper).processed(eq(messageId.toString()), any());
+    }
+
+    @Test
+    void acceptsTheSamePayloadWhenJsonFieldOrderChanges() {
+        String payload = "{\"cardId\":\"22222222-2222-2222-2222-222222222222\","
+                + "\"amount\":\"10.00\",\"accountId\":\"11111111-1111-1111-1111-111111111111\","
+                + "\"sourceRef\":\"receipt-1\",\"currency\":\"CNY\"}";
+        String body = event(payload, sha256(canonicalPayload(
+                "accountId", "11111111-1111-1111-1111-111111111111",
+                "amount", "10.00",
+                "cardId", "22222222-2222-2222-2222-222222222222",
+                "currency", "CNY",
+                "sourceRef", "receipt-1")));
+        when(inboxMapper.claim(any(), any(), any(), anyLong(), any(), any(), any(), any()))
+                .thenReturn(DeviceConsumptionInboxMapper.Claim.NEW);
+
+        handler.handle(body.getBytes(StandardCharsets.UTF_8));
+
+        verify(transactionService).submit(any());
+    }
+
+    @Test
+    void routesAnOfflineConsumptionToReviewWithoutStartingASecondOnlineDebit() {
+        String payload = "{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
+                + "\"cardId\":\"22222222-2222-2222-2222-222222222222\",\"amount\":\"10.00\","
+                + "\"currency\":\"CNY\",\"sourceRef\":\"receipt-1\",\"mode\":\"OFFLINE\","
+                + "\"reservationId\":\"44444444-4444-4444-8444-444444444444\",\"tokenVersion\":3}";
+        String body = event(payload);
+        when(inboxMapper.claim(any(), any(), any(), anyLong(), any(), any(), any(), any()))
+                .thenReturn(DeviceConsumptionInboxMapper.Claim.NEW);
+
+        handler.handle(body.getBytes(StandardCharsets.UTF_8));
+
+        ArgumentCaptor<OfflineAcceptedDTO> request = ArgumentCaptor.forClass(OfflineAcceptedDTO.class);
+        verify(offlineReviewService).register(request.capture());
+        assertThat(request.getValue().operationId())
+                .isEqualTo("school-a:terminal-a:33333333-3333-3333-3333-333333333333");
+        assertThat(request.getValue().reservationId())
+                .isEqualTo(UUID.fromString("44444444-4444-4444-8444-444444444444"));
+        assertThat(request.getValue().tokenVersion()).isEqualTo(3L);
+        verify(transactionService, never()).submit(any());
+        verify(inboxMapper).processed(eq("33333333-3333-3333-3333-333333333333"), any());
+    }
+
+    @Test
+    void reusesAnExistingOnlineOperationWhenAnOfflineRetryArrives() {
+        String payload = "{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
+                + "\"cardId\":\"22222222-2222-2222-2222-222222222222\",\"amount\":\"10.00\","
+                + "\"currency\":\"CNY\",\"sourceRef\":\"receipt-1\",\"mode\":\"OFFLINE\","
+                + "\"reservationId\":\"44444444-4444-4444-8444-444444444444\",\"tokenVersion\":3}";
+        when(inboxMapper.claim(any(), any(), any(), anyLong(), any(), any(), any(), any()))
+                .thenReturn(DeviceConsumptionInboxMapper.Claim.NEW);
+        when(transactionService.find(any())).thenReturn(org.mockito.Mockito.mock(
+                com.onecard.transaction.entity.TransactionDebit.class));
+
+        handler.handle(event(payload).getBytes(StandardCharsets.UTF_8));
+
+        verify(transactionService).submit(any());
+        verify(offlineReviewService).registerOnlineReconciliation(any());
+    }
+
+    @Test
+    void persistsOfflineConsumptionInTheReviewTableWithoutCreatingAnOnlineDebit() throws Exception {
+        var source = new SingleConnectionDataSource("jdbc:h2:mem:device_offline_route_"
+                + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "", true);
+        Flyway.configure().dataSource(source).locations("classpath:db/migration").load().migrate();
+        JdbcTemplate jdbc = new JdbcTemplate(source);
+        DeviceConsumptionInboxMapper inbox = new DeviceConsumptionInboxMapper(jdbc);
+        TransactionDebitService online = new TransactionDebitService(new TransactionDebitMapper(jdbc),
+                org.mockito.Mockito.mock(TransactionRiskGate.class), org.mockito.Mockito.mock(AccountServiceClient.class));
+        OfflineReviewService offline = new OfflineReviewService(new OfflineTransactionMapper(jdbc),
+                org.mockito.Mockito.mock(AccountServiceClient.class), org.mockito.Mockito.mock(TransactionRiskGate.class), online);
+        DeviceConsumptionEventHandler eventHandler = new DeviceConsumptionEventHandler(JSON_MAPPER, inbox, online, offline);
+        String payload = "{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
+                + "\"cardId\":\"22222222-2222-2222-2222-222222222222\",\"amount\":\"10.00\","
+                + "\"currency\":\"CNY\",\"sourceRef\":\"offline-receipt\",\"mode\":\"OFFLINE\","
+                + "\"reservationId\":\"44444444-4444-4444-8444-444444444444\",\"tokenVersion\":3}";
+
+        assertThat(eventHandler.handle(event(payload).getBytes(StandardCharsets.UTF_8)))
+                .isEqualTo(DeviceConsumptionEventHandler.HandleResult.PROCESSED);
+        assertThat(jdbc.queryForObject("SELECT state FROM offline_transaction WHERE operation_id = ?", String.class,
+                "school-a:terminal-a:33333333-3333-3333-3333-333333333333"))
+                .isEqualTo("HOLD_PENDING");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM transaction_debit", Integer.class)).isZero();
+        source.destroy();
+    }
+
+    @Test
     void doesNotRepeatAProcessedMessage() {
         String body = event("{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
                 + "\"cardId\":\"22222222-2222-2222-2222-222222222222\",\"amount\":\"10.00\","
                 + "\"currency\":\"CNY\"}");
-        when(inboxMapper.claim(any(), any(), any(), anyLong(), any(), any(), any()))
+        when(inboxMapper.claim(any(), any(), any(), anyLong(), any(), any(), any(), any()))
                 .thenReturn(DeviceConsumptionInboxMapper.Claim.DUPLICATE);
 
         handler.handle(body.getBytes(StandardCharsets.UTF_8));
@@ -94,7 +259,7 @@ class DeviceConsumptionEventHandlerTest {
                 + "\"cardId\":\"22222222-2222-2222-2222-222222222222\",\"amount\":\"10.00\","
                 + "\"currency\":\"CNY\"}");
         when(inboxMapper.claim(eq("33333333-3333-3333-3333-333333333333"), eq("school-a"), eq("terminal-a"),
-                eq(7L), any(), eq("school-a:terminal-a:33333333-3333-3333-3333-333333333333"), any()))
+                eq(7L), any(), eq("school-a:terminal-a:33333333-3333-3333-3333-333333333333"), any(), any()))
                 .thenReturn(DeviceConsumptionInboxMapper.Claim.NEW);
         doThrow(new IllegalStateException("transaction service unavailable"))
                 .when(transactionService).submit(any());
@@ -141,8 +306,9 @@ class DeviceConsumptionEventHandlerTest {
         TransactionRiskGate risk = org.mockito.Mockito.mock(TransactionRiskGate.class);
         AccountServiceClient account = org.mockito.Mockito.mock(AccountServiceClient.class);
         TransactionDebitService debitService = new TransactionDebitService(debitMapper, risk, account);
+        OfflineReviewService offlineReview = new OfflineReviewService(new OfflineTransactionMapper(jdbc), account, risk, debitService);
         DeviceConsumptionEventHandler eventHandler = new DeviceConsumptionEventHandler(JsonMapper.builder().build(),
-                inboxMapper, debitService);
+                inboxMapper, debitService, offlineReview);
         String body = event("{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
                 + "\"cardId\":\"22222222-2222-2222-2222-222222222222\",\"amount\":\"10.00\","
                 + "\"currency\":\"CNY\",\"sourceRef\":\"recovery-receipt\"}");
@@ -182,11 +348,54 @@ class DeviceConsumptionEventHandlerTest {
     }
 
     private static String event(String payload) {
+        try {
+            return event(payload, DeviceConsumptionDigest.calculate(JSON_MAPPER.readTree(payload), JSON_MAPPER));
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private static String event(String payload, String digest) {
         return "{\"tenantId\":\"school-a\",\"terminalId\":\"terminal-a\","
                 + "\"messageId\":\"33333333-3333-3333-3333-333333333333\",\"schemaVersion\":1,"
-                + "\"localSeqNo\":7,\"payloadDigest\":\"" + sha256(payload) + "\","
+                + "\"localSeqNo\":7,\"payloadDigest\":\"" + digest + "\","
                 + "\"issuedAt\":\"2026-11-30T00:00:00Z\",\"occurredAt\":\"2026-11-30T00:00:00Z\","
                 + "\"eventType\":\"CONSUMPTION\",\"payload\":" + payload + "}";
+    }
+
+    private static String canonicalPayload(String... fields) {
+        StringBuilder result = new StringBuilder("{");
+        for (int index = 0; index < fields.length; index += 2) {
+            if (index > 0) result.append(',');
+            result.append('"').append(fields[index]).append("\":\"").append(fields[index + 1]).append('"');
+        }
+        return result.append('}').toString();
+    }
+
+    private static String canonical(JsonNode value) {
+        if (value == null || value.isNull()) return "null";
+        if (value.isObject()) {
+            List<String> fields = new ArrayList<>();
+            for (var property : value.properties()) fields.add(property.getKey());
+            fields.sort(String::compareTo);
+            StringBuilder result = new StringBuilder("{");
+            for (int index = 0; index < fields.size(); index++) {
+                if (index > 0) result.append(',');
+                String field = fields.get(index);
+                result.append(JSON_MAPPER.writeValueAsString(field)).append(':')
+                        .append(canonical(value.get(field)));
+            }
+            return result.append('}').toString();
+        }
+        if (value.isArray()) {
+            StringBuilder result = new StringBuilder("[");
+            for (int index = 0; index < value.size(); index++) {
+                if (index > 0) result.append(',');
+                result.append(canonical(value.get(index)));
+            }
+            return result.append(']').toString();
+        }
+        return JSON_MAPPER.writeValueAsString(value);
     }
 
     private static String sha256(String value) {

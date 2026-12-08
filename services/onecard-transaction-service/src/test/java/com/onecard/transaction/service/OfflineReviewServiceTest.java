@@ -9,7 +9,9 @@ import com.onecard.risk.api.dto.RiskDecision;
 import com.onecard.risk.api.dto.RiskDecisionVO;
 import com.onecard.transaction.dto.OfflineAcceptedDTO;
 import com.onecard.transaction.entity.OfflineTransaction;
+import com.onecard.transaction.entity.TransactionDebit;
 import com.onecard.transaction.mapper.OfflineTransactionMapper;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
@@ -35,6 +37,7 @@ class OfflineReviewServiceTest {
     private AccountServiceClient account;
     private TransactionRiskGate risk;
     private OfflineReviewService service;
+    private TransactionDebitService online;
     private OfflineTransactionMapper mapper;
     private OfflineAcceptedDTO request;
 
@@ -48,8 +51,9 @@ class OfflineReviewServiceTest {
         Flyway.configure().dataSource(source).locations("classpath:db/migration").load().migrate();
         account = mock(AccountServiceClient.class);
         risk = mock(TransactionRiskGate.class);
+        online = mock(TransactionDebitService.class);
         mapper = new OfflineTransactionMapper(new JdbcTemplate(source));
-        var target = new OfflineReviewService(mapper, account, risk);
+        var target = new OfflineReviewService(mapper, account, risk, online);
         var proxy = new ProxyFactory(target);
         proxy.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(source), new AnnotationTransactionAttributeSource()));
         service = (OfflineReviewService) proxy.getProxy();
@@ -71,6 +75,126 @@ class OfflineReviewServiceTest {
                 request.currency(), request.tokenVersion(), request.occurredAt());
         assertThatThrownBy(() -> service.register(replay)).hasMessageContaining("conflict");
         verify(account, never()).settleReservation(any(), any());
+    }
+
+    @Test
+    void onlineReservationAuthorizationRequiresTheMatchingAvailableDevicePool() {
+        when(account.getReservation(request.reservationId()))
+                .thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.ACTIVE)));
+
+        service.validateReservationAuthorization(request);
+
+        when(account.getReservation(request.reservationId()))
+                .thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.NEED_REVIEW)));
+        assertThatThrownBy(() -> service.validateReservationAuthorization(request))
+                .isInstanceOf(com.onecard.common.exception.BizException.class)
+                .hasMessageContaining("Offline reservation");
+        var expired = new ReservationVO(request.reservationId(), request.accountId(), request.cardId(),
+                request.terminalId(), "6.00", "6.00", CurrencyCode.CNY, request.tokenVersion(),
+                Instant.now().minusSeconds(1), ReservationStatus.ACTIVE);
+        when(account.getReservation(request.reservationId())).thenReturn(Result.success(expired));
+        assertThatThrownBy(() -> service.validateReservationAuthorization(request))
+                .isInstanceOf(com.onecard.common.exception.BizException.class)
+                .hasMessageContaining("Offline reservation");
+    }
+
+    @Test
+    void onlineReservationReconciliationWaitsForOnlineTerminalStateThenReleasesOnce() {
+        when(online.find(request.operationId())).thenReturn(new TransactionDebit(request.operationId(), request.accountId(),
+                request.cardId(), new BigDecimal(request.amount()), request.currency(), "DEVICE_CONSUMPTION",
+                request.operationId(), request.occurredAt(), TransactionDebit.State.COMPLETED, UUID.randomUUID(),
+                null, TransactionDebit.AccountProtocol.COMMAND, null));
+        assertThat(service.registerOnlineReconciliation(request).state())
+                .isEqualTo(OfflineTransaction.State.ONLINE_PENDING);
+        when(account.getReservation(request.reservationId())).thenReturn(
+                Result.success(reservation(request.accountId(), ReservationStatus.ACTIVE)));
+        when(account.releaseReservation(eq(request.reservationId()), any()))
+                .thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.PARTIALLY_CLOSED,
+                        "4.00")));
+
+        assertThat(service.advance(request.operationId()).state()).isEqualTo(OfflineTransaction.State.RECONCILED);
+        assertThat(service.advance(request.operationId()).state()).isEqualTo(OfflineTransaction.State.RECONCILED);
+        verify(account).releaseReservation(eq(request.reservationId()), any());
+    }
+
+    @Test
+    void reconcilesAnOnlineRejectionAsCompensatedAfterReleasingItsReservation() {
+        when(online.find(request.operationId())).thenReturn(new TransactionDebit(request.operationId(), request.accountId(),
+                request.cardId(), new BigDecimal(request.amount()), request.currency(), "DEVICE_CONSUMPTION",
+                request.operationId(), request.occurredAt(), TransactionDebit.State.REJECTED, null,
+                null, TransactionDebit.AccountProtocol.COMMAND, "ACCOUNT_REJECTED"));
+        when(account.getReservation(request.reservationId())).thenReturn(
+                Result.success(reservation(request.accountId(), ReservationStatus.ACTIVE)));
+        when(account.releaseReservation(eq(request.reservationId()), any()))
+                .thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.PARTIALLY_CLOSED,
+                        "4.00")));
+        service.registerOnlineReconciliation(request);
+
+        OfflineTransaction result = service.advance(request.operationId());
+
+        assertThat(result.state()).isEqualTo(OfflineTransaction.State.REJECTED_RECONCILED);
+        verify(account).releaseReservation(eq(request.reservationId()), any());
+    }
+
+    @Test
+    void onlineReservationReconciliationRemainsPendingWhileOnlineOutcomeIsUnknown() {
+        when(online.find(request.operationId())).thenReturn(new TransactionDebit(request.operationId(), request.accountId(),
+                request.cardId(), new BigDecimal(request.amount()), request.currency(), "DEVICE_CONSUMPTION",
+                request.operationId(), request.occurredAt(), TransactionDebit.State.DEBIT_UNKNOWN, null,
+                null, TransactionDebit.AccountProtocol.COMMAND, null));
+
+        assertThat(service.registerOnlineReconciliation(request).state())
+                .isEqualTo(OfflineTransaction.State.ONLINE_PENDING);
+        assertThat(service.advance(request.operationId()).state()).isEqualTo(OfflineTransaction.State.ONLINE_PENDING);
+        verify(account, never()).releaseReservation(any(), any());
+    }
+
+    @Test
+    void onlineReservationReconciliationWaitsForConfirmedRemainingAmount() {
+        when(online.find(request.operationId())).thenReturn(new TransactionDebit(request.operationId(), request.accountId(),
+                request.cardId(), new BigDecimal(request.amount()), request.currency(), "DEVICE_CONSUMPTION",
+                request.operationId(), request.occurredAt(), TransactionDebit.State.COMPLETED, UUID.randomUUID(),
+                null, TransactionDebit.AccountProtocol.COMMAND, null));
+        when(account.getReservation(request.reservationId())).thenReturn(
+                Result.success(reservation(request.accountId(), ReservationStatus.ACTIVE)));
+        when(account.releaseReservation(eq(request.reservationId()), any()))
+                .thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.ACTIVE, "6.00")));
+        service.registerOnlineReconciliation(request);
+
+        assertThat(service.advance(request.operationId()).state()).isEqualTo(OfflineTransaction.State.ONLINE_PENDING);
+    }
+
+    @Test
+    void separateOfflineTransactionsCanReleaseSharesOfOneReservation() {
+        var completed = new TransactionDebit(request.operationId(), request.accountId(), request.cardId(),
+                new BigDecimal(request.amount()), request.currency(), "DEVICE_CONSUMPTION", request.operationId(),
+                request.occurredAt(), TransactionDebit.State.COMPLETED, UUID.randomUUID(), null,
+                TransactionDebit.AccountProtocol.COMMAND, null);
+        var secondRequest = new OfflineAcceptedDTO("offline-second", request.tenantId(), request.terminalId(), 2L,
+                request.reservationId(), request.accountId(), request.cardId(), request.amount(), request.currency(),
+                request.tokenVersion(), request.occurredAt());
+        var secondCompleted = new TransactionDebit(secondRequest.operationId(), secondRequest.accountId(),
+                secondRequest.cardId(), new BigDecimal(secondRequest.amount()), secondRequest.currency(),
+                "DEVICE_CONSUMPTION", secondRequest.operationId(), secondRequest.occurredAt(),
+                TransactionDebit.State.COMPLETED, UUID.randomUUID(), null, TransactionDebit.AccountProtocol.COMMAND, null);
+        when(online.find(request.operationId())).thenReturn(completed);
+        when(online.find(secondRequest.operationId())).thenReturn(secondCompleted);
+        when(account.getReservation(request.reservationId())).thenReturn(
+                Result.success(reservation(request.accountId(), ReservationStatus.ACTIVE)),
+                Result.success(reservation(request.accountId(), ReservationStatus.PARTIALLY_CLOSED, "4.00")));
+        when(account.releaseReservation(eq(request.reservationId()), any())).thenReturn(
+                Result.success(reservation(request.accountId(), ReservationStatus.PARTIALLY_CLOSED, "4.00")),
+                Result.success(reservation(request.accountId(), ReservationStatus.PARTIALLY_CLOSED, "2.00")));
+        service.registerOnlineReconciliation(request);
+        service.registerOnlineReconciliation(secondRequest);
+
+        assertThat(service.advance(request.operationId()).state()).isEqualTo(OfflineTransaction.State.RECONCILED);
+        assertThat(service.advance(secondRequest.operationId()).state()).isEqualTo(OfflineTransaction.State.RECONCILED);
+
+        var releases = org.mockito.ArgumentCaptor.forClass(com.onecard.account.api.dto.ReleaseReservationDTO.class);
+        verify(account, org.mockito.Mockito.times(2)).releaseReservation(eq(request.reservationId()), releases.capture());
+        assertThat(releases.getAllValues()).extracting(com.onecard.account.api.dto.ReleaseReservationDTO::operationId)
+                .doesNotHaveDuplicates();
     }
 
     @Test
@@ -221,7 +345,12 @@ class OfflineReviewServiceTest {
     }
 
     private ReservationVO reservation(UUID accountId, ReservationStatus status) {
+        return reservation(accountId, status, "6.00");
+    }
+
+    private ReservationVO reservation(UUID accountId, ReservationStatus status, String remainingAmount) {
         return new ReservationVO(request.reservationId(), accountId, request.cardId(), request.terminalId(),
-                "6.00", "6.00", CurrencyCode.CNY, request.tokenVersion(), Instant.parse("2026-11-20T02:00:00Z"), status);
+                "6.00", remainingAmount, CurrencyCode.CNY, request.tokenVersion(),
+                Instant.parse("2030-11-20T02:00:00Z"), status);
     }
 }

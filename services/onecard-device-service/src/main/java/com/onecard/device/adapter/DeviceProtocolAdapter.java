@@ -7,8 +7,10 @@ import com.onecard.device.dto.DeviceShadowReportDTO;
 import com.onecard.device.dto.SubmitDeviceEventDTO;
 import com.onecard.device.service.DeviceCommandAckOutcome;
 import com.onecard.device.vo.DeviceActivationVO;
+import com.onecard.device.vo.DeviceDebitVO;
 import com.onecard.device.vo.DeviceCommandBatchVO;
 import com.onecard.device.vo.DeviceEventReceiptVO;
+import com.onecard.device.vo.DeviceOfflinePolicyVO;
 import com.onecard.device.vo.DeviceHeartbeatReceiptVO;
 import com.onecard.device.vo.DeviceShadowReportReceiptVO;
 
@@ -32,6 +34,15 @@ public interface DeviceProtocolAdapter {
 
     DeviceEventReceiptVO submitEvent(String tenantId, String terminalId, SubmitDeviceEventDTO request,
             byte[] rawBody, String nonce, String signature, X509Certificate certificate);
+
+    DeviceDebitVO submitDebit(String tenantId, String terminalId, SubmitDeviceEventDTO request,
+            byte[] rawBody, String nonce, String signature, X509Certificate certificate);
+
+    DeviceDebitVO getDebitStatus(String tenantId, String terminalId, UUID messageId, long localSeqNo,
+            byte[] rawBody, String nonce, String signature, X509Certificate certificate, String requestPath);
+
+    DeviceOfflinePolicyVO getOfflinePolicy(String tenantId, String terminalId, UUID cardId, byte[] rawBody,
+            String nonce, String signature, X509Certificate certificate, String requestPath);
 
     DeviceHeartbeatReceiptVO submitHeartbeat(String tenantId, String terminalId, DeviceHeartbeatDTO request,
             byte[] rawBody, String nonce, String signature, X509Certificate certificate);

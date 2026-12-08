@@ -36,7 +36,7 @@ class DeviceMessageSequenceMigrationTest {
 
             Flyway current = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
             current.migrate();
-            assertThat(current.info().current().getVersion().getVersion()).isEqualTo("14");
+            assertThat(current.info().current().getVersion().getVersion()).isEqualTo("16");
             assertThat(current.migrate().migrationsExecuted).isZero();
 
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_message_sequence", Integer.class)).isEqualTo(3);

@@ -1,10 +1,16 @@
 package com.onecard.device;
 
+import com.onecard.account.api.AccountServiceFallbackFactory;
+import com.onecard.transaction.api.TransactionServiceClientFallbackFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.cloud.openfeign.EnableFeignClients;
+import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
+@EnableFeignClients(basePackages = {"com.onecard.account.api", "com.onecard.transaction.api"})
+@Import({AccountServiceFallbackFactory.class, TransactionServiceClientFallbackFactory.class})
 @EnableScheduling
 public class DeviceApplication {
 

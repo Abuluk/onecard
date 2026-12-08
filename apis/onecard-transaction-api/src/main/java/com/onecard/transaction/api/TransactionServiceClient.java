@@ -1,6 +1,7 @@
 package com.onecard.transaction.api;
 
 import com.onecard.common.result.Result;
+import com.onecard.transaction.api.dto.TransactionDeviceConsumptionDTO;
 import com.onecard.transaction.api.dto.TransactionDebitDTO;
 import com.onecard.transaction.api.dto.TransactionDebitVO;
 import com.onecard.transaction.api.dto.TransactionCreditDTO;
@@ -21,6 +22,9 @@ public interface TransactionServiceClient {
 
     @GetMapping("/debits/{operationId}")
     Result<TransactionDebitVO> getDebit(@PathVariable String operationId);
+
+    @PostMapping("/device-consumptions")
+    Result<TransactionDebitVO> submitDeviceConsumption(@Valid @RequestBody TransactionDeviceConsumptionDTO request);
 
     @PostMapping("/credits")
     Result<TransactionCreditVO> submitCredit(@Valid @RequestBody TransactionCreditDTO request);

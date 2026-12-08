@@ -69,8 +69,22 @@ public class TransactionDebitService {
         return advance(request.operationId());
     }
 
+    public TransactionDebit reject(@Valid DebitFundsDTO request, String reason) {
+        register(request);
+        TransactionDebit current = require(request.operationId());
+        if (current.state() == State.RISK_PENDING) {
+            mapper.transition(current.operationId(), State.RISK_PENDING, State.REJECTED, null, null, reason,
+                    clock.instant().truncatedTo(ChronoUnit.MICROS));
+        }
+        return require(request.operationId());
+    }
+
     public TransactionDebit get(String operationId) {
         return require(operationId);
+    }
+
+    public TransactionDebit find(String operationId) {
+        return mapper.find(operationId);
     }
 
     public TransactionDebit advance(String operationId) {

@@ -7,6 +7,7 @@ import com.onecard.transaction.api.dto.TransactionDebitDTO;
 import com.onecard.transaction.api.dto.TransactionDebitVO;
 import com.onecard.transaction.entity.TransactionDebit;
 import com.onecard.transaction.service.TransactionDebitService;
+import com.onecard.transaction.service.TransactionDebitQueryService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -18,6 +19,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.http.HttpStatus;
+import com.onecard.common.exception.BizException;
 
 @RestController
 @Validated
@@ -25,9 +29,11 @@ import org.springframework.web.bind.annotation.RestController;
 @ConditionalOnProperty(name = "onecard.transaction.api.enabled", havingValue = "true")
 public class TransactionDebitController {
     private final TransactionDebitService transactions;
+    private final TransactionDebitQueryService query;
 
-    public TransactionDebitController(TransactionDebitService transactions) {
+    public TransactionDebitController(TransactionDebitService transactions, TransactionDebitQueryService query) {
         this.transactions = transactions;
+        this.query = query;
     }
 
     @PostMapping
@@ -37,7 +43,14 @@ public class TransactionDebitController {
 
     @GetMapping("/{operationId}")
     public Result<TransactionDebitVO> get(@PathVariable @NotBlank @Size(max = 128) String operationId) {
-        return Result.success(toResponse(transactions.get(operationId)));
+        try {
+            return Result.success(query.get(operationId));
+        } catch (BizException exception) {
+            if ("NOT_FOUND".equals(exception.getCode())) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            }
+            throw exception;
+        }
     }
 
     private static DebitFundsDTO toAccountRequest(TransactionDebitDTO request) {

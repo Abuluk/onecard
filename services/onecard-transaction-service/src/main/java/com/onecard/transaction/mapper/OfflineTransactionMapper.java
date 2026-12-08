@@ -23,12 +23,16 @@ public class OfflineTransactionMapper {
     }
 
     public void insert(OfflineAcceptedDTO request) {
+        insert(request, OfflineTransaction.State.HOLD_PENDING);
+    }
+
+    public void insert(OfflineAcceptedDTO request, OfflineTransaction.State state) {
         jdbc.update("INSERT INTO offline_transaction (operation_id, tenant_id, terminal_id, local_sequence, reservation_id, "
                         + "account_id, card_id, amount, currency, token_version, occurred_at, state) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'HOLD_PENDING')", request.operationId(),
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", request.operationId(),
                 request.tenantId(), request.terminalId(), request.localSequence(), request.reservationId().toString(),
                 request.accountId().toString(), request.cardId().toString(), new BigDecimal(request.amount()),
-                request.currency().name(), request.tokenVersion(), request.occurredAt().toString());
+                request.currency().name(), request.tokenVersion(), request.occurredAt().toString(), state.name());
     }
 
     public OfflineTransaction find(String operationId) {
@@ -43,7 +47,7 @@ public class OfflineTransactionMapper {
     }
 
     public List<OfflineTransaction> pendingAfter(String operationId, int limit) {
-        return jdbc.query("SELECT " + COLUMNS + " FROM offline_transaction WHERE state IN ('HOLD_PENDING', 'RISK_PENDING') "
+        return jdbc.query("SELECT " + COLUMNS + " FROM offline_transaction WHERE state IN ('HOLD_PENDING', 'RISK_PENDING', 'ONLINE_PENDING') "
                         + "AND operation_id > ? ORDER BY operation_id ASC LIMIT ?", OfflineTransactionMapper::map,
                 operationId, limit);
     }
@@ -86,7 +90,7 @@ public class OfflineTransactionMapper {
     }
 
     public String nextRecovery(Instant now) {
-        List<String> rows = jdbc.query("SELECT operation_id FROM offline_transaction WHERE state IN ('HOLD_PENDING', 'RISK_PENDING') "
+        List<String> rows = jdbc.query("SELECT operation_id FROM offline_transaction WHERE state IN ('HOLD_PENDING', 'RISK_PENDING', 'ONLINE_PENDING') "
                         + "AND (recovery_after IS NULL OR recovery_after <= ?) ORDER BY update_time, operation_id LIMIT 1",
                 (rs, row) -> rs.getString(1), Timestamp.from(now));
         return rows.isEmpty() ? null : rows.getFirst();
@@ -94,7 +98,7 @@ public class OfflineTransactionMapper {
 
     public boolean claimRecovery(String operationId, Instant now, Instant leaseUntil) {
         return jdbc.update("UPDATE offline_transaction SET recovery_after = ? WHERE operation_id = ? "
-                        + "AND state IN ('HOLD_PENDING', 'RISK_PENDING') AND (recovery_after IS NULL OR recovery_after <= ?)",
+                + "AND state IN ('HOLD_PENDING', 'RISK_PENDING', 'ONLINE_PENDING') AND (recovery_after IS NULL OR recovery_after <= ?)",
                 Timestamp.from(leaseUntil), operationId, Timestamp.from(now)) == 1;
     }
 

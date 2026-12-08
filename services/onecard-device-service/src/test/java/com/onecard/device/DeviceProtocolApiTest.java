@@ -92,9 +92,11 @@ class DeviceProtocolApiTest {
     @BeforeEach
     void setUp() throws Exception {
         jdbc.update("DELETE FROM device_outbox_replay_operation");
+        jdbc.update("DELETE FROM device_offline_policy");
         jdbc.update("DELETE FROM device_command_delivery");
         jdbc.update("DELETE FROM device_command");
         jdbc.update("DELETE FROM device_command_sequence");
+        jdbc.update("DELETE FROM device_online_debit_intent");
         jdbc.update("DELETE FROM device_message_identity");
         jdbc.update("DELETE FROM device_message_sequence");
         jdbc.update("DELETE FROM device_activation_proof");

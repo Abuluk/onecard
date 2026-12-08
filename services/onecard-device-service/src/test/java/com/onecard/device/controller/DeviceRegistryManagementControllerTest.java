@@ -6,7 +6,10 @@ import com.onecard.device.api.dto.DeviceStatus;
 import com.onecard.device.api.dto.DeviceType;
 import com.onecard.device.dto.DeviceLifecycleDTO;
 import com.onecard.device.dto.DeviceManagementReasonCode;
+import com.onecard.device.dto.SetDeviceOfflinePolicyDTO;
+import com.onecard.device.service.DeviceOfflinePolicyService;
 import com.onecard.device.service.DeviceRegistryService;
+import com.onecard.device.vo.DeviceOfflinePolicyVO;
 import com.onecard.device.vo.DeviceManagementVO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,14 +28,20 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
+import java.util.UUID;
+import org.mockito.ArgumentCaptor;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.assertj.core.api.Assertions.assertThat;
 
 @WebMvcTest(controllers = DeviceRegistryManagementController.class, excludeAutoConfiguration = {
         OAuth2ResourceServerAutoConfiguration.class})
@@ -46,6 +55,9 @@ class DeviceRegistryManagementControllerTest {
 
     @MockitoBean
     private DeviceRegistryService service;
+
+    @MockitoBean
+    private DeviceOfflinePolicyService offlinePolicies;
 
     @BeforeEach
     void authenticateAsProvisioningClient() {
@@ -85,5 +97,32 @@ class DeviceRegistryManagementControllerTest {
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 
         verifyNoInteractions(service);
+    }
+
+    @Test
+    void setsAnOfflinePolicyForTheAuthenticatedDevice() throws Exception {
+        UUID cardId = UUID.fromString("22222222-2222-4222-8222-222222222222");
+        UUID accountId = UUID.fromString("11111111-1111-4111-8111-111111111111");
+        UUID reservationId = UUID.fromString("33333333-3333-4333-8333-333333333333");
+        when(offlinePolicies.set(eq("school-a"), eq("terminal-a"), eq(cardId), any(), eq("device-provisioner")))
+                .thenReturn(new DeviceOfflinePolicyVO(1, accountId, cardId, reservationId, 3, "10000", "10000",
+                        "500", Instant.parse("2030-01-01T00:00:00Z"), JsonMapper.builder().build()
+                                .readTree("[{\"cardId\":\"" + cardId + "\",\"reason\":\"LOSS_REPORT\",\"mode\":3}]")));
+
+        mockMvc.perform(put("/api/device/management/v1/tenants/school-a/devices/terminal-a/cards/" + cardId
+                        + "/offline-policy")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"accountId\":\"" + accountId + "\",\"reservationId\":\"" + reservationId
+                                + "\",\"policyVersion\":1,\"maxTransactionAmount\":\"5.00\","
+                                + "\"freezeEntries\":[{\"cardId\":\"" + cardId
+                                + "\",\"reason\":\"LOSS_REPORT\",\"mode\":3}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.poolLimitMinor").value("10000"));
+
+        ArgumentCaptor<SetDeviceOfflinePolicyDTO> request = ArgumentCaptor.forClass(SetDeviceOfflinePolicyDTO.class);
+        verify(offlinePolicies).set(eq("school-a"), eq("terminal-a"), eq(cardId), request.capture(),
+                eq("device-provisioner"));
+        assertThat(request.getValue().policyVersion()).isEqualTo(1);
+        assertThat(request.getValue().maxTransactionAmount()).isEqualTo("5.00");
     }
 }

@@ -101,6 +101,9 @@ public class DeviceServiceSecurityConfiguration {
                         authorize.requestMatchers(HttpMethod.PUT,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/shadow/desired")
                                 .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                        authorize.requestMatchers(HttpMethod.PUT,
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/cards/{cardId}/offline-policy")
+                                .access(servicePermission("onecard.device.registry.manage", registryManagers));
                         if (outboxEnabled) {
                             authorize.requestMatchers(HttpMethod.POST,
                                             "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/outbox/{eventId}/replays")
@@ -114,10 +117,13 @@ public class DeviceServiceSecurityConfiguration {
                     }
                     if (protocolEnabled) {
                         authorize.requestMatchers(HttpMethod.GET,
-                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/commands")
+                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/commands",
+                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/cards/{cardId}/offline-policy",
+                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/transactions/{messageId}/status")
                                 .permitAll();
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/events",
+                                        "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/debits",
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/activation",
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/heartbeat",
                                         "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/shadow/reports",

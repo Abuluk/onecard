@@ -1,8 +1,10 @@
 package com.onecard.transaction;
 
 import com.onecard.account.api.dto.CurrencyCode;
+import com.onecard.device.api.DeviceConsumptionDigest;
 import com.onecard.transaction.entity.TransactionCredit;
 import com.onecard.transaction.entity.TransactionDebit;
+import com.onecard.transaction.service.DeviceConsumptionEventHandler;
 import com.onecard.transaction.service.DeviceConsumptionDlqReplayService;
 import com.onecard.transaction.service.TransactionCreditService;
 import com.onecard.transaction.service.TransactionDebitService;
@@ -19,6 +21,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -40,6 +43,7 @@ class TransactionDebitApiTest {
     @MockitoBean private TransactionDebitService service;
     @MockitoBean private TransactionCreditService creditService;
     @MockitoBean private DeviceConsumptionDlqReplayService dlqReplayService;
+    @MockitoBean private DeviceConsumptionEventHandler deviceConsumptions;
     @MockitoBean private JwtDecoder transactionJwtDecoder;
 
     @Test
@@ -102,6 +106,46 @@ class TransactionDebitApiTest {
         mvc.perform(post(outcomePath).header("Authorization", "Bearer allowed-credit")
                 .contentType("application/json").content(outcomeBody)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.state").value("COMPLETED"));
+    }
+
+    @Test
+    void synchronousDeviceDebitUsesTheDebitScopeAndReturnsItsPersistedState() throws Exception {
+        when(transactionJwtDecoder.decode("allowed"))
+                .thenReturn(token("terminal-service", "onecard.transaction.debit"));
+        when(transactionJwtDecoder.decode("wrong-client"))
+                .thenReturn(token("other", "onecard.transaction.debit"));
+        when(transactionJwtDecoder.decode("wrong-scope"))
+                .thenReturn(token("terminal-service", "other"));
+        UUID messageId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID cardId = UUID.randomUUID();
+        String tenantId = "school-a";
+        String terminalId = "terminal-a";
+        String operationId = tenantId + ":" + terminalId + ":" + messageId;
+        var debit = new TransactionDebit(operationId, accountId, cardId, new BigDecimal("1.00"), CurrencyCode.CNY,
+                "DEVICE_CONSUMPTION", "receipt-1", Instant.now(), TransactionDebit.State.RISK_PENDING, null, null,
+                TransactionDebit.AccountProtocol.COMMAND, null);
+        when(deviceConsumptions.submitOnline(any())).thenReturn(debit);
+        String payload = "{\"accountId\":\"" + accountId + "\",\"cardId\":\"" + cardId
+                + "\",\"amount\":\"1.00\",\"currency\":\"CNY\",\"sourceRef\":\"receipt-1\"}";
+        JsonMapper json = JsonMapper.builder().build();
+        String body = "{\"tenantId\":\"" + tenantId + "\",\"terminalId\":\"" + terminalId
+                + "\",\"messageId\":\"" + messageId + "\",\"schemaVersion\":1,\"localSeqNo\":1,"
+                + "\"payloadDigest\":\"" + DeviceConsumptionDigest.calculate(json.readTree(payload), json)
+                + "\",\"issuedAt\":\"2026-12-08T00:00:00Z\",\"occurredAt\":\"2026-12-08T00:00:00Z\","
+                + "\"payload\":" + payload + "}";
+        String path = "/api/transactions/internal/v1/device-consumptions";
+
+        mvc.perform(post(path).contentType("application/json").content(body)).andExpect(status().isUnauthorized());
+        mvc.perform(post(path).header("Authorization", "Bearer wrong-client").contentType("application/json")
+                        .content(body)).andExpect(status().isForbidden());
+        mvc.perform(post(path).header("Authorization", "Bearer wrong-scope").contentType("application/json")
+                        .content(body)).andExpect(status().isForbidden());
+        mvc.perform(post(path).header("Authorization", "Bearer allowed").contentType("application/json")
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.operationId").value(operationId))
+                .andExpect(jsonPath("$.data.state").value("RISK_PENDING"));
     }
 
     @Test

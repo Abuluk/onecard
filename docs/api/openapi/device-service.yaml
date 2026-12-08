@@ -15,6 +15,8 @@ tags:
     description: Versioned desired and reported device state.
   - name: Device protocol
     description: Private mTLS and device-certificate signed protocol operations.
+  - name: Device offline policy
+    description: Server-managed offline consumption policies backed by account reservations.
   - name: Device outbox operations
     description: Restricted manual recovery operations for durable device event delivery.
 paths:
@@ -526,6 +528,83 @@ paths:
       x-onecard-error-codes:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device shadow read is not authorized., trigger: Feature disabled, caller not allowlisted, scope missing, or token tenant differs from the path., retryable: false}
         - {code: NOT_FOUND, httpStatus: 404, meaning: The device registry entry does not exist., trigger: No device matches the tenant and terminal identifiers., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/cards/{cardId}/offline-policy:
+    put:
+      operationId: setDeviceOfflinePolicy
+      summary: Set a card's offline consumption policy
+      description: Enabled only when onecard.device.registry.enabled=true. Requires an allowlisted provisioning client, onecard.device.registry.manage scope, and a tenant_id claim matching the path. The referenced account reservation must be ACTIVE or PARTIALLY_CLOSED, unexpired, bound to this account, card and terminal, and denominated in CNY. Policy versions increase monotonically. A policy cannot change its account reservation, and updates do not create or release account funds.
+      tags: [Device offline policy]
+      security: [{deviceServiceBearer: []}]
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant namespace that owns the device., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+        - {name: terminalId, in: path, required: true, description: Stable identifier of the registered device., schema: {type: string, minLength: 1, maxLength: 128}, example: canteen-01-counter-03}
+        - {name: cardId, in: path, required: true, description: Card funded by the referenced account reservation., schema: {type: string, format: uuid}, example: 550e8400-e29b-41d4-a716-446655440001}
+      requestBody:
+        required: true
+        description: References an account reservation created through the account service. Freeze modes follow the 0–4 terminal policy contract.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetDeviceOfflinePolicyDTO'}
+            example: {accountId: 550e8400-e29b-41d4-a716-446655440000, reservationId: 550e8400-e29b-41d4-a716-446655440003, policyVersion: 1, maxTransactionAmount: '5.00', freezeEntries: [{cardId: 550e8400-e29b-41d4-a716-446655440001, reason: LOSS_REPORT, mode: 3}]}
+      responses:
+        '200':
+          description: Policy is stored or an identical versioned retry returned the current account reservation balance.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceOfflinePolicyResult'}
+              example: {code: SUCCESS, message: success, data: {policyVersion: 1, accountId: 550e8400-e29b-41d4-a716-446655440000, cardId: 550e8400-e29b-41d4-a716-446655440001, reservationId: 550e8400-e29b-41d4-a716-446655440003, tokenVersion: 1, poolLimitMinor: '10000', remainingMinor: '10000', maxTransactionMinor: '500', expiresAt: '2026-12-09T00:00:00Z', freezeEntries: []}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503':
+          description: Account service could not confirm the reservation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResultError'}
+      x-onecard-pagination: {applicable: false, description: Sets one offline policy for one card and terminal.}
+      x-onecard-idempotency: {mode: natural, description: 'The tenant, terminal and card identify the policy. Same version and content is idempotent; a lower version or changed content under the same version conflicts.'}
+      x-onecard-error-codes:
+        - {code: OFFLINE_RESERVATION_UNAVAILABLE, httpStatus: 400, meaning: The account reservation cannot fund this device policy., trigger: Reservation does not match the account, card, terminal or CNY currency, is expired, or is no longer active., retryable: false}
+        - {code: DEVICE_EVENT_CONFLICT, httpStatus: 409, meaning: The policy identity or version conflicts with stored content., trigger: Reservation is reassigned or version decreases., retryable: false}
+  /api/device/v1/tenants/{tenantId}/devices/{terminalId}/cards/{cardId}/offline-policy:
+    get:
+      operationId: getDeviceOfflinePolicy
+      summary: Read the server-issued offline consumption policy
+      description: Enabled only when onecard.device.protocol.enabled=true. Requires mutual TLS, an ACTIVE registered device and a valid ES256 JWS over the GET method, canonical path, nonce and empty request body. The current pool remaining amount and expiry are read from the account reservation. A missing, expired, held-for-review or otherwise inactive reservation prevents offline use.
+      tags: [Device protocol]
+      security:
+        - deviceMutualTLS: []
+          deviceMessageSignature: []
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant identity bound to the device certificate., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+        - {name: terminalId, in: path, required: true, description: Stable device identity bound to the tenant., schema: {type: string, minLength: 1, maxLength: 128}, example: canteen-01-counter-03}
+        - {name: cardId, in: path, required: true, description: Card whose server-issued offline policy is requested., schema: {type: string, format: uuid}, example: 550e8400-e29b-41d4-a716-446655440001}
+        - {name: X-Device-Nonce, in: header, required: true, description: At least 128 bits of cryptographically random base64url data unique per attempt., schema: {type: string, minLength: 22, maxLength: 128}, example: 1nV4Jx87fmzP_d5FYZ4PR0v2}
+        - {name: X-Device-Signature, in: header, required: true, description: Compact ES256 JWS generated by the private key matching the mTLS certificate., schema: {type: string, minLength: 32, maxLength: 8192}, example: eyJhbGciOiJFUzI1NiJ9.offline-policy-signature}
+      responses:
+        '200':
+          description: Current versioned policy and reservation balance.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceOfflinePolicyResult'}
+              example: {code: SUCCESS, message: success, data: {policyVersion: 3, accountId: 550e8400-e29b-41d4-a716-446655440000, cardId: 550e8400-e29b-41d4-a716-446655440001, reservationId: 550e8400-e29b-41d4-a716-446655440003, tokenVersion: 4, poolLimitMinor: '10000', remainingMinor: '7500', maxTransactionMinor: '500', expiresAt: '2026-12-09T00:00:00Z', freezeEntries: []}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/DeviceAuthenticationError'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503':
+          description: Account service could not confirm the reservation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResultError'}
+      x-onecard-pagination: {applicable: false, description: Reads one current policy for one card and terminal.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only policy query does not change policy or reservation state.}
+      x-onecard-error-codes:
+        - {code: OFFLINE_RESERVATION_UNAVAILABLE, httpStatus: 400, meaning: Offline use is unavailable., trigger: Policy missing or account reservation is expired, inactive or mismatched., retryable: false}
+        - {code: DEVICE_REPLAY_DETECTED, httpStatus: 409, meaning: Device nonce was already used., trigger: The same nonce is submitted again within its retention window., retryable: false}
   /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/shadow/desired:
     put:
       operationId: setManagedDeviceDesiredShadow
@@ -953,6 +1032,143 @@ paths:
         - {code: DEVICE_STATE_CONFLICT, httpStatus: 409, meaning: Device is already ACTIVE with a different activation proof., trigger: A fresh proof identity is submitted after activation has completed., retryable: false}
         - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Device activation proof body exceeds the 256 KiB request limit., trigger: UTF-8 JSON body is larger than the configured maximum., retryable: false}
         - {code: RATE_LIMITED, httpStatus: 429, meaning: Device request rate exceeds its current budget., trigger: More than 5 requests per second or a burst above 20 for one device., retryable: true}
+  /api/device/v1/tenants/{tenantId}/devices/{terminalId}/debits:
+    post:
+      operationId: submitDeviceDebit
+      summary: Submit an online device debit
+      description: Enabled only when onecard.device.protocol.enabled=true. Requires mutual TLS, an ACTIVE registered device and a valid ES256 JWS over the exact body and canonical path. The device service reserves the device-wide message identity and sequence, then calls the transaction service with the stable consumption identity. The online payload must include the server-issued reservationId and tokenVersion. The response reports durable server state. Only COMPLETED confirms a posted debit. A timeout or pending state remains unresolved and the same messageId, localSeqNo, issuedAt, occurredAt, payloadDigest, reservationId and tokenVersion must be reused when the terminal submits the OFFLINE event.
+      tags: [Device protocol]
+      security:
+        - deviceMutualTLS: []
+          deviceMessageSignature: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant identity bound to the current device certificate in the registry.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable terminal identity bound to the current device certificate in the registry.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: X-Device-Nonce
+          in: header
+          required: true
+          description: At least 128 bits of cryptographically random base64url data, unique per HTTP attempt and retained for replay detection.
+          schema: {type: string, minLength: 22, maxLength: 128}
+          example: 1nV4Jx87fmzP_d5FYZ4PR0v2
+        - name: X-Device-Signature
+          in: header
+          required: true
+          description: Compact ES256 JWS generated by the private key matching the mTLS certificate. It binds method, canonical path, nonce, issuedAt and exact body SHA-256.
+          schema: {type: string, minLength: 32, maxLength: 8192}
+          example: eyJhbGciOiJFUzI1NiJ9.device-debit-signature
+      requestBody:
+        required: true
+        description: ONLINE consumption intent. Retries use a fresh nonce and signature while retaining the same business identity and digest.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SubmitDeviceEventDTO'}
+            example: {messageId: caa57c8c-757a-4ed4-8382-57a79af02854, schemaVersion: 1, localSeqNo: 42, payloadDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, issuedAt: '2026-11-27T02:00:00Z', occurredAt: '2026-11-27T01:59:00Z', eventType: CONSUMPTION, payload: {accountId: 550e8400-e29b-41d4-a716-446655440000, cardId: 550e8400-e29b-41d4-a716-446655440001, amount: '1.00', currency: CNY, sourceRef: terminal-receipt-42, mode: ONLINE}}
+      responses:
+        '200':
+          description: Transaction service returned a durable debit state. COMPLETED confirms posting. Pending or unknown states require status reconciliation.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceDebitResultVO'}
+              example: {code: SUCCESS, message: success, data: {operationId: school-main:canteen-01-counter-03:caa57c8c-757a-4ed4-8382-57a79af02854, state: COMPLETED, journalId: 550e8400-e29b-41d4-a716-446655440002, riskReason: null, accountReason: null}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/DeviceAuthenticationError'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503':
+          description: Transaction service is unavailable or its result cannot be confirmed. The terminal must preserve this operation as unresolved and retry or transition the same intent offline according to its configured response deadline.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResultError'}
+      x-onecard-pagination: {applicable: false, description: Each online request submits exactly one stable device debit intent and returns one durable debit state.}
+      x-onecard-idempotency: {mode: required, description: 'tenantId, terminalId, messageId, localSeqNo and payloadDigest are retained across retries and the ONLINE to OFFLINE transition; conflicting business content returns 409.'}
+      x-onecard-error-codes:
+        - {code: DEVICE_AUTHENTICATION_FAILED, httpStatus: 401, meaning: Device authentication failed., trigger: The mTLS certificate is not active or the ES256 signature is invalid., retryable: false}
+        - {code: DEVICE_REPLAY_DETECTED, httpStatus: 409, meaning: Device nonce was already used., trigger: The same nonce is submitted again within its retention window., retryable: false}
+        - {code: DEVICE_EVENT_CONFLICT, httpStatus: 409, meaning: Device message identity conflicts with a stored event or sequence., trigger: Message id or sequence is reused with different stable intent content., retryable: false}
+        - {code: OFFLINE_RESERVATION_UNAVAILABLE, httpStatus: 400, meaning: The reservation authorization cannot be used for this debit., trigger: Reservation is inactive, mismatched or has insufficient remaining funds., retryable: false}
+        - {code: PAYLOAD_TOO_LARGE, httpStatus: 413, meaning: Device debit body exceeds 256 KiB., trigger: Request body exceeds the device protocol size limit., retryable: false}
+  /api/device/v1/tenants/{tenantId}/devices/{terminalId}/transactions/{messageId}/status:
+    get:
+      operationId: getDeviceDebitStatus
+      summary: Read a device debit status
+      description: Enabled only when onecard.device.protocol.enabled=true. Requires mTLS, an active registered device and an ES256 JWS over the exact method, path including localSeqNo query, empty body and fresh nonce. The signed messageId and localSeqNo must match a stored consumption identity. Reads the durable transaction or offline review state and does not advance the device sequence.
+      tags: [Device protocol]
+      security:
+        - deviceMutualTLS: []
+          deviceMessageSignature: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant identity bound to the current device certificate in the registry.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable terminal identity bound to the current device certificate in the registry.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: canteen-01-counter-03
+        - name: messageId
+          in: path
+          required: true
+          description: Original UUID message identity of the online or offline consumption request.
+          schema: {type: string, format: uuid}
+          example: caa57c8c-757a-4ed4-8382-57a79af02854
+        - name: localSeqNo
+          in: query
+          required: true
+          description: Original positive device-wide sequence number, included in the device JWS and matched to the stored message identity.
+          schema: {type: integer, format: int64, minimum: 1}
+          example: 42
+        - name: X-Device-Nonce
+          in: header
+          required: true
+          description: At least 128 bits of cryptographically random base64url data, unique per HTTP attempt and retained for replay detection.
+          schema: {type: string, minLength: 22, maxLength: 128}
+          example: 1nV4Jx87fmzP_d5FYZ4PR0v2
+        - name: X-Device-Signature
+          in: header
+          required: true
+          description: Compact ES256 JWS generated by the private key matching the mTLS certificate. It binds method, canonical path including query, nonce and the SHA-256 digest of an empty body.
+          schema: {type: string, minLength: 32, maxLength: 8192}
+          example: eyJhbGciOiJFUzI1NiJ9.debit-status-signature
+      responses:
+        '200':
+          description: Current durable online debit or offline review state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeviceDebitResultVO'}
+              example: {code: SUCCESS, message: success, data: {operationId: school-main:canteen-01-counter-03:caa57c8c-757a-4ed4-8382-57a79af02854, state: DEBIT_PENDING, journalId: null, riskReason: null, accountReason: null}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/DeviceAuthenticationError'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '503':
+          description: Transaction service is unavailable or the status remains unresolved. The terminal must retain the same transaction identity and retry later.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResultError'}
+      x-onecard-pagination: {applicable: false, description: Reads exactly one durable device debit state.}
+      x-onecard-idempotency: {mode: not_applicable, description: This signed read-only query does not change transaction or device sequence state.}
+      x-onecard-error-codes:
+        - {code: DEVICE_AUTHENTICATION_FAILED, httpStatus: 401, meaning: Device authentication failed., trigger: The device or mTLS certificate is inactive, or the ES256 signature is invalid., retryable: false}
+        - {code: DEVICE_REPLAY_DETECTED, httpStatus: 409, meaning: Device nonce was already used., trigger: Same tenant, terminal and nonce is submitted again within the retention window., retryable: false}
+        - {code: DEVICE_EVENT_CONFLICT, httpStatus: 409, meaning: Signed message identity conflicts with the stored device sequence., trigger: messageId or localSeqNo does not match the durable consumption identity., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: No durable debit matches this device message identity., trigger: No consumption identity or transaction is stored for the requested messageId., retryable: true}
   /api/device/v1/tenants/{tenantId}/devices/{terminalId}/events:
     post:
       operationId: submitDeviceEvent
@@ -1403,11 +1619,29 @@ components:
         messageId: {type: string, format: uuid, description: Stable transport message identifier retained across retries of the same logical event.}
         schemaVersion: {type: integer, minimum: 1, description: Positive payload schema version interpreted by the eventType owner.}
         localSeqNo: {type: integer, format: int64, minimum: 1, description: 'Monotonic device-wide sequence for the tenant and terminal, shared by events, heartbeats and shadow reports; gaps remain observable and are not silently merged.'}
-        payloadDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: Lowercase SHA-256 digest of the exact canonical payload bytes.}
+        payloadDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: 'Lowercase SHA-256 of compact UTF-8 JSON with recursively sorted object keys and preserved array order. For CONSUMPTION, the top-level mode, reservationId and tokenVersion delivery fields are excluded so online and offline submissions of the same debit intent retain one digest.'}
         issuedAt: {type: string, format: date-time, description: 'Device request creation time used for the signed freshness window, not a substitute for occurredAt.'}
         occurredAt: {type: string, format: date-time, description: 'Device-reported business event time, which may precede server receipt during reconnection.'}
         eventType: {type: string, enum: [CONSUMPTION, ACCESS, VERIFICATION], description: 'Event ownership route; the owning transaction, access, or verification service validates the payload semantics.'}
-        payload: {type: object, description: Opaque event-type-specific business payload. The device service validates the envelope and digest but does not make the owning business decision.}
+        payload: {type: object, description: 'Opaque event-type-specific business payload. For CONSUMPTION, the stable digest covers accountId, cardId, amount, currency, sourceRef and other business fields, excluding top-level mode, reservationId and tokenVersion. Both ONLINE debit and OFFLINE event submissions require the server-issued reservationId and tokenVersion. The device service validates the envelope and digest but does not make the owning business decision.'}
+    DeviceDebitResultVO:
+      type: object
+      description: Standard response containing the durable transaction debit state.
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: SUCCESS when a durable transaction state is returned.}
+        message: {type: string, description: Safe human-readable summary.}
+        data: {$ref: '#/components/schemas/DeviceDebitVO', description: Durable transaction state.}
+    DeviceDebitVO:
+      type: object
+      description: Debit status and original journal association.
+      required: [operationId, state, journalId, riskReason, accountReason]
+      properties:
+        operationId: {type: string, maxLength: 128, description: 'Stable debit intent identifier derived from tenantId, terminalId and messageId.'}
+        state: {type: string, enum: [RISK_PENDING, DEBIT_PENDING, DEBIT_UNKNOWN, POSTED_PENDING_CONFIRMATION, REJECTED_PENDING_CONFIRMATION, COMPLETED, REJECTED, NEED_REVIEW, HOLD_PENDING, ONLINE_PENDING, COMPENSATING, COMPENSATED], description: COMPLETED confirms posting or a reconciled posted reservation. COMPENSATED confirms that a rejected debit or offline hold was reconciled and its reserved funds released. Pending and unknown states remain unresolved.}
+        journalId: {type: [string, 'null'], format: uuid, description: Confirmed account journal when known.}
+        riskReason: {type: [string, 'null'], description: Stable risk reason code when recorded.}
+        accountReason: {type: [string, 'null'], description: Stable account rejection or dependency reason when recorded.}
     DeviceEventReceiptVO:
       type: object
       required: [messageId, localSeqNo, receiptStatus, nextExpectedLocalSeqNo, receivedAt]
@@ -1444,6 +1678,47 @@ components:
         expectedShadowVersion: {type: integer, format: int64, minimum: 0, description: Optional non-negative desired shadow version precondition that must match the current desired version.}
         expiresAt: {type: string, format: date-time, description: Future command deadline in RFC 3339 format.}
         payload: {type: object, description: Opaque command-specific JSON object of at most 256 KiB. It must not contain payment or access decisions.}
+    SetDeviceOfflinePolicyDTO:
+      type: object
+      additionalProperties: false
+      required: [accountId, reservationId, policyVersion, maxTransactionAmount, freezeEntries]
+      properties:
+        accountId: {type: string, format: uuid, description: Account that owns the card reservation.}
+        reservationId: {type: string, format: uuid, description: Existing account reservation that funds offline transactions for this terminal and card.}
+        policyVersion: {type: integer, format: int64, minimum: 1, description: Monotonically increasing version for this card and terminal policy.}
+        maxTransactionAmount: {type: string, pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$', description: 'Maximum amount in one offline transaction, with exactly two fractional digits. It must not exceed the reservation pool limit.'}
+        freezeEntries:
+          type: array
+          description: Card freeze-list rules and reason codes delivered with this policy snapshot.
+          items:
+            type: object
+            additionalProperties: false
+            required: [cardId, reason, mode]
+            properties:
+              cardId: {type: string, format: uuid, description: Card evaluated by this freeze entry.}
+              reason: {type: string, minLength: 1, maxLength: 128, description: 'Server-issued trigger reason such as LOSS_REPORT, ARREARS_LIMIT or EXCEPTIONAL_ACTIVITY.'}
+              mode: {type: integer, minimum: 0, maximum: 4, description: Freeze behavior mode defined by the terminal consumption contract.}
+    DeviceOfflinePolicyVO:
+      type: object
+      required: [policyVersion, accountId, cardId, reservationId, tokenVersion, poolLimitMinor, remainingMinor, maxTransactionMinor, expiresAt, freezeEntries]
+      properties:
+        policyVersion: {type: integer, format: int64, minimum: 1, description: Current version of the server-issued offline policy.}
+        accountId: {type: string, format: uuid, description: Account owning the reserved offline pool.}
+        cardId: {type: string, format: uuid, description: Card allowed to spend from this policy.}
+        reservationId: {type: string, format: uuid, description: Account reservation funding offline reconciliation.}
+        tokenVersion: {type: integer, format: int64, minimum: 1, description: Token version assigned by the account reservation.}
+        poolLimitMinor: {type: string, pattern: '^(0|[1-9]\d*)$', description: Original offline pool limit in minor currency units.}
+        remainingMinor: {type: string, pattern: '^(0|[1-9]\d*)$', description: Current account reservation balance in minor currency units.}
+        maxTransactionMinor: {type: string, pattern: '^(0|[1-9]\d*)$', description: Maximum amount of one offline transaction in minor currency units.}
+        expiresAt: {type: string, format: date-time, description: Expiry of the account reservation and offline policy.}
+        freezeEntries: {$ref: '#/components/schemas/SetDeviceOfflinePolicyDTO/properties/freezeEntries', description: Current server-issued freeze rules for this card.}
+    DeviceOfflinePolicyResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: SUCCESS when the current offline policy is returned.}
+        message: {type: string, description: Safe human-readable summary.}
+        data: {$ref: '#/components/schemas/DeviceOfflinePolicyVO', description: Current policy and account reservation state.}
     SetDeviceShadowDTO:
       type: object
       additionalProperties: false

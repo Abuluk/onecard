@@ -13,6 +13,11 @@ memory; do not run it on a shared host under memory or disk pressure.
 Invoke it from the repository root with `powershell -ExecutionPolicy Bypass
 -File scripts/oceanbase-account-smoke.ps1`.
 
+Add `-DeviceSchemaSmoke` to create a separately privileged `onecard_device`
+schema and run the device service migration test through V16, including the
+offline policy table. A compact local run can combine it with `-CiProfile`
+when the Docker engine has the corresponding memory budget.
+
 For the selected development server, use its Docker engine over SSH and forward
 the database port back to the local JDK 25 test runner:
 
@@ -281,4 +286,23 @@ report under `artifacts/`.
 
 ```powershell
 pwsh -File scripts/device-phase5-simulator-smoke.ps1 -RepeatCount 2
+```
+
+`phase6-e2e-local.ps1` starts an isolated loopback-only RocketMQ 5.3.1 broker and
+nameserver, then runs the environment-gated Phase 6 integration test. The test
+uses generated mTLS/JWS certificates, the real device HTTPS app and outbox,
+queries the persisted broker message, invokes the transaction consumption
+listener, and checks the account ledger and reservation reconciliation using
+isolated H2 databases. Device-to-transaction online HTTP and device reservation
+lookup are test bridges. A separate test runs the production outbox relay,
+RocketMQ consumer and transaction listener against H2 for a 60-second 50-event/s
+steady phase followed by a 6,000-event burst. It records queue buildup, drain
+time, handler latency, pool/thread peaks and verifies every transaction journal
+and account balance. This is a local component baseline and does not measure
+OceanBase, separate service processes or production capacity. The script
+restores caller environment variables and removes only its temporary broker
+containers, network, and configuration.
+
+```powershell
+.\scripts\phase6-e2e-local.ps1
 ```

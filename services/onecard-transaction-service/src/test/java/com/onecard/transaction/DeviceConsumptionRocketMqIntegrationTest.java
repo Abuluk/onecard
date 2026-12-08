@@ -5,6 +5,7 @@ import com.onecard.account.api.dto.DebitCommandStatus;
 import com.onecard.account.api.dto.DebitCommandVO;
 import com.onecard.account.api.dto.DebitFundsDTO;
 import com.onecard.common.result.Result;
+import com.onecard.device.api.DeviceConsumptionDigest;
 import com.onecard.risk.api.dto.EvaluateRiskDTO;
 import com.onecard.risk.api.dto.RiskDecision;
 import com.onecard.risk.api.dto.RiskDecisionVO;
@@ -15,6 +16,7 @@ import com.onecard.transaction.entity.TransactionDebit.State;
 import com.onecard.transaction.service.DeviceConsumptionEventHandler;
 import com.onecard.transaction.service.DeviceConsumptionDlqReplayService;
 import com.onecard.transaction.service.DeviceConsumptionMessageListener;
+import com.onecard.transaction.service.OfflineReviewService;
 import com.onecard.transaction.service.RocketMqDeviceConsumptionDeadLetterReader;
 import com.onecard.transaction.service.TransactionDebitService;
 import com.onecard.transaction.service.TransactionRecoveryService;
@@ -89,6 +91,11 @@ class DeviceConsumptionRocketMqIntegrationTest {
             if (migration == null) throw new IllegalStateException("V11 DLQ replay migration was not found");
             Files.copy(migration, replayMigrationFile);
         }
+        Path leaseMigrationFile = migrationDirectory.resolve("V12__device_consumption_claim_leases.sql");
+        try (InputStream migration = getClass().getResourceAsStream("/db/migration/V12__device_consumption_claim_leases.sql")) {
+            if (migration == null) throw new IllegalStateException("V12 inbox lease migration was not found");
+            Files.copy(migration, leaseMigrationFile);
+        }
         String migrationLocation = "filesystem:" + migrationDirectory.toAbsolutePath().toString().replace("\\", "/");
         Flyway.configure().dataSource(dataSource).locations(migrationLocation).load().migrate();
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
@@ -106,8 +113,9 @@ class DeviceConsumptionRocketMqIntegrationTest {
             }
             return null;
         }).when(transactionService).submit(any(DebitFundsDTO.class));
+        OfflineReviewService offlineReview = Mockito.mock(OfflineReviewService.class);
         DeviceConsumptionEventHandler handler = new DeviceConsumptionEventHandler(JsonMapper.builder().build(),
-                inboxMapper, transactionService);
+                inboxMapper, transactionService, offlineReview);
         DeviceConsumptionMessageListener listener = new DeviceConsumptionMessageListener(handler);
         LinkedBlockingQueue<MessageExt> acknowledgedMessages = new LinkedBlockingQueue<>();
         String consumerGroup = "device-consumption-it-" + UUID.randomUUID().toString().replace("-", "");
@@ -251,8 +259,10 @@ class DeviceConsumptionRocketMqIntegrationTest {
         TransactionRiskGate risk = Mockito.mock(TransactionRiskGate.class);
         AccountServiceClient account = Mockito.mock(AccountServiceClient.class);
         TransactionDebitService transactionService = new TransactionDebitService(debitMapper, risk, account);
+        OfflineReviewService offlineReview = new OfflineReviewService(new com.onecard.transaction.mapper.OfflineTransactionMapper(jdbc),
+                account, risk, transactionService);
         DeviceConsumptionEventHandler handler = new DeviceConsumptionEventHandler(JsonMapper.builder().build(),
-                inboxMapper, transactionService);
+                inboxMapper, transactionService, offlineReview);
         DeviceConsumptionMessageListener listener = new DeviceConsumptionMessageListener(handler);
         LinkedBlockingQueue<MessageExt> acknowledgedMessages = new LinkedBlockingQueue<>();
         String consumerGroup = "device-consumption-recovery-it-" + UUID.randomUUID().toString().replace("-", "");
@@ -331,7 +341,8 @@ class DeviceConsumptionRocketMqIntegrationTest {
         String payload = "{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
                 + "\"cardId\":\"22222222-2222-2222-2222-222222222222\","
                 + "\"amount\":\"10.00\",\"currency\":\"CNY\",\"sourceRef\":\"synthetic-receipt\"}";
-        String operationPayloadDigest = sha256(payload);
+        JsonMapper jsonMapper = JsonMapper.builder().build();
+        String operationPayloadDigest = DeviceConsumptionDigest.calculate(jsonMapper.readTree(payload), jsonMapper);
         String body = "{\"tenantId\":\"phase5-school\",\"terminalId\":\"terminal-consumer\","
                 + "\"messageId\":\"" + messageId + "\",\"schemaVersion\":1,\"localSeqNo\":1,"
                 + "\"payloadDigest\":\"" + operationPayloadDigest + "\","

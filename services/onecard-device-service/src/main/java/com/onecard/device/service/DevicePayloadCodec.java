@@ -1,5 +1,6 @@
 package com.onecard.device.service;
 
+import com.onecard.device.api.DeviceConsumptionDigest;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -33,6 +34,10 @@ public class DevicePayloadCodec {
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is unavailable", exception);
         }
+    }
+
+    public String consumptionDigest(JsonNode payload) {
+        return DeviceConsumptionDigest.calculate(payload, jsonMapper);
     }
 
     private JsonNode canonicalize(JsonNode value) {

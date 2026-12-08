@@ -9,6 +9,8 @@ servers:
 tags:
   - name: Debits
     description: Durable debit acceptance and result lookup.
+  - name: Device Consumptions
+    description: Synchronous online processing of signed device consumption intents before device-side timeout fallback.
   - name: Credits
     description: Credit intent tracking, account outcome recording, and result lookup.
   - name: Device Consumption DLQ
@@ -45,7 +47,7 @@ paths:
     get:
       operationId: getTransactionDebit
       summary: Read the persisted debit result
-      description: Requires the same scope and allowed service clients as debit submission. Reads durable state without advancing or changing the transaction.
+      description: Requires the same scope and allowed service clients as debit submission. Reads the matching offline reservation reconciliation before its online debit state, so a timed-out online rejection is not returned while the reservation release is still unresolved. Offline states include HOLD_PENDING, RISK_PENDING, ONLINE_PENDING, NEED_REVIEW, POSTED, COMPENSATING, COMPENSATED, RECONCILED and REJECTED_RECONCILED. RECONCILED projects to COMPLETED after a posted online debit's reservation is released; REJECTED_RECONCILED projects to COMPENSATED after a rejected debit's reservation is released.
       tags: [Debits]
       security: [{transactionOAuth: [onecard.transaction.debit]}]
       parameters:
@@ -55,10 +57,39 @@ paths:
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
       x-onecard-pagination: {applicable: false, description: Reads exactly one debit intent.}
       x-onecard-idempotency: {mode: not_applicable, description: Read-only lookup does not change the transaction.}
       x-onecard-error-codes:
-        - {code: NOT_FOUND, httpStatus: 400, meaning: Intent not found., trigger: No durable transaction matches operationId., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: Intent not found., trigger: No durable transaction matches operationId., retryable: true}
+  /api/transactions/internal/v1/device-consumptions:
+    post:
+      operationId: submitDeviceConsumption
+      summary: Process a device consumption online
+      description: Enabled only with onecard.transaction.api.enabled and the debit caller allowlist. Requires the transaction audience, onecard.transaction.debit scope and an approved azp. Atomically claims the stable device message identity before debit processing. A later OFFLINE delivery may transition the same message identity only when tenantId, terminalId, localSeqNo and payloadDigest match. Only data.state COMPLETED confirms posting and risk confirmation.
+      tags: [Device Consumptions]
+      security: [{transactionOAuth: [onecard.transaction.debit]}]
+      requestBody:
+        required: true
+        description: Signed device consumption identity and payload forwarded by the device service after mTLS and JWS verification.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DeviceConsumptionRequestDTO'}
+            example: {tenantId: school-main, terminalId: canteen-01-counter-03, messageId: caa57c8c-757a-4ed4-8382-57a79af02854, schemaVersion: 1, localSeqNo: 42, payloadDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, issuedAt: '2026-11-27T02:00:00Z', occurredAt: '2026-11-27T01:59:00Z', payload: {accountId: 550e8400-e29b-41d4-a716-446655440000, cardId: 550e8400-e29b-41d4-a716-446655440001, amount: '1.00', currency: CNY, sourceRef: terminal-receipt-42, mode: ONLINE}}
+      responses:
+        '200': {$ref: '#/components/responses/DebitResult'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: Each request processes one stable device debit intent and returns one durable debit state.}
+      x-onecard-idempotency: {mode: required, description: tenantId, terminalId, messageId, localSeqNo and payloadDigest remain stable across online retries and an OFFLINE mode transition.}
+      x-onecard-error-codes:
+        - {code: DEVICE_CONSUMPTION_IN_PROGRESS, httpStatus: 409, meaning: The same intent is currently being processed., trigger: Another synchronous request or event delivery owns the processing lease., retryable: true}
+        - {code: DEVICE_EVENT_CONFLICT, httpStatus: 409, meaning: Device identity or business digest differs from the durable intent., trigger: A message id, sequence or digest is reused with conflicting content., retryable: false}
+        - {code: OFFLINE_RESERVATION_UNAVAILABLE, httpStatus: 400, meaning: The server-issued offline reservation does not match this device, card, token version or requested amount., trigger: Reservation is inactive, mismatched or has insufficient remaining funds., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 400, meaning: The operation id belongs to a conflicting online or offline transaction., trigger: A different request route attempts to create another transaction under an existing identity., retryable: false}
   /api/transactions/internal/v1/credits:
     post:
       operationId: submitTransactionCredit
@@ -291,10 +322,24 @@ components:
       required: [operationId, state, journalId, riskReason, accountReason]
       properties:
         operationId: {type: string, description: Original intent identifier.}
-        state: {type: string, enum: [RISK_PENDING, DEBIT_PENDING, DEBIT_UNKNOWN, POSTED_PENDING_CONFIRMATION, REJECTED_PENDING_CONFIRMATION, COMPLETED, REJECTED, NEED_REVIEW], description: Only COMPLETED confirms posting and risk confirmation; other pending states remain unresolved.}
+        state: {type: string, enum: [RISK_PENDING, DEBIT_PENDING, DEBIT_UNKNOWN, POSTED_PENDING_CONFIRMATION, REJECTED_PENDING_CONFIRMATION, COMPLETED, REJECTED, NEED_REVIEW, HOLD_PENDING, ONLINE_PENDING, COMPENSATING, COMPENSATED], description: COMPLETED confirms posting or a reconciled posted reservation. COMPENSATED confirms that a rejected debit or offline hold was reconciled and its reserved funds released. Pending states remain unresolved.}
         journalId: {type: [string, 'null'], format: uuid, description: Confirmed account journal when known.}
         riskReason: {type: [string, 'null'], description: Stable risk reason code when recorded.}
         accountReason: {type: [string, 'null'], description: Stable account rejection code when recorded.}
+    DeviceConsumptionRequestDTO:
+      type: object
+      additionalProperties: false
+      required: [tenantId, terminalId, messageId, schemaVersion, localSeqNo, payloadDigest, issuedAt, occurredAt, payload]
+      properties:
+        tenantId: {type: string, minLength: 1, maxLength: 64, description: Tenant identity bound to the registered device.}
+        terminalId: {type: string, minLength: 1, maxLength: 128, description: Stable device identity bound to the tenant.}
+        messageId: {type: string, format: uuid, description: Stable device message id reused after timeout.}
+        schemaVersion: {type: integer, minimum: 1, description: Consumption message schema version interpreted by this service.}
+        localSeqNo: {type: integer, format: int64, minimum: 1, description: Stable device-wide message sequence retained across online retries and offline delivery.}
+        payloadDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: 'Stable consumption-intent digest excluding top-level mode, reservationId and tokenVersion fields.'}
+        issuedAt: {type: string, format: date-time, description: Device request creation time used by the device protocol freshness check.}
+        occurredAt: {type: string, format: date-time, description: Original device-reported business occurrence time.}
+        payload: {type: object, description: 'Consumption payload. mode must be ONLINE and include the server-issued reservationId and tokenVersion for this endpoint. The later OFFLINE event keeps the same digest and reservation authorization.'}
     DeviceConsumptionDlqReplayResultVO:
       type: object
       description: Redacted replay operation result; original payload and personal financial identifiers are never returned.

@@ -12,6 +12,8 @@ import com.onecard.device.security.DeviceMessageVerificationException;
 import com.onecard.device.service.DeviceCommandAckOutcome;
 import com.onecard.device.adapter.DeviceProtocolAdapter;
 import com.onecard.device.vo.DeviceActivationVO;
+import com.onecard.device.vo.DeviceDebitVO;
+import com.onecard.device.vo.DeviceOfflinePolicyVO;
 import com.onecard.device.vo.DeviceCommandAckVO;
 import com.onecard.device.vo.DeviceCommandBatchVO;
 import com.onecard.device.vo.DeviceHeartbeatReceiptStatus;
@@ -26,6 +28,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -165,6 +168,74 @@ public class DeviceProtocolController {
             HttpStatus status = receipt.receiptStatus() == DeviceEventReceiptStatus.ACCEPTED
                     ? HttpStatus.ACCEPTED : HttpStatus.OK;
             return ResponseEntity.status(status).body(Result.success(receipt));
+        } catch (DeviceMessageVerificationException exception) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
+        }
+    }
+
+    @PostMapping("/debits")
+    public Result<DeviceDebitVO> submitOnlineDebit(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @RequestHeader("X-Device-Nonce") @NotBlank @Size(min = 22, max = 128) String nonce,
+            @RequestHeader("X-Device-Signature") @NotBlank @Size(min = 32, max = 8192) String signature,
+            @Valid @RequestBody byte[] rawBody,
+            HttpServletRequest request) {
+        if (rawBody.length > MAX_BODY_BYTES) {
+            throw new BizException("PAYLOAD_TOO_LARGE", "Device debit payload is too large");
+        }
+        SubmitDeviceEventDTO debit = parseAndValidate(rawBody, SubmitDeviceEventDTO.class);
+        X509Certificate certificate = requestCertificate(request);
+        try {
+            return Result.success(protocolAdapter.submitDebit(tenantId, terminalId, debit, rawBody, nonce,
+                    signature, certificate));
+        } catch (DeviceMessageVerificationException exception) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
+        }
+    }
+
+    @GetMapping("/transactions/{messageId}/status")
+    public Result<DeviceDebitVO> getDebitStatus(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @PathVariable UUID messageId,
+            @RequestParam @Positive long localSeqNo,
+            @RequestHeader("X-Device-Nonce") @NotBlank @Size(min = 22, max = 128) String nonce,
+            @RequestHeader("X-Device-Signature") @NotBlank @Size(min = 32, max = 8192) String signature,
+            @RequestBody(required = false) byte[] rawBody,
+            HttpServletRequest request) {
+        if (rawBody != null && rawBody.length > MAX_BODY_BYTES) {
+            throw new BizException("PAYLOAD_TOO_LARGE", "Device status request body is too large");
+        }
+        try {
+            return Result.success(protocolAdapter.getDebitStatus(tenantId, terminalId, messageId, localSeqNo,
+                    bodyOrEmpty(rawBody), nonce, signature, requestCertificate(request), requestPath(request)));
+        } catch (DeviceMessageVerificationException exception) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
+        }
+    }
+
+    @GetMapping("/cards/{cardId}/offline-policy")
+    public Result<DeviceOfflinePolicyVO> getOfflinePolicy(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @PathVariable UUID cardId,
+            @RequestHeader("X-Device-Nonce") @NotBlank @Size(min = 22, max = 128) String nonce,
+            @RequestHeader("X-Device-Signature") @NotBlank @Size(min = 32, max = 8192) String signature,
+            @RequestBody(required = false) byte[] rawBody,
+            HttpServletRequest request) {
+        if (rawBody != null && rawBody.length > MAX_BODY_BYTES) {
+            throw new BizException("PAYLOAD_TOO_LARGE", "Offline policy request body is too large");
+        }
+        try {
+            return Result.success(protocolAdapter.getOfflinePolicy(tenantId, terminalId, cardId, bodyOrEmpty(rawBody),
+                    nonce, signature, requestCertificate(request), requestPath(request)));
         } catch (DeviceMessageVerificationException exception) {
             throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
         }

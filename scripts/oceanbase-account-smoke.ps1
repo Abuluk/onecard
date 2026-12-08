@@ -6,6 +6,7 @@ param(
     [int] $CpuLimit = 4,
     [switch] $CiProfile,
     [switch] $RestartVerification,
+    [switch] $DeviceSchemaSmoke,
     [ValidatePattern('^[a-f0-9]{12}$')]
     [string] $BrokerFaultReuseSuffix
 )
@@ -69,6 +70,14 @@ $testVariables = @(
     "ONECARD_TRANSACTION_DB_IT_MIGRATION_USER",
     "ONECARD_TRANSACTION_DB_IT_MIGRATION_PASSWORD"
 )
+$deviceTestVariables = @(
+    "ONECARD_DEVICE_DB_IT_ENABLED",
+    "ONECARD_DEVICE_DB_IT_URL",
+    "ONECARD_DEVICE_DB_IT_SCHEMA",
+    "ONECARD_DEVICE_DB_IT_MIGRATION_USER",
+    "ONECARD_DEVICE_DB_IT_MIGRATION_PASSWORD"
+)
+$allTestVariables = @($testVariables) + @($deviceTestVariables)
 
 function New-TestPassword {
     $bytes = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
@@ -79,12 +88,14 @@ function Invoke-SecretScannedTest([string[]] $Arguments, [string] $LogName, [str
     $testOutput = & $mavenWrapper @Arguments 2>&1 | Out-String
     $testExitCode = $LASTEXITCODE
     $containsSecret = $false
-    foreach ($secret in @(
+    $secrets = @(
         $accountAppPassword,
         $accountMigrationPassword,
         $transactionAppPassword,
         $transactionMigrationPassword
-    )) {
+    )
+    if ($DeviceSchemaSmoke) { $secrets += $deviceMigrationPassword }
+    foreach ($secret in $secrets) {
         if ($testOutput.Contains($secret)) {
             $containsSecret = $true
             $testOutput = $testOutput.Replace($secret, "[REDACTED]")
@@ -126,6 +137,7 @@ function Save-DatabaseFailureDiagnostics {
         $accountMigrationPassword,
         $transactionAppPassword,
         $transactionMigrationPassword
+        $(if ($DeviceSchemaSmoke) { $deviceMigrationPassword })
     )) {
         if ($secret) {
             $diagnostics = $diagnostics.Replace($secret, "[REDACTED]")
@@ -141,7 +153,7 @@ function Save-DatabaseFailureDiagnostics {
     $diagnostics | Set-Content -LiteralPath (Join-Path $outputDirectory "database-failure-diagnostics.log")
 }
 
-foreach ($name in $testVariables) {
+foreach ($name in $allTestVariables) {
     $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
 }
 
@@ -163,6 +175,9 @@ try {
     $accountMigrationPassword = New-TestPassword
     $transactionAppPassword = New-TestPassword
     $transactionMigrationPassword = New-TestPassword
+    if ($DeviceSchemaSmoke) {
+        $deviceMigrationPassword = New-TestPassword
+    }
     $startCommand = "/usr/sbin/sshd && sed -i 's/--min-cpu=/--max-cpu=$tenantMaxCpu --min-cpu=/' /root/boot/start.sh && /root/boot/start.sh"
     if ($CiProfile) {
         $startCommand += " || sleep infinity"
@@ -281,6 +296,13 @@ GRANT ALL PRIVILEGES ON onecard_account.* TO 'onecard_account_migrator'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON onecard_transaction.* TO 'onecard_transaction_app'@'%';
 GRANT ALL PRIVILEGES ON onecard_transaction.* TO 'onecard_transaction_migrator'@'%';
 "@
+    if ($DeviceSchemaSmoke) {
+        $sql += @"
+CREATE DATABASE onecard_device;
+CREATE USER 'onecard_device_migrator'@'%' IDENTIFIED BY '$deviceMigrationPassword';
+GRANT ALL PRIVILEGES ON onecard_device.* TO 'onecard_device_migrator'@'%';
+"@
+    }
     $sql | docker exec --interactive $containerName obclient -h 127.0.0.1 -u "root@$databaseTenantName" -P 2881
     if ($LASTEXITCODE -ne 0) {
         throw "Unable to create the isolated schemas and least-privilege test users."
@@ -297,6 +319,14 @@ GRANT ALL PRIVILEGES ON onecard_transaction.* TO 'onecard_transaction_migrator'@
             obclient -h 127.0.0.1 -u $credential.User -P 2881 --connect-timeout=3 -N -e "SELECT 1" 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0) {
             throw "A generated OceanBase smoke credential could not authenticate for user $($credential.User)."
+        }
+    }
+    if ($DeviceSchemaSmoke) {
+        docker exec --env "MYSQL_PWD=$deviceMigrationPassword" $containerName `
+            obclient -h 127.0.0.1 -u "onecard_device_migrator@$databaseTenantName" -P 2881 `
+            --connect-timeout=3 -N -e "SELECT 1" 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "The generated device migration credential could not authenticate."
         }
     }
 
@@ -321,10 +351,24 @@ GRANT ALL PRIVILEGES ON onecard_transaction.* TO 'onecard_transaction_migrator'@
     $env:ONECARD_TRANSACTION_DB_IT_APP_PASSWORD = $transactionAppPassword
     $env:ONECARD_TRANSACTION_DB_IT_MIGRATION_USER = "onecard_transaction_migrator@$databaseTenantName"
     $env:ONECARD_TRANSACTION_DB_IT_MIGRATION_PASSWORD = $transactionMigrationPassword
+    if ($DeviceSchemaSmoke) {
+        $env:ONECARD_DEVICE_DB_IT_ENABLED = "true"
+        $env:ONECARD_DEVICE_DB_IT_URL = "jdbc:mysql://127.0.0.1:$hostPort/onecard_device"
+        $env:ONECARD_DEVICE_DB_IT_SCHEMA = "onecard_device"
+        $env:ONECARD_DEVICE_DB_IT_MIGRATION_USER = "onecard_device_migrator@$databaseTenantName"
+        $env:ONECARD_DEVICE_DB_IT_MIGRATION_PASSWORD = $deviceMigrationPassword
+    }
     $env:ONECARD_DB_IT_ISOLATION_ENABLED = "false"
     foreach ($name in $testVariables) {
         if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name, "Process"))) {
             throw "A required database integration environment variable is empty: $name"
+        }
+    }
+    if ($DeviceSchemaSmoke) {
+        foreach ($name in $deviceTestVariables) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name, "Process"))) {
+                throw "A required device schema integration environment variable is empty: $name"
+            }
         }
     }
 
@@ -343,6 +387,15 @@ GRANT ALL PRIVILEGES ON onecard_transaction.* TO 'onecard_transaction_migrator'@
             "-Dsurefire.failIfNoSpecifiedTests=false",
             "test"
         ) "migration-$suiteIndex.log" "The OceanBase Spring JDBC/Flyway migration smoke failed for $($suite.Module)."
+    }
+    if ($DeviceSchemaSmoke) {
+        Invoke-SecretScannedTest @(
+            "--batch-mode", "--no-transfer-progress",
+            "-pl", "services/onecard-device-service", "-am",
+            "-Dtest=DeviceRegistryMigrationTest#migratesOfflinePolicySchemaOnOceanBase",
+            "-Dsurefire.failIfNoSpecifiedTests=false",
+            "test"
+        ) "device-migration.log" "The device offline policy OceanBase migration smoke failed."
     }
 
     if ($BrokerFaultReuseSuffix) {
@@ -459,6 +512,7 @@ FROM onecard_account.account_journal j WHERE j.operation_id = 'frozen-credit'
         "- Generated credentials were checked against test output; no credential leak found.",
         "- Account business V1 migration and account ledger integration tests ran against the isolated OceanBase schemas; see migration-1.log and migration-2.log.",
         "- Transaction migration and cross-schema isolation tests ran separately; see migration-3.log and schema-isolation.log.",
+        "- Device offline policy schema migration validation: $(if ($DeviceSchemaSmoke) { 'passed; see device-migration.log' } else { 'not requested' }).",
         "- Isolated database restart verification: $(if ($RestartVerification) { 'passed; see restart-verification.txt and ledger-after-restart.log' } else { 'not requested' }).",
         "- Isolated OceanBase and broker outage verification: $(if ($BrokerFaultReuseSuffix) { 'passed; see the linked phase2-rocketmq-fault artifact' } else { 'not requested' }).",
         "- Test logs are in this directory."
@@ -470,7 +524,7 @@ catch {
     throw
 }
 finally {
-    foreach ($name in $testVariables) {
+    foreach ($name in $allTestVariables) {
         [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name], "Process")
     }
     if ($containerCreated) {

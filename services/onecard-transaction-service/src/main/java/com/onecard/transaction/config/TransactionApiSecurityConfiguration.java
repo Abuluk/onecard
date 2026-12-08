@@ -55,6 +55,9 @@ public class TransactionApiSecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/transactions/internal/v1/debits/*")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), debitClients, "onecard.transaction.debit")))
+                        .requestMatchers(HttpMethod.POST, "/api/transactions/internal/v1/device-consumptions")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                allowed(authentication.get(), debitClients, "onecard.transaction.debit")))
                         .requestMatchers(HttpMethod.POST, "/api/transactions/internal/v1/credits")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), creditClients, "onecard.transaction.credit")))

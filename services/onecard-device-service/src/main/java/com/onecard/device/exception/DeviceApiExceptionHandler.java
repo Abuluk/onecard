@@ -25,6 +25,7 @@ public class DeviceApiExceptionHandler {
             case "DEVICE_REPLAY_DETECTED" -> HttpStatus.CONFLICT;
             case "ACCESS_DENIED" -> HttpStatus.FORBIDDEN;
             case "DEVICE_AUTHENTICATION_FAILED" -> HttpStatus.UNAUTHORIZED;
+            case "TRANSACTION_UNAVAILABLE" -> HttpStatus.SERVICE_UNAVAILABLE;
             case "PAYLOAD_TOO_LARGE" -> HttpStatus.PAYLOAD_TOO_LARGE;
             default -> HttpStatus.BAD_REQUEST;
         };

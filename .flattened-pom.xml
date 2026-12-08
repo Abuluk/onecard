@@ -36,6 +36,7 @@
         <module>services/onecard-risk-service</module>
         <module>services/onecard-access-service</module>
         <module>services/onecard-device-service</module>
+        <module>tests/phase6-e2e</module>
     </modules>
 
     <properties>

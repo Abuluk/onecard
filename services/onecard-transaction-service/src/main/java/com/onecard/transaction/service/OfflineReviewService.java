@@ -4,6 +4,7 @@ import com.onecard.account.api.AccountServiceClient;
 import com.onecard.account.api.dto.ReservationDecision;
 import com.onecard.account.api.dto.ReservationStatus;
 import com.onecard.account.api.dto.ReservationVO;
+import com.onecard.account.api.dto.ReleaseReservationDTO;
 import com.onecard.account.api.dto.SettleReservationDTO;
 import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
@@ -14,6 +15,7 @@ import com.onecard.risk.api.dto.RiskTransactionMode;
 import com.onecard.transaction.dto.OfflineAcceptedDTO;
 import com.onecard.transaction.dto.OfflineReviewResultDTO;
 import com.onecard.transaction.entity.OfflineTransaction;
+import com.onecard.transaction.entity.TransactionDebit;
 import com.onecard.transaction.mapper.OfflineTransactionMapper;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -32,16 +34,27 @@ public class OfflineReviewService {
     private final OfflineTransactionMapper mapper;
     private final AccountServiceClient account;
     private final TransactionRiskGate risk;
+    private final TransactionDebitService online;
 
-    public OfflineReviewService(OfflineTransactionMapper mapper, AccountServiceClient account, TransactionRiskGate risk) {
+    public OfflineReviewService(OfflineTransactionMapper mapper, AccountServiceClient account, TransactionRiskGate risk,
+            TransactionDebitService online) {
         this.mapper = mapper;
         this.account = account;
         this.risk = risk;
+        this.online = online;
     }
 
     public OfflineTransaction register(@Valid OfflineAcceptedDTO request) {
+        return register(request, OfflineTransaction.State.HOLD_PENDING);
+    }
+
+    public OfflineTransaction registerOnlineReconciliation(@Valid OfflineAcceptedDTO request) {
+        return register(request, OfflineTransaction.State.ONLINE_PENDING);
+    }
+
+    private OfflineTransaction register(OfflineAcceptedDTO request, OfflineTransaction.State state) {
         try {
-            mapper.insert(request);
+            mapper.insert(request, state);
         } catch (DuplicateKeyException duplicate) {
             OfflineTransaction existing = mapper.find(request.operationId());
             if (existing == null || !matches(existing, request)) {
@@ -51,10 +64,27 @@ public class OfflineReviewService {
         return require(request.operationId());
     }
 
+    public OfflineTransaction find(String operationId) {
+        return mapper.find(operationId);
+    }
+
+    public void validateReservationAuthorization(@Valid OfflineAcceptedDTO request) {
+        Result<ReservationVO> result = account.getReservation(request.reservationId());
+        if (!success(result) || !matchesReservation(request, result.data())
+                || result.data().expiresAt() == null
+                || !result.data().expiresAt().isAfter(java.time.Instant.now())
+                || (result.data().status() != ReservationStatus.ACTIVE
+                        && result.data().status() != ReservationStatus.PARTIALLY_CLOSED)) {
+            throw new BizException("OFFLINE_RESERVATION_UNAVAILABLE",
+                    "Offline reservation is not available for this device debit");
+        }
+    }
+
     public OfflineTransaction advance(String operationId) {
         OfflineTransaction current = require(operationId);
         if (current.state() == OfflineTransaction.State.HOLD_PENDING) hold(current);
         else if (current.state() == OfflineTransaction.State.RISK_PENDING) evaluate(current);
+        else if (current.state() == OfflineTransaction.State.ONLINE_PENDING) reconcileOnline(current);
         return require(operationId);
     }
 
@@ -123,6 +153,39 @@ public class OfflineReviewService {
         }
     }
 
+    private void reconcileOnline(OfflineTransaction current) {
+        TransactionDebit transaction = online.find(current.operationId());
+        if (transaction == null || (transaction.state() != TransactionDebit.State.COMPLETED
+                && transaction.state() != TransactionDebit.State.REJECTED)) return;
+
+        Result<ReservationVO> result = account.getReservation(current.reservationId());
+        if (!success(result) || !matchesReservationIdentity(current, result.data())) return;
+        OfflineTransaction.State reconciledState = transaction.state() == TransactionDebit.State.REJECTED
+                ? OfflineTransaction.State.REJECTED_RECONCILED : OfflineTransaction.State.RECONCILED;
+        BigDecimal remaining;
+        try {
+            remaining = new BigDecimal(result.data().remainingAmount());
+        } catch (NumberFormatException invalidAmount) {
+            return;
+        }
+        if (remaining.signum() == 0) {
+            mapper.transition(current.operationId(), current.state(), reconciledState, null);
+            return;
+        }
+        if (remaining.compareTo(current.amount()) < 0
+                || result.data().status() == ReservationStatus.NEED_REVIEW
+                || result.data().status() == ReservationStatus.SETTLED
+                || result.data().status() == ReservationStatus.RELEASED) return;
+
+        String releaseOperationId = reconciliationOperationId(current.operationId());
+        Result<ReservationVO> released = account.releaseReservation(current.reservationId(),
+                new ReleaseReservationDTO(releaseOperationId, current.amount().toPlainString(),
+                        "ONLINE_OPERATION_SETTLED"));
+        if (success(released) && matchesReleasedReservation(current, remaining, released.data())) {
+            mapper.transition(current.operationId(), current.state(), reconciledState, null);
+        }
+    }
+
     private OfflineTransaction require(String operationId) {
         OfflineTransaction current = mapper.find(operationId);
         if (current == null) throw new BizException("NOT_FOUND", "Offline operation was not found");
@@ -130,15 +193,48 @@ public class OfflineReviewService {
     }
 
     private static boolean matchesReservation(OfflineTransaction current, ReservationVO reservation) {
-        if (!current.reservationId().equals(reservation.reservationId()) || !current.accountId().equals(reservation.accountId())
-                || !current.cardId().equals(reservation.cardId()) || !current.terminalId().equals(reservation.deviceId())
-                || current.tokenVersion() != reservation.tokenVersion() || current.currency() != reservation.currency()
-                || reservation.remainingAmount() == null) return false;
+        if (!matchesReservationIdentity(current, reservation) || reservation.remainingAmount() == null) return false;
         try {
             return new BigDecimal(reservation.remainingAmount()).compareTo(current.amount()) >= 0;
         } catch (NumberFormatException invalidAmount) {
             return false;
         }
+    }
+
+    private static boolean matchesReservation(OfflineAcceptedDTO request, ReservationVO reservation) {
+        if (reservation == null || request.reservationId() == null
+                || !request.reservationId().equals(reservation.reservationId())
+                || !request.accountId().equals(reservation.accountId()) || !request.cardId().equals(reservation.cardId())
+                || !request.terminalId().equals(reservation.deviceId()) || request.tokenVersion() != reservation.tokenVersion()
+                || request.currency() != reservation.currency() || reservation.remainingAmount() == null) return false;
+        try {
+            return new BigDecimal(reservation.remainingAmount()).compareTo(new BigDecimal(request.amount())) >= 0;
+        } catch (NumberFormatException invalidAmount) {
+            return false;
+        }
+    }
+
+    private static boolean matchesReservationIdentity(OfflineTransaction current, ReservationVO reservation) {
+        return reservation != null && current.reservationId().equals(reservation.reservationId())
+                && current.accountId().equals(reservation.accountId()) && current.cardId().equals(reservation.cardId())
+                && current.terminalId().equals(reservation.deviceId()) && current.tokenVersion() == reservation.tokenVersion()
+                && current.currency() == reservation.currency();
+    }
+
+    private static boolean matchesReleasedReservation(OfflineTransaction current, BigDecimal previousRemaining,
+            ReservationVO reservation) {
+        if (!matchesReservationIdentity(current, reservation) || reservation.remainingAmount() == null) return false;
+        try {
+            return new BigDecimal(reservation.remainingAmount())
+                    .compareTo(previousRemaining.subtract(current.amount())) == 0;
+        } catch (NumberFormatException invalidAmount) {
+            return false;
+        }
+    }
+
+    private static String reconciliationOperationId(String operationId) {
+        return "offline-reconcile:" + java.util.UUID.nameUUIDFromBytes(
+                operationId.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     private static boolean matches(OfflineTransaction value, OfflineAcceptedDTO request) {

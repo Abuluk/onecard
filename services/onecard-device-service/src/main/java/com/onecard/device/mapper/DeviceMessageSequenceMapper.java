@@ -39,6 +39,18 @@ public class DeviceMessageSequenceMapper {
                 tenantId, terminalId, messageId, localSeqNo, timestamp, timestamp);
     }
 
+    public String messageIdForSequence(String tenantId, String terminalId, long localSeqNo) {
+        return jdbc.query("SELECT message_id FROM device_message_identity WHERE tenant_id = ? AND terminal_id = ? "
+                        + "AND local_seq_no = ?", (resultSet, rowNumber) -> resultSet.getString(1),
+                tenantId, terminalId, localSeqNo).stream().findFirst().orElse(null);
+    }
+
+    public Long sequenceForMessage(String tenantId, String terminalId, String messageId) {
+        return jdbc.query("SELECT local_seq_no FROM device_message_identity WHERE tenant_id = ? AND terminal_id = ? "
+                        + "AND message_id = ?", (resultSet, rowNumber) -> resultSet.getLong(1),
+                tenantId, terminalId, messageId).stream().findFirst().orElse(null);
+    }
+
     public long advanceNextExpected(String tenantId, String terminalId, long acceptedLocalSeqNo, Instant now) {
         Cursor cursor = findCursorForUpdate(tenantId, terminalId);
         long expected = cursor.nextExpected();

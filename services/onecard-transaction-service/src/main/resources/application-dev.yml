@@ -60,6 +60,9 @@ management:
       enabled: ${TRANSACTION_DB_ENABLED:false}
 onecard:
   transaction:
+    api:
+      enabled: ${TRANSACTION_API_ENABLED:false}
+      allowed-clients: ${TRANSACTION_API_ALLOWED_CLIENTS:onecard-device-to-transaction}
     device-consumer:
       enabled: ${TRANSACTION_DEVICE_CONSUMER_ENABLED:false}
       namesrv-addr: ${TRANSACTION_ROCKETMQ_NAMESRV_ADDR:onecard-rocketmq-namesrv:9876}

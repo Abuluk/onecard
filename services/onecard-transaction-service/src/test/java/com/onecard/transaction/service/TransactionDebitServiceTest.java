@@ -86,6 +86,17 @@ class TransactionDebitServiceTest {
     }
 
     @Test
+    void recordsAStableRejectionWhenOfflineAuthorizationIsUnavailableBeforeDebit() {
+        TransactionDebit rejected = service.reject(debit, "OFFLINE_RESERVATION_UNAVAILABLE");
+
+        assertThat(rejected.state()).isEqualTo(TransactionDebit.State.REJECTED);
+        assertThat(rejected.accountReason()).isEqualTo("OFFLINE_RESERVATION_UNAVAILABLE");
+        assertThat(service.reject(debit, "OFFLINE_RESERVATION_UNAVAILABLE")).isEqualTo(rejected);
+        verify(risk, never()).evaluate(any());
+        verify(account, never()).submitDebitCommand(any());
+    }
+
+    @Test
     void lostDebitResponseStaysUnknownAndRecoversUsingSameOperation() {
         service.register(debit);
         when(risk.evaluate(any())).thenReturn(Result.success(decision(RiskDecision.PASS)));

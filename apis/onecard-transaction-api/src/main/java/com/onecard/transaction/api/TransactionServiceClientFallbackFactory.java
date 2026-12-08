@@ -1,6 +1,7 @@
 package com.onecard.transaction.api;
 
 import com.onecard.common.result.Result;
+import com.onecard.transaction.api.dto.TransactionDeviceConsumptionDTO;
 import com.onecard.transaction.api.dto.TransactionDebitDTO;
 import com.onecard.transaction.api.dto.TransactionDebitVO;
 import com.onecard.transaction.api.dto.TransactionCreditDTO;
@@ -8,6 +9,7 @@ import com.onecard.transaction.api.dto.TransactionCreditOutcomeDTO;
 import com.onecard.transaction.api.dto.TransactionCreditVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import feign.FeignException;
 import org.springframework.cloud.openfeign.FallbackFactory;
 import org.springframework.stereotype.Component;
 
@@ -28,6 +30,13 @@ public class TransactionServiceClientFallbackFactory implements FallbackFactory<
 
             @Override
             public Result<TransactionDebitVO> getDebit(String operationId) {
+                return cause instanceof FeignException.NotFound
+                        ? Result.failure("NOT_FOUND", "Transaction operation was not found")
+                        : unavailable();
+            }
+
+            @Override
+            public Result<TransactionDebitVO> submitDeviceConsumption(TransactionDeviceConsumptionDTO request) {
                 return unavailable();
             }
 

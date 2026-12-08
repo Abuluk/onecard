@@ -3,6 +3,7 @@ package com.onecard.device;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
@@ -41,7 +42,7 @@ class DeviceRegistryMigrationTest {
         try {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
             flyway.migrate();
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("14");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("16");
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
             String fingerprint = "a".repeat(64);
@@ -101,6 +102,34 @@ class DeviceRegistryMigrationTest {
     }
 
     @Test
+    @EnabledIfEnvironmentVariable(named = "ONECARD_DEVICE_DB_IT_ENABLED", matches = "true")
+    void migratesOfflinePolicySchemaOnOceanBase() {
+        String schema = requiredEnvironment("ONECARD_DEVICE_DB_IT_SCHEMA");
+        String url = requiredEnvironment("ONECARD_DEVICE_DB_IT_URL");
+        String user = requiredEnvironment("ONECARD_DEVICE_DB_IT_MIGRATION_USER");
+        String password = requiredEnvironment("ONECARD_DEVICE_DB_IT_MIGRATION_PASSWORD");
+        SingleConnectionDataSource dataSource = new SingleConnectionDataSource(url, user, password, true);
+        try {
+            Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
+                    .schemas(schema).defaultSchema(schema).load();
+            flyway.migrate();
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("16");
+            assertThat(flyway.migrate().migrationsExecuted).isZero();
+
+            JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables "
+                    + "WHERE table_schema = ? AND LOWER(table_name) = 'device_offline_policy'", Integer.class, schema))
+                    .isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns "
+                    + "WHERE table_schema = ? AND LOWER(table_name) = 'device_offline_policy' "
+                    + "AND LOWER(column_name) IN ('reservation_id', 'policy_version', 'freeze_entries_json')",
+                    Integer.class, schema)).isEqualTo(3);
+        } finally {
+            dataSource.destroy();
+        }
+    }
+
+    @Test
     void repairsFailedMigrationAndContinuesFromLastSuccessfulVersion(@TempDir Path migrationDirectory) throws Exception {
         String database = "device_registry_recovery_" + UUID.randomUUID().toString().replace("-", "");
         SingleConnectionDataSource dataSource = new SingleConnectionDataSource(
@@ -148,5 +177,11 @@ class DeviceRegistryMigrationTest {
                 tenantId, terminalId, fingerprint,
                 java.sql.Timestamp.from(Instant.parse("2030-11-27T00:00:00Z")),
                 java.sql.Timestamp.from(now), java.sql.Timestamp.from(now));
+    }
+
+    private static String requiredEnvironment(String name) {
+        String value = System.getenv(name);
+        if (value == null || value.isBlank()) throw new IllegalStateException(name + " is required");
+        return value;
     }
 }

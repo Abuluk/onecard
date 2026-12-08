@@ -7,12 +7,21 @@ import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.onecard.common.result.Result;
+import com.onecard.account.api.AccountServiceClient;
+import com.onecard.account.api.dto.CurrencyCode;
+import com.onecard.account.api.dto.ReservationStatus;
+import com.onecard.account.api.dto.ReservationVO;
+import com.onecard.device.api.DeviceConsumptionDigest;
 import com.onecard.device.api.dto.DeviceEventType;
 import com.onecard.device.dto.SetDeviceShadowDTO;
 import com.onecard.device.entity.DeviceOutboxEvent;
 import com.onecard.device.mapper.DeviceOutboxMapper;
 import com.onecard.device.service.DeviceOutboxRelay;
 import com.onecard.device.service.DeviceShadowService;
+import com.onecard.transaction.api.TransactionServiceClient;
+import com.onecard.transaction.api.dto.TransactionDeviceConsumptionDTO;
+import com.onecard.transaction.api.dto.TransactionDebitVO;
 import com.zaxxer.hikari.HikariDataSource;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.rocketmq.client.producer.DefaultMQProducer;
@@ -25,10 +34,13 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
@@ -92,6 +104,12 @@ class DeviceProtocolTlsHandshakeTest {
     private final DeviceShadowService shadowService;
     private final HikariDataSource dataSource;
     private final MeterRegistry meterRegistry;
+
+    @MockitoBean
+    private TransactionServiceClient transactionServiceClient;
+
+    @MockitoBean
+    private AccountServiceClient accountServiceClient;
 
     @Autowired
     DeviceProtocolTlsHandshakeTest(JdbcTemplate jdbc, DeviceOutboxMapper deviceOutboxMapper,
@@ -172,6 +190,283 @@ class DeviceProtocolTlsHandshakeTest {
         assertThatThrownBy(() -> clientWithoutCertificate.send(HttpRequest.newBuilder(
                         URI.create("https://localhost:" + TLS.port() + "/actuator/health")).GET().build(),
                 HttpResponse.BodyHandlers.ofString())).isInstanceOf(IOException.class);
+    }
+
+    @Test
+    void acceptsSignedOfflineConsumptionAndRelaysItsPersistedOutboxPayload() throws Exception {
+        String tenantId = "offline-tls-" + UUID.randomUUID().toString().substring(0, 8);
+        String terminalId = "offline-terminal-01";
+        SimulatorDevice device = TLS.simulatorDevices().getFirst();
+        try {
+        registerSimulatorDevice(tenantId, terminalId, device.certificate());
+        HttpClient client = HttpClient.newBuilder().sslContext(
+                sslContext(device.keyStorePath(), TLS.deviceTrustStore(), true)).build();
+        UUID activationMessageId = UUID.randomUUID();
+        String activationPath = "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId + "/activation";
+        String activationBody = "{\"messageId\":\"" + activationMessageId + "\",\"localSeqNo\":1}";
+        HttpResponse<String> activation = postSigned(client, tenantId, terminalId, activationPath,
+                activationMessageId, 1, activationBody, device);
+        assertThat(activation.statusCode()).as(activation.body()).isEqualTo(200);
+
+        UUID eventId = UUID.randomUUID();
+        UUID reservationId = UUID.randomUUID();
+        UUID accountId = UUID.fromString("11111111-1111-4111-8111-111111111111");
+        UUID cardId = UUID.fromString("22222222-2222-4222-8222-222222222222");
+        jdbc.update("INSERT INTO device_offline_policy (tenant_id, terminal_id, card_id, account_id, "
+                        + "reservation_id, policy_version, max_transaction_amount, freeze_entries_json) "
+                        + "VALUES (?, ?, ?, ?, ?, 1, 5.00, '[]')",
+                tenantId, terminalId, cardId.toString(), accountId.toString(), reservationId.toString());
+        when(accountServiceClient.getReservation(reservationId)).thenReturn(Result.success(new ReservationVO(
+                reservationId, accountId, cardId, terminalId, "8.00", "8.00", CurrencyCode.CNY, 3,
+                Instant.now().plusSeconds(3600), ReservationStatus.ACTIVE)));
+        String policyPath = "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId
+                + "/cards/" + cardId + "/offline-policy";
+        HttpResponse<String> policy = getSigned(client, tenantId, terminalId, policyPath, device);
+        assertThat(policy.statusCode()).as(policy.body()).isEqualTo(200);
+        assertThat(policy.body()).contains("\"poolLimitMinor\":\"800\"", "\"remainingMinor\":\"800\"",
+                "\"maxTransactionMinor\":\"500\"", "\"tokenVersion\":3");
+
+        String issuedAt = Instant.now().toString();
+        String operationId = tenantId + ":" + terminalId + ":" + eventId;
+        String onlinePayload = "{\"accountId\":\"11111111-1111-4111-8111-111111111111\","
+                + "\"amount\":\"1.00\",\"cardId\":\"22222222-2222-4222-8222-222222222222\","
+                + "\"currency\":\"CNY\",\"mode\":\"ONLINE\",\"reservationId\":\"" + reservationId
+                + "\",\"sourceRef\":\"offline-source-1\",\"tokenVersion\":3}";
+        String offlinePayload = "{\"accountId\":\"11111111-1111-4111-8111-111111111111\","
+                + "\"amount\":\"1.00\",\"cardId\":\"22222222-2222-4222-8222-222222222222\","
+                + "\"currency\":\"CNY\",\"mode\":\"OFFLINE\",\"reservationId\":\"" + reservationId
+                + "\",\"sourceRef\":\"offline-source-1\",\"tokenVersion\":3}";
+        JsonMapper json = JsonMapper.builder().build();
+        String payloadDigest = DeviceConsumptionDigest.calculate(json.readTree(onlinePayload), json);
+        when(transactionServiceClient.submitDeviceConsumption(any())).thenReturn(Result.success(
+                new TransactionDebitVO(operationId, "COMPLETED", UUID.randomUUID(), null, null)));
+        when(transactionServiceClient.getDebit(operationId)).thenReturn(Result.success(
+                new TransactionDebitVO(operationId, "COMPLETED", UUID.randomUUID(), null, null)));
+        String debitPath = "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId + "/debits";
+        String debitBody = "{\"messageId\":\"" + eventId + "\",\"schemaVersion\":1,\"localSeqNo\":2,"
+                + "\"payloadDigest\":\"" + payloadDigest + "\",\"issuedAt\":\"" + issuedAt
+                + "\",\"occurredAt\":\"" + issuedAt + "\",\"eventType\":\"CONSUMPTION\",\"payload\":"
+                + onlinePayload + "}";
+        HttpResponse<String> debit = postSigned(client, tenantId, terminalId, debitPath, eventId, 2,
+                debitBody, device);
+        assertThat(debit.statusCode()).as(debit.body()).isEqualTo(200);
+        assertThat(debit.body()).contains("\"state\":\"COMPLETED\"");
+        String statusPath = "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId
+                + "/transactions/" + eventId + "/status?localSeqNo=2";
+        HttpResponse<String> status = getSigned(client, tenantId, terminalId, statusPath, eventId, 2, device);
+        assertThat(status.statusCode()).as(status.body()).isEqualTo(200);
+        assertThat(status.body()).contains("\"state\":\"COMPLETED\"");
+        org.mockito.Mockito.verify(transactionServiceClient).getDebit(operationId);
+        HttpResponse<String> mismatchedStatus = getSigned(client, tenantId, terminalId,
+                statusPath.replace("localSeqNo=2", "localSeqNo=3"), eventId, 3, device);
+        assertThat(mismatchedStatus.statusCode()).as(mismatchedStatus.body()).isEqualTo(409);
+        ArgumentCaptor<TransactionDeviceConsumptionDTO> forwardedOnlineIntent = ArgumentCaptor.forClass(
+                TransactionDeviceConsumptionDTO.class);
+        org.mockito.Mockito.verify(transactionServiceClient).submitDeviceConsumption(
+                forwardedOnlineIntent.capture());
+        assertThat(forwardedOnlineIntent.getValue().messageId()).isEqualTo(eventId);
+        assertThat(forwardedOnlineIntent.getValue().localSeqNo()).isEqualTo(2);
+        assertThat(forwardedOnlineIntent.getValue().payloadDigest()).isEqualTo(payloadDigest);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_online_debit_intent WHERE tenant_id = ? "
+                + "AND terminal_id = ? AND message_id = ?", Integer.class, tenantId, terminalId, eventId.toString()))
+                .isEqualTo(1);
+        assertThat(DeviceConsumptionDigest.calculate(json.readTree(offlinePayload), json)).isEqualTo(payloadDigest);
+        assertThat(jdbc.queryForObject("SELECT reservation_id FROM device_online_debit_intent WHERE tenant_id = ? "
+                + "AND terminal_id = ? AND message_id = ?", String.class, tenantId, terminalId, eventId.toString()))
+                .isEqualTo(reservationId.toString());
+        assertThat(jdbc.queryForObject("SELECT token_version FROM device_online_debit_intent WHERE tenant_id = ? "
+                + "AND terminal_id = ? AND message_id = ?", Long.class, tenantId, terminalId, eventId.toString()))
+                .isEqualTo(3L);
+
+        String eventPath = "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId + "/events";
+        String changedAuthorization = offlinePayload.replace(reservationId.toString(),
+                UUID.randomUUID().toString()).replace("\"tokenVersion\":3", "\"tokenVersion\":4");
+        String changedAuthorizationBody = "{\"messageId\":\"" + eventId + "\",\"schemaVersion\":1,\"localSeqNo\":2,"
+                + "\"payloadDigest\":\"" + payloadDigest + "\",\"issuedAt\":\"" + issuedAt
+                + "\",\"occurredAt\":\"" + issuedAt + "\",\"eventType\":\"CONSUMPTION\",\"payload\":"
+                + changedAuthorization + "}";
+        HttpResponse<String> changedAuthorizationEvent = postSigned(client, tenantId, terminalId, eventPath, eventId,
+                2, changedAuthorizationBody, device);
+        assertThat(changedAuthorizationEvent.statusCode()).as(changedAuthorizationEvent.body()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_inbox WHERE tenant_id = ? AND terminal_id = ? "
+                + "AND message_id = ?", Integer.class, tenantId, terminalId, eventId.toString())).isZero();
+
+        String eventBody = "{\"messageId\":\"" + eventId + "\",\"schemaVersion\":1,\"localSeqNo\":2,"
+                + "\"payloadDigest\":\"" + payloadDigest + "\",\"issuedAt\":\"" + issuedAt
+                + "\",\"occurredAt\":\"" + issuedAt + "\",\"eventType\":\"CONSUMPTION\",\"payload\":"
+                + offlinePayload + "}";
+        HttpResponse<String> event = postSigned(client, tenantId, terminalId, eventPath, eventId, 2, eventBody, device);
+        assertThat(event.statusCode()).as(event.body()).isEqualTo(202);
+        assertThat(event.body()).contains(eventId.toString());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_inbox WHERE tenant_id = ? AND terminal_id = ? "
+                + "AND message_id = ?", Integer.class, tenantId, terminalId, eventId.toString())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_message_sequence WHERE tenant_id = ? "
+                + "AND terminal_id = ? AND local_seq_no = 2", Integer.class, tenantId, terminalId)).isEqualTo(1);
+        String queuedConsumption = jdbc.queryForObject("SELECT payload_json FROM device_outbox WHERE tenant_id = ? "
+                + "AND terminal_id = ? AND message_id = ?", String.class,
+                tenantId, terminalId, eventId.toString());
+        JsonNode queuedMessage = json.readTree(queuedConsumption);
+        assertThat(queuedMessage.path("tenantId").asText()).isEqualTo(tenantId);
+        assertThat(queuedMessage.path("terminalId").asText()).isEqualTo(terminalId);
+        assertThat(queuedMessage.path("messageId").asText()).isEqualTo(eventId.toString());
+        assertThat(queuedMessage.path("localSeqNo").asLong()).isEqualTo(2);
+        assertThat(queuedMessage.path("payloadDigest").asText()).isEqualTo(payloadDigest);
+        assertThat(queuedMessage.path("payload").path("reservationId").asText()).isEqualTo(reservationId.toString());
+        assertThat(jdbc.queryForObject("SELECT delivery_status FROM device_outbox WHERE tenant_id = ? "
+                + "AND terminal_id = ? AND message_id = ?", String.class, tenantId, terminalId, eventId.toString()))
+                .isEqualTo("PENDING");
+
+        DefaultMQProducer producer = mock(DefaultMQProducer.class);
+        SendResult sendResult = mock(SendResult.class);
+        when(sendResult.getSendStatus()).thenReturn(SendStatus.SEND_OK);
+        when(producer.send(any(Message.class))).thenReturn(sendResult);
+        DeviceOutboxRelay relay = new DeviceOutboxRelay(deviceOutboxMapper, producer, "offline-consumption-topic",
+                "offline-access-topic", "offline-verification-topic", 10, 3, 20, 100, 250, meterRegistry);
+        relay.publishPending();
+
+        ArgumentCaptor<Message> published = ArgumentCaptor.forClass(Message.class);
+        org.mockito.Mockito.verify(producer).send(published.capture());
+        assertThat(published.getValue().getTopic()).isEqualTo("offline-consumption-topic");
+        assertThat(published.getValue().getTags()).isEqualTo("CONSUMPTION");
+        assertThat(new String(published.getValue().getBody(), StandardCharsets.UTF_8))
+                .contains("\"mode\":\"OFFLINE\"", "\"reservationId\":\"" + reservationId + "\"",
+                        "\"tokenVersion\":3");
+        assertThat(jdbc.queryForObject("SELECT delivery_status FROM device_outbox WHERE tenant_id = ? "
+                + "AND terminal_id = ? AND message_id = ?", String.class, tenantId, terminalId, eventId.toString()))
+                .isEqualTo("PUBLISHED");
+        } finally {
+        cleanupSimulatorTenant(tenantId);
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "phase6.device.http.e2e.enabled", matches = "true")
+    void nodeHttpsAdapterTimesOutThenReplaysTheSameSignedIdentityToTheDeviceService() throws Exception {
+        String tenantId = "phase6-node-" + UUID.randomUUID().toString().substring(0, 8);
+        String terminalId = "node-http-terminal";
+        SimulatorDevice device = TLS.simulatorDevices().getFirst();
+        UUID accountId = UUID.fromString("11111111-1111-4111-8111-111111111111");
+        UUID cardId = UUID.fromString("22222222-2222-4222-8222-222222222222");
+        UUID reservationId = UUID.fromString("44444444-4444-4444-8444-444444444444");
+        Path ledgerPath = TLS.directory().resolve("phase6-node-http.wal");
+        Path outputPath = TLS.directory().resolve("phase6-node-http.log");
+        java.util.concurrent.CountDownLatch onlineCallFinished = new java.util.concurrent.CountDownLatch(1);
+
+        try {
+            registerSimulatorDevice(tenantId, terminalId, device.certificate());
+            jdbc.update("UPDATE device_registry SET status = 'ACTIVE' WHERE tenant_id = ? AND terminal_id = ?",
+                    tenantId, terminalId);
+            jdbc.update("INSERT INTO device_offline_policy (tenant_id, terminal_id, card_id, account_id, "
+                            + "reservation_id, policy_version, max_transaction_amount, freeze_entries_json) "
+                            + "VALUES (?, ?, ?, ?, ?, 1, 5.00, '[]')",
+                    tenantId, terminalId, cardId.toString(), accountId.toString(), reservationId.toString());
+            when(accountServiceClient.getReservation(reservationId)).thenReturn(Result.success(new ReservationVO(
+                    reservationId, accountId, cardId, terminalId, "8.00", "8.00", CurrencyCode.CNY, 3,
+                    Instant.now().plusSeconds(3600), ReservationStatus.ACTIVE)));
+            when(transactionServiceClient.submitDeviceConsumption(any())).thenAnswer(invocation -> {
+                TransactionDeviceConsumptionDTO request = invocation.getArgument(0);
+                Thread.sleep(400);
+                onlineCallFinished.countDown();
+                return Result.success(new TransactionDebitVO(tenantId + ":" + terminalId + ":" + request.messageId(),
+                        "COMPLETED", UUID.randomUUID(), null, null));
+            });
+            when(transactionServiceClient.getDebit(any())).thenAnswer(invocation -> Result.success(
+                    new TransactionDebitVO(invocation.getArgument(0), "COMPLETED", UUID.randomUUID(), null, null)));
+
+            Path repositoryRoot = Path.of(System.getProperty("user.dir")).getParent().getParent();
+            Path runner = repositoryRoot.resolve(
+                    "terminals/onecard-terminal-common/test/phase6-device-http-transport-e2e.mjs");
+            String nodeBinary = System.getenv().getOrDefault("NODE_BINARY", "node");
+            ProcessBuilder processBuilder = new ProcessBuilder(nodeBinary, runner.toString())
+                    .directory(repositoryRoot.toFile()).redirectErrorStream(true).redirectOutput(outputPath.toFile());
+            Map<String, String> environment = processBuilder.environment();
+            environment.put("PHASE6_LEDGER_PATH", ledgerPath.toString());
+            environment.put("ONECARD_DEVICE_BASE_URL", "https://localhost:" + TLS.port());
+            environment.put("ONECARD_TENANT_ID", tenantId);
+            environment.put("ONECARD_TERMINAL_ID", terminalId);
+            environment.put("ONECARD_ACCOUNT_ID", accountId.toString());
+            environment.put("ONECARD_CARD_ID", cardId.toString());
+            environment.put("ONECARD_DEVICE_CERTIFICATE", device.certificateFile().toString());
+            environment.put("ONECARD_DEVICE_PRIVATE_KEY", device.privateKeyFile().toString());
+            environment.put("ONECARD_SERVER_CA", TLS.serverCertificate().toString());
+            environment.put("PHASE6_HTTP_TIMEOUT_MS", "2000");
+            environment.put("PHASE6_RESPONSE_TIMEOUT_MS", "100");
+            environment.put("PHASE6_BATCH_SIZE", "2");
+            environment.put("PHASE6_MAX_OFFLINE_TRANSACTIONS", "10");
+            environment.put("PHASE6_RECOVERY_POLL_INTERVAL_MS", "1");
+
+            Process process = processBuilder.start();
+            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                throw new IllegalStateException("Node device HTTPS adapter test timed out");
+            }
+            String output = Files.readString(outputPath, StandardCharsets.UTF_8);
+            assertThat(process.exitValue()).as(output).isZero();
+            assertThat(onlineCallFinished.await(5, TimeUnit.SECONDS)).isTrue();
+            JsonNode result = JsonMapper.builder().build().readTree(output.strip());
+            assertThat(result.path("state").asText()).isEqualTo("COMPLETED");
+            assertThat(result.path("mode").asText()).isEqualTo("ONLINE");
+
+            UUID messageId = UUID.fromString(result.path("messageId").asText());
+            long localSeqNo = result.path("localSeqNo").asLong();
+            String payloadDigest = result.path("payloadDigest").asText();
+            assertThat(jdbc.queryForObject("SELECT local_seq_no FROM device_online_debit_intent "
+                            + "WHERE tenant_id = ? AND terminal_id = ? AND message_id = ?", Long.class,
+                    tenantId, terminalId, messageId.toString())).isEqualTo(localSeqNo);
+            assertThat(jdbc.queryForObject("SELECT payload_digest FROM device_online_debit_intent "
+                            + "WHERE tenant_id = ? AND terminal_id = ? AND message_id = ?", String.class,
+                    tenantId, terminalId, messageId.toString())).isEqualTo(payloadDigest);
+
+            String offlinePayload = jdbc.queryForObject("SELECT payload_json FROM device_outbox WHERE tenant_id = ? "
+                            + "AND terminal_id = ? AND message_id = ?", String.class,
+                    tenantId, terminalId, messageId.toString());
+            JsonNode storedEvent = JsonMapper.builder().build().readTree(offlinePayload);
+            assertThat(storedEvent.path("messageId").asText()).isEqualTo(messageId.toString());
+            assertThat(storedEvent.path("localSeqNo").asLong()).isEqualTo(localSeqNo);
+            assertThat(storedEvent.path("payloadDigest").asText()).isEqualTo(payloadDigest);
+            JsonNode storedPayload = storedEvent.path("payload");
+            assertThat(storedPayload.path("mode").asText()).isEqualTo("OFFLINE");
+            assertThat(storedPayload.path("reservationId").asText()).isEqualTo(reservationId.toString());
+            assertThat(storedPayload.path("tokenVersion").asLong()).isEqualTo(3);
+            assertThat(jdbc.queryForObject("SELECT delivery_status FROM device_outbox WHERE tenant_id = ? "
+                            + "AND terminal_id = ? AND message_id = ?", String.class,
+                    tenantId, terminalId, messageId.toString())).isEqualTo("PENDING");
+            org.mockito.Mockito.verify(transactionServiceClient).getDebit(tenantId + ":" + terminalId + ":" + messageId);
+        } finally {
+            cleanupSimulatorTenant(tenantId);
+        }
+    }
+
+    private static HttpResponse<String> postSigned(HttpClient client, String tenantId, String terminalId,
+            String path, UUID messageId, long sequence, String body, SimulatorDevice device) throws Exception {
+        String nonce = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                java.security.SecureRandom.getInstanceStrong().generateSeed(16));
+        String signature = sign(path, body, nonce, tenantId, terminalId, messageId, sequence,
+                device.privateKey(), device.certificate());
+        return client.send(HttpRequest.newBuilder(URI.create("https://localhost:" + TLS.port() + path))
+                .header("Content-Type", "application/json")
+                .header("X-Device-Nonce", nonce)
+                .header("X-Device-Signature", signature)
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static HttpResponse<String> getSigned(HttpClient client, String tenantId, String terminalId,
+            String path, SimulatorDevice device) throws Exception {
+        return getSigned(client, tenantId, terminalId, path, UUID.randomUUID(), 1, device);
+    }
+
+    private static HttpResponse<String> getSigned(HttpClient client, String tenantId, String terminalId,
+            String path, UUID messageId, long sequence, SimulatorDevice device) throws Exception {
+        String nonce = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                java.security.SecureRandom.getInstanceStrong().generateSeed(16));
+        String signature = sign("GET", path, "", nonce, tenantId, terminalId, messageId, sequence,
+                device.privateKey(), device.certificate());
+        return client.send(HttpRequest.newBuilder(URI.create("https://localhost:" + TLS.port() + path))
+                .header("X-Device-Nonce", nonce)
+                .header("X-Device-Signature", signature)
+                .GET()
+                .build(), HttpResponse.BodyHandlers.ofString());
     }
 
     @Test
@@ -664,8 +959,10 @@ class DeviceProtocolTlsHandshakeTest {
     private void cleanupSimulatorTenant(String tenantId) {
         for (String table : List.of("device_command_delivery", "device_command", "device_command_sequence",
                 "device_outbox_replay_operation", "device_outbox", "device_shadow_report",
-                "device_shadow_operation", "device_shadow", "device_heartbeat", "device_connection_state",
-                "device_inbox", "device_activation_proof", "device_message_identity", "device_message_sequence",
+                "device_shadow_operation", "device_shadow", "device_offline_policy", "device_heartbeat",
+                "device_connection_state",
+                "device_inbox", "device_activation_proof", "device_online_debit_intent",
+                "device_message_identity", "device_message_sequence",
                 "device_event_sequence", "device_nonce", "device_certificate", "device_audit_event",
                 "device_management_operation", "device_registry")) {
             jdbc.update("DELETE FROM " + table + " WHERE tenant_id = ?", tenantId);
@@ -676,10 +973,16 @@ class DeviceProtocolTlsHandshakeTest {
 
     private static String sign(String path, String body, String nonce, String tenantId, String terminalId,
             UUID messageId, long localSeqNo, PrivateKey privateKey, X509Certificate certificate) throws Exception {
+        return sign("POST", path, body, nonce, tenantId, terminalId, messageId, localSeqNo, privateKey, certificate);
+    }
+
+    private static String sign(String method, String path, String body, String nonce, String tenantId,
+            String terminalId, UUID messageId, long localSeqNo, PrivateKey privateKey, X509Certificate certificate)
+            throws Exception {
         String bodyDigest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                 .digest(body.getBytes(StandardCharsets.UTF_8)));
         JWTClaimsSet claims = new JWTClaimsSet.Builder()
-                .claim("method", "POST")
+                .claim("method", method)
                 .claim("path", path)
                 .claim("tenantId", tenantId)
                 .claim("terminalId", terminalId)
@@ -724,8 +1027,10 @@ class DeviceProtocolTlsHandshakeTest {
             importCertificate(serverTrustStore, "server", serverCertificate);
             importCertificate(serverTrustStore, "device", deviceCertificate);
             importCertificate(deviceTrustStore, "server", serverCertificate);
+            String defaultSimulatorDeviceCount = "true".equalsIgnoreCase(
+                    System.getenv("DEVICE_LOAD_BASELINE_ENABLED")) ? "150" : "3";
             int simulatorDeviceCount = Integer.parseInt(System.getenv()
-                    .getOrDefault("DEVICE_SIMULATOR_CERTIFICATE_COUNT", "3"));
+                    .getOrDefault("DEVICE_SIMULATOR_CERTIFICATE_COUNT", defaultSimulatorDeviceCount));
             if (simulatorDeviceCount < 3 || simulatorDeviceCount > 1000) {
                 throw new IllegalArgumentException("DEVICE_SIMULATOR_CERTIFICATE_COUNT must be between 3 and 1000");
             }
@@ -824,6 +1129,10 @@ class DeviceProtocolTlsHandshakeTest {
 
         X509Certificate certificate() throws Exception {
             return (X509Certificate) loadKeyStore(keyStorePath).getCertificate(alias);
+        }
+
+        PrivateKey privateKey() throws Exception {
+            return (PrivateKey) loadKeyStore(keyStorePath).getKey(alias, STORE_PASSWORD);
         }
 
         Path privateKeyFile() throws Exception {

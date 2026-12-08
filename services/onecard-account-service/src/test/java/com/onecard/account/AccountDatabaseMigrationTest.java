@@ -80,7 +80,9 @@ class AccountDatabaseMigrationTest {
                 .baselineVersion("0")
                 .load();
 
-        assertThat(businessFlyway.migrate().migrationsExecuted).isEqualTo(1);
+        int pendingMigrations = businessFlyway.info().pending().length;
+        assertThat(pendingMigrations).isPositive();
+        assertThat(businessFlyway.migrate().migrationsExecuted).isEqualTo(pendingMigrations);
         businessFlyway.validate();
         assertThat(businessFlyway.migrate().migrationsExecuted).isZero();
         assertThat(jdbcTemplate.queryForObject(
