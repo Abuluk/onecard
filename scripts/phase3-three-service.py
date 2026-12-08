@@ -154,15 +154,24 @@ def host_io_snapshot():
 
 
 def local_published_url(container_name, container_port):
-    result = subprocess.run(["docker", "port", container_name, f"{container_port}/tcp"],
-                            text=True, capture_output=True)
-    if result.returncode:
-        message = result.stderr.strip().replace("\r", " ").replace("\n", " ")[:300]
-        raise RuntimeError(f"Unable to resolve {container_name}:{container_port} loopback port: {message}")
-    mapping = result.stdout.splitlines()
-    if not mapping or not mapping[0].startswith("127.0.0.1:"):
-        raise RuntimeError(f"{container_name}:{container_port} is not bound to loopback")
-    return "http://" + mapping[0]
+    environment_name = f"PHASE3_LOCAL_PORT_{container_port}"
+    host_port = os.environ.get(environment_name)
+    if not host_port:
+        raise RuntimeError(f"{environment_name} is required for a loopback-published container")
+    expected_mapping = f"127.0.0.1:{host_port}"
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        result = subprocess.run(["docker", "port", container_name, f"{container_port}/tcp"],
+                                text=True, capture_output=True)
+        if result.returncode == 0:
+            mapping = result.stdout.splitlines()
+            if mapping and mapping[0] == expected_mapping:
+                return "http://" + mapping[0]
+            if mapping:
+                raise RuntimeError(f"{container_name}:{container_port} is not bound to loopback")
+        time.sleep(0.25)
+    detail = result.stderr.strip().replace("\r", " ").replace("\n", " ")[:300]
+    raise TimeoutError(f"Loopback mapping for {container_name}:{container_port} did not become ready: {detail}")
 
 
 def require_local_docker_engine():
@@ -728,7 +737,10 @@ def main():
         cmd = ["docker", "run", "-d", "--name", name, "--network", network, "--memory", memory_limit,
                "--env-file", str(env_path)]
         if args.local_docker:
-            cmd += ["--publish", f"127.0.0.1::{container_port}"]
+            host_port = os.environ.get(f"PHASE3_LOCAL_PORT_{container_port}")
+            if not host_port:
+                raise RuntimeError(f"PHASE3_LOCAL_PORT_{container_port} must be configured")
+            cmd += ["--publish", f"127.0.0.1:{host_port}:{container_port}"]
             print(f"Local loopback mapping requested for {name}:{container_port}", flush=True)
         if jar:
             cmd += ["-v", f"{root / jar}:/app/app.jar:ro"]
@@ -753,10 +765,10 @@ def main():
             "KC_HOSTNAME": f"http://{idp}:8080",
             "KC_HOSTNAME_STRICT": "false", "JAVA_OPTS_APPEND": "-Xms256m -Xmx640m"})
         service_token_url = f"http://{idp}:8080/realms/phase3/protocol/openid-connect/token"
-        wait(f"http://{idp_ip}:8080/realms/phase3/.well-known/openid-configuration",
-            seconds=KEYCLOAK_STARTUP_TIMEOUT_SECONDS, container_name=idp)
         external_idp_url = local_published_url(idp, 8080) if args.local_docker else f"http://{idp_ip}:8080"
         token_url = external_idp_url + "/realms/phase3/protocol/openid-connect/token"
+        wait(external_idp_url + "/realms/phase3/.well-known/openid-configuration",
+            seconds=KEYCLOAK_STARTUP_TIMEOUT_SECONDS, container_name=idp)
         print("Isolated identity ready", flush=True)
 
         def token(name):
@@ -821,9 +833,9 @@ def main():
             memory_limit = args.transaction_memory_limit if module == "transaction" else "1g"
             phase = module + "_startup"
             ip = start(name, base_image, env, module + ".jar", hosts, memory_limit, port)
-            wait(f"http://{ip}:{port}/actuator/health", seconds=SERVICE_STARTUP_TIMEOUT_SECONDS,
-                 container_name=name)
             external_url = local_published_url(name, port) if args.local_docker else f"http://{ip}:{port}"
+            wait(external_url + "/actuator/health", seconds=SERVICE_STARTUP_TIMEOUT_SECONDS,
+                 container_name=name)
             urls[module] = (ip, external_url)
             print(module + " ready", flush=True)
         phase = "fixture_setup"

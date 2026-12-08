@@ -4,7 +4,7 @@ param(
     [ValidateRange(0.1, 100)]
     [double] $RatePerSecond = 1,
     [ValidateRange(2, 100000)]
-    [int] $Accounts = 8000,
+    [int] $Accounts = 600,
     [ValidateRange(50, 3000)]
     [int] $Concurrency = 50
 )
@@ -21,9 +21,25 @@ $applicationImage = "onecard-dev-onecard-transaction-service:latest"
 $savedEnvironment = @{}
 $containerCreated = $false
 $networkCreated = $false
+$localPorts = @{}
 
 function Assert-CommandSucceeded([string] $Message) {
     if ($LASTEXITCODE -ne 0) { throw $Message }
+}
+
+function Get-FreeLoopbackPort {
+    for ($attempt = 1; $attempt -le 100; $attempt++) {
+        $port = Get-Random -Minimum 42000 -Maximum 60000
+        $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $port)
+        try {
+            $listener.Start()
+            $listener.Stop()
+            return $port
+        } catch {
+            $listener.Stop()
+        }
+    }
+    throw "Unable to select an unused loopback port for the local Phase 3 services."
 }
 
 try {
@@ -57,6 +73,10 @@ try {
             Copy-Item -LiteralPath $jars[0].FullName -Destination (Join-Path $runtimeDirectory "$module.jar")
         }
 
+        foreach ($containerPort in @(8080, 8082, 8088, 8083)) {
+            $localPorts[$containerPort] = Get-FreeLoopbackPort
+        }
+
         docker image inspect $applicationImage | Out-Null
         Assert-CommandSucceeded "The local Java 25 service runtime image is unavailable."
         docker image inspect $keycloakImage | Out-Null
@@ -64,20 +84,20 @@ try {
         docker image inspect $oceanbaseImage | Out-Null
         Assert-CommandSucceeded "The pinned local OceanBase 4.4.2 image is unavailable."
 
-        docker network create --internal $networkName | Out-Null
+        docker network create $networkName | Out-Null
         Assert-CommandSucceeded "Unable to create the isolated local Phase 3 network."
         $networkCreated = $true
 
-        $databaseStartCommand = "/usr/sbin/sshd && /root/boot/start.sh"
+        $databaseStartCommand = "/usr/sbin/sshd && sed -i '/^[[:space:]]*create_tenant$/d' /root/boot/start.sh && /root/boot/start.sh"
         $databaseArguments = @(
             "run", "--detach", "--name", $databaseContainer,
             "--network", $networkName, "--network-alias", "onecard-oceanbase",
-            "--memory", "6g", "--cpus", "4",
+            "--memory", "7g", "--cpus", "4",
             "--ulimit", "nofile=655350:655350", "--ulimit", "stack=-1:-1",
             "--env", "MODE=MINI", "--env", "EXIT_WHILE_ERROR=YES",
-            "--env", "OB_MEMORY_LIMIT=4G", "--env", "OB_SYSTEM_MEMORY=1G",
+            "--env", "OB_MEMORY_LIMIT=5G", "--env", "OB_SYSTEM_MEMORY=1G",
             "--env", "OB_DATAFILE_SIZE=2G", "--env", "OB_LOG_DISK_SIZE=4G",
-            "--env", "OB_TENANT_NAME=", "--env", "OB_TENANT_MIN_CPU=1",
+            "--env", "OB_TENANT_NAME=sys", "--env", "OB_TENANT_MIN_CPU=1",
             "--env", "OB_TENANT_MAX_CPU=1", "--env", "OB_TENANT_MEMORY_SIZE=2G",
             "--env", "OB_TENANT_LOG_DISK_SIZE=1G",
             "--entrypoint", "bash", "--workdir", "/root",
@@ -112,6 +132,10 @@ try {
             PHASE3_OCEANBASE_CONTAINER = $databaseContainer
             PHASE3_DATABASE_TENANT = "sys"
             PHASE3_KEYCLOAK_IMAGE = $keycloakImage
+            PHASE3_LOCAL_PORT_8080 = [string]$localPorts[8080]
+            PHASE3_LOCAL_PORT_8082 = [string]$localPorts[8082]
+            PHASE3_LOCAL_PORT_8088 = [string]$localPorts[8088]
+            PHASE3_LOCAL_PORT_8083 = [string]$localPorts[8083]
         }
         foreach ($name in $environmentValues.Keys) {
             $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
@@ -150,6 +174,9 @@ try {
     if ($networkCreated) { docker network rm $networkName | Out-Null }
     if (Test-Path -LiteralPath $runtimeDirectory) {
         Remove-Item -LiteralPath (Join-Path $runtimeDirectory "realm.json") -Force -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath $runtimeDirectory -Filter "*.jar" -File -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $runtimeDirectory "startup-failure.json") -Force -ErrorAction SilentlyContinue
         Get-ChildItem -LiteralPath $runtimeDirectory -Filter "*.env" -File -ErrorAction SilentlyContinue |
             Remove-Item -Force -ErrorAction SilentlyContinue
     }

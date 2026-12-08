@@ -227,6 +227,22 @@ a terminal state and records the recovery backlog while it drains.
 the runner removes its containers, schemas, users, realm and env files after the run.
 Keep retained directories private. They must never be committed or copied into a report.
 
+`phase3-three-service-local.ps1` runs a bounded Phase 3 baseline on a Windows
+development computer using a private Docker bridge, loopback-only application
+ports, temporary Keycloak, and an isolated OceanBase CE `sys`-tenant database.
+The local Docker VM must have at least 7 GiB allocated. Defaults repeat the
+current 1 TPS, 600-debit, 600-second profile with 600 synthetic funded accounts.
+It packages the current account, risk, and transaction services with Maven
+Wrapper, records a private report under the system temp directory, and removes
+the containers, schemas, users, temporary credentials, and network when done.
+The local `sys` tenant and Docker Desktop resource/storage path differ from the
+development server's OceanBase business tenant, so keep this measurement separate
+from the server baseline.
+
+```powershell
+.\scripts\phase3-three-service-local.ps1
+```
+
 `phase3-three-service-fault.py --directory <private-directory>` runs on the same
 host after a retained load has fully converged. It kills and restarts the shared
 development OceanBase while account calls are in flight, retries registrations

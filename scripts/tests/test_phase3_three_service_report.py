@@ -117,16 +117,25 @@ class ThreeServiceReportTest(unittest.TestCase):
             self.assertEqual(phase3.database_tenant_name(), "onecard")
 
     def test_local_published_url_uses_the_loopback_binding(self):
-        with patch.object(phase3, "command", return_value="127.0.0.1:49152\n") as command:
-            url = phase3.local_published_url("phase3-local-account", 8082)
+        with patch.dict(phase3.os.environ, {"PHASE3_LOCAL_PORT_8082": "49152"}):
+            with patch.object(phase3.subprocess, "run") as run:
+                run.return_value.returncode = 0
+                run.return_value.stdout = "127.0.0.1:49152\n"
+                run.return_value.stderr = ""
+                url = phase3.local_published_url("phase3-local-account", 8082)
 
         self.assertEqual(url, "http://127.0.0.1:49152")
-        command.assert_called_once_with("docker", "port", "phase3-local-account", "8082/tcp")
+        run.assert_called_once_with(["docker", "port", "phase3-local-account", "8082/tcp"],
+            text=True, capture_output=True)
 
     def test_local_published_url_rejects_non_loopback_bindings(self):
-        with patch.object(phase3, "command", return_value="0.0.0.0:49152"):
-            with self.assertRaisesRegex(RuntimeError, "not bound to loopback"):
-                phase3.local_published_url("phase3-local-account", 8082)
+        with patch.dict(phase3.os.environ, {"PHASE3_LOCAL_PORT_8082": "49152"}):
+            with patch.object(phase3.subprocess, "run") as run:
+                run.return_value.returncode = 0
+                run.return_value.stdout = "0.0.0.0:49152\n"
+                run.return_value.stderr = ""
+                with self.assertRaisesRegex(RuntimeError, "not bound to loopback"):
+                    phase3.local_published_url("phase3-local-account", 8082)
 
     def test_local_docker_mode_rejects_remote_docker_contexts(self):
         with patch.object(phase3, "command", return_value="ssh://user@remote"):
