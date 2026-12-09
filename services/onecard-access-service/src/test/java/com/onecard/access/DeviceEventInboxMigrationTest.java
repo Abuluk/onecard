@@ -33,7 +33,7 @@ class DeviceEventInboxMigrationTest {
                 "jdbc:h2:mem:access_device_inbox;MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "", true);
         try {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(3);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
 
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
