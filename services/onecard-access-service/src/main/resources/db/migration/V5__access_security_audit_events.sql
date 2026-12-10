@@ -16,7 +16,7 @@ CREATE TABLE access_security_audit_event (
     event_hash CHAR(64) NOT NULL,
     PRIMARY KEY (tenant_id, event_id),
     CONSTRAINT chk_access_security_audit_event_type CHECK (event_type IN (
-        'REVOCATION', 'FIRE_RELEASE', 'SNAPSHOT_EXPIRY', 'CONSUMPTION_FREEZE', 'PASSAGE_DECISION')),
+        'REVOCATION', 'FIRE_RELEASE', 'SNAPSHOT_EXPIRY', 'CONSUMPTION_FREEZE', 'PASSAGE_DECISION', 'KEY_ROTATION')),
     CONSTRAINT chk_access_security_audit_outcome CHECK (outcome IN (
         'ACCEPTED', 'REJECTED', 'APPLIED', 'FAILED', 'UNKNOWN')),
     CONSTRAINT chk_access_security_audit_scope CHECK (door_id IS NOT NULL OR scope_ref IS NOT NULL),

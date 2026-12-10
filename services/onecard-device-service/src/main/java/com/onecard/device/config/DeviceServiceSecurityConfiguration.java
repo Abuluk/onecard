@@ -54,9 +54,11 @@ public class DeviceServiceSecurityConfiguration {
             @Value("${onecard.device.outbox.enabled:false}") boolean outboxEnabled,
             @Value("${onecard.device.internal.registry-read.enabled:false}") boolean internalReadEnabled,
             @Value("${onecard.device.access-capability.management-enabled:false}") boolean capabilityManagementEnabled,
+            @Value("${onecard.device.access-snapshot.enabled:false}") boolean accessSnapshotEnabled,
             @Value("${onecard.device.protocol.enabled:false}") boolean protocolEnabled,
             @Value("${onecard.security.callers.registry-manage:}") List<String> registryManagers,
             @Value("${onecard.security.callers.capability-manage:}") List<String> capabilityManagers,
+            @Value("${onecard.security.callers.access-snapshot-manage:}") List<String> accessSnapshotCallers,
             @Value("${onecard.security.callers.registry-read:}") List<String> registryReaders) throws Exception {
         var authenticationEntryPoint = ServletSecurityErrorHandlers.authenticationEntryPoint(
                 "onecard-device-service", jsonMapper);
@@ -122,6 +124,14 @@ public class DeviceServiceSecurityConfiguration {
                                         "/api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}",
                                         "/api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}/access-capability")
                                 .access(servicePermission("onecard.device.registry.read", registryReaders));
+                    }
+                    if (registryEnabled && accessSnapshotEnabled) {
+                        authorize.requestMatchers(HttpMethod.POST,
+                                        "/api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}/access-snapshot-commands")
+                                .access(servicePermission("onecard.device.access-snapshot.manage", accessSnapshotCallers));
+                        authorize.requestMatchers(HttpMethod.GET,
+                                        "/api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}/access-snapshot-commands/{commandId}")
+                                .access(servicePermission("onecard.device.access-snapshot.manage", accessSnapshotCallers));
                     }
                     if (protocolEnabled) {
                         authorize.requestMatchers(HttpMethod.GET,

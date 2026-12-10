@@ -20,7 +20,8 @@ public class AccessDoorPolicyMapper {
     private static final String DOOR_ASSET_COLUMNS = "tenant_id, door_id, device_id, door_type, security_zone, "
             + "asset_status, lock_type, fire_interface, anti_passback, interlock_enabled, high_security, "
             + "national_crypto_credential_required, ups_backup_seconds, ups_backup_test_passed, "
-            + "approval_evidence_reference";
+            + "approval_evidence_reference, controller_model, firmware_version, protocol, comm_method, "
+            + "reader_protocol, local_capacity, offline_event_capacity, offline_cache_ttl_seconds";
 
     private final JdbcTemplate jdbc;
     private final JsonMapper jsonMapper;
@@ -35,25 +36,36 @@ public class AccessDoorPolicyMapper {
                         + "asset_status = ?, lock_type = ?, fire_interface = ?, anti_passback = ?, "
                         + "interlock_enabled = ?, high_security = ?, national_crypto_credential_required = ?, "
                         + "ups_backup_seconds = ?, ups_backup_test_passed = ?, approval_evidence_reference = ?, "
+                        + "controller_model = ?, firmware_version = ?, protocol = ?, comm_method = ?, "
+                        + "reader_protocol = ?, local_capacity = ?, offline_event_capacity = ?, "
+                        + "offline_cache_ttl_seconds = ?, "
                         + "update_time = ? WHERE tenant_id = ? AND door_id = ?",
                 asset.deviceId(), asset.doorType().name(), asset.securityZone(), asset.status().name(),
                 asset.lockType() == null ? null : asset.lockType().name(),
                 asset.fireInterface() == null ? null : asset.fireInterface().name(), asset.antiPassback(),
                 asset.interlock(), asset.highSecurity(), asset.nationalCryptoCredentialRequired(),
                 asset.upsBackupSeconds(), asset.upsBackupTestPassed(), asset.approvalEvidenceReference(),
+                asset.controllerModel(), asset.firmwareVersion(), asset.protocol(), asset.commMethod(),
+                asset.readerProtocol(), asset.localCapacity(), asset.offlineEventCapacity(),
+                asset.offlineCacheTtlSeconds(),
                 Timestamp.from(changedAt), asset.tenantId(), asset.doorId());
         if (updated == 1) return false;
         try {
             jdbc.update("INSERT INTO access_door_asset (tenant_id, door_id, device_id, door_type, security_zone, "
                             + "asset_status, lock_type, fire_interface, anti_passback, interlock_enabled, "
                             + "high_security, national_crypto_credential_required, ups_backup_seconds, "
-                            + "ups_backup_test_passed, approval_evidence_reference, create_time, update_time) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            + "ups_backup_test_passed, approval_evidence_reference, controller_model, "
+                            + "firmware_version, protocol, comm_method, reader_protocol, local_capacity, "
+                            + "offline_event_capacity, offline_cache_ttl_seconds, create_time, update_time) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     asset.tenantId(), asset.doorId(), asset.deviceId(), asset.doorType().name(), asset.securityZone(),
                     asset.status().name(), asset.lockType() == null ? null : asset.lockType().name(),
                     asset.fireInterface() == null ? null : asset.fireInterface().name(), asset.antiPassback(),
                     asset.interlock(), asset.highSecurity(), asset.nationalCryptoCredentialRequired(),
                     asset.upsBackupSeconds(), asset.upsBackupTestPassed(), asset.approvalEvidenceReference(),
+                    asset.controllerModel(), asset.firmwareVersion(), asset.protocol(), asset.commMethod(),
+                    asset.readerProtocol(), asset.localCapacity(), asset.offlineEventCapacity(),
+                    asset.offlineCacheTtlSeconds(),
                     Timestamp.from(changedAt), Timestamp.from(changedAt));
             return true;
         } catch (DuplicateKeyException duplicate) {
@@ -67,12 +79,18 @@ public class AccessDoorPolicyMapper {
                         + "asset_status = ?, lock_type = ?, fire_interface = ?, anti_passback = ?, "
                         + "interlock_enabled = ?, high_security = ?, national_crypto_credential_required = ?, "
                         + "ups_backup_seconds = ?, ups_backup_test_passed = ?, approval_evidence_reference = ?, "
+                        + "controller_model = ?, firmware_version = ?, protocol = ?, comm_method = ?, "
+                        + "reader_protocol = ?, local_capacity = ?, offline_event_capacity = ?, "
+                        + "offline_cache_ttl_seconds = ?, "
                         + "update_time = ? WHERE tenant_id = ? AND door_id = ?",
                 asset.deviceId(), asset.doorType().name(), asset.securityZone(), asset.status().name(),
                 asset.lockType() == null ? null : asset.lockType().name(),
                 asset.fireInterface() == null ? null : asset.fireInterface().name(), asset.antiPassback(),
                 asset.interlock(), asset.highSecurity(), asset.nationalCryptoCredentialRequired(),
                 asset.upsBackupSeconds(), asset.upsBackupTestPassed(), asset.approvalEvidenceReference(),
+                asset.controllerModel(), asset.firmwareVersion(), asset.protocol(), asset.commMethod(),
+                asset.readerProtocol(), asset.localCapacity(), asset.offlineEventCapacity(),
+                asset.offlineCacheTtlSeconds(),
                 Timestamp.from(changedAt), asset.tenantId(), asset.doorId());
         if (updated != 1) throw new IllegalStateException("Door asset changed while it was being saved");
     }
@@ -80,34 +98,49 @@ public class AccessDoorPolicyMapper {
     public DoorAsset findAssetForUpdate(String tenantId, String doorId) {
         return jdbc.query("SELECT " + DOOR_ASSET_COLUMNS + " FROM access_door_asset "
                         + "WHERE tenant_id = ? AND door_id = ? FOR UPDATE",
-                (resultSet, rowNumber) -> mapAsset(resultSet.getString("tenant_id"),
-                        resultSet.getString("door_id"), resultSet.getString("device_id"),
-                        resultSet.getString("door_type"), resultSet.getString("security_zone"),
-                        resultSet.getString("asset_status"), resultSet.getString("lock_type"),
-                        resultSet.getString("fire_interface"), resultSet.getObject("anti_passback", Boolean.class),
-                        resultSet.getObject("interlock_enabled", Boolean.class),
-                        resultSet.getObject("high_security", Boolean.class),
-                        resultSet.getObject("national_crypto_credential_required", Boolean.class),
-                        resultSet.getObject("ups_backup_seconds", Long.class),
-                        resultSet.getObject("ups_backup_test_passed", Boolean.class),
-                        resultSet.getString("approval_evidence_reference")), tenantId, doorId)
+                (resultSet, rowNumber) -> mapAsset(resultSet), tenantId, doorId)
                 .stream().findFirst().orElse(null);
+    }
+
+    public List<DoorAsset> findApprovedAssetsForScope(String tenantId, String securityZone) {
+        return jdbc.query("SELECT " + DOOR_ASSET_COLUMNS + " FROM access_door_asset "
+                        + "WHERE tenant_id = ? AND security_zone = ? AND asset_status = 'APPROVED' ORDER BY door_id",
+                (resultSet, rowNumber) -> mapAsset(resultSet), tenantId, securityZone).stream()
+                .filter(DoorAsset::hasCompleteInventory).toList();
+    }
+
+    public boolean hasPublishedPolicy(String tenantId, DoorType doorType, String securityZone) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM access_door_policy WHERE tenant_id = ? "
+                        + "AND door_type = ? AND security_zone = ? AND policy_status = 'PUBLISHED'",
+                Integer.class, tenantId, doorType.name(), securityZone);
+        return count != null && count > 0;
+    }
+
+    public DoorPolicy findCurrentPublishedPolicy(String tenantId, DoorType doorType, String securityZone) {
+        return jdbc.query("SELECT policy_version, policy_status, fire_action, power_loss_behavior, "
+                        + "fire_review_approved, fire_approval_reference, network_mode, offline_cache_capacity, "
+                        + "offline_cache_ttl_seconds, revocation_sla_seconds, maximum_offline_window_seconds, "
+                        + "expected_offline_events, offline_consumption_cap, approved_offline_consumption_ceiling, "
+                        + "consumption_cap_evidence_reference, recovery_order_json, recovery_order_approved, "
+                        + "permission_snapshot_ttl_seconds, credential_snapshot_ttl_seconds, "
+                        + "consumption_snapshot_ttl_seconds, peak_people, capacity_factor "
+                        + "FROM access_door_policy WHERE tenant_id = ? AND door_type = ? AND security_zone = ? "
+                        + "AND policy_status = 'PUBLISHED' ORDER BY policy_version DESC LIMIT 1 FOR UPDATE",
+                (resultSet, rowNumber) -> new DoorPolicy(tenantId, doorType, securityZone,
+                        resultSet.getLong("policy_version"), DoorPolicy.PolicyStatus.valueOf(
+                                resultSet.getString("policy_status")),
+                        mapFireReview(resultSet.getString("fire_action"),
+                                resultSet.getString("power_loss_behavior"),
+                                resultSet.getObject("fire_review_approved", Boolean.class),
+                                resultSet.getString("fire_approval_reference")),
+                        mapOfflineSettings(resultSet), mapSnapshotTtls(resultSet), mapCapacityPlan(resultSet)),
+                tenantId, doorType.name(), securityZone).stream().findFirst().orElse(null);
     }
 
     public List<DoorAsset> findAssetsForPolicyUpdate(String tenantId, DoorType doorType, String securityZone) {
         return jdbc.query("SELECT " + DOOR_ASSET_COLUMNS + " FROM access_door_asset "
                         + "WHERE tenant_id = ? AND door_type = ? AND security_zone = ? ORDER BY door_id FOR UPDATE",
-                (resultSet, rowNumber) -> mapAsset(resultSet.getString("tenant_id"),
-                        resultSet.getString("door_id"), resultSet.getString("device_id"),
-                        resultSet.getString("door_type"), resultSet.getString("security_zone"),
-                        resultSet.getString("asset_status"), resultSet.getString("lock_type"),
-                        resultSet.getString("fire_interface"), resultSet.getObject("anti_passback", Boolean.class),
-                        resultSet.getObject("interlock_enabled", Boolean.class),
-                        resultSet.getObject("high_security", Boolean.class),
-                        resultSet.getObject("national_crypto_credential_required", Boolean.class),
-                        resultSet.getObject("ups_backup_seconds", Long.class),
-                        resultSet.getObject("ups_backup_test_passed", Boolean.class),
-                        resultSet.getString("approval_evidence_reference")), tenantId, doorType.name(), securityZone);
+                (resultSet, rowNumber) -> mapAsset(resultSet), tenantId, doorType.name(), securityZone);
     }
 
     public long allocateNextPolicyVersion(String tenantId, DoorType doorType, String securityZone,
@@ -395,29 +428,29 @@ public class AccessDoorPolicyMapper {
                 tenantId, doorType.name(), securityZone);
     }
 
-    private static DoorAsset mapAsset(String tenantId, String doorId, String deviceId, String doorType,
-            String securityZone, String assetStatus, String lockType, String fireInterface, Boolean antiPassback,
-            Boolean interlock, Boolean highSecurity, Boolean nationalCryptoRequired, Long upsBackupSeconds,
-            Boolean upsBackupTestPassed, String approvalEvidenceReference) {
-        return new DoorAsset(tenantId, doorId, deviceId, DoorType.valueOf(doorType), securityZone,
-                DoorAsset.AssetStatus.valueOf(assetStatus), lockType == null ? null : DoorAsset.LockType.valueOf(lockType),
-                fireInterface == null ? null : DoorAsset.FireInterface.valueOf(fireInterface), antiPassback, interlock,
-                highSecurity, nationalCryptoRequired, upsBackupSeconds, upsBackupTestPassed,
-                approvalEvidenceReference);
-    }
-
     private static DoorAsset mapAsset(java.sql.ResultSet resultSet) throws java.sql.SQLException {
-        return mapAsset(resultSet.getString("tenant_id"), resultSet.getString("door_id"),
-                resultSet.getString("device_id"), resultSet.getString("door_type"),
-                resultSet.getString("security_zone"), resultSet.getString("asset_status"),
-                resultSet.getString("lock_type"), resultSet.getString("fire_interface"),
+        return new DoorAsset(resultSet.getString("tenant_id"), resultSet.getString("door_id"),
+                resultSet.getString("device_id"), DoorType.valueOf(resultSet.getString("door_type")),
+                resultSet.getString("security_zone"),
+                DoorAsset.AssetStatus.valueOf(resultSet.getString("asset_status")),
+                enumValue(resultSet.getString("lock_type"), DoorAsset.LockType.class),
+                enumValue(resultSet.getString("fire_interface"), DoorAsset.FireInterface.class),
                 resultSet.getObject("anti_passback", Boolean.class),
                 resultSet.getObject("interlock_enabled", Boolean.class),
                 resultSet.getObject("high_security", Boolean.class),
                 resultSet.getObject("national_crypto_credential_required", Boolean.class),
                 resultSet.getObject("ups_backup_seconds", Long.class),
                 resultSet.getObject("ups_backup_test_passed", Boolean.class),
-                resultSet.getString("approval_evidence_reference"));
+                resultSet.getString("approval_evidence_reference"), resultSet.getString("controller_model"),
+                resultSet.getString("firmware_version"), resultSet.getString("protocol"),
+                resultSet.getString("comm_method"), resultSet.getString("reader_protocol"),
+                resultSet.getObject("local_capacity", Integer.class),
+                resultSet.getObject("offline_event_capacity", Integer.class),
+                resultSet.getObject("offline_cache_ttl_seconds", Long.class));
+    }
+
+    private static <T extends Enum<T>> T enumValue(String value, Class<T> type) {
+        return value == null ? null : Enum.valueOf(type, value);
     }
 
     public record AuditHead(long sequence, String hash) {

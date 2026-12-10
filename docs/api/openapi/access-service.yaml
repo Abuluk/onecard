@@ -22,7 +22,7 @@ paths:
         - accessServiceBearer: []
       parameters:
         - {name: tenantId, in: path, required: true, description: Tenant namespace matching the authenticated service token tenant_id claim., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
-        - {name: eventType, in: query, required: true, description: Independently searchable audit event category., schema: {type: string, enum: [REVOCATION, FIRE_RELEASE, SNAPSHOT_EXPIRY, CONSUMPTION_FREEZE, PASSAGE_DECISION], example: REVOCATION}, example: REVOCATION}
+        - {name: eventType, in: query, required: true, description: Independently searchable audit event category including signing-key lifecycle transitions., schema: {type: string, enum: [REVOCATION, FIRE_RELEASE, SNAPSHOT_EXPIRY, CONSUMPTION_FREEZE, PASSAGE_DECISION, KEY_ROTATION], example: REVOCATION}, example: REVOCATION}
         - {name: occurredFrom, in: query, required: true, description: Inclusive UTC start instant., schema: {type: string, format: date-time}, example: '2026-12-01T00:00:00Z'}
         - {name: occurredTo, in: query, required: true, description: Exclusive UTC end instant later than occurredFrom., schema: {type: string, format: date-time}, example: '2026-12-02T00:00:00Z'}
         - {name: doorId, in: query, required: false, description: Optional exact physical door filter., schema: {type: string, maxLength: 128, example: north-egress-01}, example: north-egress-01}
@@ -212,6 +212,68 @@ paths:
       x-onecard-error-codes:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Door policy revocation is not authorized., trigger: Management is disabled, caller or scope is not allowed, or tenant claim differs from path tenant., retryable: false}
         - {code: DOOR_POLICY_STATE_CONFLICT, httpStatus: 409, meaning: Requested policy version is absent or has not been published., trigger: Only a published policy may transition to REVOKED., retryable: false}
+  /api/access/management/v1/tenants/{tenantId}/doors/{doorId}/access-snapshot:
+    post:
+      operationId: queueDoorAccessSnapshot
+      summary: Queue a signed permission snapshot for one door controller
+      description: Enabled only when onecard.access.snapshot.management.enabled=true. Requires an allowlisted service azp, scope onecard.access.snapshot.manage, and a tenant_id claim matching the path. Access requires a complete APPROVED DoorAsset and the latest PUBLISHED policy for its exact door type and security zone. The snapshot permission TTL is taken from that policy. The endpoint stores the signed snapshot, delivery outbox record, and actor audit event in one transaction. A worker submits the Device command outside the transaction and polls its acknowledgement.
+      tags: [Door policy management]
+      security:
+        - accessServiceBearer: []
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant namespace owning the door and matching the authenticated service token tenant_id claim., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+        - {name: doorId, in: path, required: true, description: Stable identifier of the physical door whose controller receives the snapshot., schema: {type: string, minLength: 1, maxLength: 128}, example: north-egress-01}
+        - {name: Idempotency-Key, in: header, required: true, description: Stable retry key for this tenant and door request. Reuse with a different tenant or door is rejected., schema: {type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}, example: snapshot-north-egress-20261210-001}
+      requestBody:
+        required: false
+        description: An empty JSON body may be supplied by HTTP clients that require content for POST operations. The door and idempotency key fully define the request.
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, description: Empty snapshot queue request body.}
+            example: {}
+      responses:
+        '202':
+          description: A signed permission snapshot is durably queued for asynchronous controller delivery.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessSnapshotDeliveryResult'}
+              example: {code: SUCCESS, message: success, data: {deliveryId: 30303030-1111-4222-8333-444444444444, doorId: north-egress-01, snapshotId: 50505050-1111-4222-8333-444444444444, snapshotVersion: 12, snapshotDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, status: PENDING, deviceCommandId: null, deviceCommandVersion: null, deliveryAttempts: 0, expiresAt: '2026-12-10T13:00:00Z', updatedAt: '2026-12-10T12:00:00Z', lastErrorCode: null}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: Queuing one delivery returns a single outbox resource.}
+      x-onecard-idempotency: {mode: required, header: Idempotency-Key, description: Repeated requests for the same tenant and door return the existing delivery without allocating another snapshot version. Reusing the key for a different door returns IDEMPOTENCY_CONFLICT.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Snapshot queueing is not authorized., trigger: Feature is disabled, caller is not allowlisted, required scope is missing, or token tenant differs from path tenant., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key was already used for a different door request., trigger: The same tenant key resolves to a different request hash., retryable: false}
+        - {code: DOOR_POLICY_STATE_CONFLICT, httpStatus: 409, meaning: A usable approved door and published policy are unavailable., trigger: Door inventory is incomplete, no exact published policy exists, or signing configuration is invalid., retryable: false}
+  /api/access/management/v1/tenants/{tenantId}/access-snapshot-deliveries/{deliveryId}:
+    get:
+      operationId: getDoorAccessSnapshotDelivery
+      summary: Read a tenant-scoped access snapshot delivery status
+      description: Enabled only when onecard.access.snapshot.management.enabled=true. Requires an allowlisted service azp, scope onecard.access.snapshot.manage, and a tenant_id claim matching the path. Returns the durable delivery state and never returns the signed permission payload.
+      tags: [Door policy management]
+      security:
+        - accessServiceBearer: []
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant namespace owning the delivery and matching the authenticated service token tenant_id claim., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+        - {name: deliveryId, in: path, required: true, description: UUID returned when the snapshot delivery was queued., schema: {type: string, format: uuid}, example: 30303030-1111-4222-8333-444444444444}
+      responses:
+        '200':
+          description: Current durable snapshot delivery state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessSnapshotDeliveryResult'}
+              example: {code: SUCCESS, message: success, data: {deliveryId: 30303030-1111-4222-8333-444444444444, doorId: north-egress-01, snapshotId: 50505050-1111-4222-8333-444444444444, snapshotVersion: 12, snapshotDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, status: APPLIED, deviceCommandId: 60606060-1111-4222-8333-444444444444, deviceCommandVersion: 4, deliveryAttempts: 1, expiresAt: '2026-12-10T13:00:00Z', updatedAt: '2026-12-10T12:00:03Z', lastErrorCode: null}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: One delivery state is returned.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only delivery status lookup does not change state.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Snapshot delivery lookup is not authorized., trigger: Feature is disabled, caller is not allowlisted, required scope is missing, or token tenant differs from path tenant., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: No delivery with this UUID exists in the requested tenant., trigger: Delivery is absent or belongs to another tenant., retryable: false}
 components:
   securitySchemes:
     accessServiceBearer:
@@ -226,7 +288,7 @@ components:
       description: Door class mapped from the approved asset inventory. HIGH_SECURITY represents the machine-readable high-security door class.
     AccessAuditEventType:
       type: string
-      enum: [REVOCATION, FIRE_RELEASE, SNAPSHOT_EXPIRY, CONSUMPTION_FREEZE, PASSAGE_DECISION]
+      enum: [REVOCATION, FIRE_RELEASE, SNAPSHOT_EXPIRY, CONSUMPTION_FREEZE, PASSAGE_DECISION, KEY_ROTATION]
       description: Independently searchable normalized door audit category.
     AccessAuditEventVO:
       type: object
@@ -242,6 +304,8 @@ components:
         subjectRef: {type: [string, 'null'], description: Person or credential reference whose minimization must be confirmed by the event producer.}
         snapshotVersion: {type: [integer, 'null'], minimum: 1, description: Snapshot version associated with expiration events.}
         reasonCode: {type: [string, 'null'], description: Normalized event reason code.}
+        credentialRef: {type: [string, 'null'], description: Minimized credential reference for a successful single-use credential consumption event.}
+        usedAt: {type: [string, 'null'], format: date-time, description: Controller-recorded time at which a single-use credential was atomically consumed.}
         occurredAt: {type: string, format: date-time, description: Device-reported event time.}
         receivedAt: {type: string, format: date-time, description: Server event receipt time.}
         payloadHash: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 digest of the normalized event payload.}
@@ -309,6 +373,14 @@ components:
         deviceId: {type: [string, 'null'], maxLength: 128, description: Device service controller identifier associated with this physical door.}
         doorType: {$ref: '#/components/schemas/DoorType', description: Door class from the approved inventory.}
         status: {type: string, enum: [DRAFT, APPROVED, PENDING_HARDWARE_SELECTION], description: Asset workflow status. Only APPROVED assets with evidence can be published.}
+        controllerModel: {type: [string, 'null'], maxLength: 128, description: Controller model recorded for this physical door.}
+        firmwareVersion: {type: [string, 'null'], maxLength: 128, description: Controller firmware version recorded for this physical door.}
+        protocol: {type: [string, 'null'], maxLength: 64, description: Controller protocol identifier.}
+        commMethod: {type: [string, 'null'], maxLength: 64, description: Controller communication method.}
+        readerProtocol: {type: [string, 'null'], maxLength: 64, description: Reader-to-controller protocol.}
+        localCapacity: {type: [integer, 'null'], minimum: 1, description: Verified maximum credential capacity for the controller.}
+        offlineEventCapacity: {type: [integer, 'null'], minimum: 0, description: Verified controller buffer capacity for offline events.}
+        offlineCacheTtlSeconds: {type: [integer, 'null'], minimum: 0, description: Per-door maximum authorization cache lifetime in seconds.}
         lockType: {type: [string, 'null'], enum: [POWER_FAILS_OPEN, POWER_FAILS_SECURE, null], description: 'Physical lock behavior on loss of power, recorded per door.'}
         fireInterface: {type: [string, 'null'], enum: [DRY_CONTACT, FIRE_SIGNAL_INPUT, NONE, null], description: Fire interface type confirmed for this door.}
         antiPassback: {type: [boolean, 'null'], description: Whether anti-passback is physically and operationally configured for this door.}
@@ -328,6 +400,14 @@ components:
         doorType: {$ref: '#/components/schemas/DoorType', description: Door class from the approved inventory.}
         securityZone: {type: string, description: Policy scope security zone.}
         status: {type: string, enum: [DRAFT, APPROVED, PENDING_HARDWARE_SELECTION], description: Asset workflow status.}
+        controllerModel: {type: [string, 'null'], description: Controller model recorded for this physical door.}
+        firmwareVersion: {type: [string, 'null'], description: Controller firmware version recorded for this physical door.}
+        protocol: {type: [string, 'null'], description: Controller protocol identifier.}
+        commMethod: {type: [string, 'null'], description: Controller communication method.}
+        readerProtocol: {type: [string, 'null'], description: Reader-to-controller protocol.}
+        localCapacity: {type: [integer, 'null'], description: Verified maximum credential capacity for the controller.}
+        offlineEventCapacity: {type: [integer, 'null'], description: Verified controller buffer capacity for offline events.}
+        offlineCacheTtlSeconds: {type: [integer, 'null'], description: Per-door maximum authorization cache lifetime in seconds.}
         lockType: {type: [string, 'null'], enum: [POWER_FAILS_OPEN, POWER_FAILS_SECURE, null], description: Confirmed lock behavior on power loss.}
         fireInterface: {type: [string, 'null'], enum: [DRY_CONTACT, FIRE_SIGNAL_INPUT, NONE, null], description: Confirmed fire interface.}
         antiPassback: {type: [boolean, 'null'], description: Whether anti-passback is configured.}
@@ -430,6 +510,33 @@ components:
         code: {type: string, description: Result code; SUCCESS indicates the operation completed.}
         message: {type: string, description: Safe human-readable result message.}
         data: {type: 'null', description: Empty result for a successful revocation.}
+    AccessSnapshotDeliveryStatus:
+      type: string
+      enum: [PENDING, DISPATCHING, SUBMITTED, APPLIED, REJECTED, FAILED]
+      description: Durable asynchronous delivery state. APPLIED is set only after an applied Device acknowledgement matches the requested snapshot version and digest.
+    AccessSnapshotDeliveryVO:
+      type: object
+      required: [deliveryId, doorId, snapshotId, snapshotVersion, snapshotDigest, status, deliveryAttempts, expiresAt, updatedAt]
+      properties:
+        deliveryId: {type: string, format: uuid, description: Stable identifier for this durable delivery operation.}
+        doorId: {type: string, description: Physical door whose controller receives the permission snapshot.}
+        snapshotId: {type: string, format: uuid, description: Stable identifier of the signed permission snapshot.}
+        snapshotVersion: {type: integer, minimum: 1, description: Monotonic permission snapshot version within the tenant and security-zone scope.}
+        snapshotDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 digest of the canonical permission snapshot payload.}
+        status: {$ref: '#/components/schemas/AccessSnapshotDeliveryStatus', description: Current durable delivery state.}
+        deviceCommandId: {type: [string, 'null'], format: uuid, description: Device command identifier after successful command submission.}
+        deviceCommandVersion: {type: [integer, 'null'], minimum: 1, description: Per-controller command sequence assigned by Device service.}
+        deliveryAttempts: {type: integer, minimum: 0, description: Number of claimed worker submission attempts.}
+        expiresAt: {type: string, format: date-time, description: Snapshot expiration derived from the published policy permission TTL.}
+        updatedAt: {type: string, format: date-time, description: Last durable state transition time in UTC.}
+        lastErrorCode: {type: [string, 'null'], description: Last normalized submission or terminal error code.}
+    AccessSnapshotDeliveryResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the delivery resource was returned.}
+        message: {type: string, description: Safe human-readable operation result.}
+        data: {$ref: '#/components/schemas/AccessSnapshotDeliveryVO', description: Delivery status without signed snapshot contents.}
   responses:
     ValidationError:
       description: Path, query, header, or JSON fields failed validation.

@@ -19,7 +19,10 @@ public final class AccessDoorPolicyConvert {
                 request.fireInterface() == null ? null : DoorAsset.FireInterface.valueOf(request.fireInterface().name()),
                 request.antiPassback(),
                 request.interlock(), request.highSecurity(), request.nationalCryptoCredentialRequired(),
-                request.upsBackupSeconds(), request.upsBackupTestPassed(), request.approvalEvidenceReference());
+                request.upsBackupSeconds(), request.upsBackupTestPassed(), request.approvalEvidenceReference(),
+                request.controllerModel(), request.firmwareVersion(), request.protocol(), request.commMethod(),
+                request.readerProtocol(), request.localCapacity(), request.offlineEventCapacity(),
+                request.offlineCacheTtlSeconds());
     }
 
     public static DoorPolicy toPolicy(String tenantId, DoorPolicyDTO request) {

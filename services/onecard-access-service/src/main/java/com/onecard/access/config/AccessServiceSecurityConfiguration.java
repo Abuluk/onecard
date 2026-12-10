@@ -50,7 +50,9 @@ public class AccessServiceSecurityConfiguration {
             @Value("${onecard.access.door-policy.management.enabled:false}") boolean managementEnabled,
             @Value("${onecard.security.callers.door-policy-manage:}") List<String> managementCallers,
             @Value("${onecard.access.audit.query.enabled:false}") boolean auditQueryEnabled,
-            @Value("${onecard.security.callers.access-audit-read:}") List<String> auditReaders)
+            @Value("${onecard.security.callers.access-audit-read:}") List<String> auditReaders,
+            @Value("${onecard.access.snapshot.management.enabled:false}") boolean snapshotManagementEnabled,
+            @Value("${onecard.security.callers.access-snapshot-manage:}") List<String> snapshotManagers)
             throws Exception {
         var authenticationEntryPoint = ServletSecurityErrorHandlers.authenticationEntryPoint(
                 "onecard-access-service", jsonMapper);
@@ -81,6 +83,14 @@ public class AccessServiceSecurityConfiguration {
                                         "/api/access/management/v1/tenants/{tenantId}/door-policies/{doorType}/{securityZone}/{policyVersion}/publication",
                                         "/api/access/management/v1/tenants/{tenantId}/door-policies/{doorType}/{securityZone}/{policyVersion}/revocation")
                                 .access(servicePermission("onecard.access.door-policy.manage", managementCallers));
+                    }
+                    if (snapshotManagementEnabled) {
+                        authorize.requestMatchers(HttpMethod.POST,
+                                        "/api/access/management/v1/tenants/{tenantId}/doors/{doorId}/access-snapshot")
+                                .access(servicePermission("onecard.access.snapshot.manage", snapshotManagers));
+                        authorize.requestMatchers(HttpMethod.GET,
+                                        "/api/access/management/v1/tenants/{tenantId}/access-snapshot-deliveries/{deliveryId}")
+                                .access(servicePermission("onecard.access.snapshot.manage", snapshotManagers));
                     }
                     if (auditQueryEnabled) {
                         authorize.requestMatchers(HttpMethod.GET,

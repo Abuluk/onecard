@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 public class AccessDeviceRegistryFeignConfiguration {
 
     private static final Pattern TENANT_PATH = Pattern.compile(
-            "^/([^/]+)/devices/[^/]+(?:/access-capability)?$");
+            "^/([^/]+)/devices/[^/]+(?:/access-capability|/access-snapshot-commands(?:/[0-9a-fA-F-]{36})?)?$");
 
     @Bean
     RequestInterceptor deviceRegistryAccessTokenInterceptor(OAuth2AuthorizedClientManager clientManager,

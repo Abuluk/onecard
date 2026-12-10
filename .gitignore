@@ -38,6 +38,7 @@ build/
 !.env.example
 node_modules/
 /artifacts/
+/data/
 /deploy/api-docs/site/
 
 ### Monitoring runtime data ###

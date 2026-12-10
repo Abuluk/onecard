@@ -15,6 +15,8 @@ public record AccessSecurityAuditEventVO(
         String subjectRef,
         Long snapshotVersion,
         String reasonCode,
+        String credentialRef,
+        Instant usedAt,
         Instant occurredAt,
         Instant receivedAt,
         String payloadHash,
@@ -23,7 +25,7 @@ public record AccessSecurityAuditEventVO(
     public static AccessSecurityAuditEventVO from(AccessSecurityAuditEvent event) {
         return new AccessSecurityAuditEventVO(event.eventId(), event.sourceId(), event.actorId(),
                 event.eventType().name(), event.outcome(), event.doorId(), event.scopeRef(), event.subjectRef(),
-                event.snapshotVersion(),
-                event.reasonCode(), event.occurredAt(), event.receivedAt(), event.payloadHash(), event.eventHash());
+                event.snapshotVersion(), event.reasonCode(), event.credentialRef(), event.usedAt(), event.occurredAt(),
+                event.receivedAt(), event.payloadHash(), event.eventHash());
     }
 }

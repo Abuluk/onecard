@@ -38,6 +38,7 @@ class AccessCredentialSnapshotServiceTest {
 
     @BeforeEach
     void clearSnapshotTables() {
+        jdbc.update("DELETE FROM access_snapshot_refresh_scope");
         jdbc.update("DELETE FROM access_credential_snapshot");
         jdbc.update("DELETE FROM access_credential_snapshot_scope");
     }

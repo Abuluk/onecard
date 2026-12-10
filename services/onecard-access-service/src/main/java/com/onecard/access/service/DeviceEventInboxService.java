@@ -30,7 +30,8 @@ public class DeviceEventInboxService {
     private static final int MAX_BODY_BYTES = 256 * 1024;
     private static final String AUDIT_HASH_DOMAIN = "onecard-access-audit-event-v1\n";
     private static final Set<String> ACCESS_AUDIT_FIELDS = Set.of("eventSchemaVersion", "eventId", "eventType",
-            "outcome", "doorId", "scopeRef", "actorRef", "subjectRef", "snapshotVersion", "reasonCode");
+            "outcome", "doorId", "scopeRef", "actorRef", "subjectRef", "snapshotVersion", "reasonCode",
+            "credentialRef", "usedAt");
 
     private final DeviceEventInboxMapper inboxMapper;
     private final AccessSecurityAuditEventService auditService;

@@ -8,6 +8,7 @@ import jakarta.validation.Validator;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
+import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -37,6 +38,20 @@ class DoorAccessAuditEventContractTest {
                 "SOURCE_REVOCATION");
 
         assertThat(validator.validate(revocation)).isEmpty();
+    }
+
+    @Test
+    void requiresCredentialReferenceAndUsedAtTogetherForASingleUsePassage() {
+        var missingUsedAt = new DoorAccessAuditEventDTO(1, UUID.randomUUID(),
+                DoorAccessAuditEventType.PASSAGE_DECISION, DoorAccessAuditOutcome.ACCEPTED, "door-1",
+                "north-campus", null, "person-ref", 3L, "GRANTED", "temporary-code-ref", null);
+        var validUse = new DoorAccessAuditEventDTO(1, UUID.randomUUID(),
+                DoorAccessAuditEventType.PASSAGE_DECISION, DoorAccessAuditOutcome.ACCEPTED, "door-1",
+                "north-campus", null, "person-ref", 3L, "GRANTED", "temporary-code-ref",
+                Instant.parse("2026-12-10T12:00:00Z"));
+
+        assertThat(validator.validate(missingUsedAt)).isNotEmpty();
+        assertThat(validator.validate(validUse)).isEmpty();
     }
 
     private static DoorAccessAuditEventDTO event(DoorAccessAuditEventType type, String subjectRef,

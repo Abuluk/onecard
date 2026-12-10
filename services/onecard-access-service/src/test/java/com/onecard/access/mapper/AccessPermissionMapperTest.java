@@ -25,7 +25,7 @@ class AccessPermissionMapperTest {
         SingleConnectionDataSource dataSource = dataSource("access_permission_revision");
         try {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(6);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(13);
 
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
             AccessPermissionSyncService service = service(jdbc);
@@ -113,7 +113,8 @@ class AccessPermissionMapperTest {
     private static AccessPermissionSyncService service(JdbcTemplate jdbc) {
         AccessSecurityAuditEventMapper auditMapper = new AccessSecurityAuditEventMapper(jdbc);
         AccessSecurityAuditEventService auditService = new AccessSecurityAuditEventService(auditMapper);
-        return new AccessPermissionSyncService(new AccessPermissionMapper(jdbc), auditService, JsonMapper.builder().build(),
+        return new AccessPermissionSyncService(new AccessPermissionMapper(jdbc), auditService,
+                new com.onecard.access.mapper.AccessSnapshotRefreshMapper(jdbc), JsonMapper.builder().build(),
                 Clock.fixed(Instant.parse("2026-12-08T12:00:00Z"), ZoneOffset.UTC));
     }
 

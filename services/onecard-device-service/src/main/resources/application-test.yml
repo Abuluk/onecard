@@ -25,6 +25,8 @@ onecard:
   device:
     registry:
       enabled: false
+    access-snapshot:
+      enabled: false
     internal:
       registry-read:
         enabled: false

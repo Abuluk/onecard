@@ -33,7 +33,8 @@ public class AccessSecurityAuditEventService {
         AccessSecurityAuditEvent auditEvent = new AccessSecurityAuditEvent(tenantId, event.eventId().toString(),
                 sourceId, event.actorRef() == null || event.actorRef().isBlank() ? sourceId : event.actorRef(),
                 AccessAuditEventType.valueOf(event.eventType().name()), event.outcome().name(), event.doorId(),
-                event.scopeRef(), event.subjectRef(), event.snapshotVersion(), event.reasonCode(),
+                event.scopeRef(), event.subjectRef(), event.snapshotVersion(), event.reasonCode(), event.credentialRef(),
+                event.usedAt() == null ? null : event.usedAt().truncatedTo(ChronoUnit.MICROS),
                 occurredAt.truncatedTo(ChronoUnit.MICROS), receivedAt.truncatedTo(ChronoUnit.MICROS), payloadHash,
                 eventHash);
         return mapper.append(auditEvent);
@@ -50,6 +51,7 @@ public class AccessSecurityAuditEventService {
                 + occurredAt.truncatedTo(ChronoUnit.MICROS) + "\n" + payloadHash);
         AccessSecurityAuditEvent event = new AccessSecurityAuditEvent(tenantId, eventId, sourceSystem, sourceSystem,
                 AccessAuditEventType.REVOCATION, "APPLIED", null, scopeRef, subjectRef, null, "SOURCE_REVOCATION",
+                null, null,
                 occurredAt.truncatedTo(ChronoUnit.MICROS), occurredAt.truncatedTo(ChronoUnit.MICROS), payloadHash,
                 eventHash);
         AccessSecurityAuditEventMapper.Acceptance acceptance = mapper.append(event);

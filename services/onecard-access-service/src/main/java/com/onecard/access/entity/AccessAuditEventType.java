@@ -5,5 +5,6 @@ public enum AccessAuditEventType {
     FIRE_RELEASE,
     SNAPSHOT_EXPIRY,
     CONSUMPTION_FREEZE,
-    PASSAGE_DECISION
+    PASSAGE_DECISION,
+    KEY_ROTATION
 }

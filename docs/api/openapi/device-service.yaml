@@ -1053,6 +1053,107 @@ paths:
       x-onecard-error-codes:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Controller capability read is not authorized., trigger: Internal registry-read feature is disabled, caller azp or scope is not allowed, or tenant claim differs from the path., retryable: false}
         - {code: NOT_FOUND, httpStatus: 404, meaning: No capability record exists for an active access controller., trigger: Device is unknown, inactive, not an ACCESS controller, or has no capability record., retryable: false}
+  /api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}/access-snapshot-commands:
+    post:
+      operationId: createAccessSnapshotCommandInternal
+      summary: Queue a signed access snapshot for a registered controller
+      description: Enabled only when onecard.device.registry.enabled=true and onecard.device.access-snapshot.enabled=true. Requires an allowlisted tenant-bound service token with scope onecard.device.access-snapshot.manage. The command is stored by the existing idempotent device command and delivery workflow. The controller verifies the snapshot signature and acknowledges its version and digest.
+      tags: [Device registry internal]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace owning the registered ACCESS controller and matching token tenant_id.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable controller identifier within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: access-controller-01
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Stable key derived from the access snapshot identity. Repeating identical content returns the original command.
+          schema: {type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}
+          example: access-snapshot-ae8772ae-ce60-490f-b1db-26c90220bcfd
+      requestBody:
+        required: true
+        description: Tenant-bound controller command envelope containing independently signed permission, credential, and consumption snapshots.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AccessSnapshotCommandCreateDTO'}
+            example: {snapshotId: ae8772ae-ce60-490f-b1db-26c90220bcfd, scopeRef: north-zone, snapshotVersion: 12, snapshotDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, expiresAt: '2026-11-29T12:10:00Z', signedSnapshot: {payload: {snapshotId: ae8772ae-ce60-490f-b1db-26c90220bcfd, tenantId: school-main, scopeRef: north-zone, version: 12}, digestAlgorithm: SHA-256, contentDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, keyId: dev-key-01, signatureAlgorithm: Ed25519, signature: dGVzdA}, signedCredentialSnapshot: {payload: {snapshotId: 09cb906c-90f9-4c73-9e3c-027c22b6c721, tenantId: school-main, scopeRef: north-zone, version: 5}, digestAlgorithm: SHA-256, contentDigest: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, keyId: dev-key-01, signatureAlgorithm: Ed25519, signature: dGVzdA}, signedConsumptionSnapshot: {payload: {snapshotId: bdf3ef5e-6d1a-4d31-9e49-a45a94aa76da, tenantId: school-main, scopeRef: north-zone, version: 2, offlineLimitMinor: 250000}, digestAlgorithm: SHA-256, contentDigest: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd, keyId: dev-key-01, signatureAlgorithm: Ed25519, signature: dGVzdA}}
+      responses:
+        '201':
+          description: Snapshot command was durably queued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessSnapshotCommandResult'}
+              example: {code: SUCCESS, message: success, data: {commandId: ae8772ae-ce60-490f-b1db-26c90220bcfd, tenantId: school-main, terminalId: access-controller-01, commandVersion: 12, status: PENDING, acknowledgementResult: null, payloadDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, acknowledgementDigest: null, deliveryAttempts: 0, expiresAt: '2026-11-29T12:10:00Z', updatedAt: '2026-11-29T12:00:00Z'}}
+        '200':
+          description: Identical idempotent retry returned the existing command.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessSnapshotCommandResult'}
+              example: {code: SUCCESS, message: success, data: {commandId: ae8772ae-ce60-490f-b1db-26c90220bcfd, tenantId: school-main, terminalId: access-controller-01, commandVersion: 12, status: PENDING, acknowledgementResult: null, payloadDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, acknowledgementDigest: null, deliveryAttempts: 0, expiresAt: '2026-11-29T12:10:00Z', updatedAt: '2026-11-29T12:00:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+      x-onecard-pagination: {applicable: false, description: Snapshot command creation returns one command.}
+      x-onecard-idempotency: {mode: required, header: Idempotency-Key, description: Same snapshot command key and content return the original durable command; different content returns 409.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Access snapshot caller is not authorized., trigger: Feature disabled, caller or scope is not allowed, or token tenant differs from the path., retryable: false}
+        - {code: DEVICE_STATE_CONFLICT, httpStatus: 409, meaning: Snapshot commands can be queued only for ACTIVE ACCESS devices., trigger: Device is inactive or is not an ACCESS device., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key was already used for different snapshot content., trigger: Same key is reused with another command body., retryable: false}
+  /api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}/access-snapshot-commands/{commandId}:
+    get:
+      operationId: getAccessSnapshotCommandInternal
+      summary: Read access snapshot delivery and controller acknowledgement state
+      description: Requires the access snapshot feature, an allowlisted tenant-bound service token, and scope onecard.device.access-snapshot.manage. Returns durable delivery state, acknowledgement result, and digest without exposing the signed snapshot payload.
+      tags: [Device registry internal]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace owning the controller and matching token tenant_id.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable controller identifier within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: access-controller-01
+        - name: commandId
+          in: path
+          required: true
+          description: Device command identifier returned when the snapshot was queued.
+          schema: {type: string, format: uuid}
+          example: ae8772ae-ce60-490f-b1db-26c90220bcfd
+      responses:
+        '200':
+          description: Durable snapshot command and acknowledgement state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessSnapshotCommandResult'}
+              example: {code: SUCCESS, message: success, data: {commandId: ae8772ae-ce60-490f-b1db-26c90220bcfd, tenantId: school-main, terminalId: access-controller-01, commandVersion: 12, status: ACKNOWLEDGED, acknowledgementResult: APPLIED, payloadDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, acknowledgementDigest: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb, acknowledgementPayload: {snapshotVersion: 12, snapshotDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, credentialSnapshotVersion: 5, credentialSnapshotDigest: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc, consumptionSnapshotVersion: 2, consumptionSnapshotDigest: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee}, deliveryAttempts: 1, expiresAt: '2026-11-29T12:10:00Z', updatedAt: '2026-11-29T12:00:03Z'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: A snapshot command lookup returns one command.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only command status lookup has no side effect.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Access snapshot status read is not authorized., trigger: Feature disabled, caller or scope is not allowed, or token tenant differs from the path., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: Access snapshot command does not exist for the controller., trigger: No command with the identifier and command type is registered for the tenant and terminal., retryable: false}
   /api/device/v1/tenants/{tenantId}/devices/{terminalId}/activation:
     post:
       operationId: activateDeviceProofOfPossession
@@ -1711,11 +1812,11 @@ components:
       type: object
       additionalProperties: false
       required: [eventSchemaVersion, eventId, eventType, outcome]
-      description: 'ACCESS payload for normalized, tenant-scoped audit events. The schema has no dedicated name, card number, identity document, or biometric fields. Every event must identify a doorId or scopeRef. REVOCATION, CONSUMPTION_FREEZE, and PASSAGE_DECISION require subjectRef. SNAPSHOT_EXPIRY requires snapshotVersion. Producers remain responsible for ensuring actorRef and subjectRef contain approved minimized references.'
+      description: 'ACCESS payload for normalized, tenant-scoped audit events. The schema has no dedicated name, card number, identity document, or biometric fields. Every event must identify a doorId or scopeRef. REVOCATION, CONSUMPTION_FREEZE, and PASSAGE_DECISION require subjectRef. SNAPSHOT_EXPIRY requires snapshotVersion. KEY_ROTATION records signing-key lifecycle changes. A passage that atomically consumes a temporary credential includes credentialRef and usedAt. Producers remain responsible for ensuring actorRef and subjectRef contain approved minimized references.'
       properties:
         eventSchemaVersion: {type: integer, const: 1, description: Version of the normalized access audit payload.}
         eventId: {type: string, format: uuid, description: 'Stable business audit event ID, unchanged across retries.'}
-        eventType: {type: string, enum: [REVOCATION, FIRE_RELEASE, SNAPSHOT_EXPIRY, CONSUMPTION_FREEZE, PASSAGE_DECISION], description: Normalized audit event category.}
+        eventType: {type: string, enum: [REVOCATION, FIRE_RELEASE, SNAPSHOT_EXPIRY, CONSUMPTION_FREEZE, PASSAGE_DECISION, KEY_ROTATION], description: Normalized audit event category including key lifecycle changes.}
         outcome: {type: string, enum: [ACCEPTED, REJECTED, APPLIED, FAILED, UNKNOWN], description: Normalized outcome of the event category.}
         doorId: {type: [string, 'null'], maxLength: 128, description: Stable physical door identifier when the event is door-specific.}
         scopeRef: {type: [string, 'null'], maxLength: 128, description: Policy scope reference for source permission revocations or other scope-level events.}
@@ -1723,6 +1824,8 @@ components:
         subjectRef: {type: [string, 'null'], maxLength: 128, description: Person or credential reference whose minimization must be confirmed by the event producer.}
         snapshotVersion: {type: [integer, 'null'], minimum: 1, description: Required for SNAPSHOT_EXPIRY.}
         reasonCode: {type: [string, 'null'], maxLength: 64, description: Normalized reason code.}
+        credentialRef: {type: [string, 'null'], maxLength: 128, description: Minimized credential reference included when a single-use credential is consumed.}
+        usedAt: {type: [string, 'null'], format: date-time, description: Controller-recorded timestamp when a single-use credential is atomically consumed.}
     DeviceDebitResultVO:
       type: object
       description: Standard response containing the durable transaction debit state.
@@ -2075,6 +2178,42 @@ components:
         code: {type: string, description: Result code; SUCCESS indicates the requested registry operation completed.}
         message: {type: string, description: Human-readable result message without internal details.}
         data: {$ref: '#/components/schemas/DeviceRegistryVO', description: Device registry result data.}
+    AccessSnapshotCommandCreateDTO:
+      type: object
+      additionalProperties: false
+      required: [snapshotId, scopeRef, snapshotVersion, snapshotDigest, expiresAt, signedSnapshot]
+      properties:
+        snapshotId: {type: string, format: uuid, description: Stable access snapshot identifier.}
+        scopeRef: {type: string, minLength: 1, maxLength: 128, description: Access snapshot scope.}
+        snapshotVersion: {type: integer, format: int64, minimum: 1, description: Monotonic version within the tenant and scope.}
+        snapshotDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 digest of the signed snapshot content.}
+        expiresAt: {type: string, format: date-time, description: Command expiration time.}
+        signedSnapshot: {type: object, description: Signed Access permission snapshot envelope.}
+        signedCredentialSnapshot: {type: [object, 'null'], description: Optional independently signed credential lifecycle snapshot included in the same atomic controller apply command.}
+        signedConsumptionSnapshot: {type: [object, 'null'], description: Optional independently signed consumption authorization snapshot with its own version and expiration.}
+    AccessSnapshotCommandVO:
+      type: object
+      required: [commandId, tenantId, terminalId, commandVersion, status, payloadDigest, deliveryAttempts, expiresAt, updatedAt]
+      properties:
+        commandId: {type: string, format: uuid, description: Durable device command identifier.}
+        tenantId: {type: string, description: Tenant namespace owning the controller.}
+        terminalId: {type: string, description: Registered controller identifier.}
+        commandVersion: {type: integer, format: int64, minimum: 1, description: Monotonic device command version.}
+        status: {type: string, enum: [PENDING, DISPATCHING, DELIVERED, AWAITING_ACK, ACKNOWLEDGED, RETRY_WAIT, CANCELLED, EXPIRED, FAILED, DEAD_LETTERED], description: Durable command delivery state.}
+        acknowledgementResult: {type: [string, 'null'], enum: [APPLIED, REJECTED, UNSUPPORTED, EXPIRED, null], description: Controller apply result when acknowledged.}
+        payloadDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 digest of the canonical signed snapshot command payload.}
+        acknowledgementDigest: {type: [string, 'null'], pattern: '^[a-f0-9]{64}$', description: Digest of the controller acknowledgement result.}
+        acknowledgementPayload: {type: [object, 'null'], description: Bounded controller apply result without credentials or personal data.}
+        deliveryAttempts: {type: integer, minimum: 0, description: Number of durable delivery attempts.}
+        expiresAt: {type: string, format: date-time, description: Command expiration time.}
+        updatedAt: {type: string, format: date-time, description: Last durable command state update time.}
+    AccessSnapshotCommandResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the snapshot command state was returned.}
+        message: {type: string, description: Safe human-readable result message.}
+        data: {$ref: '#/components/schemas/AccessSnapshotCommandVO', description: Delivery status without signed snapshot payload.}
     ControllerAccessCapabilityDTO:
       type: object
       required: [supportedPowerLossModes, supportedFireInterfaces, osdpSecureChannelSupported, osdpSecureChannelEnforced, controllerLinkProtectionVerified, firmwareAttested, firmwareConsistentAcrossMasterSlave, deviceWhiteListed, nationalCryptoCredentialChainVerified, verified]

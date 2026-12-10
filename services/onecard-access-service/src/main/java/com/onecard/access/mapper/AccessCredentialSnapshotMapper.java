@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
 
 @Repository
 public class AccessCredentialSnapshotMapper {
@@ -43,5 +44,12 @@ public class AccessCredentialSnapshotMapper {
                 Timestamp.from(payload.issuedAt()), Timestamp.from(payload.expiresAt()), signedSnapshot.contentDigest(),
                 signedSnapshot.keyId(), signedSnapshot.signatureAlgorithm(), payloadJson, Timestamp.from(storedAt),
                 Timestamp.from(storedAt));
+    }
+
+    public String findLatestPayloadJson(String tenantId, String scopeRef) {
+        List<String> payloads = jdbc.query("SELECT payload_json FROM access_credential_snapshot "
+                        + "WHERE tenant_id = ? AND scope_ref = ? ORDER BY version DESC LIMIT 1",
+                (resultSet, rowNumber) -> resultSet.getString("payload_json"), tenantId, scopeRef);
+        return payloads.isEmpty() ? null : payloads.getFirst();
     }
 }

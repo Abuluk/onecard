@@ -3,6 +3,9 @@ package com.onecard.access;
 import com.onecard.access.entity.DoorAsset;
 import com.onecard.access.entity.DoorPolicy;
 import com.onecard.access.entity.DoorType;
+import com.onecard.access.entity.AccessSnapshotDelivery;
+import com.onecard.access.entity.AccessSnapshotDeliveryStatus;
+import com.onecard.access.service.AccessSnapshotDeliveryService;
 import com.onecard.access.service.DoorPolicyService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,7 +19,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
+import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentCaptor.forClass;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -27,9 +33,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "onecard.access.door-policy.management.enabled=true",
+        "onecard.access.snapshot.management.enabled=true",
         "onecard.security.issuer-uri=http://issuer.test/realms/access-test",
         "onecard.security.audience=onecard-access-service",
         "onecard.security.callers.door-policy-manage=phase7-door-admin",
+        "onecard.security.callers.access-snapshot-manage=phase7-snapshot-admin",
         "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:1/jwks"
 })
 @AutoConfigureMockMvc
@@ -46,6 +54,9 @@ class DoorPolicyManagementApiTest {
 
     @MockitoBean
     private DoorPolicyService service;
+
+    @MockitoBean
+    private AccessSnapshotDeliveryService snapshotDeliveryService;
 
     @Test
     void doorAssetWriteRequiresAllowedCallerScopeAndMatchingTenant() throws Exception {
@@ -78,6 +89,39 @@ class DoorPolicyManagementApiTest {
                 .andExpect(jsonPath("$.data.status").value("DRAFT"));
 
         verify(service).saveDoorAsset(any(DoorAsset.class), org.mockito.ArgumentMatchers.eq("phase7-door-admin"));
+    }
+
+    @Test
+    void doorAssetWritePersistsControllerAndCapacityInventoryFields() throws Exception {
+        when(service.saveDoorAsset(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
+        String body = "{\"deviceId\":\"controller-1\",\"doorType\":\"EGRESS_ROUTE\","
+                + "\"status\":\"DRAFT\",\"controllerModel\":\"dev-controller-v1\","
+                + "\"firmwareVersion\":\"1.2.3\",\"protocol\":\"dev-access-v1\","
+                + "\"commMethod\":\"TLS_TCP\",\"readerProtocol\":\"OSDP_SC\","
+                + "\"localCapacity\":1200,\"offlineEventCapacity\":8000,"
+                + "\"offlineCacheTtlSeconds\":10,\"lockType\":\"POWER_FAILS_OPEN\","
+                + "\"fireInterface\":\"DRY_CONTACT\",\"antiPassback\":true,\"interlock\":false,"
+                + "\"highSecurity\":false,\"nationalCryptoCredentialRequired\":false,"
+                + "\"upsBackupSeconds\":null,\"upsBackupTestPassed\":null,"
+                + "\"approvalEvidenceReference\":null}";
+
+        mockMvc.perform(put("/api/access/management/v1/tenants/school-a/doors/door-1?securityZone=north-zone")
+                        .header("Authorization", bearer("allowed"))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.controllerModel").value("dev-controller-v1"))
+                .andExpect(jsonPath("$.data.firmwareVersion").value("1.2.3"))
+                .andExpect(jsonPath("$.data.protocol").value("dev-access-v1"))
+                .andExpect(jsonPath("$.data.commMethod").value("TLS_TCP"))
+                .andExpect(jsonPath("$.data.readerProtocol").value("OSDP_SC"))
+                .andExpect(jsonPath("$.data.localCapacity").value(1200))
+                .andExpect(jsonPath("$.data.offlineEventCapacity").value(8000))
+                .andExpect(jsonPath("$.data.offlineCacheTtlSeconds").value(10));
+
+        var assetCaptor = forClass(DoorAsset.class);
+        verify(service).saveDoorAsset(assetCaptor.capture(), org.mockito.ArgumentMatchers.eq("phase7-door-admin"));
+        assertThat(assetCaptor.getValue().localCapacity()).isEqualTo(1200);
+        assertThat(assetCaptor.getValue().offlineEventCapacity()).isEqualTo(8000);
     }
 
     @Test
@@ -115,6 +159,37 @@ class DoorPolicyManagementApiTest {
                 .andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT"));
     }
 
+    @Test
+    void snapshotDeliveryRequiresItsOwnScopeCallerAndMatchingTenant() throws Exception {
+        Instant now = Instant.now();
+        UUID deliveryId = UUID.randomUUID();
+        AccessSnapshotDelivery delivery = new AccessSnapshotDelivery(deliveryId, "school-a", "snapshot-key-0001",
+                "a".repeat(64), "door-1", "controller-1", "north-zone", UUID.randomUUID(), 1,
+                "b".repeat(64), "{}", now.plusSeconds(60), AccessSnapshotDeliveryStatus.PENDING,
+                null, null, 0, now, null, now, now);
+        when(snapshotDeliveryService.queueForDoor(any(), any(), any(), any())).thenReturn(delivery);
+
+        String queuePath = "/api/access/management/v1/tenants/school-a/doors/door-1/access-snapshot";
+        mockMvc.perform(post(queuePath).header("Authorization", bearer("allowed"))
+                        .header("Idempotency-Key", "snapshot-key-0001"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(queuePath).header("Authorization", bearer("snapshot-wrong-caller"))
+                        .header("Idempotency-Key", "snapshot-key-0001"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(queuePath).header("Authorization", bearer("snapshot-wrong-tenant"))
+                        .header("Idempotency-Key", "snapshot-key-0001"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(queuePath).header("Authorization", bearer("snapshot-allowed"))
+                        .header("Idempotency-Key", "snapshot-key-0001"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.deliveryId").value(deliveryId.toString()))
+                .andExpect(jsonPath("$.data.status").value("PENDING"));
+
+        verify(snapshotDeliveryService).queueForDoor(org.mockito.ArgumentMatchers.eq("school-a"),
+                org.mockito.ArgumentMatchers.eq("door-1"), org.mockito.ArgumentMatchers.eq("snapshot-key-0001"),
+                org.mockito.ArgumentMatchers.eq("phase7-snapshot-admin"));
+    }
+
     private String bearer(String token) {
         when(accessJwtDecoder.decode(token)).thenReturn(jwt(token));
         return "Bearer " + token;
@@ -122,12 +197,20 @@ class DoorPolicyManagementApiTest {
 
     private static Jwt jwt(String token) {
         String azp = switch (token) {
+            case "snapshot-allowed", "snapshot-wrong-tenant" -> "phase7-snapshot-admin";
+            case "snapshot-wrong-caller" -> "unlisted-client";
             case "allowed" -> "phase7-door-admin";
             case "wrong-client" -> "some-other-service";
             default -> "phase7-door-admin";
         };
-        String scope = "wrong-scope".equals(token) ? "onecard.access.other" : SCOPE;
-        String tenant = "wrong-tenant".equals(token) ? "school-b" : "school-a";
+        String scope = switch (token) {
+            case "snapshot-allowed", "snapshot-wrong-caller", "snapshot-wrong-tenant" ->
+                    "onecard.access.snapshot.manage";
+            case "wrong-scope" -> "onecard.access.other";
+            default -> SCOPE;
+        };
+        String tenant = "wrong-tenant".equals(token) || "snapshot-wrong-tenant".equals(token)
+                ? "school-b" : "school-a";
         Instant issuedAt = Instant.now();
         return Jwt.withTokenValue(token).header("alg", "none").subject(azp).claim("azp", azp)
                 .claim("tenant_id", tenant).claim("scope", scope)

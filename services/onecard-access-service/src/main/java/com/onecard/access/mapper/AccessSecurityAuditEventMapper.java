@@ -24,10 +24,12 @@ public class AccessSecurityAuditEventMapper {
         try {
             jdbc.update("INSERT INTO access_security_audit_event (tenant_id, event_id, source_id, actor_id, "
                             + "event_type, outcome, door_id, scope_ref, subject_ref, snapshot_version, reason_code, "
-                            + "occurred_at, received_at, payload_hash, event_hash) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            + "credential_ref, used_at, occurred_at, received_at, payload_hash, event_hash) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     event.tenantId(), event.eventId(), event.sourceId(), event.actorId(), event.eventType().name(),
-                    event.outcome(), event.doorId(), event.scopeRef(), event.subjectRef(), event.snapshotVersion(), event.reasonCode(),
+                    event.outcome(), event.doorId(), event.scopeRef(), event.subjectRef(), event.snapshotVersion(),
+                    event.reasonCode(), event.credentialRef(), event.usedAt() == null ? null
+                            : Timestamp.from(event.usedAt()),
                     Timestamp.from(event.occurredAt()), Timestamp.from(event.receivedAt()), event.payloadHash(),
                     event.eventHash());
             return Acceptance.ACCEPTED;
@@ -51,8 +53,9 @@ public class AccessSecurityAuditEventMapper {
         List<Object> parameters = new ArrayList<>(filter.parameters());
         parameters.add(query.size());
         parameters.add(offset);
-        return jdbc.query("SELECT tenant_id, event_id, source_id, actor_id, event_type, outcome, door_id, scope_ref, subject_ref, "
-                        + "snapshot_version, reason_code, occurred_at, received_at, payload_hash, event_hash "
+        return jdbc.query("SELECT tenant_id, event_id, source_id, actor_id, event_type, outcome, door_id, scope_ref, "
+                        + "subject_ref, snapshot_version, reason_code, credential_ref, used_at, occurred_at, "
+                        + "received_at, payload_hash, event_hash "
                         + "FROM access_security_audit_event" + filter.where()
                         + " ORDER BY occurred_at, event_id LIMIT ? OFFSET ?",
                 (resultSet, rowNumber) -> new AccessSecurityAuditEvent(resultSet.getString("tenant_id"),
@@ -62,6 +65,8 @@ public class AccessSecurityAuditEventMapper {
                         resultSet.getString("outcome"), resultSet.getString("door_id"),
                         resultSet.getString("scope_ref"), resultSet.getString("subject_ref"),
                         resultSet.getObject("snapshot_version", Long.class), resultSet.getString("reason_code"),
+                        resultSet.getString("credential_ref"), resultSet.getTimestamp("used_at") == null ? null
+                                : resultSet.getTimestamp("used_at").toInstant(),
                         resultSet.getTimestamp("occurred_at").toInstant(),
                         resultSet.getTimestamp("received_at").toInstant(), resultSet.getString("payload_hash"),
                         resultSet.getString("event_hash")), parameters.toArray());

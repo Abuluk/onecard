@@ -49,6 +49,7 @@ onecard:
     callers:
       registry-manage: ${DEVICE_REGISTRY_MANAGE_CLIENTS:}
       capability-manage: ${DEVICE_CAPABILITY_MANAGE_CLIENTS:}
+      access-snapshot-manage: ${DEVICE_ACCESS_SNAPSHOT_MANAGE_CLIENTS:}
       registry-read: ${DEVICE_REGISTRY_READ_CLIENTS:}
   device:
     registry:
@@ -59,6 +60,8 @@ onecard:
         enabled: ${ONECARD_DEVICE_INTERNAL_REGISTRY_READ_ENABLED:false}
     access-capability:
       management-enabled: ${ONECARD_DEVICE_ACCESS_CAPABILITY_MANAGEMENT_ENABLED:false}
+    access-snapshot:
+      enabled: ${ONECARD_DEVICE_ACCESS_SNAPSHOT_ENABLED:false}
 management:
   health:
     db:

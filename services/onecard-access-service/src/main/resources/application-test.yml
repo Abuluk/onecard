@@ -11,7 +11,9 @@ spring:
             client-id: onecard-access-test
             client-secret: test-secret
             authorization-grant-type: client_credentials
-            scope: onecard.device.registry.read
+            scope:
+              - onecard.device.registry.read
+              - onecard.device.access-snapshot.manage
         provider:
           test-issuer:
             token-uri: http://localhost/token
@@ -38,3 +40,18 @@ onecard:
   security:
     issuer-uri: http://issuer.test/realms/access-test
     audience: onecard-access-service
+    callers:
+      access-snapshot-manage: phase7-snapshot-admin
+  access:
+    snapshot:
+      management:
+        enabled: false
+      delivery:
+        enabled: false
+      signing:
+        key-id: phase7-test-ephemeral
+        signature-algorithm: Ed25519
+        private-key-pkcs8-base64:
+        public-key-x509-base64:
+        key-store-path:
+        allow-ephemeral-key: true

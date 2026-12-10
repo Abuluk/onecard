@@ -64,11 +64,7 @@ public final class DoorPolicyPublicationValidator {
     }
 
     private static boolean hasCompleteAsset(DoorAsset asset) {
-        return asset != null && hasText(asset.tenantId()) && hasText(asset.doorId()) && hasText(asset.deviceId())
-                && asset.doorType() != null && hasText(asset.securityZone()) && asset.status() != null
-                && asset.lockType() != null
-                && asset.fireInterface() != null && asset.antiPassback() != null && asset.interlock() != null
-                && asset.highSecurity() != null && asset.nationalCryptoCredentialRequired() != null;
+        return asset != null && asset.hasCompleteInventory();
     }
 
     private static void validatePolicyScope(DoorAsset asset, DoorPolicy policy, List<Violation> violations) {
@@ -191,6 +187,10 @@ public final class DoorPolicyPublicationValidator {
                 && offline.cacheTtlSeconds() > offline.revocationSlaSeconds()) {
             violations.add(Violation.OFFLINE_CACHE_EXCEEDS_REVOCATION_TARGET);
         }
+        if (positive(offline.cacheTtlSeconds()) && asset.offlineCacheTtlSeconds() != null
+                && offline.cacheTtlSeconds() > asset.offlineCacheTtlSeconds()) {
+            violations.add(Violation.OFFLINE_CACHE_EXCEEDS_ASSET_LIMIT);
+        }
         if (positive(offline.cacheTtlSeconds()) && positive(offline.maximumOfflineWindowSeconds())
                 && offline.cacheTtlSeconds() > offline.maximumOfflineWindowSeconds()) {
             violations.add(Violation.OFFLINE_CACHE_EXCEEDS_MAXIMUM_WINDOW);
@@ -281,6 +281,17 @@ public final class DoorPolicyPublicationValidator {
         }
         if (!asset.tenantId().equals(capability.tenantId()) || !asset.deviceId().equals(capability.deviceId())) {
             violations.add(Violation.CONTROLLER_IDENTITY_MISMATCH);
+        }
+        if (!Objects.equals(asset.controllerModel(), capability.controllerModel())
+                || !Objects.equals(asset.firmwareVersion(), capability.firmwareVersion())
+                || !Objects.equals(asset.protocol(), capability.protocol())
+                || !Objects.equals(asset.commMethod(), capability.commMethod())
+                || !Objects.equals(asset.readerProtocol(), capability.readerProtocol())
+                || !Objects.equals(asset.localCapacity(), capability.localCapacity())
+                || !Objects.equals(asset.offlineEventCapacity(), capability.offlineEventCapacity())
+                || (capability.maxOfflineCacheTtlSeconds() != null
+                        && capability.maxOfflineCacheTtlSeconds() < asset.offlineCacheTtlSeconds())) {
+            violations.add(Violation.CONTROLLER_ASSET_MISMATCH);
         }
         if (asset.status() != DoorAsset.AssetStatus.APPROVED
                 || !hasText(asset.approvalEvidenceReference())) {
@@ -433,8 +444,10 @@ public final class DoorPolicyPublicationValidator {
         LOCK_MODE_UNSUPPORTED,
         FIRE_INTERFACE_UNSUPPORTED,
         OFFLINE_CACHE_EXCEEDS_CONTROLLER_LIMIT,
+        OFFLINE_CACHE_EXCEEDS_ASSET_LIMIT,
         LOCAL_CACHE_EXCEEDS_CONTROLLER_CAPACITY,
         CONTROLLER_EVIDENCE_INCOMPLETE,
+        CONTROLLER_ASSET_MISMATCH,
         OFFLINE_EVENT_CAPACITY_INSUFFICIENT
     }
 }

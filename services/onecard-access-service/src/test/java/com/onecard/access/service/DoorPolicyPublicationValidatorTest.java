@@ -220,7 +220,8 @@ class DoorPolicyPublicationValidatorTest {
         DoorAsset asset = new DoorAsset("school-a", "door-1", "controller-1", DoorType.STORAGE, "storage-zone",
                 DoorAsset.AssetStatus.APPROVED, DoorAsset.LockType.POWER_FAILS_SECURE,
                 DoorAsset.FireInterface.FIRE_SIGNAL_INPUT, true, false, false, false, 60L, true,
-                "door-approval-evidence");
+                "door-approval-evidence", "controller-model", "firmware-version", "HTTPS_JSON", "IP", "OSDP",
+                150, 1000, 60L);
         DoorPolicy.OfflineSettings offlineSettings = new DoorPolicy.OfflineSettings(
                 DoorPolicy.NetworkMode.LOCAL_CACHE, 10, 20L, 60L, 180L, 20, null, null,
                 List.of(DoorPolicy.RecoveryStep.SYNCHRONIZE_CLOCK,
@@ -234,6 +235,34 @@ class DoorPolicyPublicationValidatorTest {
         var violations = validator.validateForPublication(asset, policy, verifiedCapability());
 
         assertThat(violations).isEmpty();
+    }
+
+    @Test
+    void blocksLocalCacheTtlAboveTheDoorAssetLimit() {
+        DoorAsset completeAsset = asset(DoorType.STORAGE, "storage-zone", DoorAsset.LockType.POWER_FAILS_OPEN,
+                DoorAsset.FireInterface.DRY_CONTACT, false);
+        DoorAsset assetWithShorterLimit = new DoorAsset(completeAsset.tenantId(), completeAsset.doorId(),
+                completeAsset.deviceId(), completeAsset.doorType(), completeAsset.securityZone(),
+                completeAsset.status(), completeAsset.lockType(), completeAsset.fireInterface(),
+                completeAsset.antiPassback(), completeAsset.interlock(), completeAsset.highSecurity(),
+                completeAsset.nationalCryptoCredentialRequired(), completeAsset.upsBackupSeconds(),
+                completeAsset.upsBackupTestPassed(), completeAsset.approvalEvidenceReference(),
+                completeAsset.controllerModel(), completeAsset.firmwareVersion(), completeAsset.protocol(),
+                completeAsset.commMethod(), completeAsset.readerProtocol(), completeAsset.localCapacity(),
+                completeAsset.offlineEventCapacity(), 10L);
+        DoorPolicy.OfflineSettings offlineSettings = new DoorPolicy.OfflineSettings(
+                DoorPolicy.NetworkMode.LOCAL_CACHE, 10, 20L, 60L, 180L, 20, null, null,
+                List.of(DoorPolicy.RecoveryStep.SYNCHRONIZE_CLOCK,
+                        DoorPolicy.RecoveryStep.APPLY_ACCESS_SNAPSHOT,
+                        DoorPolicy.RecoveryStep.APPLY_CREDENTIAL_SNAPSHOT,
+                        DoorPolicy.RecoveryStep.APPLY_CONSUMPTION_SNAPSHOT,
+                        DoorPolicy.RecoveryStep.UPLOAD_EVENTS), true, null);
+        DoorPolicy policy = policy(DoorType.STORAGE, "storage-zone", approvedFireReview(
+                DoorPolicy.FireAction.RELEASE, DoorPolicy.PowerLossBehavior.FAIL_OPEN), offlineSettings);
+
+        var violations = validator.validateForPublication(assetWithShorterLimit, policy, verifiedCapability());
+
+        assertThat(violations).contains(DoorPolicyPublicationValidator.Violation.OFFLINE_CACHE_EXCEEDS_ASSET_LIMIT);
     }
 
     @Test
@@ -308,7 +337,8 @@ class DoorPolicyPublicationValidatorTest {
             DoorAsset.FireInterface fireInterface, boolean highSecurity) {
         return new DoorAsset("school-a", "door-1", "controller-1", doorType, securityZone,
                 DoorAsset.AssetStatus.APPROVED, lockType, fireInterface, true, false, highSecurity, false,
-                highSecurity ? 60L : null, highSecurity, "door-approval-evidence");
+                highSecurity ? 60L : null, highSecurity, "door-approval-evidence", "controller-model",
+                "firmware-version", "HTTPS_JSON", "IP", "OSDP", 150, 1000, 60L);
     }
 
     private static DoorPolicy policy(DoorType doorType, String securityZone, DoorPolicy.FireReview fireReview,

@@ -44,7 +44,8 @@ class DoorPolicyServiceTest {
                     new DoorAsset("school-a", "door-1", "controller-1", DoorType.EGRESS_ROUTE, "north-zone",
                             DoorAsset.AssetStatus.APPROVED, DoorAsset.LockType.POWER_FAILS_OPEN,
                             DoorAsset.FireInterface.DRY_CONTACT, false, true, false, false, null, false,
-                            "approved-door-asset-evidence"), "security-admin"));
+                            "approved-door-asset-evidence", "controller-model", "firmware-v1", "HTTPS_JSON", "IP",
+                            "OSDP", 150, 1000, 60L), "security-admin"));
             DoorPolicy draft = context.transactions().execute(transaction -> context.service().saveDraft(
                     egressDraft(), "policy-draft-success", "security-admin"));
 
@@ -54,6 +55,11 @@ class DoorPolicyServiceTest {
                     DoorType.EGRESS_ROUTE, "north-zone", draft.policyVersion(), "security-admin"));
 
             assertThat(published.status()).isEqualTo(DoorPolicy.PolicyStatus.PUBLISHED);
+            assertThat(context.jdbc().queryForObject("SELECT controller_model FROM access_door_asset "
+                    + "WHERE tenant_id = 'school-a' AND door_id = 'door-1'", String.class))
+                    .isEqualTo("controller-model");
+            assertThat(context.jdbc().queryForObject("SELECT offline_event_capacity FROM access_door_asset "
+                    + "WHERE tenant_id = 'school-a' AND door_id = 'door-1'", Integer.class)).isEqualTo(1000);
             assertThat(context.jdbc().queryForObject("SELECT policy_status FROM access_door_policy "
                     + "WHERE tenant_id = 'school-a' AND door_type = 'EGRESS_ROUTE' AND security_zone = 'north-zone'",
                     String.class)).isEqualTo("REVOKED");
@@ -156,14 +162,15 @@ class DoorPolicyServiceTest {
                 "jdbc:h2:mem:" + databaseName + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "", true);
         int migrations = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
                 .load().migrate().migrationsExecuted;
-        assertThat(migrations).isEqualTo(6);
+        assertThat(migrations).isEqualTo(13);
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         AccessDoorPolicyMapper mapper = new AccessDoorPolicyMapper(jdbc, JsonMapper.builder().build());
         ControllerCapabilityProvider capabilityProvider = (tenantId, deviceId) ->
                 "school-a".equals(tenantId) && "controller-1".equals(deviceId)
                         ? java.util.Optional.of(capability) : java.util.Optional.empty();
-        DoorPolicyService service = new DoorPolicyService(mapper, new DoorPolicyPublicationValidator(), capabilityProvider,
-                JsonMapper.builder().build(), Clock.fixed(NOW, ZoneOffset.UTC));
+        DoorPolicyService service = new DoorPolicyService(mapper, new com.onecard.access.mapper.AccessSnapshotRefreshMapper(jdbc),
+                new DoorPolicyPublicationValidator(), capabilityProvider, JsonMapper.builder().build(),
+                Clock.fixed(NOW, ZoneOffset.UTC));
         return new TestContext(dataSource, jdbc, service,
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)));
     }
@@ -172,7 +179,8 @@ class DoorPolicyServiceTest {
         return new DoorAsset("school-a", "door-1", "controller-1", DoorType.EGRESS_ROUTE, "north-zone",
                 DoorAsset.AssetStatus.APPROVED, DoorAsset.LockType.POWER_FAILS_OPEN,
                 DoorAsset.FireInterface.DRY_CONTACT, false, false, false, false, null, false,
-                "approved-door-asset-evidence");
+                "approved-door-asset-evidence", "controller-model", "firmware-v1", "HTTPS_JSON", "IP",
+                "OSDP", 150, 1000, 60L);
     }
 
     private static DoorPolicy egressDraft() {

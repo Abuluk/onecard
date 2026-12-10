@@ -10,7 +10,9 @@ spring:
             client-id: ${ACCESS_DEVICE_CLIENT_ID}
             client-secret: ${ACCESS_DEVICE_CLIENT_SECRET}
             authorization-grant-type: client_credentials
-            scope: onecard.device.registry.read
+            scope:
+              - onecard.device.registry.read
+              - onecard.device.access-snapshot.manage
         provider:
           service-identity:
             token-uri: ${ACCESS_OIDC_TOKEN_URI}
@@ -24,6 +26,7 @@ onecard:
     callers:
       door-policy-manage: ${ACCESS_DOOR_POLICY_MANAGE_CLIENTS:}
       access-audit-read: ${ACCESS_AUDIT_READ_CLIENTS:}
+      access-snapshot-manage: ${ACCESS_SNAPSHOT_MANAGE_CLIENTS:}
   access:
     door-policy:
       management:
@@ -31,3 +34,16 @@ onecard:
     audit:
       query:
         enabled: ${ACCESS_AUDIT_QUERY_ENABLED:false}
+    snapshot:
+      management:
+        enabled: ${ACCESS_SNAPSHOT_MANAGEMENT_ENABLED:false}
+      delivery:
+        enabled: ${ACCESS_SNAPSHOT_DELIVERY_ENABLED:false}
+        poll-delay-ms: ${ACCESS_SNAPSHOT_DELIVERY_POLL_DELAY_MS:5000}
+      signing:
+        key-id: ${ACCESS_SNAPSHOT_KEY_ID:}
+        signature-algorithm: ${ACCESS_SNAPSHOT_SIGNATURE_ALGORITHM:Ed25519}
+        private-key-pkcs8-base64: ${ACCESS_SNAPSHOT_PRIVATE_KEY_PKCS8_BASE64:}
+        public-key-x509-base64: ${ACCESS_SNAPSHOT_PUBLIC_KEY_X509_BASE64:}
+        key-store-path:
+        allow-ephemeral-key: false

@@ -4,6 +4,7 @@ import com.onecard.access.api.dto.AccessCredentialSnapshotEntryDTO;
 import com.onecard.access.api.dto.AccessCredentialSnapshotPayloadDTO;
 import com.onecard.access.api.dto.SignedAccessCredentialSnapshotVO;
 import com.onecard.access.mapper.AccessCredentialSnapshotMapper;
+import com.onecard.access.mapper.AccessSnapshotRefreshMapper;
 import jakarta.validation.Validator;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,14 +21,17 @@ import java.util.UUID;
 public class AccessCredentialSnapshotService {
 
     private final AccessCredentialSnapshotMapper mapper;
+    private final AccessSnapshotRefreshMapper refreshMapper;
     private final AccessSnapshotCryptography cryptography;
     private final JsonMapper jsonMapper;
     private final Validator validator;
     private final Clock clock;
 
     public AccessCredentialSnapshotService(AccessCredentialSnapshotMapper mapper,
+            AccessSnapshotRefreshMapper refreshMapper,
             AccessSnapshotCryptography cryptography, JsonMapper jsonMapper, Validator validator, Clock clock) {
         this.mapper = mapper;
+        this.refreshMapper = refreshMapper;
         this.cryptography = cryptography;
         this.jsonMapper = jsonMapper;
         this.validator = validator;
@@ -56,6 +60,7 @@ public class AccessCredentialSnapshotService {
         try {
             String payloadJson = jsonMapper.writeValueAsString(signedSnapshot);
             mapper.insert(signedSnapshot, payloadJson, clock.instant().truncatedTo(ChronoUnit.MICROS));
+            refreshMapper.requestRefresh(tenantId, scopeRef, clock.instant().truncatedTo(ChronoUnit.MICROS));
         } catch (Exception exception) {
             throw new IllegalStateException("Signed credential snapshot could not be stored", exception);
         }

@@ -5,6 +5,7 @@ import com.onecard.access.entity.DoorPolicy;
 import com.onecard.access.entity.DoorPolicyAuditEvent;
 import com.onecard.access.entity.DoorType;
 import com.onecard.access.mapper.AccessDoorPolicyMapper;
+import com.onecard.access.mapper.AccessSnapshotRefreshMapper;
 import com.onecard.device.api.dto.ControllerAccessCapabilityVO;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,14 +29,17 @@ public class DoorPolicyService {
     private static final String HASH_DOMAIN = "door-policy-audit-v1\n";
 
     private final AccessDoorPolicyMapper mapper;
+    private final AccessSnapshotRefreshMapper refreshMapper;
     private final DoorPolicyPublicationValidator publicationValidator;
     private final ControllerCapabilityProvider capabilityProvider;
     private final JsonMapper jsonMapper;
     private final Clock clock;
 
-    public DoorPolicyService(AccessDoorPolicyMapper mapper, DoorPolicyPublicationValidator publicationValidator,
-            ControllerCapabilityProvider capabilityProvider, JsonMapper jsonMapper, Clock clock) {
+    public DoorPolicyService(AccessDoorPolicyMapper mapper, AccessSnapshotRefreshMapper refreshMapper,
+            DoorPolicyPublicationValidator publicationValidator, ControllerCapabilityProvider capabilityProvider,
+            JsonMapper jsonMapper, Clock clock) {
         this.mapper = Objects.requireNonNull(mapper);
+        this.refreshMapper = Objects.requireNonNull(refreshMapper);
         this.publicationValidator = Objects.requireNonNull(publicationValidator);
         this.capabilityProvider = Objects.requireNonNull(capabilityProvider);
         this.jsonMapper = Objects.requireNonNull(jsonMapper);
@@ -53,6 +57,9 @@ public class DoorPolicyService {
         appendAudit(asset.tenantId(), asset.doorType(), asset.securityZone(), 0,
                 created ? "DOOR_ASSET_REGISTERED" : "DOOR_ASSET_UPDATED", actorId, changedAt,
                 Map.of("asset", asset));
+        if (asset.status() == DoorAsset.AssetStatus.APPROVED && asset.hasCompleteInventory()) {
+            refreshMapper.requestRefresh(asset.tenantId(), asset.securityZone(), changedAt);
+        }
         return asset;
     }
 
@@ -124,6 +131,7 @@ public class DoorPolicyService {
         appendAudit(tenantId, doorType, securityZone, policyVersion, "POLICY_PUBLISHED", actorId, changedAt,
                 Map.of("policy", published, "doorCount", assets.size(),
                         "deviceIds", assets.stream().map(DoorAsset::deviceId).distinct().sorted().toList()));
+        refreshMapper.requestRefresh(tenantId, securityZone, changedAt);
         return published;
     }
 
@@ -184,6 +192,9 @@ public class DoorPolicyService {
         if (asset == null || !hasText(asset.tenantId()) || !hasText(asset.doorId()) || asset.doorType() == null
                 || !hasText(asset.securityZone()) || asset.status() == null) {
             throw new IllegalArgumentException("Door asset identity and status are required");
+        }
+        if (asset.status() == DoorAsset.AssetStatus.APPROVED && !asset.hasCompleteInventory()) {
+            throw new IllegalArgumentException("Approved door assets require complete controller inventory");
         }
     }
 

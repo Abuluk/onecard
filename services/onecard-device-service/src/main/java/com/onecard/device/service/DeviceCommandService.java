@@ -3,6 +3,7 @@ package com.onecard.device.service;
 import com.onecard.common.exception.BizException;
 import com.onecard.device.api.dto.DeviceCommandStatus;
 import com.onecard.device.api.dto.DeviceStatus;
+import com.onecard.device.api.dto.AccessSnapshotCommandVO;
 import com.onecard.device.dto.CreateDeviceCommandDTO;
 import com.onecard.device.entity.DeviceCommandDeliveryRecord;
 import com.onecard.device.entity.DeviceCommandRecord;
@@ -110,6 +111,20 @@ public class DeviceCommandService {
         if (command == null) throw new BizException("NOT_FOUND", "Device command was not found");
         return new DeviceCommandStatusVO(command.commandId(), command.tenantId(), command.terminalId(),
                 command.commandType(), command.commandVersion(), command.status(), command.deliveryAttempts(),
+                command.expiresAt(), command.updatedAt());
+    }
+
+    @Transactional(readOnly = true)
+    public AccessSnapshotCommandVO getAccessSnapshotStatus(String tenantId, String terminalId, UUID commandId) {
+        DeviceCommandRecord command = commandMapper.findByCommandId(tenantId, terminalId, commandId);
+        if (command == null || !"ACCESS_SNAPSHOT_APPLY".equals(command.commandType())) {
+            throw new BizException("NOT_FOUND", "Access snapshot command was not found");
+        }
+        return new AccessSnapshotCommandVO(command.commandId(), command.tenantId(), command.terminalId(),
+                command.commandVersion(), command.status(), command.acknowledgementResult(),
+                command.payloadDigest(), command.acknowledgementDigest(), command.acknowledgementPayloadJson() == null
+                        ? null : payloadCodec.parseJson(command.acknowledgementPayloadJson()),
+                command.deliveryAttempts(),
                 command.expiresAt(), command.updatedAt());
     }
 

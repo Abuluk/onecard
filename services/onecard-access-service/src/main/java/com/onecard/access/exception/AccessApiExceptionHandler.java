@@ -1,6 +1,7 @@
 package com.onecard.access.exception;
 
 import com.onecard.access.service.DoorPolicyService;
+import com.onecard.access.service.AccessSnapshotDeliveryService;
 import com.onecard.common.result.Result;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -26,6 +27,13 @@ public class AccessApiExceptionHandler {
     @ExceptionHandler(DoorPolicyService.IdempotencyConflictException.class)
     public ResponseEntity<Result<Void>> idempotencyConflict(
             DoorPolicyService.IdempotencyConflictException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(Result.failure("IDEMPOTENCY_CONFLICT", exception.getMessage()));
+    }
+
+    @ExceptionHandler(AccessSnapshotDeliveryService.IdempotencyConflictException.class)
+    public ResponseEntity<Result<Void>> snapshotDeliveryIdempotencyConflict(
+            AccessSnapshotDeliveryService.IdempotencyConflictException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(Result.failure("IDEMPOTENCY_CONFLICT", exception.getMessage()));
     }

@@ -1,7 +1,9 @@
 package com.onecard.access;
 
 import com.onecard.device.api.DeviceRegistryClientFallbackFactory;
+import com.onecard.device.api.DeviceAccessSnapshotClientFallbackFactory;
 import com.onecard.access.config.AccessDeviceRegistryFeignConfiguration;
+import com.onecard.access.config.AccessSnapshotSigningProperties;
 import com.onecard.access.exception.AccessApiExceptionHandler;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -12,8 +14,10 @@ import org.springframework.context.annotation.Import;
 @SpringBootApplication
 @EnableFeignClients(basePackages = "com.onecard.device.api",
         defaultConfiguration = AccessDeviceRegistryFeignConfiguration.class)
-@Import({DeviceRegistryClientFallbackFactory.class, AccessApiExceptionHandler.class})
-@EnableConfigurationProperties(com.onecard.access.config.AccessDeviceRegistryProperties.class)
+@Import({DeviceRegistryClientFallbackFactory.class, DeviceAccessSnapshotClientFallbackFactory.class,
+        AccessApiExceptionHandler.class})
+@EnableConfigurationProperties({com.onecard.access.config.AccessDeviceRegistryProperties.class,
+        AccessSnapshotSigningProperties.class})
 public class AccessApplication {
 
     public static void main(String[] args) {

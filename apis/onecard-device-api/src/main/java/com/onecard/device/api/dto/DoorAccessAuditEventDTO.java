@@ -9,6 +9,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 
 import java.util.UUID;
+import java.time.Instant;
 
 /** Normalized, vendor-neutral door audit payload carried by the ACCESS event envelope. */
 public record DoorAccessAuditEventDTO(
@@ -21,14 +22,25 @@ public record DoorAccessAuditEventDTO(
         @Size(max = 128) String actorRef,
         @Size(max = 128) String subjectRef,
         @Positive Long snapshotVersion,
-        @Size(max = 64) String reasonCode) {
+        @Size(max = 64) String reasonCode,
+        @Size(max = 128) String credentialRef,
+        Instant usedAt) {
+
+    public DoorAccessAuditEventDTO(int eventSchemaVersion, UUID eventId, DoorAccessAuditEventType eventType,
+            DoorAccessAuditOutcome outcome, String doorId, String scopeRef, String actorRef, String subjectRef,
+            Long snapshotVersion, String reasonCode) {
+        this(eventSchemaVersion, eventId, eventType, outcome, doorId, scopeRef, actorRef, subjectRef,
+                snapshotVersion, reasonCode, null, null);
+    }
 
     @AssertTrue(message = "Door audit event is missing a category-specific reference")
     @JsonIgnore
     public boolean isCategoryReferencePresent() {
         if (eventType == null) return false;
         return switch (eventType) {
-            case REVOCATION, CONSUMPTION_FREEZE, PASSAGE_DECISION -> hasText(subjectRef);
+            case PASSAGE_DECISION -> hasText(subjectRef)
+                    && ((credentialRef == null && usedAt == null) || (hasText(credentialRef) && usedAt != null));
+            case REVOCATION, CONSUMPTION_FREEZE -> hasText(subjectRef);
             case SNAPSHOT_EXPIRY -> snapshotVersion != null && snapshotVersion > 0;
             case FIRE_RELEASE -> hasText(doorId);
         };

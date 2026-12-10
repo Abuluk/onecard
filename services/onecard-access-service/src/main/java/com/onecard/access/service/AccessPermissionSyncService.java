@@ -2,6 +2,7 @@ package com.onecard.access.service;
 
 import com.onecard.access.api.dto.AccessPermissionDTO;
 import com.onecard.access.mapper.AccessPermissionMapper;
+import com.onecard.access.mapper.AccessSnapshotRefreshMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
@@ -18,13 +19,16 @@ public class AccessPermissionSyncService {
 
     private final AccessPermissionMapper permissionMapper;
     private final AccessSecurityAuditEventService auditService;
+    private final AccessSnapshotRefreshMapper refreshMapper;
     private final JsonMapper jsonMapper;
     private final Clock clock;
 
     public AccessPermissionSyncService(AccessPermissionMapper permissionMapper,
-            AccessSecurityAuditEventService auditService, JsonMapper jsonMapper, Clock clock) {
+            AccessSecurityAuditEventService auditService, AccessSnapshotRefreshMapper refreshMapper,
+            JsonMapper jsonMapper, Clock clock) {
         this.permissionMapper = permissionMapper;
         this.auditService = auditService;
+        this.refreshMapper = refreshMapper;
         this.jsonMapper = jsonMapper;
         this.clock = clock;
     }
@@ -43,6 +47,9 @@ public class AccessPermissionSyncService {
             auditService.appendPermissionRevocation(permission.tenantId(), permission.sourceSystem(),
                     permission.sourceSubjectRef(), permission.permissionRef(), permission.scopeRef(),
                     permission.sourceRevision(), changedAt);
+        }
+        if (decision == AccessPermissionMapper.Decision.APPLIED) {
+            refreshMapper.requestRefresh(permission.tenantId(), permission.scopeRef(), changedAt);
         }
         return decision;
     }

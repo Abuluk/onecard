@@ -27,6 +27,14 @@ public class DevicePayloadCodec {
         return jsonMapper.writeValueAsString(canonicalize(value));
     }
 
+    public JsonNode parseJson(String value) {
+        try {
+            return jsonMapper.readTree(value);
+        } catch (Exception exception) {
+            throw new IllegalStateException("Stored device command JSON is invalid", exception);
+        }
+    }
+
     public String sha256(String value) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")

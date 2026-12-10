@@ -70,6 +70,29 @@ class DeviceEventInboxServiceTest {
     }
 
     @Test
+    void forwardsSingleUseCredentialConsumptionTimeIntoTheNormalizedAuditRecord() {
+        String body = event(DeviceEventType.ACCESS,
+                "{\"eventSchemaVersion\":1,\"eventId\":\"55555555-5555-5555-5555-555555555556\","
+                        + "\"eventType\":\"PASSAGE_DECISION\",\"outcome\":\"ACCEPTED\","
+                        + "\"doorId\":\"door-7\",\"scopeRef\":\"north-campus\","
+                        + "\"subjectRef\":\"person-ref\",\"snapshotVersion\":7,"
+                        + "\"credentialRef\":\"temporary-code-ref\","
+                        + "\"usedAt\":\"2026-12-10T12:00:00Z\"}");
+        when(inboxMapper.accept(any(), any(), anyString(), any(Instant.class)))
+                .thenReturn(DeviceEventInboxMapper.Acceptance.ACCEPTED);
+        when(auditService.appendDeviceEvent(anyString(), anyString(), any(), any(Instant.class), anyString(),
+                anyString(), any(Instant.class))).thenReturn(AccessSecurityAuditEventMapper.Acceptance.ACCEPTED);
+
+        service.accept(body.getBytes(), DeviceEventType.ACCESS);
+
+        var eventCaptor = org.mockito.ArgumentCaptor.forClass(com.onecard.device.api.dto.DoorAccessAuditEventDTO.class);
+        verify(auditService).appendDeviceEvent(anyString(), anyString(), eventCaptor.capture(), any(Instant.class),
+                anyString(), anyString(), any(Instant.class));
+        assertThat(eventCaptor.getValue().credentialRef()).isEqualTo("temporary-code-ref");
+        assertThat(eventCaptor.getValue().usedAt()).isEqualTo(Instant.parse("2026-12-10T12:00:00Z"));
+    }
+
+    @Test
     void rejectsUnsupportedFieldsInAStandardizedDoorAuditPayload() {
         String body = event(DeviceEventType.ACCESS,
                 "{\"eventSchemaVersion\":1,\"eventId\":\"55555555-5555-5555-5555-555555555555\","
