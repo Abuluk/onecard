@@ -1,6 +1,7 @@
 package com.onecard.access.service;
 
 import com.onecard.access.mapper.DeviceEventInboxMapper;
+import com.onecard.access.mapper.AccessSecurityAuditEventMapper;
 import com.onecard.common.exception.BizException;
 import com.onecard.device.api.dto.DeviceEventType;
 import jakarta.validation.Validation;
@@ -27,11 +28,14 @@ class DeviceEventInboxServiceTest {
     @Mock
     private DeviceEventInboxMapper inboxMapper;
 
+    @Mock
+    private AccessSecurityAuditEventService auditService;
+
     private DeviceEventInboxService service;
 
     @BeforeEach
     void setUp() {
-        service = new DeviceEventInboxService(inboxMapper, JsonMapper.builder().build(),
+        service = new DeviceEventInboxService(inboxMapper, auditService, JsonMapper.builder().build(),
                 Validation.buildDefaultValidatorFactory().getValidator(), java.time.Clock.systemUTC());
     }
 
@@ -45,6 +49,71 @@ class DeviceEventInboxServiceTest {
 
         assertThat(result).isEqualTo(DeviceEventInboxService.Receipt.ACCEPTED);
         verify(inboxMapper).accept(any(), any(), anyString(), any(Instant.class));
+    }
+
+    @Test
+    void appendsAValidatedDoorAuditEventAlongsideTheGenericInboxReceipt() {
+        String body = event(DeviceEventType.ACCESS,
+                "{\"eventSchemaVersion\":1,\"eventId\":\"55555555-5555-5555-5555-555555555555\","
+                        + "\"eventType\":\"FIRE_RELEASE\",\"outcome\":\"APPLIED\","
+                        + "\"doorId\":\"door-7\",\"reasonCode\":\"FIRE_SIGNAL\"}");
+        when(inboxMapper.accept(any(), any(), anyString(), any(Instant.class)))
+                .thenReturn(DeviceEventInboxMapper.Acceptance.ACCEPTED);
+        when(auditService.appendDeviceEvent(anyString(), anyString(), any(), any(Instant.class), anyString(),
+                anyString(), any(Instant.class))).thenReturn(AccessSecurityAuditEventMapper.Acceptance.ACCEPTED);
+
+        var result = service.accept(body.getBytes(), DeviceEventType.ACCESS);
+
+        assertThat(result).isEqualTo(DeviceEventInboxService.Receipt.ACCEPTED);
+        verify(auditService).appendDeviceEvent(anyString(), anyString(), any(), any(Instant.class), anyString(),
+                anyString(), any(Instant.class));
+    }
+
+    @Test
+    void rejectsUnsupportedFieldsInAStandardizedDoorAuditPayload() {
+        String body = event(DeviceEventType.ACCESS,
+                "{\"eventSchemaVersion\":1,\"eventId\":\"55555555-5555-5555-5555-555555555555\","
+                        + "\"eventType\":\"REVOCATION\",\"outcome\":\"APPLIED\",\"doorId\":\"door-7\","
+                        + "\"subjectRef\":\"person-ref\",\"cardNumber\":\"must-not-be-stored\"}");
+
+        assertThatThrownBy(() -> service.accept(body.getBytes(), DeviceEventType.ACCESS))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("unsupported field");
+        verify(inboxMapper, never()).accept(any(), any(), anyString(), any(Instant.class));
+        verify(auditService, never()).appendDeviceEvent(anyString(), anyString(), any(), any(Instant.class),
+                anyString(), anyString(), any(Instant.class));
+    }
+
+    @Test
+    void treatsARepeatedBusinessAuditEventIdAsADuplicate() {
+        String body = event(DeviceEventType.ACCESS,
+                "{\"eventSchemaVersion\":1,\"eventId\":\"55555555-5555-5555-5555-555555555555\","
+                        + "\"eventType\":\"REVOCATION\",\"outcome\":\"APPLIED\",\"doorId\":\"door-7\","
+                        + "\"subjectRef\":\"person-ref\"}");
+        when(inboxMapper.accept(any(), any(), anyString(), any(Instant.class)))
+                .thenReturn(DeviceEventInboxMapper.Acceptance.ACCEPTED);
+        when(auditService.appendDeviceEvent(anyString(), anyString(), any(), any(Instant.class), anyString(),
+                anyString(), any(Instant.class))).thenReturn(AccessSecurityAuditEventMapper.Acceptance.DUPLICATE);
+
+        var result = service.accept(body.getBytes(), DeviceEventType.ACCESS);
+
+        assertThat(result).isEqualTo(DeviceEventInboxService.Receipt.DUPLICATE);
+    }
+
+    @Test
+    void rejectsAReusedAuditEventIdWithDifferentStoredContent() {
+        String body = event(DeviceEventType.ACCESS,
+                "{\"eventSchemaVersion\":1,\"eventId\":\"55555555-5555-5555-5555-555555555555\","
+                        + "\"eventType\":\"REVOCATION\",\"outcome\":\"APPLIED\",\"doorId\":\"door-7\","
+                        + "\"subjectRef\":\"person-ref\"}");
+        when(inboxMapper.accept(any(), any(), anyString(), any(Instant.class)))
+                .thenReturn(DeviceEventInboxMapper.Acceptance.ACCEPTED);
+        when(auditService.appendDeviceEvent(anyString(), anyString(), any(), any(Instant.class), anyString(),
+                anyString(), any(Instant.class))).thenReturn(AccessSecurityAuditEventMapper.Acceptance.CONFLICT);
+
+        assertThatThrownBy(() -> service.accept(body.getBytes(), DeviceEventType.ACCESS))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("audit event identity conflicts");
     }
 
     @Test

@@ -1,7 +1,9 @@
 package com.onecard.access.service;
 
 import com.onecard.access.mapper.DeviceEventInboxMapper;
+import com.onecard.access.mapper.AccessSecurityAuditEventMapper;
 import com.onecard.common.exception.BizException;
+import com.onecard.device.api.dto.DoorAccessAuditEventDTO;
 import com.onecard.device.api.dto.DeviceEventDTO;
 import com.onecard.device.api.dto.DeviceEventType;
 import jakarta.validation.Validator;
@@ -19,21 +21,27 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 
 @Service
 public class DeviceEventInboxService {
 
     private static final int MAX_BODY_BYTES = 256 * 1024;
+    private static final String AUDIT_HASH_DOMAIN = "onecard-access-audit-event-v1\n";
+    private static final Set<String> ACCESS_AUDIT_FIELDS = Set.of("eventSchemaVersion", "eventId", "eventType",
+            "outcome", "doorId", "scopeRef", "actorRef", "subjectRef", "snapshotVersion", "reasonCode");
 
     private final DeviceEventInboxMapper inboxMapper;
+    private final AccessSecurityAuditEventService auditService;
     private final JsonMapper jsonMapper;
     private final Validator validator;
     private final Clock clock;
 
-    public DeviceEventInboxService(DeviceEventInboxMapper inboxMapper, JsonMapper jsonMapper,
-            Validator validator, Clock clock) {
+    public DeviceEventInboxService(DeviceEventInboxMapper inboxMapper, AccessSecurityAuditEventService auditService,
+            JsonMapper jsonMapper, Validator validator, Clock clock) {
         this.inboxMapper = inboxMapper;
+        this.auditService = auditService;
         this.jsonMapper = jsonMapper;
         this.validator = validator;
         this.clock = clock;
@@ -63,6 +71,7 @@ public class DeviceEventInboxService {
         if (!event.payload().isObject()) {
             throw invalidEvent("Device event payload must be a JSON object");
         }
+        DoorAccessAuditEventDTO accessAuditEvent = readAccessAuditEvent(event);
 
         String payloadJson = canonicalJson(event.payload());
         String payloadDigest = sha256(payloadJson);
@@ -71,12 +80,53 @@ public class DeviceEventInboxService {
             throw invalidEvent("Device event payload digest is invalid");
         }
         String eventDigest = sha256(canonicalJson(envelope));
-        DeviceEventInboxMapper.Acceptance acceptance = inboxMapper.accept(event, eventDigest, payloadJson,
-                clock.instant().truncatedTo(ChronoUnit.MICROS));
-        if (acceptance == DeviceEventInboxMapper.Acceptance.CONFLICT) {
+        Instant receivedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        DeviceEventInboxMapper.Acceptance inboxAcceptance = inboxMapper.accept(event, eventDigest, payloadJson,
+                receivedAt);
+        if (inboxAcceptance == DeviceEventInboxMapper.Acceptance.CONFLICT) {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Device event identity conflicts with stored data");
         }
-        return acceptance == DeviceEventInboxMapper.Acceptance.ACCEPTED ? Receipt.ACCEPTED : Receipt.DUPLICATE;
+        boolean duplicate = inboxAcceptance == DeviceEventInboxMapper.Acceptance.DUPLICATE;
+        if (accessAuditEvent != null) {
+            var auditAcceptance = auditService.appendDeviceEvent(event.tenantId(), event.terminalId(),
+                    accessAuditEvent, event.occurredAt(), payloadDigest,
+                    auditEventDigest(event, accessAuditEvent, payloadDigest), receivedAt);
+            if (auditAcceptance == AccessSecurityAuditEventMapper.Acceptance.CONFLICT) {
+                throw new BizException("DEVICE_EVENT_CONFLICT", "Door audit event identity conflicts with stored data");
+            }
+            duplicate |= auditAcceptance == AccessSecurityAuditEventMapper.Acceptance.DUPLICATE;
+        }
+        return duplicate ? Receipt.DUPLICATE : Receipt.ACCEPTED;
+    }
+
+    private static String auditEventDigest(DeviceEventDTO envelope, DoorAccessAuditEventDTO event,
+            String payloadDigest) {
+        String canonicalIdentity = AUDIT_HASH_DOMAIN + envelope.tenantId() + "\n" + envelope.terminalId() + "\n"
+                + event.eventId() + "\n" + envelope.occurredAt().truncatedTo(ChronoUnit.MICROS) + "\n"
+                + payloadDigest;
+        return sha256(canonicalIdentity);
+    }
+
+    private DoorAccessAuditEventDTO readAccessAuditEvent(DeviceEventDTO event) {
+        if (event.eventType() != DeviceEventType.ACCESS || !event.payload().has("eventSchemaVersion")) {
+            return null;
+        }
+        for (Map.Entry<String, JsonNode> field : event.payload().properties()) {
+            if (!ACCESS_AUDIT_FIELDS.contains(field.getKey())) {
+                throw invalidEvent("Door audit payload contains an unsupported field");
+            }
+        }
+        try {
+            DoorAccessAuditEventDTO auditEvent = jsonMapper.treeToValue(event.payload(), DoorAccessAuditEventDTO.class);
+            if (!validator.validate(auditEvent).isEmpty()) {
+                throw invalidEvent("Door audit payload failed validation");
+            }
+            return auditEvent;
+        } catch (BizException exception) {
+            throw exception;
+        } catch (Exception exception) {
+            throw invalidEvent("Door audit payload is invalid");
+        }
     }
 
     private String canonicalJson(JsonNode value) {

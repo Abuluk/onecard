@@ -1,3 +1,33 @@
 spring:
   config:
     import: nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
+  security:
+    oauth2:
+      client:
+        registration:
+          onecard-device-service:
+            provider: service-identity
+            client-id: ${ACCESS_DEVICE_CLIENT_ID}
+            client-secret: ${ACCESS_DEVICE_CLIENT_SECRET}
+            authorization-grant-type: client_credentials
+            scope: onecard.device.registry.read
+        provider:
+          service-identity:
+            token-uri: ${ACCESS_OIDC_TOKEN_URI}
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${ACCESS_OIDC_JWK_SET_URI}
+onecard:
+  security:
+    issuer-uri: ${ACCESS_OIDC_ISSUER_URI}
+    audience: ${ACCESS_OIDC_AUDIENCE}
+    callers:
+      door-policy-manage: ${ACCESS_DOOR_POLICY_MANAGE_CLIENTS:}
+      access-audit-read: ${ACCESS_AUDIT_READ_CLIENTS:}
+  access:
+    door-policy:
+      management:
+        enabled: ${ACCESS_DOOR_POLICY_MANAGEMENT_ENABLED:false}
+    audit:
+      query:
+        enabled: ${ACCESS_AUDIT_QUERY_ENABLED:false}

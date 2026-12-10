@@ -42,7 +42,7 @@ class DeviceRegistryMigrationTest {
         try {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
             flyway.migrate();
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("16");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("18");
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
             String fingerprint = "a".repeat(64);
@@ -113,7 +113,7 @@ class DeviceRegistryMigrationTest {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
                     .schemas(schema).defaultSchema(schema).load();
             flyway.migrate();
-            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("16");
+            assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("17");
             assertThat(flyway.migrate().migrationsExecuted).isZero();
 
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);

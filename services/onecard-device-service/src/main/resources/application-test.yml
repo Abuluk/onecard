@@ -1,4 +1,9 @@
 spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost/jwks
   datasource:
     url: jdbc:h2:mem:device_service_test;MODE=MySQL;DB_CLOSE_DELAY=-1
     username: sa

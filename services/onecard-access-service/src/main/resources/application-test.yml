@@ -1,4 +1,20 @@
 spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost/jwks
+      client:
+        registration:
+          onecard-device-service:
+            provider: test-issuer
+            client-id: onecard-access-test
+            client-secret: test-secret
+            authorization-grant-type: client_credentials
+            scope: onecard.device.registry.read
+        provider:
+          test-issuer:
+            token-uri: http://localhost/token
   datasource:
     url: jdbc:h2:mem:access_service_test;MODE=MySQL;DB_CLOSE_DELAY=-1
     username: sa
@@ -18,3 +34,7 @@ spring:
         enabled: false
       discovery:
         enabled: false
+onecard:
+  security:
+    issuer-uri: http://issuer.test/realms/access-test
+    audience: onecard-access-service

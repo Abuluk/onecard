@@ -1,8 +1,26 @@
 # 阶段 7 任务清单
 
-**状态**  阶段 7 通用软件切片开发中。人员权限同步、完整快照构建/签名/存储、有效时间、版本重放规则和基于签名快照的软件权限决策已有实现与定向测试。上游专用映射、真实控制器资产和生命安全输入仍未确认，设备下发及现场验收尚未具备准入条件。
+**状态**  阶段 7 通用软件切片开发中。人员权限同步、权限/凭证快照构建/签名/事务化存储、临时凭证纯软件判定、DoorAsset/DoorPolicy 校验、标准化审计检索和 Master–Slave 固件一致性校验已有实现与定向测试。上游专用映射、真实控制器资产和生命安全输入仍未确认，凭证状态同步、门禁策略发布、设备下发及现场验收尚未具备准入条件。
 
 本清单与 [实施计划](phase7-plan.md) 一一对应。每项只有在代码/文档、测试和对应证据完整后才能勾选。模拟器结果不得替代真实控制器生命安全验收。
+
+## 本轮软件准备进展
+
+- [x] Access 服务加入 DoorAsset、DoorPolicy 草稿、版本分配、按租户/门型/安全分区发布校验和撤销流程。缺少逐门实际参数、未批准策略、能力缺失或撤权/离线互锁不满足时拒绝发布。
+- [x] Access V4/V5/V6 迁移支持待选型的空硬件字段、策略草稿、版本记录、策略审计链/事务内投递、独立门禁事件分类审计及凭证快照。数据库审计哈希链和应用层追加写入尚未构成 WORM，留存与独立完整性核验也未完成。
+- [x] Device 服务 V17 保存控制器能力声明，增加受独立 assessor scope 与 caller allowlist 保护的声明写入接口，以及只读内部查询接口。写入的 `verified` 是授权 assessor 声明，不能替代真实设备验证。
+- [x] Device V18 为 Master–Slave 组固件版本更新提供事务锁；同组已登记控制器的已知固件版本不一致时拒绝新的 `verified` 声明。现场物理组成员清单和 assessor 证据仍需核实。
+- [x] Access 发布通过按租户选择的 Device 服务 client registration 查询能力；租户未映射、Device 服务失败或设备无能力记录时拒绝发布。生产租户/registration/tenant claim 映射尚未配置验证。
+- [x] 策略验证覆盖逐门消防批准证据、失电/UPS/消防优先关系、OSDP Secure Channel AES-128、不降级、链路保护、固件/白名单、Master–Slave 固件一致性、控制器容量、离线事件容量、缓存 TTL/撤权 SLA/最长断网窗口，以及消费额度批准证据。
+- [x] Access 门策略与 Device 能力相关实现的定向测试通过；最终全仓 `test` 通过。全仓 `verify` 已复跑，失败点和原因记录在验证记录。
+- [x] Access DoorAsset/DoorPolicy 管理入口已落地，包含 DoorAsset 写入、幂等策略草稿、发布和撤销；JWT issuer/audience、scope、allowlisted azp 与 tenant_id 均受校验，开发启用条件和 API 契约记录在 `docs/api/openapi/access-service.yaml`。
+- [x] 发布校验落实普通门禁撤权 SLA ≤60 秒、高安全区 ≤10 秒、消费挂失/冻结 ≤60 秒，并互锁离线缓存 TTL 不高于撤权 SLA 和最长断网窗口。
+- [x] Device ACCESS inbox 支持带严格字段白名单的通用门禁审计事件，按业务 eventId 幂等，记录来源、可选操作者引用、事件类型、结果、时间和哈希；拒绝未声明字段。`subjectRef`/`actorRef` 是否为经过批准的最小化引用尚未验证。
+- [x] Access V5 增加按租户、事件类别、时间窗、门和最小身份引用检索的独立审计表与只读 HTTP 查询，scope、allowlisted azp 与 tenant_id 均受校验；路由默认关闭，OpenAPI 已补充。
+- [x] 已应用的来源权限撤销在授权更新同一事务内追加确定性 REVOCATION 审计事件，并可按授权 scope 检索；重复/过期修订不会额外写撤销记录。
+- [x] Access V6 增加独立凭证快照版本游标和签名包络存储。凭证签发/内容验证/版本分配/存储在一个事务中，签名失败会回滚版本；设备确认与 usedAt 回传尚未接入。
+- [ ] 应用层只追加写入、哈希记录和只读检索不等同 WORM。数据库角色/不可变存储、留存周期、独立完整性核验和 OceanBase 实测仍未验证。
+- [ ] OceanBase 兼容性、生产 OAuth client registration 的租户 claim、真实控制器能力证据和 WORM 外部存储尚未验证。
 
 ## 当前基线
 
@@ -23,10 +41,13 @@
 - [x] Access 服务已实现按来源修订原子更新权限记录，同修订重复/冲突和旧修订可区分，撤权状态会从新快照过滤。
 - [x] 快照按授权时间窗和范围构建，使用左闭右开有效期。最大有效期由调用方显式提供，没有隐含默认值。
 - [x] 快照范围版本游标锁定、签名和存储处于一个事务。签名失败会回滚版本分配。签名算法由调用方参数提供，Ed25519 只作为自动化测试密钥。
+- [x] 已增加独立凭证快照 DTO、签名包络、本地签名验签后决策和事务化持久化；临时凭证必须为单次并且 lifecycleStateKnown，否则拒绝，按生效/失效、usedAt、revokedAt 分别判定，凭证快照与权限、消费额度快照分离。当前决策只读取快照中的 usedAt，不会在控制器侧原子消费并标记，重复呈验防护和设备状态回执同步仍待设备契约。
+- [x] Access 服务已为凭证快照实现按 tenant/scope 独立单调版本、签名和事务化持久化，并测试签名失败回滚与重复凭证引用拒绝。
+- [x] 凭证快照契约测试 3 项、凭证决策测试 4 项、持久化签发测试 3 项通过，覆盖规范排序、重复引用/未知状态拒绝、签名验证、独立版本、失败回滚和临时凭证超时/已用/撤销状态区分。
 - [x] 本地权限决策先校验快照 DTO 和签名，再核对租户/范围、来源、人员引用、权限引用及左闭右开有效时间。决策时间由服务端 Clock 读取，快照授权列表在构造时复制为不可变列表。未绑定门体动作，调用方仍须提供认证上下文和受控 key 信任材料。
-- [x] 本轮 API 契约和 Access 服务定向测试共 58 项，0 failures/errors，1 项依赖 RocketMQ 环境的测试跳过。H2 迁移覆盖 V1–V3，未在 OceanBase 上验证。
-- [x] 开发机 H2 合成快照基线完成。8,000 条授权分布到 100 个合成范围，构建并签名 100 份完整快照耗时 438 ms，单份快照构建 p50/p95/p99 为 4/5/8 ms。环境为 Windows 11 amd64、Java 25.0.4.1、16 个逻辑处理器、JVM 最大堆 4.0 GiB。100 个范围沿用阶段 0 未核实的规划估算，仅作开发负载输入，不代表现场设备数量或生产容量。
-- [ ] 阶段 0 暂定规模可用于软件负载夹具，使用 8,000 个合成外部人员引用和约 100 个合成设备端点。结果只作开发机样本，不代表实有门数或生产容量。
+- [x] Access 权限/快照、DoorPolicy、审计和凭证快照实现已在 H2 覆盖 Access V1–V6；Device 能力声明迁移覆盖 V1–V18。以上迁移尚未在 OceanBase 实测。
+- [x] 开发机 H2 合成权限快照基线完成。8,000 条授权分布到 100 个合成范围，最终复测构建并签名 100 份完整权限快照耗时 400 ms，单份快照构建 p50/p95/p99 为 3/5/6 ms。环境为 Windows 11 amd64、Java 25.0.4.1、16 个逻辑处理器、JVM 最大堆约 4.0 GiB。100 个范围沿用阶段 0 未核实的规划估算，仅作开发负载输入，不代表现场设备数量或生产容量。凭证快照构建/持久化尚未单独做容量基准。
+- [x] 阶段 0 暂定规模已用于软件负载夹具，使用 8,000 个合成外部人员引用和 100 个合成范围构建快照。结果只作开发机样本，不代表实有门数或生产容量。
 - [ ] 任务 5–8 的项目责任方评审完成，字段映射、版本/有效期语义、密码与密钥要求、审计字段及恢复顺序形成可冻结决策。
 - [ ] 责任方评审后冻结当前 `onecard-access-api` DTO，并确定来源同步和签发接口；只有新增 HTTP API 时同步更新 `docs/api/openapi/access-service.yaml`。
 
@@ -41,15 +62,15 @@
 
 - [x] 任务 0 —阶段准入及现有实现盘点。
 - [ ] 任务 5 —人员权限契约和来源中立 DTO 已形成，待数据源、字段映射及撤权 SLA 评审。
-- [ ] 任务 6 —快照版本、有效时间、范围和来源修订已有开发实现，最大有效期及按门型执行行为待确认。
-- [ ] 任务 7 —SHA-256/JCA 签名验签已有开发实现，测试覆盖新旧 key 重叠信任和旧 key 不再受信后的拒绝。生产算法、密钥托管、可信根及设备确认驱动的轮换编排待确认。
-- [ ] 任务 8 —快照存储已有开发实现，设备确认、恢复同步、审计映射/脱敏/留存待设备及审计责任方评审。
+- [ ] 任务 6 —权限与凭证快照有分离 DTO、版本/有效时间契约和本地决策；消费额度仍为独立 DoorPolicy TTL 配置。控制器侧原子消费临时凭证并回传 usedAt、凭证撤销来源/时限和各类型最大 TTL 仍需契约评审及控制器映射。现有本地判定不能作为单次凭证防重放验收证据。
+- [ ] 任务 7 —SHA-256/JCA 已覆盖权限与凭证快照签名/验签；权限快照测试覆盖新旧 key 重叠信任和旧 key 不再受信后的拒绝。生产算法、密钥托管、可信根、撤销传播和设备确认驱动的轮换编排待确认。
+- [ ] 任务 8 —快照存储和标准化门禁事件映射/分类查询已有开发切片；设备下发确认、恢复同步、审计留存/WORM、独立完整性核验和数据分类/脱敏评审待完成。
 - [ ] 检查点 A —准备性契约评审完成，未决项与不可冻结决定明确。
 - [ ] 任务 9 —准入输入和责任方评审完成后，冻结上游服务边界、API/事件契约、ADR 和 OpenAPI。
 - [ ] 任务 10 —Access 内部权限修订同步、全量快照范围构建和基于服务时钟的验签后软件决策已有实现。上游适配、字段映射、认证身份上下文绑定、获批决策规则和现场门体策略尚未完成。
-- [ ] 任务 11 —事务化版本、完整快照构建、签名包络、快照存储及纯软件验签已有开发切片，设备下发、设备确认和密钥轮换编排尚未完成。
-- [ ] 任务 12 —实现资产清单中的设备适配与通行审计接收。
-- [ ] 任务 13 —自动化已覆盖权限版本、快照有效期、签名、范围构建、签名快照本地决策及新旧 key 的重叠信任验证，并有 8,000 授权/100 合成范围快照构建基线。设备确认编排、策略变更风暴、设备重连、消息审计接收和控制器模拟故障场景仍待补齐，且不能替代真实生命安全验收。
+- [ ] 任务 11 —权限与凭证快照均有独立版本、签名包络和 Access 本地事务化存储；设备下发、设备确认、控制器原子单次消费及 usedAt 回传和密钥轮换编排尚未完成。
+- [ ] 任务 12 —厂商中立的 ACCESS 审计事件接收、幂等、哈希留存和受限检索已有实现。逐门型号协议适配、真实设备身份/签名校验和控制器回执映射依赖任务 2、5、9、11 输入，仍未完成。
+- [ ] 任务 13 —自动化已覆盖权限/凭证快照版本、有效期、篡改签名拒绝、凭证超时/已用/撤销、范围构建、策略发布约束和新旧 key 的重叠信任验证，并有 8,000 授权/100 合成范围快照构建基线。设备确认编排、策略变更风暴、设备重连、真实事件签名/身份映射和现场控制器故障场景仍待补齐，模拟器不能替代生命安全验收。
 - [ ] 检查点 B —实现、契约、API 文档、迁移、测试与开发性能证据通过。
 
 ## 现场与阶段退出门禁
@@ -65,8 +86,8 @@
 
 任务进入实现后，按受影响模块及依赖运行 Maven Wrapper 测试。变更 `apis` 后执行全量 Maven 验证，并运行 OpenAPI lint/diff。记录现场验证的真实控制器型号/固件、门型、配置、网络条件、步骤、原始观察、结果、失败处置和验收签署。未运行或未通过项须说明原因，不得以模拟器结论勾选现场或生命安全门禁。
 
-- [x] `.\mvnw.cmd --batch-mode --no-transfer-progress test` 全仓 20 个模块通过，539 tests，0 failures/errors，45 项环境门控跳过。阶段 6 跨进程 E2E 的 2 项环境门控测试跳过。
-- [x] `.\mvnw.cmd --batch-mode --no-transfer-progress -pl apis/onecard-access-api,services/onecard-access-service -am verify` 通过，覆盖新增 Access API、服务和依赖模块。Access API 9 项测试通过；Access 服务 49 项测试无失败，其中 1 项依赖 RocketMQ 环境的测试跳过。
-- [x] `npm test --prefix tools/apigen` 通过 4 项，OpenAPI lint 对仓库现有 5 份文档通过。本阶段未新增 HTTP 路由，因此没有新增 OpenAPI 文档。
-- [x] `git diff --check` 与文档相对链接检查通过。
-- [ ] 全仓 `mvn verify` 本轮复核仍在 `onecard-phase6-e2e-tests` 的 Surefire 测试发现阶段失败，报 `ClassNotFoundException: com.onecard.transaction.service.DeviceConsumptionMessageListener`。这是阶段 6 跨服务测试与 Spring Boot 重打包 JAR 的 classpath 问题，留待工程构建任务处理。全仓 `test` 与阶段 7 改动模块的定向 `verify` 均已通过。
+- [x] `.\mvnw.cmd --batch-mode --no-transfer-progress test` 全仓 20 个模块通过，597 项测试，0 failures/errors，45 项环境门控跳过；阶段 6 跨进程 E2E 的 2 项环境门控测试跳过。
+- [x] `.\mvnw.cmd --batch-mode --no-transfer-progress -pl apis/onecard-access-api,apis/onecard-device-api,services/onecard-access-service,services/onecard-device-service -am verify` 通过。Access API 12 项测试、Device API 16 项测试、Access 服务 99 项测试（1 项 RocketMQ 门控跳过）、Device 服务 156 项测试（7 项环境门控跳过）均无失败/错误。最终全仓 `verify` 中 Access 与 Device 服务模块也通过。
+- [x] `npm test --prefix tools/apigen` 通过 4 项；`npm run api:lint --prefix tools/apigen` 校验 6 份 OpenAPI 文档通过。`api:diff` 对比 HEAD 的 Device API 文档为 0 major、2 minor、5 patch；新增 Access API 契约没有已有基线可作兼容性比较。
+- [x] `git diff --check` 通过。当前 Markdown 相对链接在前置核对中通过。
+- [ ] 全仓 `.\mvnw.cmd --batch-mode --no-transfer-progress verify` 于 2026-12-10 复跑，在 `onecard-phase6-e2e-tests` 的 Surefire 测试发现阶段失败，错误为 `NoClassDefFoundError: com.onecard.account.service.AccountDomainService` / `ClassNotFoundException`。日志显示前序服务 JAR 已经 Spring Boot repackage 并将类放入 `BOOT-INF`，阶段 6 测试模块的发现 classpath 无法加载该类。全仓 `test`、阶段 7 受影响模块 `verify` 及 Access/Device 服务的全仓 `verify` 生命周期均通过；阶段 6 E2E 的构建 classpath 问题需单独修复后再完成全仓 `verify`。

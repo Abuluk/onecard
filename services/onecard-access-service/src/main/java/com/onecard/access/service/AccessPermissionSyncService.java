@@ -17,11 +17,14 @@ import java.util.Objects;
 public class AccessPermissionSyncService {
 
     private final AccessPermissionMapper permissionMapper;
+    private final AccessSecurityAuditEventService auditService;
     private final JsonMapper jsonMapper;
     private final Clock clock;
 
-    public AccessPermissionSyncService(AccessPermissionMapper permissionMapper, JsonMapper jsonMapper, Clock clock) {
+    public AccessPermissionSyncService(AccessPermissionMapper permissionMapper,
+            AccessSecurityAuditEventService auditService, JsonMapper jsonMapper, Clock clock) {
         this.permissionMapper = permissionMapper;
+        this.auditService = auditService;
         this.jsonMapper = jsonMapper;
         this.clock = clock;
     }
@@ -33,7 +36,15 @@ public class AccessPermissionSyncService {
                 || !permission.validUntil().isAfter(permission.validFrom())) {
             throw new IllegalArgumentException("Permission revision and validity window are invalid");
         }
-        return permissionMapper.synchronize(permission, digest(permission), clock.instant().truncatedTo(ChronoUnit.MICROS));
+        var changedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        AccessPermissionMapper.Decision decision = permissionMapper.synchronize(permission, digest(permission), changedAt);
+        if (decision == AccessPermissionMapper.Decision.APPLIED
+                && permission.status() == com.onecard.access.api.dto.AccessPermissionStatus.REVOKED) {
+            auditService.appendPermissionRevocation(permission.tenantId(), permission.sourceSystem(),
+                    permission.sourceSubjectRef(), permission.permissionRef(), permission.scopeRef(),
+                    permission.sourceRevision(), changedAt);
+        }
+        return decision;
     }
 
     private String digest(AccessPermissionDTO permission) {

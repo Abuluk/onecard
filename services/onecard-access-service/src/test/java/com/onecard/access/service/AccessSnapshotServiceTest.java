@@ -147,8 +147,8 @@ class AccessSnapshotServiceTest {
     private static AccessPermissionDTO permission(String subjectRef, String permissionRef, long revision,
             AccessPermissionStatus status) {
         return new AccessPermissionDTO("school-a", "school-personnel-master", subjectRef, permissionRef,
-                "north-gate", revision, Instant.parse("2026-12-08T00:00:00Z"),
-                Instant.parse("2026-12-09T00:00:00Z"), status);
+                "north-gate", revision, Instant.now().minus(Duration.ofDays(1)),
+                Instant.now().plus(Duration.ofDays(1)), status);
     }
 
     private static long percentileMillis(List<Long> sortedTimes, double percentile) {

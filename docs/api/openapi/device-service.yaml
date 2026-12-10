@@ -65,6 +65,53 @@ paths:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device registry management is not authorized., trigger: Feature disabled, caller not allowlisted, management scope missing, or token tenant differs from the path., retryable: false}
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: The device identity is already bound to different registration metadata., trigger: The same tenant and terminal ID is submitted with different metadata., retryable: false}
         - {code: DEVICE_CREDENTIAL_CONFLICT, httpStatus: 409, meaning: The certificate fingerprint is already bound to another device., trigger: A registered certificate fingerprint is reused for a different tenant or terminal., retryable: false}
+  /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/access-capability:
+    put:
+      operationId: recordDeviceAccessCapability
+      summary: Record a controller capability declaration
+      description: Enabled only when onecard.device.registry.enabled=true and onecard.device.access-capability.management-enabled=true. Requires a tenant-bound bearer token with scope onecard.device.access-capability.manage and an allowed capability assessor azp. The device must be a registered non-revoked ACCESS device. Setting verified=true records an assessor declaration and requires complete security fields and evidence references. The declaration remains subject to real controller validation and does not by itself constitute hardware acceptance.
+      tags: [Device registry management]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace owning the controller and matching the token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable registered controller identifier within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: access-controller-01
+      requestBody:
+        required: true
+        description: Full controller capability declaration. Replacing a declaration requires submitting every supported mode and security flag.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ControllerAccessCapabilityDTO'}
+            example: {controllerModel: null, firmwareVersion: null, protocol: null, commMethod: null, readerProtocol: null, localCapacity: null, offlineEventCapacity: null, maxOfflineCacheTtlSeconds: null, supportedPowerLossModes: [], supportedFireInterfaces: [], masterSlaveGroupId: null, controllerLinkProtection: null, osdpSecureChannelCipher: null, capabilityEvidenceReference: null, verificationProfileReference: null, osdpSecureChannelSupported: false, osdpSecureChannelEnforced: false, controllerLinkProtectionVerified: false, firmwareAttested: false, firmwareConsistentAcrossMasterSlave: false, deviceWhiteListed: false, nationalCryptoCredentialChainVerified: false, verified: false}
+      responses:
+        '200':
+          description: Capability declaration was recorded with a corresponding device audit event.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ControllerAccessCapabilityResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, deviceId: access-controller-01, controllerModel: null, firmwareVersion: null, protocol: null, commMethod: null, readerProtocol: null, localCapacity: null, offlineEventCapacity: null, maxOfflineCacheTtlSeconds: null, supportedPowerLossModes: [], supportedFireInterfaces: [], masterSlaveGroupId: null, controllerLinkProtection: null, osdpSecureChannelCipher: null, capabilityEvidenceReference: null, verificationProfileReference: null, osdpSecureChannelSupported: false, osdpSecureChannelEnforced: false, controllerLinkProtectionVerified: false, firmwareAttested: false, firmwareConsistentAcrossMasterSlave: false, deviceWhiteListed: false, nationalCryptoCredentialChainVerified: false, verified: false}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: Capability recording returns one declaration.}
+      x-onecard-idempotency: {mode: natural, description: PUT replaces the capability declaration for the tenant and terminal. Repeating the same body leaves the same resource state and appends a separate assessor audit event.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Capability assessor is not authorized for this tenant., trigger: Feature is disabled, caller azp is not allowlisted, required scope is missing, or token tenant differs from the path., retryable: false}
+        - {code: DEVICE_STATE_CONFLICT, httpStatus: 409, meaning: Capability cannot be recorded for this device state or type., trigger: Device is not an ACCESS device or its registry state is REVOKED., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: Registered device does not exist., trigger: Tenant and terminal identifiers do not match a device registry row., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: Capability declaration is incomplete or invalid., trigger: Field constraints fail or a verified declaration lacks required evidence and security properties., retryable: false}
   /api/device/management/v1/tenants/{tenantId}/devices/{terminalId}:
     get:
       operationId: getManagedDevice
@@ -970,6 +1017,42 @@ paths:
       x-onecard-error-codes:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Device registry read is not authorized., trigger: Caller azp or scope is not allowed, or its tenant claim does not match the path., retryable: false}
         - {code: NOT_FOUND, httpStatus: 404, meaning: The device registry entry does not exist., trigger: No device matches the tenant and terminal identifiers., retryable: false}
+  /api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}/access-capability:
+    get:
+      operationId: getDeviceAccessCapabilityInternal
+      summary: Read controller access capabilities for an authorized service
+      description: Requires the internal registry-read feature, an allowed service azp, scope onecard.device.registry.read, and a tenant_id claim matching the path. Returns the device service's stored evidence-backed declaration for an ACTIVE ACCESS controller. The capability row may remain unverified until a separately governed hardware assessment is recorded. The endpoint never accepts caller-supplied capabilities for publication decisions.
+      tags: [Device registry internal]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the controller and matches the authenticated service token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable registered controller identifier within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: access-controller-01
+      responses:
+        '200':
+          description: Capability declaration registered for the active access controller.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ControllerAccessCapabilityResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, deviceId: access-controller-01, controllerModel: null, firmwareVersion: null, protocol: null, commMethod: null, readerProtocol: null, localCapacity: null, offlineEventCapacity: null, maxOfflineCacheTtlSeconds: null, supportedPowerLossModes: [], supportedFireInterfaces: [], masterSlaveGroupId: null, controllerLinkProtection: null, osdpSecureChannelCipher: null, capabilityEvidenceReference: null, verificationProfileReference: null, osdpSecureChannelSupported: false, osdpSecureChannelEnforced: false, controllerLinkProtectionVerified: false, firmwareAttested: false, firmwareConsistentAcrossMasterSlave: false, deviceWhiteListed: false, nationalCryptoCredentialChainVerified: false, verified: false}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: A controller capability lookup returns one declaration.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only capability lookup has no side effect.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Controller capability read is not authorized., trigger: Internal registry-read feature is disabled, caller azp or scope is not allowed, or tenant claim differs from the path., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: No capability record exists for an active access controller., trigger: Device is unknown, inactive, not an ACCESS controller, or has no capability record., retryable: false}
   /api/device/v1/tenants/{tenantId}/devices/{terminalId}/activation:
     post:
       operationId: activateDeviceProofOfPossession
@@ -1623,7 +1706,23 @@ components:
         issuedAt: {type: string, format: date-time, description: 'Device request creation time used for the signed freshness window, not a substitute for occurredAt.'}
         occurredAt: {type: string, format: date-time, description: 'Device-reported business event time, which may precede server receipt during reconnection.'}
         eventType: {type: string, enum: [CONSUMPTION, ACCESS, VERIFICATION], description: 'Event ownership route; the owning transaction, access, or verification service validates the payload semantics.'}
-        payload: {type: object, description: 'Opaque event-type-specific business payload. For CONSUMPTION, the stable digest covers accountId, cardId, amount, currency, sourceRef and other business fields, excluding top-level mode, reservationId and tokenVersion. Both ONLINE debit and OFFLINE event submissions require the server-issued reservationId and tokenVersion. The device service validates the envelope and digest but does not make the owning business decision.'}
+        payload: {type: object, description: 'Opaque event-type-specific business payload. ACCESS events may carry the strict DoorAccessAuditEventV1 fields for normalized audit storage. For CONSUMPTION, the stable digest covers accountId, cardId, amount, currency, sourceRef and other business fields, excluding top-level mode, reservationId and tokenVersion. Both ONLINE debit and OFFLINE event submissions require the server-issued reservationId and tokenVersion. The device service validates the envelope and digest but does not make the owning business decision.'}
+    DoorAccessAuditEventV1:
+      type: object
+      additionalProperties: false
+      required: [eventSchemaVersion, eventId, eventType, outcome]
+      description: 'ACCESS payload for normalized, tenant-scoped audit events. The schema has no dedicated name, card number, identity document, or biometric fields. Every event must identify a doorId or scopeRef. REVOCATION, CONSUMPTION_FREEZE, and PASSAGE_DECISION require subjectRef. SNAPSHOT_EXPIRY requires snapshotVersion. Producers remain responsible for ensuring actorRef and subjectRef contain approved minimized references.'
+      properties:
+        eventSchemaVersion: {type: integer, const: 1, description: Version of the normalized access audit payload.}
+        eventId: {type: string, format: uuid, description: 'Stable business audit event ID, unchanged across retries.'}
+        eventType: {type: string, enum: [REVOCATION, FIRE_RELEASE, SNAPSHOT_EXPIRY, CONSUMPTION_FREEZE, PASSAGE_DECISION], description: Normalized audit event category.}
+        outcome: {type: string, enum: [ACCEPTED, REJECTED, APPLIED, FAILED, UNKNOWN], description: Normalized outcome of the event category.}
+        doorId: {type: [string, 'null'], maxLength: 128, description: Stable physical door identifier when the event is door-specific.}
+        scopeRef: {type: [string, 'null'], maxLength: 128, description: Policy scope reference for source permission revocations or other scope-level events.}
+        actorRef: {type: [string, 'null'], maxLength: 128, description: 'Optional source-provided operator reference. Access Service does not independently authenticate this reference. When absent, the registered source device is recorded as actor.'}
+        subjectRef: {type: [string, 'null'], maxLength: 128, description: Person or credential reference whose minimization must be confirmed by the event producer.}
+        snapshotVersion: {type: [integer, 'null'], minimum: 1, description: Required for SNAPSHOT_EXPIRY.}
+        reasonCode: {type: [string, 'null'], maxLength: 64, description: Normalized reason code.}
     DeviceDebitResultVO:
       type: object
       description: Standard response containing the durable transaction debit state.
@@ -1976,6 +2075,69 @@ components:
         code: {type: string, description: Result code; SUCCESS indicates the requested registry operation completed.}
         message: {type: string, description: Human-readable result message without internal details.}
         data: {$ref: '#/components/schemas/DeviceRegistryVO', description: Device registry result data.}
+    ControllerAccessCapabilityDTO:
+      type: object
+      required: [supportedPowerLossModes, supportedFireInterfaces, osdpSecureChannelSupported, osdpSecureChannelEnforced, controllerLinkProtectionVerified, firmwareAttested, firmwareConsistentAcrossMasterSlave, deviceWhiteListed, nationalCryptoCredentialChainVerified, verified]
+      properties:
+        controllerModel: {type: [string, 'null'], maxLength: 128, description: Controller model from the assessor's asset or vendor evidence.}
+        firmwareVersion: {type: [string, 'null'], maxLength: 128, description: Firmware version declared for this controller.}
+        protocol: {type: [string, 'null'], maxLength: 64, description: Controller protocol or approved adapter protocol.}
+        commMethod: {type: [string, 'null'], maxLength: 64, description: Controller communication method such as IP or serial.}
+        readerProtocol: {type: [string, 'null'], maxLength: 64, description: Reader-to-controller protocol.}
+        localCapacity: {type: [integer, 'null'], minimum: 0, description: Maximum local user or credential capacity reported for the controller.}
+        offlineEventCapacity: {type: [integer, 'null'], minimum: 0, description: Maximum locally buffered offline event count reported for the controller.}
+        maxOfflineCacheTtlSeconds: {type: [integer, 'null'], minimum: 0, description: Maximum controller-side offline authorization cache lifetime in seconds.}
+        supportedPowerLossModes: {type: array, items: {type: string, enum: [POWER_FAILS_OPEN, POWER_FAILS_SECURE]}, description: Power-loss lock modes supported by the assessed controller and lock combination.}
+        supportedFireInterfaces: {type: array, items: {type: string, enum: [DRY_CONTACT, FIRE_SIGNAL_INPUT, NONE]}, description: Fire input interface types supported by the controller.}
+        masterSlaveGroupId: {type: [string, 'null'], maxLength: 128, description: Shared IP Master-Slave group identifier when this topology is used.}
+        controllerLinkProtection: {type: [string, 'null'], maxLength: 128, description: Controller communication protection mechanism and cipher suite evidence.}
+        osdpSecureChannelCipher: {type: [string, 'null'], maxLength: 32, description: 'OSDP Secure Channel cipher, AES-128 when that protocol is used.'}
+        capabilityEvidenceReference: {type: [string, 'null'], maxLength: 256, description: Reference to the hardware capability assessment evidence.}
+        verificationProfileReference: {type: [string, 'null'], maxLength: 128, description: Reference to the approved security verification profile.}
+        osdpSecureChannelSupported: {type: boolean, description: Whether OSDP Secure Channel support has been confirmed.}
+        osdpSecureChannelEnforced: {type: boolean, description: Whether Secure Channel is mandatory with plaintext downgrade prevented.}
+        controllerLinkProtectionVerified: {type: boolean, description: Whether controller communication protection has been verified.}
+        firmwareAttested: {type: boolean, description: Whether firmware identity and trust evidence have been checked.}
+        firmwareConsistentAcrossMasterSlave: {type: boolean, description: 'Assessor attestation for a declared Master-Slave group. Device Service also serializes verified group updates and rejects versions that differ from other registered group members. Physical topology remains an assessor input.'}
+        deviceWhiteListed: {type: boolean, description: Whether this controller is on the approved device allowlist.}
+        nationalCryptoCredentialChainVerified: {type: boolean, description: Whether the national cryptography or CPU-card credential chain has been tested.}
+        verified: {type: boolean, description: Whether this full capability declaration has passed its assessor review.}
+    ControllerAccessCapabilityVO:
+      type: object
+      required: [tenantId, deviceId, supportedPowerLossModes, supportedFireInterfaces, osdpSecureChannelSupported, osdpSecureChannelEnforced, controllerLinkProtectionVerified, firmwareAttested, firmwareConsistentAcrossMasterSlave, deviceWhiteListed, nationalCryptoCredentialChainVerified, verified]
+      properties:
+        tenantId: {type: string, minLength: 1, maxLength: 64, description: Tenant that owns the capability record.}
+        deviceId: {type: string, minLength: 1, maxLength: 128, description: Stable registered controller identifier.}
+        controllerModel: {type: [string, 'null'], maxLength: 128, description: Controller model declared from asset or vendor evidence.}
+        firmwareVersion: {type: [string, 'null'], maxLength: 128, description: Firmware version declared for this controller.}
+        protocol: {type: [string, 'null'], maxLength: 64, description: Controller protocol or approved adapter protocol.}
+        commMethod: {type: [string, 'null'], maxLength: 64, description: Controller communication method such as IP or serial.}
+        readerProtocol: {type: [string, 'null'], maxLength: 64, description: Reader-to-controller protocol.}
+        localCapacity: {type: [integer, 'null'], minimum: 0, description: Maximum local user or credential capacity reported for the controller.}
+        offlineEventCapacity: {type: [integer, 'null'], minimum: 0, description: Maximum locally buffered offline event count reported for the controller.}
+        maxOfflineCacheTtlSeconds: {type: [integer, 'null'], minimum: 0, description: Maximum controller-side offline authorization cache lifetime in seconds.}
+        supportedPowerLossModes: {type: array, items: {type: string, enum: [POWER_FAILS_OPEN, POWER_FAILS_SECURE]}, description: Power-loss lock modes supported by the verified controller and lock combination.}
+        supportedFireInterfaces: {type: array, items: {type: string, enum: [DRY_CONTACT, FIRE_SIGNAL_INPUT, NONE]}, description: Fire input interface types supported by the controller.}
+        masterSlaveGroupId: {type: [string, 'null'], maxLength: 128, description: Shared IP Master-Slave group identifier when the controller uses that topology.}
+        controllerLinkProtection: {type: [string, 'null'], maxLength: 128, description: Controller communication protection mechanism and cipher suite evidence.}
+        osdpSecureChannelCipher: {type: [string, 'null'], maxLength: 32, description: 'OSDP Secure Channel cipher, AES-128 when that protocol is used.'}
+        capabilityEvidenceReference: {type: [string, 'null'], maxLength: 256, description: Reference to the hardware capability assessment evidence.}
+        verificationProfileReference: {type: [string, 'null'], maxLength: 128, description: Reference to the approved security verification profile.}
+        osdpSecureChannelSupported: {type: boolean, description: Whether OSDP Secure Channel support has been confirmed.}
+        osdpSecureChannelEnforced: {type: boolean, description: Whether Secure Channel is mandatory with plaintext downgrade prevented.}
+        controllerLinkProtectionVerified: {type: boolean, description: Whether controller communications protection has been verified.}
+        firmwareAttested: {type: boolean, description: Whether firmware identity and trust evidence have been checked.}
+        firmwareConsistentAcrossMasterSlave: {type: boolean, description: 'Assessor attestation for a declared Master-Slave group. Device Service also serializes verified group updates and rejects versions that differ from other registered group members. Physical topology remains an assessor input.'}
+        deviceWhiteListed: {type: boolean, description: Whether this controller is on the approved device allowlist.}
+        nationalCryptoCredentialChainVerified: {type: boolean, description: Whether the national cryptography or CPU-card credential chain has been tested.}
+        verified: {type: boolean, description: Whether the full controller capability declaration has passed its evidence-based review.}
+    ControllerAccessCapabilityResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the capability declaration was returned.}
+        message: {type: string, description: Safe human-readable result message.}
+        data: {$ref: '#/components/schemas/ControllerAccessCapabilityVO', description: Evidence-backed controller capability declaration.}
     ResultError:
       type: object
       required: [code, message, data]

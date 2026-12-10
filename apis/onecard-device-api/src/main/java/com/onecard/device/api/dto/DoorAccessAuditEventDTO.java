@@ -1,0 +1,46 @@
+package com.onecard.device.api.dto;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+
+import java.util.UUID;
+
+/** Normalized, vendor-neutral door audit payload carried by the ACCESS event envelope. */
+public record DoorAccessAuditEventDTO(
+        @Min(1) @Max(1) int eventSchemaVersion,
+        @NotNull UUID eventId,
+        @NotNull DoorAccessAuditEventType eventType,
+        @NotNull DoorAccessAuditOutcome outcome,
+        @Size(max = 128) String doorId,
+        @Size(max = 128) String scopeRef,
+        @Size(max = 128) String actorRef,
+        @Size(max = 128) String subjectRef,
+        @Positive Long snapshotVersion,
+        @Size(max = 64) String reasonCode) {
+
+    @AssertTrue(message = "Door audit event is missing a category-specific reference")
+    @JsonIgnore
+    public boolean isCategoryReferencePresent() {
+        if (eventType == null) return false;
+        return switch (eventType) {
+            case REVOCATION, CONSUMPTION_FREEZE, PASSAGE_DECISION -> hasText(subjectRef);
+            case SNAPSHOT_EXPIRY -> snapshotVersion != null && snapshotVersion > 0;
+            case FIRE_RELEASE -> hasText(doorId);
+        };
+    }
+
+    @AssertTrue(message = "Door audit event must identify a door or a policy scope")
+    @JsonIgnore
+    public boolean hasEventScope() {
+        return hasText(doorId) || hasText(scopeRef);
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+}

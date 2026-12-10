@@ -1,0 +1,463 @@
+openapi: 3.1.0
+info:
+  title: OneCard Access Service
+  version: 1.0.0
+  description: Tenant-bound development management API for door assets and versioned door policy drafts. Publication is enabled only for explicitly configured management callers and still requires verified device capability declarations and evidence references.
+servers:
+  - url: /
+    description: Callers resolve the private service through the service network.
+tags:
+  - name: Door policy management
+    description: Restricted tenant-scoped door asset and door policy operations.
+  - name: Access security audit
+    description: Restricted tenant-scoped search of normalized access and safety events.
+paths:
+  /api/access/audit/v1/tenants/{tenantId}/events:
+    get:
+      operationId: searchAccessSecurityAuditEvents
+      summary: Search access security audit events
+      description: Enabled only when onecard.access.audit.query.enabled=true. Requires an allowlisted service azp, scope onecard.access.audit.read, and a tenant_id claim matching the path. Searches one event category in a half-open UTC time range and returns only minimized identity references, event metadata, and content hashes.
+      tags: [Access security audit]
+      security:
+        - accessServiceBearer: []
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant namespace matching the authenticated service token tenant_id claim., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+        - {name: eventType, in: query, required: true, description: Independently searchable audit event category., schema: {type: string, enum: [REVOCATION, FIRE_RELEASE, SNAPSHOT_EXPIRY, CONSUMPTION_FREEZE, PASSAGE_DECISION], example: REVOCATION}, example: REVOCATION}
+        - {name: occurredFrom, in: query, required: true, description: Inclusive UTC start instant., schema: {type: string, format: date-time}, example: '2026-12-01T00:00:00Z'}
+        - {name: occurredTo, in: query, required: true, description: Exclusive UTC end instant later than occurredFrom., schema: {type: string, format: date-time}, example: '2026-12-02T00:00:00Z'}
+        - {name: doorId, in: query, required: false, description: Optional exact physical door filter., schema: {type: string, maxLength: 128, example: north-egress-01}, example: north-egress-01}
+        - {name: scopeRef, in: query, required: false, description: Optional exact authorization or policy scope filter for source revocations., schema: {type: string, maxLength: 128, example: north-campus}, example: north-campus}
+        - {name: subjectRef, in: query, required: false, description: Optional exact person or credential reference filter., schema: {type: string, maxLength: 128, example: person-ref-hash-1234}, example: person-ref-hash-1234}
+        - {name: page, in: query, required: true, description: Zero-based page number., schema: {type: integer, minimum: 0}, example: 0}
+        - {name: size, in: query, required: true, description: Page size with a maximum of 100 events., schema: {type: integer, minimum: 1, maximum: 100}, example: 25}
+      responses:
+        '200':
+          description: Matching events and page metadata.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessAuditPageResult'}
+              example: {code: SUCCESS, message: success, data: {total: 0, page: 0, size: 25, events: []}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+      x-onecard-pagination: {applicable: true, mode: offset, pageParameter: page, sizeParameter: size, maxSize: 100, description: Filtered tenant event results are sorted by occurredAt and eventId.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only audit search does not change state.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Access audit search is not authorized., trigger: Feature is disabled, caller is not allowlisted, required scope is missing, or token tenant differs from path tenant., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: Audit search filters are invalid., trigger: Event type, time window, or page bounds fail validation., retryable: false}
+  /api/access/management/v1/tenants/{tenantId}/doors/{doorId}:
+    put:
+      operationId: upsertDoorAsset
+      summary: Create or update a door asset draft
+      description: Enabled only when onecard.access.door-policy.management.enabled=true. Requires an allowed service azp, scope onecard.access.door-policy.manage, and a tenant_id claim matching the path. PUT is naturally idempotent for identical asset content and appends an audit event only when the stored asset changes. Hardware values may remain null while pending selection. No door behavior is inferred from missing values.
+      tags: [Door policy management]
+      security:
+        - accessServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the door and matches the authenticated service token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: doorId
+          in: path
+          required: true
+          description: Stable identifier of one physical door within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: north-egress-01
+        - name: securityZone
+          in: query
+          required: true
+          description: Security zone that scopes this door's policy lookup. A policy in another zone never applies as a fallback.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: north-campus
+      requestBody:
+        required: true
+        description: Door asset declaration. Door type and lifecycle status are required. Unknown hardware properties remain null until confirmed.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DoorAssetDTO'}
+            example: {deviceId: null, doorType: EGRESS_ROUTE, status: PENDING_HARDWARE_SELECTION, lockType: null, fireInterface: null, antiPassback: null, interlock: null, highSecurity: null, nationalCryptoCredentialRequired: null, upsBackupSeconds: null, upsBackupTestPassed: null, approvalEvidenceReference: null}
+      responses:
+        '200':
+          description: Existing door asset was updated, or an identical retry returned the current declaration.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DoorAssetResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, doorId: north-egress-01, deviceId: null, doorType: EGRESS_ROUTE, securityZone: north-campus, status: PENDING_HARDWARE_SELECTION, lockType: null, fireInterface: null, antiPassback: null, interlock: null, highSecurity: null, nationalCryptoCredentialRequired: null, upsBackupSeconds: null, upsBackupTestPassed: null, approvalEvidenceReference: null}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+      x-onecard-pagination: {applicable: false, description: A door asset update returns one asset.}
+      x-onecard-idempotency: {mode: natural, description: Tenant ID and door ID identify the resource. Identical content is a no-op and creates no additional asset audit event.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Door asset write is not authorized., trigger: Management is disabled, azp is not allowlisted, required scope is missing, or token tenant differs from path tenant., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: Door asset identity or request fields are invalid., trigger: Path, query, or JSON constraints fail., retryable: false}
+  /api/access/management/v1/tenants/{tenantId}/door-policies:
+    post:
+      operationId: createDoorPolicyDraft
+      summary: Create a versioned door policy draft
+      description: Enabled only when onecard.access.door-policy.management.enabled=true. Requires an allowed service azp, scope onecard.access.door-policy.manage, and a tenant_id claim matching the path. Idempotency-Key is required and is scoped to tenant. Replaying the same key and same canonical request returns the same policy version. Reusing the key with different content returns 409. Drafts may contain unknown values, but they cannot be published until all door and safety evidence is complete.
+      tags: [Door policy management]
+      security:
+        - accessServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace that owns the policy and matches the authenticated service token tenant_id claim.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Caller-generated key scoped to tenant, 8 to 128 characters, restricted to letters, digits, period, underscore, colon, and hyphen.
+          schema: {type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}
+          example: door-policy-draft-20261209-01
+      requestBody:
+        required: true
+        description: Door type, exact security zone, and any currently known policy inputs. Omitted values remain unknown in the draft.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DoorPolicyDTO'}
+            example: {doorType: EGRESS_ROUTE, securityZone: north-campus, fireAction: null, powerLossBehavior: null, fireReviewApproved: null, fireEvidenceReference: null, networkMode: null, cacheCapacity: null, cacheTtlSeconds: null, revocationSlaSeconds: null, maximumOfflineWindowSeconds: null, expectedOfflineEvents: null, offlineConsumptionCap: null, approvedOfflineConsumptionCeiling: null, consumptionCapEvidenceReference: null, recoveryOrder: null, recoveryOrderApproved: null, permissionSnapshotTtlSeconds: null, credentialSnapshotTtlSeconds: null, consumptionSnapshotTtlSeconds: null, peakPeople: null, capacityFactor: null}
+      responses:
+        '201':
+          description: A draft was created, or an identical retry returned the policy version associated with the idempotency key.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DoorPolicyResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, doorType: EGRESS_ROUTE, securityZone: north-campus, policyVersion: 1, status: DRAFT, fireReview: null, offlineSettings: null, snapshotTtls: null, capacityPlan: null}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: Draft creation returns one versioned policy.}
+      x-onecard-idempotency: {mode: required, header: Idempotency-Key, description: Same tenant, key, and canonical body replay the same policy version. Changed content with a reused key returns 409.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Door policy management is not authorized., trigger: Feature is disabled, caller azp is not allowlisted, required scope is missing, or tenant claim differs from path tenant., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key was already used with different policy content., trigger: Same tenant and key are submitted with a changed body or policy scope., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: Policy draft scope or fields are invalid., trigger: Required identity fields or declared field constraints fail., retryable: false}
+  /api/access/management/v1/tenants/{tenantId}/door-policies/{doorType}/{securityZone}/{policyVersion}/publication:
+    put:
+      operationId: publishDoorPolicy
+      summary: Validate and publish a door policy version
+      description: Requires an allowed service azp, scope onecard.access.door-policy.manage, and a tenant_id claim matching the path. The exact tenant, doorType, and securityZone policy is validated against every matching door asset and the Device service capability declaration. Publication fails closed for missing or incomplete evidence, unresolved fire or power-loss behavior, unsupported capabilities, missing policy, or failed revocation/offline-window/capacity constraints. Publication is an atomic idempotent transition from DRAFT to PUBLISHED.
+      tags: [Door policy management]
+      security:
+        - accessServiceBearer: []
+      requestBody:
+        required: false
+        description: This transition does not require a JSON body. An empty object may be supplied by clients that require a body for write operations.
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, description: Empty publication request body.}
+            example: {}
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant namespace owning the policy and matching token tenant_id., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+        - {name: doorType, in: path, required: true, description: Exact door type for this policy scope., schema: {$ref: '#/components/schemas/DoorType'}, example: EGRESS_ROUTE}
+        - {name: securityZone, in: path, required: true, description: Exact security zone for this policy scope., schema: {type: string, minLength: 1, maxLength: 128}, example: north-campus}
+        - {name: policyVersion, in: path, required: true, description: Positive monotonically allocated policy version., schema: {type: integer, minimum: 1}, example: 3}
+      responses:
+        '200':
+          description: Policy is published, or an identical retry returned its published state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DoorPolicyResult'}
+              example: {code: SUCCESS, message: success, data: {tenantId: school-main, doorType: EGRESS_ROUTE, securityZone: north-campus, policyVersion: 3, status: PUBLISHED, fireReview: null, offlineSettings: null, snapshotTtls: null, capacityPlan: null}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: Publication returns one policy version.}
+      x-onecard-idempotency: {mode: natural, description: Policy scope and version are the natural operation key. Repeating publication returns the already published policy without adding a second publication event.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Door policy publication is not authorized., trigger: Management is disabled, caller or scope is not allowed, or tenant claim differs from path tenant., retryable: false}
+        - {code: DOOR_POLICY_REJECTED, httpStatus: 409, meaning: Door policy fails one or more publication safety checks., trigger: A matching asset is incomplete, required evidence is missing, Device capability is unavailable, or a fire, power-loss, cache, revocation, snapshot, or capacity constraint fails., retryable: false}
+        - {code: DOOR_POLICY_STATE_CONFLICT, httpStatus: 409, meaning: Requested policy version is absent or cannot transition to PUBLISHED., trigger: Version is unknown or has been revoked., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: No matching door assets exist for the exact policy scope., trigger: No asset matches tenant, door type, and security zone., retryable: false}
+  /api/access/management/v1/tenants/{tenantId}/door-policies/{doorType}/{securityZone}/{policyVersion}/revocation:
+    put:
+      operationId: revokeDoorPolicy
+      summary: Revoke a published door policy version
+      description: Requires an allowed service azp, scope onecard.access.door-policy.manage, and a tenant_id claim matching the path. Revocation is an atomic idempotent transition from PUBLISHED to REVOKED. Repeating revocation returns success without adding a duplicate revocation event.
+      tags: [Door policy management]
+      security:
+        - accessServiceBearer: []
+      requestBody:
+        required: false
+        description: This transition does not require a JSON body. An empty object may be supplied by clients that require a body for write operations.
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, description: Empty revocation request body.}
+            example: {}
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant namespace owning the policy and matching token tenant_id., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+        - {name: doorType, in: path, required: true, description: Exact door type for this policy scope., schema: {$ref: '#/components/schemas/DoorType'}, example: EGRESS_ROUTE}
+        - {name: securityZone, in: path, required: true, description: Exact security zone for this policy scope., schema: {type: string, minLength: 1, maxLength: 128}, example: north-campus}
+        - {name: policyVersion, in: path, required: true, description: Positive policy version to revoke., schema: {type: integer, minimum: 1}, example: 3}
+      responses:
+        '200':
+          description: Policy was revoked, or an identical retry returned success.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VoidResult'}
+              example: {code: SUCCESS, message: success, data: null}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: Revocation returns an empty result envelope.}
+      x-onecard-idempotency: {mode: natural, description: Policy scope and version are the natural operation key. Repeating revocation does not append another event.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Door policy revocation is not authorized., trigger: Management is disabled, caller or scope is not allowed, or tenant claim differs from path tenant., retryable: false}
+        - {code: DOOR_POLICY_STATE_CONFLICT, httpStatus: 409, meaning: Requested policy version is absent or has not been published., trigger: Only a published policy may transition to REVOKED., retryable: false}
+components:
+  securitySchemes:
+    accessServiceBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: OAuth 2.0 service token. Door management requires scope onecard.access.door-policy.manage and audit search requires scope onecard.access.audit.read. Both require an allowlisted azp and tenant_id equal to the path tenant.
+  schemas:
+    DoorType:
+      type: string
+      enum: [EGRESS_ROUTE, DINING_CONSUMPTION, KITCHEN, STORAGE, HIGH_SECURITY]
+      description: Door class mapped from the approved asset inventory. HIGH_SECURITY represents the machine-readable high-security door class.
+    AccessAuditEventType:
+      type: string
+      enum: [REVOCATION, FIRE_RELEASE, SNAPSHOT_EXPIRY, CONSUMPTION_FREEZE, PASSAGE_DECISION]
+      description: Independently searchable normalized door audit category.
+    AccessAuditEventVO:
+      type: object
+      required: [eventId, sourceId, actorId, eventType, outcome, doorId, scopeRef, occurredAt, receivedAt, payloadHash, eventHash]
+      properties:
+        eventId: {type: string, format: uuid, description: Stable audit event identity.}
+        sourceId: {type: string, description: Registered source device identifier.}
+        actorId: {type: string, description: Device source ID or source-provided operator reference recorded with the event. The operator reference is not independently authenticated by Access Service.}
+        eventType: {$ref: '#/components/schemas/AccessAuditEventType', description: Normalized event category.}
+        outcome: {type: string, enum: [ACCEPTED, REJECTED, APPLIED, FAILED, UNKNOWN], description: Normalized outcome of the event category.}
+        doorId: {type: [string, 'null'], description: Stable physical door reference for device-reported events.}
+        scopeRef: {type: [string, 'null'], description: Authorization or policy scope reference for source-reported revocations.}
+        subjectRef: {type: [string, 'null'], description: Person or credential reference whose minimization must be confirmed by the event producer.}
+        snapshotVersion: {type: [integer, 'null'], minimum: 1, description: Snapshot version associated with expiration events.}
+        reasonCode: {type: [string, 'null'], description: Normalized event reason code.}
+        occurredAt: {type: string, format: date-time, description: Device-reported event time.}
+        receivedAt: {type: string, format: date-time, description: Server event receipt time.}
+        payloadHash: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 digest of the normalized event payload.}
+        eventHash: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 digest of the normalized event envelope.}
+    AccessAuditPageVO:
+      type: object
+      required: [total, page, size, events]
+      properties:
+        total: {type: integer, minimum: 0, description: Total matching events in the filtered time range.}
+        page: {type: integer, minimum: 0, description: Zero-based page number returned.}
+        size: {type: integer, minimum: 1, maximum: 100, description: Requested maximum number of events in this page.}
+        events: {type: array, description: Matching events sorted by occurredAt and eventId., items: {$ref: '#/components/schemas/AccessAuditEventVO'}}
+    AccessAuditPageResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: SUCCESS for a completed audit search.}
+        message: {type: string, description: Safe response summary.}
+        data: {$ref: '#/components/schemas/AccessAuditPageVO', description: Tenant-filtered audit page.}
+    AccessCredentialSnapshotEntryDTO:
+      type: object
+      additionalProperties: false
+      required: [credentialRef, subjectRef, credentialType, temporary, singleUse, lifecycleStateKnown, validFrom, validUntil]
+      description: Minimized credential lifecycle state. Raw card, QR secret, and biometric material are excluded.
+      properties:
+        credentialRef: {type: string, minLength: 1, maxLength: 128, description: Stable minimized reference for a credential.}
+        subjectRef: {type: string, minLength: 1, maxLength: 128, description: Minimized person reference whose source mapping remains subject to data-owner approval.}
+        credentialType: {type: string, minLength: 1, maxLength: 64, description: Source-neutral credential class such as card or QR.}
+        temporary: {type: boolean, description: Whether this credential has a temporary validity window.}
+        singleUse: {type: boolean, description: Whether a recorded usedAt marker must reject later use.}
+        lifecycleStateKnown: {type: boolean, description: 'For temporary credentials, true only when the source has confirmed both current use state and revocation state. Unknown state must be rejected.'}
+        validFrom: {type: string, format: date-time, description: Inclusive credential activation instant.}
+        validUntil: {type: string, format: date-time, description: Exclusive credential expiry instant.}
+        usedAt: {type: [string, 'null'], format: date-time, description: First use marker for a single-use credential when available from a trusted state source.}
+        revokedAt: {type: [string, 'null'], format: date-time, description: Effective revocation instant when available from a trusted state source.}
+    AccessCredentialSnapshotPayloadDTO:
+      type: object
+      additionalProperties: false
+      required: [snapshotId, tenantId, scopeRef, version, issuedAt, expiresAt, credentials]
+      description: Separately versioned credential snapshot. It must not be merged with permission or consumption quota snapshots.
+      properties:
+        snapshotId: {type: string, format: uuid, description: Unique credential snapshot identifier.}
+        tenantId: {type: string, minLength: 1, maxLength: 64, description: Owning tenant identifier.}
+        scopeRef: {type: string, minLength: 1, maxLength: 128, description: 'Exact site, controller, or door scope mapped after asset approval.'}
+        version: {type: integer, minimum: 1, description: Monotonically increasing credential snapshot version within the exact scope.}
+        issuedAt: {type: string, format: date-time, description: Snapshot issuance instant in UTC.}
+        expiresAt: {type: string, format: date-time, description: Exclusive snapshot expiry instant in UTC.}
+        credentials: {type: array, description: 'Credentials sorted by credentialRef, with duplicate references rejected.', items: {$ref: '#/components/schemas/AccessCredentialSnapshotEntryDTO'}}
+    SignedAccessCredentialSnapshotVO:
+      type: object
+      required: [payload, digestAlgorithm, contentDigest, keyId, signatureAlgorithm, signature]
+      description: Signed credential snapshot envelope using the same canonical digest and signature metadata rules as access permission snapshots.
+      properties:
+        payload: {$ref: '#/components/schemas/AccessCredentialSnapshotPayloadDTO', description: Credential-only snapshot payload.}
+        digestAlgorithm: {type: string, const: SHA-256, description: Canonical content digest algorithm.}
+        contentDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 of canonical credential payload bytes.}
+        keyId: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$', description: Snapshot signing key identifier.}
+        signatureAlgorithm: {type: string, maxLength: 64, description: Signature algorithm selected by the trusted signer configuration.}
+        signature: {type: string, pattern: '^[A-Za-z0-9_-]+$', description: Base64url-encoded signature over canonical metadata and credential payload.}
+    DoorAssetDTO:
+      type: object
+      additionalProperties: false
+      required: [doorType, status]
+      properties:
+        deviceId: {type: [string, 'null'], maxLength: 128, description: Device service controller identifier associated with this physical door.}
+        doorType: {$ref: '#/components/schemas/DoorType', description: Door class from the approved inventory.}
+        status: {type: string, enum: [DRAFT, APPROVED, PENDING_HARDWARE_SELECTION], description: Asset workflow status. Only APPROVED assets with evidence can be published.}
+        lockType: {type: [string, 'null'], enum: [POWER_FAILS_OPEN, POWER_FAILS_SECURE, null], description: 'Physical lock behavior on loss of power, recorded per door.'}
+        fireInterface: {type: [string, 'null'], enum: [DRY_CONTACT, FIRE_SIGNAL_INPUT, NONE, null], description: Fire interface type confirmed for this door.}
+        antiPassback: {type: [boolean, 'null'], description: Whether anti-passback is physically and operationally configured for this door.}
+        interlock: {type: [boolean, 'null'], description: Whether the door participates in an approved interlock group.}
+        highSecurity: {type: [boolean, 'null'], description: Whether the site classifies this door as a high-security zone boundary.}
+        nationalCryptoCredentialRequired: {type: [boolean, 'null'], description: Whether this door requires an independently verified national-cryptography credential chain.}
+        upsBackupSeconds: {type: [integer, 'null'], minimum: 1, description: Tested UPS hold-up duration in seconds for a fail-secure installation.}
+        upsBackupTestPassed: {type: [boolean, 'null'], description: Whether the documented UPS test passed for this door.}
+        approvalEvidenceReference: {type: [string, 'null'], maxLength: 256, description: Reference to the approved per-door asset evidence.}
+    DoorAssetVO:
+      type: object
+      required: [tenantId, doorId, doorType, securityZone, status]
+      properties:
+        tenantId: {type: string, description: Tenant namespace owning the door.}
+        doorId: {type: string, description: Stable physical door identifier within the tenant.}
+        deviceId: {type: [string, 'null'], description: Associated Device service controller identifier.}
+        doorType: {$ref: '#/components/schemas/DoorType', description: Door class from the approved inventory.}
+        securityZone: {type: string, description: Policy scope security zone.}
+        status: {type: string, enum: [DRAFT, APPROVED, PENDING_HARDWARE_SELECTION], description: Asset workflow status.}
+        lockType: {type: [string, 'null'], enum: [POWER_FAILS_OPEN, POWER_FAILS_SECURE, null], description: Confirmed lock behavior on power loss.}
+        fireInterface: {type: [string, 'null'], enum: [DRY_CONTACT, FIRE_SIGNAL_INPUT, NONE, null], description: Confirmed fire interface.}
+        antiPassback: {type: [boolean, 'null'], description: Whether anti-passback is configured.}
+        interlock: {type: [boolean, 'null'], description: Whether the door participates in an interlock group.}
+        highSecurity: {type: [boolean, 'null'], description: Whether the door is a high-security boundary.}
+        nationalCryptoCredentialRequired: {type: [boolean, 'null'], description: Whether a national-cryptography credential chain is required.}
+        upsBackupSeconds: {type: [integer, 'null'], description: Tested UPS hold-up duration in seconds.}
+        upsBackupTestPassed: {type: [boolean, 'null'], description: Whether the UPS test passed.}
+        approvalEvidenceReference: {type: [string, 'null'], description: Per-door approval evidence reference.}
+    DoorPolicyDTO:
+      type: object
+      additionalProperties: false
+      required: [doorType, securityZone]
+      properties:
+        doorType: {$ref: '#/components/schemas/DoorType', description: Door type this exact policy draft covers.}
+        securityZone: {type: string, minLength: 1, maxLength: 128, description: Security zone this exact policy draft covers. No global fallback is used.}
+        fireAction: {type: [string, 'null'], enum: [RELEASE, RELEASE_AND_ALERT, ALLOW_PASSAGE_FREEZE_DEBIT, PENDING_APPROVAL, null], description: Approved fire action for this door class. Null or PENDING_APPROVAL blocks publication.}
+        powerLossBehavior: {type: [string, 'null'], enum: [FAIL_OPEN, FAIL_SECURE_WITH_UPS, PENDING_APPROVAL, null], description: Approved power-loss behavior for this exact policy scope.}
+        fireReviewApproved: {type: [boolean, 'null'], description: Whether the responsible fire-safety reviewers approved this policy.}
+        fireEvidenceReference: {type: [string, 'null'], maxLength: 256, description: Reference to the approved fire-safety review and evidence.}
+        networkMode: {type: [string, 'null'], enum: [ONLINE_ONLY, LOCAL_CACHE, null], description: Whether access requires online checks or allows a bounded local authorization cache.}
+        cacheCapacity: {type: [integer, 'null'], minimum: 0, description: Maximum locally cached entries when LOCAL_CACHE is selected.}
+        cacheTtlSeconds: {type: [integer, 'null'], minimum: 0, description: Maximum local cache lifetime in seconds. Publication checks the revocation SLA and longest offline window.}
+        revocationSlaSeconds: {type: [integer, 'null'], minimum: 1, description: Approved end-to-end revocation target in seconds for this exact scope.}
+        maximumOfflineWindowSeconds: {type: [integer, 'null'], minimum: 1, description: Approved maximum disconnected interval in seconds.}
+        expectedOfflineEvents: {type: [integer, 'null'], minimum: 0, description: Expected locally buffered event count over the approved offline window.}
+        offlineConsumptionCap: {type: [number, string, 'null'], multipleOf: 0.01, description: Maximum offline consumption amount in the configured account currency for consumption doors.}
+        approvedOfflineConsumptionCeiling: {type: [number, string, 'null'], multipleOf: 0.01, description: Approved offline consumption ceiling in the same currency and outage window.}
+        consumptionCapEvidenceReference: {type: [string, 'null'], maxLength: 256, description: Approval evidence reference for the offline consumption amount ceiling.}
+        recoveryOrder: {type: [array, 'null'], maxItems: 5, items: {type: string, enum: [SYNCHRONIZE_CLOCK, APPLY_ACCESS_SNAPSHOT, APPLY_CREDENTIAL_SNAPSHOT, APPLY_CONSUMPTION_SNAPSHOT, UPLOAD_EVENTS]}, description: Ordered recovery operations approved for this device class.}
+        recoveryOrderApproved: {type: [boolean, 'null'], description: Whether the recovery order has been reviewed and approved.}
+        permissionSnapshotTtlSeconds: {type: [integer, 'null'], minimum: 1, description: Permission snapshot lifetime in seconds.}
+        credentialSnapshotTtlSeconds: {type: [integer, 'null'], minimum: 1, description: Credential snapshot lifetime in seconds.}
+        consumptionSnapshotTtlSeconds: {type: [integer, 'null'], minimum: 1, description: Consumption quota snapshot lifetime in seconds.}
+        peakPeople: {type: [integer, 'null'], minimum: 1, description: Peak assigned population used for controller capacity planning.}
+        capacityFactor: {type: [number, 'null'], minimum: 1.2, maximum: 1.5, multipleOf: 0.01, description: Approved controller user-capacity factor relative to peak assigned population.}
+    DoorPolicyVO:
+      type: object
+      required: [tenantId, doorType, securityZone, policyVersion, status]
+      properties:
+        tenantId: {type: string, description: Tenant namespace owning this policy.}
+        doorType: {$ref: '#/components/schemas/DoorType', description: Exact door type scope.}
+        securityZone: {type: string, description: Exact security zone scope.}
+        policyVersion: {type: integer, minimum: 1, description: Monotonically increasing policy version within the exact scope.}
+        status: {type: string, enum: [DRAFT, PUBLISHED, REVOKED], description: Policy workflow status.}
+        fireReview: {$ref: '#/components/schemas/DoorPolicyFireReviewVO', description: Approved fire action, power-loss behavior, review, and evidence reference.}
+        offlineSettings: {$ref: '#/components/schemas/DoorPolicyOfflineSettingsVO', description: Offline mode, cache bounds, revocation SLA, recovery order, and consumption quota evidence.}
+        snapshotTtls: {$ref: '#/components/schemas/DoorPolicySnapshotTtlsVO', description: Independent permission, credential, and consumption snapshot TTL values in seconds.}
+        capacityPlan: {$ref: '#/components/schemas/DoorPolicyCapacityPlanVO', description: Peak assigned population and approved controller capacity factor.}
+    DoorPolicyFireReviewVO:
+      type: [object, 'null']
+      properties:
+        fireAction: {type: [string, 'null'], enum: [RELEASE, RELEASE_AND_ALERT, ALLOW_PASSAGE_FREEZE_DEBIT, PENDING_APPROVAL, null], description: Approved fire action.}
+        powerLossBehavior: {type: [string, 'null'], enum: [FAIL_OPEN, FAIL_SECURE_WITH_UPS, PENDING_APPROVAL, null], description: Approved power-loss behavior.}
+        approved: {type: boolean, description: Whether required reviewers approved the fire policy.}
+        evidenceReference: {type: [string, 'null'], description: Reference to the review evidence.}
+    DoorPolicyOfflineSettingsVO:
+      type: [object, 'null']
+      properties:
+        networkMode: {type: [string, 'null'], enum: [ONLINE_ONLY, LOCAL_CACHE, null], description: Online-only or bounded local cache mode.}
+        cacheCapacity: {type: [integer, 'null'], description: Maximum cached record count.}
+        cacheTtlSeconds: {type: [integer, 'null'], description: Maximum cache validity in seconds.}
+        revocationSlaSeconds: {type: [integer, 'null'], description: Approved revocation target in seconds.}
+        maximumOfflineWindowSeconds: {type: [integer, 'null'], description: Approved disconnected period in seconds.}
+        expectedOfflineEvents: {type: [integer, 'null'], description: Expected buffered event count over the offline window.}
+        offlineConsumptionCap: {type: [number, 'null'], description: Currency amount limit for offline consumption.}
+        approvedOfflineConsumptionCeiling: {type: [number, 'null'], description: Maximum approved currency amount for offline consumption.}
+        recoveryOrder: {type: [array, 'null'], items: {type: string}, description: 'Approved order for time sync, snapshot application, and event upload.'}
+        recoveryOrderApproved: {type: boolean, description: Whether the recovery order was approved.}
+        consumptionCapEvidenceReference: {type: [string, 'null'], description: Reference to consumption quota approval evidence.}
+    DoorPolicySnapshotTtlsVO:
+      type: [object, 'null']
+      properties:
+        permissionSeconds: {type: [integer, 'null'], description: Permission snapshot lifetime in seconds.}
+        credentialSeconds: {type: [integer, 'null'], description: Credential snapshot lifetime in seconds.}
+        consumptionSeconds: {type: [integer, 'null'], description: Consumption snapshot lifetime in seconds.}
+    DoorPolicyCapacityPlanVO:
+      type: [object, 'null']
+      properties:
+        peakPeople: {type: [integer, 'null'], description: Peak assigned population used for capacity planning.}
+        capacityFactor: {type: [number, 'null'], description: Capacity multiplier from 1.20 through 1.50.}
+    DoorAssetResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the asset was saved.}
+        message: {type: string, description: Safe human-readable result message.}
+        data: {$ref: '#/components/schemas/DoorAssetVO', description: Saved door asset without persistence internals.}
+    DoorPolicyResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the policy operation completed.}
+        message: {type: string, description: Safe human-readable result message.}
+        data: {$ref: '#/components/schemas/DoorPolicyVO', description: Versioned door policy result.}
+    VoidResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the operation completed.}
+        message: {type: string, description: Safe human-readable result message.}
+        data: {type: 'null', description: Empty result for a successful revocation.}
+  responses:
+    ValidationError:
+      description: Path, query, header, or JSON fields failed validation.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/VoidResult'}
+          example: {code: VALIDATION_ERROR, message: Request validation failed, data: null}
+    Unauthorized:
+      description: The bearer token is missing, expired, or invalid.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/VoidResult'}
+          example: {code: AUTHENTICATION_REQUIRED, message: Authentication is required, data: null}
+    Forbidden:
+      description: The authenticated caller lacks the required scope, allowlisted client identity, or matching tenant claim.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/VoidResult'}
+          example: {code: ACCESS_DENIED, message: Access is denied, data: null}
+    Conflict:
+      description: An idempotency key or policy lifecycle transition conflicts with persisted state.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/VoidResult'}
+          example: {code: DOOR_POLICY_STATE_CONFLICT, message: Requested policy transition conflicts with current state, data: null}
+    NotFound:
+      description: Requested door asset or policy scope does not exist.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/VoidResult'}
+          example: {code: NOT_FOUND, message: Requested door scope was not found, data: null}

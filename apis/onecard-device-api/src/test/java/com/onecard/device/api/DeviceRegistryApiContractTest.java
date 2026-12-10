@@ -2,6 +2,7 @@ package com.onecard.device.api;
 
 import com.onecard.common.result.Result;
 import com.onecard.device.api.dto.DeviceRegistryVO;
+import com.onecard.device.api.dto.ControllerAccessCapabilityVO;
 import org.junit.jupiter.api.Test;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -40,5 +41,23 @@ class DeviceRegistryApiContractTest {
 
         assertThat(result.code()).isEqualTo("DEVICE_UNAVAILABLE");
         assertThat(result.data()).isNull();
+
+        Result<ControllerAccessCapabilityVO> capabilityResult = fallback.getAccessCapability("tenant-a", "terminal-1");
+        assertThat(capabilityResult.code()).isEqualTo("DEVICE_UNAVAILABLE");
+        assertThat(capabilityResult.data()).isNull();
+    }
+
+    @Test
+    void capabilityLookupUsesThePrivateTenantBoundEndpoint() throws Exception {
+        Method lookup = DeviceRegistryApi.class.getMethod("getAccessCapability", String.class, String.class);
+
+        assertThat(lookup.getAnnotation(GetMapping.class).value())
+                .containsExactly("/{tenantId}/devices/{terminalId}/access-capability");
+        assertThat(lookup.getGenericReturnType().getTypeName())
+                .contains(Result.class.getName(), ControllerAccessCapabilityVO.class.getName());
+        assertThat(lookup.getParameterAnnotations()[0]).anyMatch(annotation ->
+                annotation instanceof PathVariable pathVariable && "tenantId".equals(pathVariable.value()));
+        assertThat(lookup.getParameterAnnotations()[1]).anyMatch(annotation ->
+                annotation instanceof PathVariable pathVariable && "terminalId".equals(pathVariable.value()));
     }
 }

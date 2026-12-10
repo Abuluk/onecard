@@ -1,6 +1,10 @@
 package com.onecard.access;
 
 import com.onecard.access.mapper.DeviceEventInboxMapper;
+import com.onecard.access.mapper.AccessSecurityAuditEventMapper;
+import com.onecard.access.dto.AccessAuditEventQuery;
+import com.onecard.access.entity.AccessAuditEventType;
+import com.onecard.access.entity.AccessSecurityAuditEvent;
 import com.onecard.device.api.dto.DeviceEventDTO;
 import com.onecard.device.api.dto.DeviceEventType;
 import org.flywaydb.core.Flyway;
@@ -33,7 +37,7 @@ class DeviceEventInboxMigrationTest {
                 "jdbc:h2:mem:access_device_inbox;MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "", true);
         try {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(3);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(6);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
 
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
@@ -53,6 +57,39 @@ class DeviceEventInboxMigrationTest {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_event_inbox", Integer.class)).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT payload_json FROM device_event_inbox", String.class))
                     .isEqualTo("{\"zone\":\"north\"}");
+        } finally {
+            dataSource.destroy();
+        }
+    }
+
+    @Test
+    void appendsAndSearchesFourClassAuditEventsByTenantAndEventIdentity() {
+        SingleConnectionDataSource dataSource = new SingleConnectionDataSource(
+                "jdbc:h2:mem:access_security_audit;MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "", true);
+        try {
+            Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load().migrate();
+            AccessSecurityAuditEventMapper mapper = new AccessSecurityAuditEventMapper(new JdbcTemplate(dataSource));
+            Instant occurredAt = Instant.parse("2026-11-30T00:00:00Z");
+            AccessSecurityAuditEvent event = new AccessSecurityAuditEvent("school-a",
+                    "55555555-5555-5555-5555-555555555555", "controller-a", "controller-a",
+                    AccessAuditEventType.REVOCATION, "APPLIED", "door-a", null, "subject-ref", null,
+                    "EMPLOYEE_LEFT", occurredAt,
+                    occurredAt.plusSeconds(1), "a".repeat(64), "b".repeat(64));
+
+            assertThat(mapper.append(event)).isEqualTo(AccessSecurityAuditEventMapper.Acceptance.ACCEPTED);
+            assertThat(mapper.append(event)).isEqualTo(AccessSecurityAuditEventMapper.Acceptance.DUPLICATE);
+            assertThat(mapper.append(new AccessSecurityAuditEvent(event.tenantId(), event.eventId(), event.sourceId(),
+                    event.actorId(), event.eventType(), event.outcome(), event.doorId(), event.scopeRef(),
+                    event.subjectRef(),
+                    event.snapshotVersion(),
+                    event.reasonCode(), event.occurredAt(), event.receivedAt(), event.payloadHash(), "c".repeat(64))))
+                    .isEqualTo(AccessSecurityAuditEventMapper.Acceptance.CONFLICT);
+
+            AccessAuditEventQuery query = new AccessAuditEventQuery(AccessAuditEventType.REVOCATION,
+                    occurredAt.minusSeconds(1), occurredAt.plusSeconds(1), "door-a", null, "subject-ref", 0, 10);
+            assertThat(mapper.count("school-a", query)).isEqualTo(1);
+            assertThat(mapper.search("school-a", query, 0)).containsExactly(event);
+            assertThat(mapper.count("school-b", query)).isZero();
         } finally {
             dataSource.destroy();
         }

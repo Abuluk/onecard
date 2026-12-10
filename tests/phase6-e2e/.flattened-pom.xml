@@ -17,18 +17,21 @@
             <groupId>com.onecard</groupId>
             <artifactId>onecard-account-service</artifactId>
             <version>${project.version}</version>
+            <classifier>plain</classifier>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>com.onecard</groupId>
             <artifactId>onecard-transaction-service</artifactId>
             <version>${project.version}</version>
+            <classifier>plain</classifier>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>com.onecard</groupId>
             <artifactId>onecard-device-service</artifactId>
             <version>${project.version}</version>
+            <classifier>plain</classifier>
             <scope>test</scope>
         </dependency>
         <dependency>

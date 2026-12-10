@@ -53,8 +53,10 @@ public class DeviceServiceSecurityConfiguration {
             @Value("${onecard.device.registry.enabled:false}") boolean registryEnabled,
             @Value("${onecard.device.outbox.enabled:false}") boolean outboxEnabled,
             @Value("${onecard.device.internal.registry-read.enabled:false}") boolean internalReadEnabled,
+            @Value("${onecard.device.access-capability.management-enabled:false}") boolean capabilityManagementEnabled,
             @Value("${onecard.device.protocol.enabled:false}") boolean protocolEnabled,
             @Value("${onecard.security.callers.registry-manage:}") List<String> registryManagers,
+            @Value("${onecard.security.callers.capability-manage:}") List<String> capabilityManagers,
             @Value("${onecard.security.callers.registry-read:}") List<String> registryReaders) throws Exception {
         var authenticationEntryPoint = ServletSecurityErrorHandlers.authenticationEntryPoint(
                 "onecard-device-service", jsonMapper);
@@ -74,6 +76,11 @@ public class DeviceServiceSecurityConfiguration {
                                     "/actuator/prometheus")
                             .permitAll();
                     authorize.requestMatchers("/actuator/**").denyAll();
+                    if (registryEnabled && capabilityManagementEnabled) {
+                        authorize.requestMatchers(HttpMethod.PUT,
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/access-capability")
+                                .access(servicePermission("onecard.device.access-capability.manage", capabilityManagers));
+                    }
                     if (registryEnabled) {
                         authorize.requestMatchers(HttpMethod.GET,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}",
@@ -112,7 +119,8 @@ public class DeviceServiceSecurityConfiguration {
                     }
                     if (internalReadEnabled) {
                         authorize.requestMatchers(HttpMethod.GET,
-                                        "/api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}")
+                                        "/api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}",
+                                        "/api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}/access-capability")
                                 .access(servicePermission("onecard.device.registry.read", registryReaders));
                     }
                     if (protocolEnabled) {

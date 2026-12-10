@@ -72,6 +72,7 @@ class DeviceRegistryApiTest {
         registry.add("onecard.security.audience", () -> AUDIENCE);
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", JWKS_SERVER::uri);
         registry.add("onecard.security.callers.registry-manage", () -> "device-provisioner");
+        registry.add("onecard.security.callers.capability-manage", () -> "device-capability-assessor");
         registry.add("onecard.security.callers.registry-read", () -> "onecard-transaction-to-device");
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", JWKS_SERVER::uri);
         registry.add("spring.datasource.url", () -> "jdbc:h2:mem:device_registry_http;MODE=MySQL;DB_CLOSE_DELAY=-1");
@@ -81,6 +82,7 @@ class DeviceRegistryApiTest {
         registry.add("spring.flyway.locations", () -> "classpath:db/migration");
         registry.add("onecard.device.registry.enabled", () -> true);
         registry.add("onecard.device.internal.registry-read.enabled", () -> true);
+        registry.add("onecard.device.access-capability.management-enabled", () -> true);
     }
 
     @AfterAll
@@ -90,6 +92,7 @@ class DeviceRegistryApiTest {
 
     @BeforeEach
     void clearRegistry() {
+        jdbc.update("DELETE FROM device_access_capability");
         jdbc.update("DELETE FROM device_outbox_replay_operation");
         jdbc.update("DELETE FROM device_outbox");
         jdbc.update("DELETE FROM device_shadow_operation");
@@ -475,6 +478,176 @@ class DeviceRegistryApiTest {
                         "onecard.device.registry.read"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.terminalId").value("terminal-read"));
+    }
+
+    @Test
+    void internalCapabilityLookupRequiresActiveAccessDeviceAndAllowedReadCaller() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration("terminal-capability", fingerprint('a'))).andExpect(status().isCreated());
+        jdbc.update("UPDATE device_registry SET device_type = 'ACCESS', status = 'ACTIVE' "
+                + "WHERE tenant_id = ? AND terminal_id = ?", "school-a", "terminal-capability");
+        jdbc.update("INSERT INTO device_access_capability (tenant_id, terminal_id, supported_power_loss_modes, "
+                        + "supported_fire_interfaces, osdp_secure_channel_supported, osdp_secure_channel_enforced, "
+                        + "controller_link_protection_verified, firmware_attested, "
+                        + "firmware_consistent_across_master_slave, device_white_listed, "
+                        + "national_crypto_credential_chain_verified, verified) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "school-a", "terminal-capability", "POWER_FAILS_OPEN,POWER_FAILS_SECURE",
+                "DRY_CONTACT,FIRE_SIGNAL_INPUT", false, false, false, false, false, false, false, false);
+        String path = "/api/device/internal/v1/tenants/school-a/devices/terminal-capability/access-capability";
+
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-a", "wrong-client",
+                        "onecard.device.registry.read"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-b",
+                        "onecard-transaction-to-device", "onecard.device.registry.read"))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).header("Authorization", bearer(token("school-a",
+                        "onecard-transaction-to-device", "onecard.device.registry.read"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.tenantId").value("school-a"))
+                .andExpect(jsonPath("$.data.deviceId").value("terminal-capability"))
+                .andExpect(jsonPath("$.data.verified").value(false))
+                .andExpect(jsonPath("$.data.supportedPowerLossModes.length()").value(2));
+    }
+
+    @Test
+    void recordsCapabilityDeclarationsOnlyForTheAuthorizedTenantBoundAssessor() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        String terminalId = "terminal-capability-write";
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration(terminalId, fingerprint('2'))).andExpect(status().isCreated());
+        jdbc.update("UPDATE device_registry SET device_type = 'ACCESS' WHERE tenant_id = ? AND terminal_id = ?",
+                "school-a", terminalId);
+        String path = "/api/device/management/v1/tenants/school-a/devices/" + terminalId + "/access-capability";
+        String declaration = "{\"controllerModel\":null,\"firmwareVersion\":null,\"protocol\":null,"
+                + "\"commMethod\":null,\"readerProtocol\":null,\"localCapacity\":null,"
+                + "\"offlineEventCapacity\":null,\"maxOfflineCacheTtlSeconds\":null,"
+                + "\"supportedPowerLossModes\":[],\"supportedFireInterfaces\":[],"
+                + "\"masterSlaveGroupId\":null,\"controllerLinkProtection\":null,"
+                + "\"osdpSecureChannelCipher\":null,\"capabilityEvidenceReference\":null,"
+                + "\"verificationProfileReference\":null,\"osdpSecureChannelSupported\":false,"
+                + "\"osdpSecureChannelEnforced\":false,\"controllerLinkProtectionVerified\":false,"
+                + "\"firmwareAttested\":false,\"firmwareConsistentAcrossMasterSlave\":false,"
+                + "\"deviceWhiteListed\":false,\"nationalCryptoCredentialChainVerified\":false,"
+                + "\"verified\":false}";
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path)
+                        .header("Authorization", managementToken).contentType(MediaType.APPLICATION_JSON)
+                        .content(declaration))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path)
+                        .header("Authorization", bearer(token("school-b", "device-capability-assessor",
+                                "onecard.device.access-capability.manage")))
+                        .contentType(MediaType.APPLICATION_JSON).content(declaration))
+                .andExpect(status().isForbidden());
+        String assessorToken = bearer(token("school-a", "device-capability-assessor",
+                "onecard.device.access-capability.manage"));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path)
+                        .header("Authorization", assessorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(declaration.replace("\"verified\":false", "\"verified\":true")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path)
+                        .header("Authorization", assessorToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(declaration))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.verified").value(false))
+                .andExpect(jsonPath("$.data.tenantId").value("school-a"));
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_access_capability WHERE tenant_id = ? "
+                + "AND terminal_id = ?", Integer.class, "school-a", terminalId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT action FROM device_audit_event WHERE tenant_id = ? "
+                + "AND terminal_id = ? ORDER BY create_time DESC LIMIT 1", String.class,
+                "school-a", terminalId)).isEqualTo("DEVICE_ACCESS_CAPABILITY_RECORDED");
+    }
+
+    @Test
+    void concurrentVerifiedMembersCannotPublishDifferentFirmwareInOneMasterSlaveGroup() throws Exception {
+        String managementToken = bearer(token("school-a", "device-provisioner", "onecard.device.registry.manage"));
+        String assessorToken = bearer(token("school-a", "device-capability-assessor",
+                "onecard.device.access-capability.manage"));
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration("controller-master", fingerprint('3'))).andExpect(status().isCreated());
+        register("/api/device/management/v1/tenants/school-a/devices", managementToken,
+                registration("controller-slave", fingerprint('4'))).andExpect(status().isCreated());
+        jdbc.update("UPDATE device_registry SET device_type = 'ACCESS' WHERE tenant_id = ? "
+                + "AND terminal_id IN (?, ?)", "school-a", "controller-master", "controller-slave");
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var results = List.of(
+                    executor.submit(() -> submitVerifiedCapability(assessorToken, "controller-master", "firmware-1",
+                            ready, start)),
+                    executor.submit(() -> submitVerifiedCapability(assessorToken, "controller-slave", "firmware-2",
+                            ready, start)));
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            List<Integer> statuses = List.of(results.get(0).get(10, TimeUnit.SECONDS),
+                    results.get(1).get(10, TimeUnit.SECONDS));
+
+            assertThat(statuses).containsExactlyInAnyOrder(200, 409);
+        }
+
+        String winner = jdbc.queryForObject("SELECT terminal_id FROM device_access_capability "
+                + "WHERE tenant_id = ? AND master_slave_group_id = ?", String.class,
+                "school-a", "master-slave-1");
+        String firmwareVersion = jdbc.queryForObject("SELECT firmware_version FROM device_access_capability "
+                + "WHERE tenant_id = ? AND terminal_id = ?", String.class, "school-a", winner);
+        String otherController = "controller-master".equals(winner) ? "controller-slave" : "controller-master";
+        String matchingPath = "/api/device/management/v1/tenants/school-a/devices/" + otherController
+                + "/access-capability";
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(matchingPath)
+                        .header("Authorization", assessorToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(verifiedCapability(firmwareVersion)))
+                .andExpect(status().isOk());
+
+        String changedPath = "/api/device/management/v1/tenants/school-a/devices/" + winner
+                + "/access-capability";
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(changedPath)
+                        .header("Authorization", assessorToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(verifiedCapability("firmware-3")))
+                .andExpect(status().isConflict());
+
+        assertThat(jdbc.queryForObject("SELECT COUNT(DISTINCT firmware_version) FROM device_access_capability "
+                + "WHERE tenant_id = ? AND master_slave_group_id = ?", Integer.class,
+                "school-a", "master-slave-1")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_access_capability "
+                + "WHERE tenant_id = ? AND master_slave_group_id = ?", Integer.class,
+                "school-a", "master-slave-1")).isEqualTo(2);
+    }
+
+    private int submitVerifiedCapability(String authorization, String terminalId, String firmwareVersion,
+            CountDownLatch ready, CountDownLatch start) throws Exception {
+        String path = "/api/device/management/v1/tenants/school-a/devices/" + terminalId + "/access-capability";
+        ready.countDown();
+        if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Start gate timed out");
+        return mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path)
+                        .header("Authorization", authorization)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(verifiedCapability(firmwareVersion)))
+                .andReturn().getResponse().getStatus();
+    }
+
+    private static String verifiedCapability(String firmwareVersion) {
+        return "{\"controllerModel\":\"controller-model\",\"firmwareVersion\":\"" + firmwareVersion
+                + "\",\"protocol\":\"HTTPS_JSON\",\"commMethod\":\"IP\",\"readerProtocol\":\"OSDP\","
+                + "\"localCapacity\":150,\"offlineEventCapacity\":1000,\"maxOfflineCacheTtlSeconds\":600,"
+                + "\"supportedPowerLossModes\":[\"POWER_FAILS_OPEN\",\"POWER_FAILS_SECURE\"],"
+                + "\"supportedFireInterfaces\":[\"DRY_CONTACT\",\"FIRE_SIGNAL_INPUT\"],"
+                + "\"masterSlaveGroupId\":\"master-slave-1\","
+                + "\"controllerLinkProtection\":\"TLS_AES_256_GCM_SHA384\","
+                + "\"osdpSecureChannelCipher\":\"AES-128\","
+                + "\"capabilityEvidenceReference\":\"evidence-1\","
+                + "\"verificationProfileReference\":\"profile-1\","
+                + "\"osdpSecureChannelSupported\":true,\"osdpSecureChannelEnforced\":true,"
+                + "\"controllerLinkProtectionVerified\":true,\"firmwareAttested\":true,"
+                + "\"firmwareConsistentAcrossMasterSlave\":true,\"deviceWhiteListed\":true,"
+                + "\"nationalCryptoCredentialChainVerified\":false,\"verified\":true}";
     }
 
     @Test

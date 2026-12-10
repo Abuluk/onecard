@@ -4,6 +4,7 @@ import com.onecard.access.api.dto.AccessPermissionDTO;
 import com.onecard.access.api.dto.AccessPermissionStatus;
 import com.onecard.access.service.AccessSnapshotBuilder;
 import com.onecard.access.service.AccessPermissionSyncService;
+import com.onecard.access.service.AccessSecurityAuditEventService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,7 +25,7 @@ class AccessPermissionMapperTest {
         SingleConnectionDataSource dataSource = dataSource("access_permission_revision");
         try {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(3);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(6);
 
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
             AccessPermissionSyncService service = service(jdbc);
@@ -39,9 +40,15 @@ class AccessPermissionMapperTest {
                     .isEqualTo(AccessPermissionMapper.Decision.STALE);
             assertThat(service.synchronize(permission(4, AccessPermissionStatus.REVOKED)))
                     .isEqualTo(AccessPermissionMapper.Decision.APPLIED);
+            assertThat(service.synchronize(permission(4, AccessPermissionStatus.REVOKED)))
+                    .isEqualTo(AccessPermissionMapper.Decision.DUPLICATE);
 
             assertThat(jdbc.queryForObject("SELECT source_revision FROM access_permission", Long.class)).isEqualTo(4L);
             assertThat(jdbc.queryForObject("SELECT status FROM access_permission", String.class)).isEqualTo("REVOKED");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM access_security_audit_event "
+                    + "WHERE event_type = 'REVOCATION'", Integer.class)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM access_security_audit_event "
+                    + "WHERE event_type = 'REVOCATION' AND scope_ref = 'north-gate'", Integer.class)).isEqualTo(1);
         } finally {
             dataSource.destroy();
         }
@@ -104,7 +111,9 @@ class AccessPermissionMapperTest {
     }
 
     private static AccessPermissionSyncService service(JdbcTemplate jdbc) {
-        return new AccessPermissionSyncService(new AccessPermissionMapper(jdbc), JsonMapper.builder().build(),
+        AccessSecurityAuditEventMapper auditMapper = new AccessSecurityAuditEventMapper(jdbc);
+        AccessSecurityAuditEventService auditService = new AccessSecurityAuditEventService(auditMapper);
+        return new AccessPermissionSyncService(new AccessPermissionMapper(jdbc), auditService, JsonMapper.builder().build(),
                 Clock.fixed(Instant.parse("2026-12-08T12:00:00Z"), ZoneOffset.UTC));
     }
 

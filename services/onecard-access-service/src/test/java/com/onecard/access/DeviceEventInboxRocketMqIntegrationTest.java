@@ -1,5 +1,7 @@
 package com.onecard.access;
 
+import com.onecard.access.mapper.AccessSecurityAuditEventMapper;
+import com.onecard.access.service.AccessSecurityAuditEventService;
 import com.onecard.access.mapper.DeviceEventInboxMapper;
 import com.onecard.access.service.DeviceEventInboxService;
 import com.onecard.access.service.DeviceEventMessageListener;
@@ -70,7 +72,9 @@ class DeviceEventInboxRocketMqIntegrationTest {
             databaseMigrated = true;
             TransactionTemplate transactions = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
             DeviceEventInboxService inboxService = new DeviceEventInboxService(new DeviceEventInboxMapper(jdbc),
-                    jsonMapper, validatorFactory.getValidator(), Clock.systemUTC()) {
+                    new AccessSecurityAuditEventService(new AccessSecurityAuditEventMapper(jdbc)), jsonMapper,
+                    validatorFactory.getValidator(),
+                    Clock.systemUTC()) {
                 @Override
                 public DeviceEventInboxService.Receipt accept(byte[] body, DeviceEventType expectedType) {
                     return transactions.execute(status -> super.accept(body, expectedType));

@@ -48,6 +48,7 @@ onecard:
     audience: ${OIDC_AUDIENCE}
     callers:
       registry-manage: ${DEVICE_REGISTRY_MANAGE_CLIENTS:}
+      capability-manage: ${DEVICE_CAPABILITY_MANAGE_CLIENTS:}
       registry-read: ${DEVICE_REGISTRY_READ_CLIENTS:}
   device:
     registry:
@@ -56,6 +57,8 @@ onecard:
     internal:
       registry-read:
         enabled: ${ONECARD_DEVICE_INTERNAL_REGISTRY_READ_ENABLED:false}
+    access-capability:
+      management-enabled: ${ONECARD_DEVICE_ACCESS_CAPABILITY_MANAGEMENT_ENABLED:false}
 management:
   health:
     db:
