@@ -77,6 +77,7 @@ public class PaymentRefundService {
                 || registered.refundStatus() == PaymentRefundStatus.REFUND_SUCCEEDED) {
             return recoverProviderRefund(registered);
         }
+        refreshAggregateStatus(request.paymentId());
         return registered;
     }
 
@@ -202,13 +203,24 @@ public class PaymentRefundService {
     }
 
     public PaymentRefund recoverProviderRefund(PaymentRefund refund) {
+        PaymentRefund recovered;
         if (refund.refundStatus() == PaymentRefundStatus.REFUND_SUCCEEDED) {
             PaymentIntent payment = payments.findById(refund.paymentId());
-            return payment == null ? refund : reverseAccountCredit(payment, refund,
+            recovered = payment == null ? refund : reverseAccountCredit(payment, refund,
                     new PaymentProviderAdapter.ProviderPaymentResult(refund.channelRefundNo(), null,
                             PaymentProviderOutcome.SUCCEEDED, null));
+        } else {
+            recovered = submitProviderRefund(refund, refund.refundStatus() != PaymentRefundStatus.REFUND_REQUESTED);
         }
-        return submitProviderRefund(refund, refund.refundStatus() != PaymentRefundStatus.REFUND_REQUESTED);
+        refreshAggregateStatus(refund.paymentId());
+        return recovered;
+    }
+
+    private void refreshAggregateStatus(UUID paymentId) {
+        PaymentIntent payment = payments.findById(paymentId);
+        if (payment != null) {
+            payments.updateRefundStatus(paymentId, refunds.aggregateStatus(paymentId, payment.amount()), now());
+        }
     }
 
     public PaymentRefund get(UUID refundId) {

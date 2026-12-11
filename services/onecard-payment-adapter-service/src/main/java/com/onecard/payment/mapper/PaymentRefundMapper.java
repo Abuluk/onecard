@@ -49,6 +49,35 @@ public class PaymentRefundMapper {
                 + "WHERE payment_id = ? AND refund_status <> 'REFUND_FAILED'", BigDecimal.class, paymentId.toString());
     }
 
+    public PaymentRefundStatus aggregateStatus(UUID paymentId, BigDecimal paymentAmount) {
+        List<RefundAmount> rows = jdbc.query("SELECT refund_status, amount FROM payment_refund WHERE payment_id = ?",
+                (rs, row) -> new RefundAmount(PaymentRefundStatus.valueOf(rs.getString("refund_status")),
+                        rs.getBigDecimal("amount")), paymentId.toString());
+        if (rows.isEmpty()) return PaymentRefundStatus.NOT_REQUESTED;
+        if (rows.stream().anyMatch(row -> row.status() == PaymentRefundStatus.REFUND_UNKNOWN)) {
+            return PaymentRefundStatus.REFUND_UNKNOWN;
+        }
+        if (rows.stream().anyMatch(row -> row.status() == PaymentRefundStatus.REFUND_PENDING)) {
+            return PaymentRefundStatus.REFUND_PENDING;
+        }
+        if (rows.stream().anyMatch(row -> row.status() == PaymentRefundStatus.REFUND_SUBMITTED)) {
+            return PaymentRefundStatus.REFUND_SUBMITTED;
+        }
+        if (rows.stream().anyMatch(row -> row.status() == PaymentRefundStatus.REFUND_REQUESTED)) {
+            return PaymentRefundStatus.REFUND_REQUESTED;
+        }
+        if (rows.stream().anyMatch(row -> row.status() == PaymentRefundStatus.REFUND_SUCCEEDED)) {
+            return PaymentRefundStatus.REFUND_SUCCEEDED;
+        }
+        BigDecimal reversedAmount = rows.stream()
+                .filter(row -> row.status() == PaymentRefundStatus.REVERSED)
+                .map(RefundAmount::amount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (reversedAmount.compareTo(paymentAmount) >= 0) return PaymentRefundStatus.REVERSED;
+        if (reversedAmount.signum() > 0) return PaymentRefundStatus.REFUND_SUCCEEDED;
+        return PaymentRefundStatus.REFUND_FAILED;
+    }
+
     public List<PaymentRefund> nextForProvider(Instant staleSubmissionBefore, int limit) {
         return jdbc.query("SELECT " + COLUMNS + " FROM payment_refund "
                         + "WHERE refund_status = 'REFUND_REQUESTED' "
@@ -85,5 +114,8 @@ public class PaymentRefundMapper {
                 PaymentAccountStatus.valueOf(rs.getString("account_status")), rs.getString("channel_refund_no"),
                 rs.getString("failure_code"), rs.getString("reason"), rs.getTimestamp("create_time").toInstant(),
                 rs.getTimestamp("update_time").toInstant());
+    }
+
+    private record RefundAmount(PaymentRefundStatus status, BigDecimal amount) {
     }
 }

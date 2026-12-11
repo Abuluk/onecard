@@ -97,6 +97,11 @@ public class PaymentIntentMapper {
                 journalId == null ? null : journalId.toString(), failureCode, Timestamp.from(now), paymentId.toString()) == 1;
     }
 
+    public boolean updateRefundStatus(UUID paymentId, PaymentRefundStatus refundStatus, Instant now) {
+        return jdbc.update("UPDATE payment_intent SET refund_status = ?, update_time = ? WHERE payment_id = ?",
+                refundStatus.name(), Timestamp.from(now), paymentId.toString()) == 1;
+    }
+
     public boolean updateClearingStatus(UUID paymentId, PaymentClearingStatus status, Instant now) {
         return jdbc.update("UPDATE payment_intent SET clearing_status = ?, update_time = ? WHERE payment_id = ?",
                 status.name(), Timestamp.from(now), paymentId.toString()) == 1;

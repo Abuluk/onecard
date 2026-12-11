@@ -132,12 +132,14 @@ public class PaymentCallbackRecoveryService {
         if ("FAILED".equals(callback.outcome())) {
             refunds.updateOutcome(refund.refundId(), PaymentRefundStatus.REFUND_FAILED,
                     PaymentAccountStatus.NOT_SUBMITTED, null, "CHANNEL_REFUND_FAILED", now());
+            refreshAggregateRefundStatus(payment);
             callbacks.markProcessed(callback.callbackId(), "PROCESSED", now());
             return;
         }
         if ("PENDING".equals(callback.outcome())) {
             refunds.updateOutcome(refund.refundId(), PaymentRefundStatus.REFUND_PENDING,
                     PaymentAccountStatus.NOT_SUBMITTED, null, null, now());
+            refreshAggregateRefundStatus(payment);
             callbacks.markProcessed(callback.callbackId(), "PROCESSED", now());
             return;
         }
@@ -150,12 +152,19 @@ public class PaymentCallbackRecoveryService {
             refunds.updateOutcome(refund.refundId(), PaymentRefundStatus.REFUND_UNKNOWN,
                     PaymentAccountStatus.UNKNOWN, null,
                     result == null || result.code() == null ? "ACCOUNT_UNAVAILABLE" : result.code(), now());
+            refreshAggregateRefundStatus(payment);
             callbacks.markProcessed(callback.callbackId(), "ACCOUNT_UNKNOWN", now());
             return;
         }
         refunds.updateOutcome(refund.refundId(), PaymentRefundStatus.REVERSED, PaymentAccountStatus.POSTED,
                 callback.channelOrderNo(), null, now());
+        refreshAggregateRefundStatus(payment);
         callbacks.markProcessed(callback.callbackId(), "PROCESSED", now());
+    }
+
+    private void refreshAggregateRefundStatus(PaymentIntent payment) {
+        payments.updateRefundStatus(payment.paymentId(), refunds.aggregateStatus(payment.paymentId(), payment.amount()),
+                now());
     }
 
     private static boolean postedCreditReversal(Result<com.onecard.account.api.dto.AccountOperationVO> result,

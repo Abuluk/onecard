@@ -60,6 +60,7 @@ class PaymentRefundServiceTest {
         when(refunds.find(refundId)).thenReturn(null, registered, reversed);
         when(refunds.findByRequest(payment.paymentId(), "refund-request-1")).thenReturn(null);
         when(refunds.totalRequested(payment.paymentId())).thenReturn(BigDecimal.ZERO);
+        when(refunds.aggregateStatus(payment.paymentId(), payment.amount())).thenReturn(PaymentRefundStatus.REVERSED);
         when(payments.findForUpdate(payment.paymentId())).thenReturn(payment);
         when(payments.findById(payment.paymentId())).thenReturn(payment);
         when(channels.requireEnabled(payment.channelId())).thenReturn(profile);
@@ -88,6 +89,7 @@ class PaymentRefundServiceTest {
         verify(adapter, times(1)).refund(profile, payment, "refund-request-1", new BigDecimal("0.01"));
         verify(account, times(1)).reverseCredit(any());
         verify(account, never()).credit(any());
+        verify(payments, times(2)).updateRefundStatus(eq(payment.paymentId()), eq(PaymentRefundStatus.REVERSED), any());
     }
 
     private static PaymentChannelProfile profile() {
