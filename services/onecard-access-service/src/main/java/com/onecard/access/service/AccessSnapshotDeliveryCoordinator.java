@@ -95,11 +95,13 @@ public class AccessSnapshotDeliveryCoordinator {
             JsonNode signedSnapshot = jsonMapper.readTree(delivery.signedSnapshotJson());
             JsonNode signedCredentialSnapshot = signedSnapshot.has("signedSnapshot")
                     ? signedSnapshot.get("signedCredentialSnapshot") : null;
+            JsonNode signedConsumptionSnapshot = signedSnapshot.has("signedSnapshot")
+                    ? signedSnapshot.get("signedConsumptionSnapshot") : null;
             JsonNode permissionSnapshot = signedSnapshot.has("signedSnapshot")
                     ? signedSnapshot.get("signedSnapshot") : signedSnapshot;
             AccessSnapshotCommandCreateDTO request = new AccessSnapshotCommandCreateDTO(delivery.snapshotId(),
                     delivery.scopeRef(), delivery.snapshotVersion(), delivery.snapshotDigest(), delivery.expiresAt(),
-                    permissionSnapshot, signedCredentialSnapshot);
+                    permissionSnapshot, signedCredentialSnapshot, signedConsumptionSnapshot);
             Result<AccessSnapshotCommandVO> result = deviceApi.createAccessSnapshotCommand(delivery.tenantId(),
                     delivery.deviceId(), "access-snapshot-" + delivery.snapshotId(), request);
             AccessSnapshotCommandVO command = result == null ? null : result.data();
@@ -174,16 +176,27 @@ public class AccessSnapshotDeliveryCoordinator {
         if (!permissionMatches) return false;
         try {
             JsonNode bundle = jsonMapper.readTree(delivery.signedSnapshotJson());
-            if (!bundle.has("signedSnapshot") || bundle.get("signedCredentialSnapshot") == null
-                    || bundle.get("signedCredentialSnapshot").isNull()) return true;
-            JsonNode signedCredentialSnapshot = bundle.path("signedCredentialSnapshot");
-            JsonNode credentialPayload = signedCredentialSnapshot.path("payload");
-            JsonNode credentialVersion = payload.get("credentialSnapshotVersion");
-            JsonNode credentialDigest = payload.get("credentialSnapshotDigest");
-            return credentialVersion != null && credentialVersion.canConvertToLong()
-                    && credentialVersion.longValue() == credentialPayload.path("version").longValue()
-                    && credentialDigest != null
-                    && signedCredentialSnapshot.path("contentDigest").asText().equals(credentialDigest.asText());
+            if (!bundle.has("signedSnapshot")) return false;
+            JsonNode signedCredentialSnapshot = bundle.get("signedCredentialSnapshot");
+            if (signedCredentialSnapshot != null && !signedCredentialSnapshot.isNull()) {
+                JsonNode credentialPayload = signedCredentialSnapshot.path("payload");
+                JsonNode credentialVersion = payload.get("credentialSnapshotVersion");
+                JsonNode credentialDigest = payload.get("credentialSnapshotDigest");
+                boolean credentialMatches = credentialVersion != null && credentialVersion.canConvertToLong()
+                        && credentialVersion.longValue() == credentialPayload.path("version").longValue()
+                        && credentialDigest != null
+                        && signedCredentialSnapshot.path("contentDigest").asText().equals(credentialDigest.asText());
+                if (!credentialMatches) return false;
+            }
+            JsonNode consumptionSnapshot = bundle.get("signedConsumptionSnapshot");
+            if (consumptionSnapshot == null || consumptionSnapshot.isNull()) return true;
+            JsonNode consumptionPayload = consumptionSnapshot.path("payload");
+            JsonNode consumptionVersion = payload.get("consumptionSnapshotVersion");
+            JsonNode consumptionDigest = payload.get("consumptionSnapshotDigest");
+            return consumptionVersion != null && consumptionVersion.canConvertToLong()
+                    && consumptionVersion.longValue() == consumptionPayload.path("version").longValue()
+                    && consumptionDigest != null
+                    && consumptionSnapshot.path("contentDigest").asText().equals(consumptionDigest.asText());
         } catch (Exception exception) {
             return false;
         }

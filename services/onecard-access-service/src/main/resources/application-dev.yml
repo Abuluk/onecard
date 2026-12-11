@@ -13,6 +13,7 @@ spring:
             scope:
               - onecard.device.registry.read
               - onecard.device.access-snapshot.manage
+              - onecard.device.signing-key-rotation.manage
         provider:
           service-identity:
             token-uri: ${ACCESS_OIDC_TOKEN_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/token}
@@ -26,14 +27,26 @@ onecard:
     callers:
       door-policy-manage: ${ACCESS_DOOR_POLICY_MANAGE_CLIENTS:}
       access-audit-read: ${ACCESS_AUDIT_READ_CLIENTS:}
+      audit-archive-manage: ${ACCESS_AUDIT_ARCHIVE_MANAGE_CLIENTS:}
       access-snapshot-manage: ${ACCESS_SNAPSHOT_MANAGE_CLIENTS:}
+      personnel-sync-write: ${ACCESS_PERSONNEL_SYNC_CLIENTS:}
+      signing-key-rotation-manage: ${ACCESS_SIGNING_KEY_ROTATION_MANAGE_CLIENTS:}
   access:
+    personnel-sync:
+      enabled: ${ACCESS_PERSONNEL_SYNC_ENABLED:false}
+    signing-key-rotation:
+      enabled: ${ACCESS_SIGNING_KEY_ROTATION_ENABLED:false}
     door-policy:
       management:
         enabled: ${ACCESS_DOOR_POLICY_MANAGEMENT_ENABLED:false}
     audit:
       query:
         enabled: ${ACCESS_AUDIT_QUERY_ENABLED:false}
+      archive:
+        enabled: ${ACCESS_AUDIT_ARCHIVE_ENABLED:false}
+        endpoint: ${ACCESS_AUDIT_ARCHIVE_ENDPOINT:}
+        region: ${AWS_REGION:us-east-1}
+        bucket: ${ACCESS_AUDIT_ARCHIVE_BUCKET:}
     snapshot:
       management:
         enabled: ${ACCESS_SNAPSHOT_MANAGEMENT_ENABLED:false}
@@ -47,3 +60,5 @@ onecard:
         public-key-x509-base64: ${ACCESS_SNAPSHOT_PUBLIC_KEY_X509_BASE64:}
         key-store-path: ${ACCESS_SNAPSHOT_KEY_STORE_PATH:./data/access-snapshot-signing-key.pk8}
         allow-ephemeral-key: false
+    personnel-sync:
+      enabled: ${ACCESS_PERSONNEL_SYNC_ENABLED:false}

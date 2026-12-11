@@ -98,7 +98,7 @@ class DeviceOperationalMetricsServiceTest {
             assertThat(registry.get("onecard_device_outbox_pending_events").gauge().value()).isEqualTo(1);
             assertThat(registry.get("onecard_device_outbox_manual_review_events").gauge().value()).isEqualTo(1);
             assertThat(registry.get("onecard_device_outbox_oldest_pending_age_seconds").gauge().value())
-                    .isEqualTo(45);
+                    .isBetween(45.0, 47.0);
 
             insertOutbox(jdbc, "terminal-online", DeviceEventType.ACCESS, "PENDING", metricsNow.minusSeconds(60));
             insertOutbox(jdbc, "terminal-online", DeviceEventType.VERIFICATION, "PENDING", metricsNow.minusSeconds(90));

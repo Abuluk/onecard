@@ -27,6 +27,8 @@ onecard:
       enabled: false
     access-snapshot:
       enabled: false
+    signing-key-rotation:
+      enabled: false
     internal:
       registry-read:
         enabled: false

@@ -67,7 +67,8 @@ class DeviceAccessSnapshotCommandApiTest {
         String body = "{\"snapshotId\":\"" + UUID.randomUUID() + "\",\"scopeRef\":\"north-zone\","
                 + "\"snapshotVersion\":1,\"snapshotDigest\":\"" + "b".repeat(64)
                 + "\",\"expiresAt\":\"2030-01-01T00:00:00Z\",\"signedSnapshot\":{\"signature\":\"sig\"},"
-                + "\"signedCredentialSnapshot\":{\"signature\":\"credential-sig\"}}";
+                + "\"signedCredentialSnapshot\":{\"signature\":\"credential-sig\"},"
+                + "\"signedConsumptionSnapshot\":{\"signature\":\"consumption-sig\"}}";
 
         mockMvc.perform(post(path()).header("Authorization", bearer("allowed"))
                         .header("Idempotency-Key", "access-snapshot-0001")
@@ -86,6 +87,8 @@ class DeviceAccessSnapshotCommandApiTest {
                 .isEqualTo("sig");
         assertThat(requestCaptor.getValue().payload().get("signedCredentialSnapshot").get("signature").asText())
                 .isEqualTo("credential-sig");
+        assertThat(requestCaptor.getValue().payload().get("signedConsumptionSnapshot").get("signature").asText())
+                .isEqualTo("consumption-sig");
     }
 
     @Test

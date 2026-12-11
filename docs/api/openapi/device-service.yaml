@@ -1154,6 +1154,107 @@ paths:
       x-onecard-error-codes:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Access snapshot status read is not authorized., trigger: Feature disabled, caller or scope is not allowed, or token tenant differs from the path., retryable: false}
         - {code: NOT_FOUND, httpStatus: 404, meaning: Access snapshot command does not exist for the controller., trigger: No command with the identifier and command type is registered for the tenant and terminal., retryable: false}
+  /api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}/signing-key-rotation-commands:
+    post:
+      operationId: createSigningKeyRotationCommandInternal
+      summary: Queue a signing-key lifecycle command for an access controller
+      description: Enabled only when onecard.device.registry.enabled=true and onecard.device.signing-key-rotation.enabled=true. Requires an allowlisted tenant-bound Access service token with scope onecard.device.signing-key-rotation.manage. PREPARE installs the replacement public key as verification-only, PROMOTE makes it current while retaining the prior key for verification, RETIRE revokes the prior key after its acceptance deadline, and CANCEL restores the prior key as active after a failed rotation. The command uses the durable device command delivery and acknowledgement workflow.
+      tags: [Device registry internal]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace owning the registered ACCESS controller and matching token tenant_id.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable controller identifier within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: access-controller-01
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Stable rotation, phase, controller, and attempt identity. Repeating identical command content returns the original durable command.
+          schema: {type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}
+          example: key-rotation:ae8772ae-ce60-490f-b1db-26c90220bcfd:prepare:4fa53a
+      requestBody:
+        required: true
+        description: Tenant-bound signing-key rotation phase and public replacement key. Private key material is never sent to Device Service.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AccessSigningKeyRotationCommandDTO'}
+            example: {rotationId: ae8772ae-ce60-490f-b1db-26c90220bcfd, action: PREPARE, previousKeyId: access-key-v1, replacementKeyId: access-key-v2, signatureAlgorithm: Ed25519, replacementPublicKeyX509Base64: MCowBQYDK2VwAyEA, expiresAt: '2026-12-11T00:02:00Z', previousKeyAcceptUntil: '9999-12-31T23:59:59Z'}
+      responses:
+        '201':
+          description: Signing-key rotation command was durably queued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessSigningKeyRotationCommandResult'}
+              example: {code: SUCCESS, message: success, data: {commandId: ae8772ae-ce60-490f-b1db-26c90220bcfd, tenantId: school-main, terminalId: access-controller-01, commandVersion: 15, status: PENDING, acknowledgementResult: null, acknowledgementPayload: null, expiresAt: '2026-12-11T00:02:00Z', updatedAt: '2026-12-11T00:00:00Z'}}
+        '200':
+          description: Identical idempotent retry returned the existing command.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessSigningKeyRotationCommandResult'}
+              example: {code: SUCCESS, message: success, data: {commandId: ae8772ae-ce60-490f-b1db-26c90220bcfd, tenantId: school-main, terminalId: access-controller-01, commandVersion: 15, status: PENDING, acknowledgementResult: null, acknowledgementPayload: null, expiresAt: '2026-12-11T00:02:00Z', updatedAt: '2026-12-11T00:00:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+      x-onecard-pagination: {applicable: false, description: A signing-key rotation command creation returns one durable command.}
+      x-onecard-idempotency: {mode: required, header: Idempotency-Key, description: Repeating the same phase command returns its original durable device command; reuse with different content returns 409.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Signing-key command caller is not authorized., trigger: Feature disabled, caller or scope is not allowed, or token tenant differs from the path., retryable: false}
+        - {code: DEVICE_STATE_CONFLICT, httpStatus: 409, meaning: Signing-key commands can be queued only for ACTIVE registered devices., trigger: Device is inactive or is not an ACCESS device., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Idempotency key was already used for different command content., trigger: Same key is reused with another phase or key payload., retryable: false}
+  /api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}/signing-key-rotation-commands/{commandId}:
+    get:
+      operationId: getSigningKeyRotationCommandInternal
+      summary: Read a signing-key rotation command acknowledgement
+      description: Enabled only when onecard.device.registry.enabled=true and onecard.device.signing-key-rotation.enabled=true. Requires an allowlisted tenant-bound Access service token with scope onecard.device.signing-key-rotation.manage. Returns durable command state and the bounded controller acknowledgement payload for rotation, phase, and key identifier verification.
+      tags: [Device registry internal]
+      security:
+        - deviceServiceBearer: []
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          description: Tenant namespace owning the controller and matching token tenant_id.
+          schema: {type: string, minLength: 1, maxLength: 64}
+          example: school-main
+        - name: terminalId
+          in: path
+          required: true
+          description: Stable controller identifier within the tenant.
+          schema: {type: string, minLength: 1, maxLength: 128}
+          example: access-controller-01
+        - name: commandId
+          in: path
+          required: true
+          description: Durable signing-key rotation command identifier returned when queued.
+          schema: {type: string, format: uuid}
+          example: ae8772ae-ce60-490f-b1db-26c90220bcfd
+      responses:
+        '200':
+          description: Durable signing-key command and acknowledgement state.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessSigningKeyRotationCommandResult'}
+              example: {code: SUCCESS, message: success, data: {commandId: ae8772ae-ce60-490f-b1db-26c90220bcfd, tenantId: school-main, terminalId: access-controller-01, commandVersion: 15, status: ACKNOWLEDGED, acknowledgementResult: APPLIED, acknowledgementPayload: {rotationId: ae8772ae-ce60-490f-b1db-26c90220bcfd, action: PREPARE, previousKeyId: access-key-v1, replacementKeyId: access-key-v2, applied: true}, expiresAt: '2026-12-11T00:02:00Z', updatedAt: '2026-12-11T00:00:03Z'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: A signing-key command lookup returns one command.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only command status lookup has no side effect.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Signing-key command status read is not authorized., trigger: Feature disabled, caller or scope is not allowed, or token tenant differs from the path., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: Signing-key rotation command does not exist for the controller., trigger: No command with this identifier and type exists for the tenant and terminal., retryable: false}
   /api/device/v1/tenants/{tenantId}/devices/{terminalId}/activation:
     post:
       operationId: activateDeviceProofOfPossession
@@ -1812,7 +1913,7 @@ components:
       type: object
       additionalProperties: false
       required: [eventSchemaVersion, eventId, eventType, outcome]
-      description: 'ACCESS payload for normalized, tenant-scoped audit events. The schema has no dedicated name, card number, identity document, or biometric fields. Every event must identify a doorId or scopeRef. REVOCATION, CONSUMPTION_FREEZE, and PASSAGE_DECISION require subjectRef. SNAPSHOT_EXPIRY requires snapshotVersion. KEY_ROTATION records signing-key lifecycle changes. A passage that atomically consumes a temporary credential includes credentialRef and usedAt. Producers remain responsible for ensuring actorRef and subjectRef contain approved minimized references.'
+      description: 'ACCESS payload for normalized, tenant-scoped audit events. The schema has no dedicated name, card number, identity document, or biometric fields. Every event must identify a doorId or scopeRef. REVOCATION, CONSUMPTION_FREEZE, and PASSAGE_DECISION require subjectRef. SNAPSHOT_EXPIRY requires snapshotVersion. KEY_ROTATION requires scopeRef and records signing-key lifecycle changes. A passage that atomically consumes a temporary credential includes credentialRef and usedAt. Producers remain responsible for ensuring actorRef and subjectRef contain approved minimized references.'
       properties:
         eventSchemaVersion: {type: integer, const: 1, description: Version of the normalized access audit payload.}
         eventId: {type: string, format: uuid, description: 'Stable business audit event ID, unchanged across retries.'}
@@ -2214,6 +2315,39 @@ components:
         code: {type: string, description: Result code; SUCCESS indicates the snapshot command state was returned.}
         message: {type: string, description: Safe human-readable result message.}
         data: {$ref: '#/components/schemas/AccessSnapshotCommandVO', description: Delivery status without signed snapshot payload.}
+    AccessSigningKeyRotationCommandDTO:
+      type: object
+      additionalProperties: false
+      required: [rotationId, action, previousKeyId, replacementKeyId, signatureAlgorithm, replacementPublicKeyX509Base64, expiresAt, previousKeyAcceptUntil]
+      properties:
+        rotationId: {type: string, format: uuid, description: Identifier of the Access Service key rotation workflow.}
+        action: {type: string, enum: [PREPARE, PROMOTE, RETIRE, CANCEL], description: 'PREPARE stages the replacement key, PROMOTE changes the active verification preference, RETIRE revokes the prior key after its acceptance deadline, and CANCEL restores the prior key as active.'}
+        previousKeyId: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$', description: Currently trusted signing key identifier being replaced.}
+        replacementKeyId: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$', description: New signing key identifier to install and promote.}
+        signatureAlgorithm: {type: string, enum: [Ed25519], description: Snapshot signature algorithm associated with the replacement public key.}
+        replacementPublicKeyX509Base64: {type: string, minLength: 1, maxLength: 256, pattern: '^[A-Za-z0-9+/]+={0,2}$', description: X.509 SubjectPublicKeyInfo DER public key encoded as Base64. Private key material is prohibited.}
+        expiresAt: {type: string, format: date-time, description: UTC command expiration after which the controller must reject the command.}
+        previousKeyAcceptUntil: {type: string, format: date-time, description: Prior-key acceptance deadline. PREPARE and PROMOTE use a far-future sentinel. RETIRE carries the calculated snapshot expiration plus clock-skew margin.}
+    AccessSigningKeyRotationCommandVO:
+      type: object
+      required: [commandId, tenantId, terminalId, commandVersion, status, expiresAt, updatedAt]
+      properties:
+        commandId: {type: string, format: uuid, description: Durable device command identifier.}
+        tenantId: {type: string, description: Tenant namespace owning the controller.}
+        terminalId: {type: string, description: Registered access controller identifier.}
+        commandVersion: {type: integer, format: int64, minimum: 1, description: Monotonic device command version.}
+        status: {type: string, enum: [PENDING, DISPATCHING, DELIVERED, AWAITING_ACK, ACKNOWLEDGED, RETRY_WAIT, CANCELLED, EXPIRED, FAILED, DEAD_LETTERED], description: Durable command delivery state.}
+        acknowledgementResult: {type: [string, 'null'], enum: [APPLIED, REJECTED, UNSUPPORTED, EXPIRED, null], description: Controller result when the command has been acknowledged.}
+        acknowledgementPayload: {type: [object, 'null'], description: 'Bounded rotationId, phase, prior key identifier, replacement key identifier, and applied result returned by the controller.'}
+        expiresAt: {type: string, format: date-time, description: Command expiration time.}
+        updatedAt: {type: string, format: date-time, description: Last durable command state update time.}
+    AccessSigningKeyRotationCommandResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the command state was returned.}
+        message: {type: string, description: Safe human-readable result message.}
+        data: {$ref: '#/components/schemas/AccessSigningKeyRotationCommandVO', description: Durable signing-key command status and acknowledgement data.}
     ControllerAccessCapabilityDTO:
       type: object
       required: [supportedPowerLossModes, supportedFireInterfaces, osdpSecureChannelSupported, osdpSecureChannelEnforced, controllerLinkProtectionVerified, firmwareAttested, firmwareConsistentAcrossMasterSlave, deviceWhiteListed, nationalCryptoCredentialChainVerified, verified]

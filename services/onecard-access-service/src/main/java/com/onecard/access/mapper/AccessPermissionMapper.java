@@ -1,6 +1,7 @@
 package com.onecard.access.mapper;
 
 import com.onecard.access.api.dto.AccessPermissionDTO;
+import com.onecard.access.api.dto.AccessPermissionStatus;
 import com.onecard.access.api.dto.AccessSnapshotGrantDTO;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -69,6 +70,20 @@ public class AccessPermissionMapper {
                         resultSet.getString("permission_ref"), resultSet.getTimestamp("valid_from").toInstant(),
                         resultSet.getTimestamp("valid_until").toInstant()),
                 tenantId, scopeRef, Timestamp.from(issuedAt), Timestamp.from(expiresAt));
+    }
+
+    public List<AccessPermissionDTO> findActiveForSubject(String tenantId, String sourceSystem,
+            String sourceSubjectRef) {
+        return jdbc.query("SELECT tenant_id, source_system, source_subject_ref, permission_ref, scope_ref, "
+                        + "source_revision, valid_from, valid_until FROM access_permission WHERE tenant_id = ? "
+                        + "AND source_system = ? AND source_subject_ref = ? AND status = 'ACTIVE' "
+                        + "ORDER BY scope_ref, permission_ref",
+                (resultSet, rowNumber) -> new AccessPermissionDTO(resultSet.getString("tenant_id"),
+                        resultSet.getString("source_system"), resultSet.getString("source_subject_ref"),
+                        resultSet.getString("permission_ref"), resultSet.getString("scope_ref"),
+                        resultSet.getLong("source_revision"), resultSet.getTimestamp("valid_from").toInstant(),
+                        resultSet.getTimestamp("valid_until").toInstant(), AccessPermissionStatus.ACTIVE),
+                tenantId, sourceSystem, sourceSubjectRef);
     }
 
     private StoredPermission find(AccessPermissionDTO permission) {

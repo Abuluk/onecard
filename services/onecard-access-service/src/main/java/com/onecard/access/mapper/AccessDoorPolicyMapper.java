@@ -109,11 +109,23 @@ public class AccessDoorPolicyMapper {
                 .filter(DoorAsset::hasCompleteInventory).toList();
     }
 
+    public List<DoorAsset> findApprovedAssetsForTenant(String tenantId) {
+        return jdbc.query("SELECT " + DOOR_ASSET_COLUMNS + " FROM access_door_asset "
+                        + "WHERE tenant_id = ? AND asset_status = 'APPROVED' ORDER BY door_id",
+                (resultSet, rowNumber) -> mapAsset(resultSet), tenantId);
+    }
+
     public boolean hasPublishedPolicy(String tenantId, DoorType doorType, String securityZone) {
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM access_door_policy WHERE tenant_id = ? "
                         + "AND door_type = ? AND security_zone = ? AND policy_status = 'PUBLISHED'",
                 Integer.class, tenantId, doorType.name(), securityZone);
         return count != null && count > 0;
+    }
+
+    public Long findCredentialSnapshotTtlSeconds(String tenantId, String securityZone) {
+        return jdbc.queryForObject("SELECT MIN(credential_snapshot_ttl_seconds) FROM access_door_policy "
+                        + "WHERE tenant_id = ? AND security_zone = ? AND policy_status = 'PUBLISHED'",
+                Long.class, tenantId, securityZone);
     }
 
     public DoorPolicy findCurrentPublishedPolicy(String tenantId, DoorType doorType, String securityZone) {

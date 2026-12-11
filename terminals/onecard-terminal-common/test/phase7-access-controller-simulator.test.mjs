@@ -347,6 +347,116 @@ test('accepts an old verification key during overlap and revokes it after the re
   }, { trustedKeys: [TRUSTED_KEY, replacementKey] });
 });
 
+test('applies durable signing-key rotation commands idempotently and acknowledges the requested phase', async () => {
+  const replacementKeyPair = generateKeyPairSync('ed25519');
+  const replacementKey = {
+    keyId: 'phase7-command-key-v2',
+    publicKeyX509Base64: replacementKeyPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  };
+  let currentTime = new Date('2026-12-10T12:00:00.000Z');
+  const rotationId = 'c98fefea-eae4-49de-8d21-cf1d47406821';
+  const command = (action, previousKeyAcceptUntil) => ({
+    commandType: 'ACCESS_SIGNING_KEY_ROTATION',
+    expiresAt: '2040-01-01T00:00:00.000Z',
+    payload: {
+      rotationId,
+      action,
+      previousKeyId: TRUSTED_KEY.keyId,
+      replacementKeyId: replacementKey.keyId,
+      signatureAlgorithm: 'Ed25519',
+      replacementPublicKeyX509Base64: replacementKey.publicKeyX509Base64,
+      previousKeyAcceptUntil
+    }
+  });
+  await withController({ doorId: 'door-command-key-rotation', doorType: 'EGRESS_ROUTE' }, {}, async (controller, options) => {
+    const staged = await controller.applySigningKeyRotationCommand(command('PREPARE', '9999-12-31T23:59:59Z'));
+    assert.equal(staged.applied, true);
+    assert.equal(staged.payload.action, 'PREPARE');
+    assert.equal((await controller.applySigningKeyRotationCommand(
+      command('PREPARE', '9999-12-31T23:59:59Z'))).duplicate, true);
+
+    const promoted = await controller.applySigningKeyRotationCommand(command('PROMOTE', '9999-12-31T23:59:59Z'));
+    assert.equal(promoted.applied, true);
+    const replacementSnapshot = signEnvelope({ ...permissionSnapshot().payload, version: 2,
+      snapshotId: 'a8888888-8888-4888-8888-888888888888' }, replacementKey.keyId, replacementKeyPair);
+    assert.equal((await controller.installPermissionSnapshot(replacementSnapshot)).applied, true);
+
+    currentTime = new Date('2026-12-10T12:01:30.000Z');
+    const retired = await controller.applySigningKeyRotationCommand(command('RETIRE', '2026-12-10T12:01:00Z'));
+    assert.equal(retired.applied, true);
+    assert.equal((await controller.applySigningKeyRotationCommand(
+      command('RETIRE', '2026-12-10T12:01:00Z'))).duplicate, true);
+    assert.deepEqual(await controller.installPermissionSnapshot(permissionSnapshot()),
+      { applied: false, reason: 'INVALID_SIGNATURE_OR_SCOPE' });
+    assert.equal(controller.snapshotState().permissionVersion, 2);
+    assert.ok(controller.snapshotState().events.filter(event => event.payload.eventType === 'KEY_ROTATION')
+      .some(event => event.payload.reasonCode === 'SIGNING_KEY_PREPARED'));
+
+    await controller.close();
+    const restarted = await createPhase7AccessController(options);
+    try {
+      assert.equal(restarted.snapshotState().permissionVersion, 2);
+      assert.deepEqual(await restarted.installPermissionSnapshot(permissionSnapshot()),
+        { applied: false, reason: 'INVALID_SIGNATURE_OR_SCOPE' });
+      const restoredSnapshot = await restarted.installPermissionSnapshot(replacementSnapshot);
+      assert.equal(restoredSnapshot.applied, true);
+      assert.equal(restoredSnapshot.duplicate, true);
+      assert.ok(restarted.snapshotState().events.some(event => event.payload.eventType === 'KEY_ROTATION'
+        && event.payload.reasonCode === 'SIGNING_KEY_RETIRED'));
+    } finally {
+      await restarted.close();
+    }
+  }, { clock: () => new Date(currentTime) });
+});
+
+test('cancels a partially promoted rotation and restores the previous key across restart', async () => {
+  const replacementKeyPair = generateKeyPairSync('ed25519');
+  const replacementKey = {
+    keyId: 'phase7-cancel-key-v2',
+    publicKeyX509Base64: replacementKeyPair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  };
+  const rotationId = '8f281781-113d-44a0-b9d2-c2db8f1efefe';
+  const command = action => ({
+    commandType: 'ACCESS_SIGNING_KEY_ROTATION',
+    expiresAt: '2040-01-01T00:00:00.000Z',
+    payload: {
+      rotationId,
+      action,
+      previousKeyId: TRUSTED_KEY.keyId,
+      replacementKeyId: replacementKey.keyId,
+      signatureAlgorithm: 'Ed25519',
+      replacementPublicKeyX509Base64: replacementKey.publicKeyX509Base64,
+      previousKeyAcceptUntil: '9999-12-31T23:59:59Z'
+    }
+  });
+  await withController({ doorId: 'door-command-key-cancel', doorType: 'EGRESS_ROUTE' }, {}, async (controller, options) => {
+    assert.equal((await controller.applySigningKeyRotationCommand(command('PREPARE'))).applied, true);
+    assert.equal((await controller.applySigningKeyRotationCommand(command('PROMOTE'))).applied, true);
+    const cancelled = await controller.applySigningKeyRotationCommand(command('CANCEL'));
+    assert.equal(cancelled.applied, true);
+    const restoredSnapshot = await controller.installPermissionSnapshot(permissionSnapshot({ version: 2,
+      snapshotId: 'abbdc396-dbb5-4f09-8c22-65e0e5161e74' }));
+    assert.equal(restoredSnapshot.applied, true);
+    assert.equal(restoredSnapshot.version, 2);
+    const replacementSnapshot = signEnvelope({ ...permissionSnapshot().payload, version: 3,
+      snapshotId: 'b5f20936-7e1d-42e7-86d1-b608b8f89a38' }, replacementKey.keyId, replacementKeyPair);
+    assert.deepEqual(await controller.installPermissionSnapshot(replacementSnapshot),
+      { applied: false, reason: 'INVALID_SIGNATURE_OR_SCOPE' });
+
+    await controller.close();
+    const restarted = await createPhase7AccessController(options);
+    try {
+      assert.equal(restarted.snapshotState().permissionVersion, 2);
+      assert.deepEqual(await restarted.installPermissionSnapshot(replacementSnapshot),
+        { applied: false, reason: 'INVALID_SIGNATURE_OR_SCOPE' });
+      assert.ok(restarted.snapshotState().events.some(event => event.payload.eventType === 'KEY_ROTATION'
+        && event.payload.reasonCode === 'SIGNING_KEY_ROTATION_CANCELLED'));
+    } finally {
+      await restarted.close();
+    }
+  });
+});
+
 test('recovers in clock, permissions, credentials, events order and retries unacknowledged uploads', async () => {
   await withController({ doorId: 'door-1', doorType: 'EGRESS_ROUTE' }, {}, async controller => {
     await controller.installPermissionSnapshot(permissionSnapshot());
@@ -419,6 +529,166 @@ test('requires an explicit policy compatible with the asset lock and door type',
       trustedKeys: [TRUSTED_KEY]
     }), /Egress route doors must release on power loss/);
   } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('records a 100-controller, 8000-person snapshot and mixed-audit recovery baseline', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'onecard-phase7-access-load-'));
+  const controllers = [];
+  const applyLatencies = [];
+  const recoveryLatencies = [];
+  const doorTypes = ['EGRESS_ROUTE', 'DINING_CONSUMPTION', 'KITCHEN', 'STORAGE', 'HIGH_SECURITY'];
+  const startedAt = process.hrtime.bigint();
+  const heapBefore = process.memoryUsage().heapUsed;
+
+  try {
+    const controllerCases = await Promise.all(Array.from({ length: 100 }, async (_, index) => {
+      const doorType = doorTypes[index % doorTypes.length];
+      const securityZone = `scope-${String(index).padStart(3, '0')}`;
+      const highSecurity = doorType === 'HIGH_SECURITY';
+      const dining = doorType === 'DINING_CONSUMPTION';
+      const failSecure = highSecurity;
+      const policy = {
+        tenantId: 'school-a', doorType, securityZone,
+        fireAction: dining ? 'ALLOW_PASSAGE_FREEZE_DEBIT' : highSecurity ? 'RELEASE_AND_ALERT' : 'RELEASE',
+        powerLossBehavior: failSecure ? 'FAIL_SECURE_WITH_UPS' : 'FAIL_OPEN',
+        networkMode: 'LOCAL_CACHE', revocationSlaSeconds: highSecurity ? 10 : 60,
+        offlineCacheTtlSeconds: highSecurity ? 10 : 60, maximumOfflineWindowSeconds: 60,
+        permissionSnapshotTtlSeconds: 180, credentialSnapshotTtlSeconds: 180,
+        consumptionSnapshotTtlSeconds: 180, cacheCapacity: 80, expectedOfflineEvents: 20
+      };
+      const options = {
+        storagePath: join(directory, `controller-${index}.wal`),
+        tenantId: 'school-a', terminalId: `controller-${index}`,
+        asset: {
+          tenantId: 'school-a', doorId: `door-${index}`, doorType, securityZone,
+          lockType: failSecure ? 'POWER_FAILS_SECURE' : 'POWER_FAILS_OPEN', fireInterface: 'DRY_CONTACT',
+          offlineCacheTtlSeconds: highSecurity ? 10 : 60, controllerModel: 'synthetic-load-controller-v1',
+          firmwareVersion: '1.0.0', protocol: 'phase7-sim-v1', commMethod: 'TLS_TCP', readerProtocol: 'OSDP_SC',
+          localCapacity: 9600, offlineEventCapacity: 8000, antiPassback: false, interlock: false,
+          highSecurity, nationalCryptoCredentialRequired: false,
+          ...(highSecurity ? { upsBackupSeconds: 120, upsBackupTestPassed: true } : {})
+        },
+        policy, trustedKeys: [TRUSTED_KEY], clock: () => new Date(NOW)
+      };
+      const controller = await createPhase7AccessController(options);
+      controllers.push(controller);
+      return { controller, doorType, securityZone, index };
+    }));
+
+    const bundles = new Map(controllerCases.map(({ securityZone, index }) => {
+      const entries = Array.from({ length: 80 }, (_, personIndex) => {
+        const personRef = `person-${String(index * 80 + personIndex).padStart(5, '0')}`;
+        return {
+          subjectRef: personRef,
+          permissionRef: 'door-entry',
+          validFrom: '2026-12-10T11:59:00.000Z',
+          validUntil: '2026-12-10T12:05:00.000Z',
+          sourceSystem: 'synthetic-hr', sourceRevision: 1
+        };
+      });
+      const credentials = entries.map(entry => ({
+        credentialRef: `credential-${entry.subjectRef}`, subjectRef: entry.subjectRef,
+        credentialType: 'CARD_REFERENCE', temporary: false, singleUse: false, lifecycleStateKnown: true,
+        validFrom: entry.validFrom, validUntil: entry.validUntil, usedAt: null, revokedAt: null
+      }));
+      const snapshotTime = new Date(NOW.getTime() - 1000).toISOString();
+      const expiry = new Date(NOW.getTime() + 120_000).toISOString();
+      const snapshotId = (version, kind) => {
+        const suffix = String(index * 10 + version).padStart(12, '0');
+        const kindPart = { permission: 'a', credential: 'b', consumption: 'c' }[kind];
+        return `0000000${kindPart}-0000-4000-8000-${suffix}`;
+      };
+      const permission = signEnvelope({
+        snapshotId: snapshotId(1, 'permission'), tenantId: 'school-a', scopeRef: securityZone, version: 1,
+        issuedAt: snapshotTime, expiresAt: expiry, grants: entries
+      });
+      const credential = signEnvelope({
+        snapshotId: snapshotId(1, 'credential'), tenantId: 'school-a', scopeRef: securityZone, version: 1,
+        issuedAt: snapshotTime, expiresAt: expiry, credentials
+      });
+      const consumption = signEnvelope({
+        snapshotId: snapshotId(1, 'consumption'), tenantId: 'school-a', scopeRef: securityZone, version: 1,
+        issuedAt: snapshotTime, expiresAt: expiry, offlineLimitMinor: 500
+      });
+      const replacement = {
+        permission: signEnvelope({ ...permission.payload, snapshotId: snapshotId(2, 'permission'), version: 2 }),
+        credential: signEnvelope({ ...credential.payload, snapshotId: snapshotId(2, 'credential'), version: 2 }),
+        consumption: signEnvelope({ ...consumption.payload, snapshotId: snapshotId(2, 'consumption'), version: 2 })
+      };
+      return [securityZone, { permission, credential, consumption, replacement }];
+    }));
+
+    await Promise.all(controllerCases.map(async ({ controller, securityZone, index }) => {
+      const bundle = bundles.get(securityZone);
+      const started = process.hrtime.bigint();
+      const applied = await controller.applySnapshotCommand({
+        tenantId: 'school-a', terminalId: `controller-${index}`, commandType: 'ACCESS_SNAPSHOT_APPLY',
+        payload: {
+          snapshotId: bundle.permission.payload.snapshotId,
+          snapshotVersion: bundle.permission.payload.version,
+          snapshotDigest: bundle.permission.contentDigest,
+          signedSnapshot: bundle.permission,
+          signedCredentialSnapshot: bundle.credential,
+          signedConsumptionSnapshot: bundle.consumption
+        }
+      });
+      applyLatencies.push(Number(process.hrtime.bigint() - started) / 1_000_000);
+      assert.equal(applied.applied, true);
+      controller.setNetworkMode('OFFLINE');
+    }));
+
+    await Promise.all(controllerCases.map(async ({ controller, doorType, index }) => {
+      const result = await controller.present({
+        subjectRef: `person-${String(index * 80).padStart(5, '0')}`,
+        credentialRef: `credential-person-${String(index * 80).padStart(5, '0')}`,
+        permissionRef: 'door-entry',
+        ...(doorType === 'DINING_CONSUMPTION' ? { debitAmountMinor: 600 } : {})
+      });
+      assert.equal(result.payload.outcome, 'ACCEPTED');
+      await controller.setFireInput(true);
+      await controller.setFireInput(false);
+    }));
+
+    const eventCounts = { PASSAGE_DECISION: 0, FIRE_RELEASE: 0, CONSUMPTION_FREEZE: 0 };
+    for (const controller of controllers) {
+      for (const event of controller.snapshotState().events) {
+        if (Object.hasOwn(eventCounts, event.payload.eventType)) eventCounts[event.payload.eventType]++;
+      }
+      controller.setNetworkMode('ONLINE');
+    }
+
+    let uploadedEventCount = 0;
+    await Promise.all(controllerCases.map(async ({ controller, securityZone }) => {
+      const bundle = bundles.get(securityZone);
+      const started = process.hrtime.bigint();
+      await controller.recover({
+        synchronizeClock: async () => {},
+        fetchPermissionSnapshot: async () => bundle.replacement.permission,
+        fetchCredentialSnapshot: async () => bundle.replacement.credential,
+        fetchConsumptionSnapshot: async () => bundle.replacement.consumption,
+        uploadEvents: async events => { uploadedEventCount += events.length; }
+      });
+      recoveryLatencies.push(Number(process.hrtime.bigint() - started) / 1_000_000);
+    }));
+
+    const percentile95 = values => values.sort((left, right) => left - right)[Math.ceil(values.length * 0.95) - 1];
+    const report = {
+      syntheticPeople: 8000, scopes: 100, controllers: 100, snapshotBundleAcknowledgements: 100,
+      passageEvents: eventCounts.PASSAGE_DECISION, fireReleaseEvents: eventCounts.FIRE_RELEASE,
+      consumptionFreezeEvents: eventCounts.CONSUMPTION_FREEZE, uploadedEvents: uploadedEventCount,
+      snapshotApplyLatencyP95Ms: Number(percentile95(applyLatencies).toFixed(2)),
+      reconnectRecoveryLatencyP95Ms: Number(percentile95(recoveryLatencies).toFixed(2)),
+      totalElapsedMs: Number((Number(process.hrtime.bigint() - startedAt) / 1_000_000).toFixed(2)),
+      heapUsedBeforeBytes: heapBefore, heapUsedAfterBytes: process.memoryUsage().heapUsed
+    };
+    assert.deepEqual(eventCounts, { PASSAGE_DECISION: 100, FIRE_RELEASE: 100, CONSUMPTION_FREEZE: 20 });
+    assert.equal(uploadedEventCount, 220);
+    assert.equal(controllers.length, 100);
+    console.log(`PHASE7_ACCESS_CONTROLLER_LOAD=${JSON.stringify(report)}`);
+  } finally {
+    await Promise.all(controllers.map(controller => controller.close()));
     await rm(directory, { recursive: true, force: true });
   }
 });

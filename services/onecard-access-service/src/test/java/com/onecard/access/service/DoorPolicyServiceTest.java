@@ -74,6 +74,32 @@ class DoorPolicyServiceTest {
     }
 
     @Test
+    void coalescesTwentyPolicyPublicationsIntoOneScopeRefreshRequest() {
+        TestContext context = context("door_policy_change_storm");
+        try {
+            context.transactions().executeWithoutResult(transaction -> context.service().saveDoorAsset(
+                    approvedEgressAsset(), "security-admin"));
+            for (int change = 1; change <= 20; change++) {
+                String idempotencyKey = "policy-storm-" + change;
+                DoorPolicy draft = context.transactions().execute(transaction -> context.service().saveDraft(
+                        egressDraft(), idempotencyKey, "security-admin"));
+                context.transactions().executeWithoutResult(transaction -> context.service().publish("school-a",
+                        DoorType.EGRESS_ROUTE, "north-zone", draft.policyVersion(), "security-admin"));
+            }
+
+            assertThat(context.jdbc().queryForObject("SELECT COUNT(*) FROM access_snapshot_refresh_scope "
+                    + "WHERE tenant_id = 'school-a' AND scope_ref = 'north-zone'", Integer.class)).isEqualTo(1);
+            assertThat(context.jdbc().queryForObject("SELECT requested_revision FROM access_snapshot_refresh_scope "
+                    + "WHERE tenant_id = 'school-a' AND scope_ref = 'north-zone'", Long.class)).isEqualTo(21L);
+            assertThat(context.jdbc().queryForObject("SELECT COUNT(*) FROM access_door_policy_audit_event "
+                    + "WHERE tenant_id = 'school-a' AND event_type = 'POLICY_PUBLISHED'", Integer.class))
+                    .isEqualTo(20);
+        } finally {
+            context.dataSource().destroy();
+        }
+    }
+
+    @Test
     void failedCapabilityValidationLeavesPolicyDraftAndDoesNotAppendPublicationAudit() throws Exception {
         TestContext context = context("door_policy_rejected", pendingCapability());
         try {
@@ -162,7 +188,7 @@ class DoorPolicyServiceTest {
                 "jdbc:h2:mem:" + databaseName + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "", true);
         int migrations = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
                 .load().migrate().migrationsExecuted;
-        assertThat(migrations).isEqualTo(13);
+        assertThat(migrations).isEqualTo(18);
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         AccessDoorPolicyMapper mapper = new AccessDoorPolicyMapper(jdbc, JsonMapper.builder().build());
         ControllerCapabilityProvider capabilityProvider = (tenantId, deviceId) ->

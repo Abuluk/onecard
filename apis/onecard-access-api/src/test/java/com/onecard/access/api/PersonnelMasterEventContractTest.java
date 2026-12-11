@@ -36,6 +36,15 @@ class PersonnelMasterEventContractTest {
     }
 
     @Test
+    void rejectsTerminationOnOrBeforeTheHireDate() {
+        PersonnelMasterEventDTO event = new PersonnelMasterEventDTO(UUID.randomUUID(), 1, "person-00017",
+                "Synthetic Person", "DEPT-02", "FORMAL", PersonnelEmploymentStatus.TERMINATED, "doc-ref",
+                LocalDate.parse("2021-03-01"), LocalDate.parse("2021-03-01"), "card-ref");
+
+        assertThat(validator.validate(event)).isNotEmpty();
+    }
+
+    @Test
     void requiresAnExplicitBoundedAccessAssignment() {
         PersonnelAccessAssignmentDTO assignment = new PersonnelAccessAssignmentDTO("north-egress", "north-zone",
                 Instant.parse("2026-12-10T00:00:00Z"), Instant.parse("2026-12-11T00:00:00Z"));

@@ -396,6 +396,135 @@ class Phase7AccessController {
     return { keyId, state };
   }
 
+  async applySigningKeyRotationCommand(command) {
+    if (command?.commandType !== 'ACCESS_SIGNING_KEY_ROTATION' || !command.payload
+        || !['PREPARE', 'PROMOTE', 'RETIRE', 'CANCEL'].includes(command.payload.action)) {
+      return { applied: false, reason: 'UNSUPPORTED_SIGNING_KEY_ROTATION_COMMAND' };
+    }
+    const { payload } = command;
+    const now = this.now();
+    const commandExpiresAt = Date.parse(command.expiresAt);
+    if (!Number.isFinite(commandExpiresAt) || commandExpiresAt <= now.getTime()) {
+      return { applied: false, reason: 'SIGNING_KEY_ROTATION_COMMAND_EXPIRED' };
+    }
+    if (!payload.rotationId || !payload.previousKeyId || !payload.replacementKeyId
+        || payload.signatureAlgorithm !== 'Ed25519') {
+      return { applied: false, reason: 'INVALID_SIGNING_KEY_ROTATION_COMMAND' };
+    }
+
+    return this.serializeOperation(async () => {
+      const existingPreviousKey = this.keys.get(payload.previousKeyId);
+      const existingReplacementKey = this.keys.get(payload.replacementKeyId);
+      if (payload.action === 'RETIRE' && existingPreviousKey?.state === 'REVOKED'
+          && existingReplacementKey?.state === 'ACTIVE') {
+        return {
+          applied: true,
+          duplicate: true,
+          payload: {
+            rotationId: payload.rotationId,
+            action: payload.action,
+            previousKeyId: payload.previousKeyId,
+            replacementKeyId: payload.replacementKeyId,
+            applied: true
+          }
+        };
+      }
+      if (!existingPreviousKey || existingPreviousKey.state === 'REVOKED') {
+        return { applied: false, reason: 'PREVIOUS_SIGNING_KEY_UNAVAILABLE' };
+      }
+      const previousKey = { ...existingPreviousKey };
+      let replacementKey = existingReplacementKey ? { ...existingReplacementKey } : null;
+      let retiredPreviousKey = false;
+      let cancelledReplacementKey = false;
+      if (payload.action === 'PREPARE') {
+        let publicKey;
+        try {
+          publicKey = createPublicKey({ key: Buffer.from(payload.replacementPublicKeyX509Base64, 'base64'),
+            format: 'der', type: 'spki' });
+        } catch {
+          return { applied: false, reason: 'INVALID_REPLACEMENT_PUBLIC_KEY' };
+        }
+        if (replacementKey) {
+          const existing = replacementKey.publicKey.export({ format: 'der', type: 'spki' });
+          const incoming = publicKey.export({ format: 'der', type: 'spki' });
+          if (!existing.equals(incoming)) return { applied: false, reason: 'REPLACEMENT_KEY_ID_CONFLICT' };
+          if (replacementKey.state === 'REVOKED') {
+            return { applied: false, reason: 'REPLACEMENT_SIGNING_KEY_REVOKED' };
+          }
+          if (replacementKey.state === 'VERIFY_ONLY' || replacementKey.state === 'ACTIVE') {
+            return rotationCommandResult(payload, true);
+          }
+        } else {
+          replacementKey = { publicKey, state: 'VERIFY_ONLY' };
+        }
+      } else if (payload.action === 'PROMOTE') {
+        if (!replacementKey || replacementKey.state === 'REVOKED') {
+          return { applied: false, reason: 'REPLACEMENT_SIGNING_KEY_NOT_PREPARED' };
+        }
+        if (replacementKey.state === 'ACTIVE' && previousKey.state === 'VERIFY_ONLY') {
+          return rotationCommandResult(payload, true);
+        }
+        if (replacementKey.state !== 'VERIFY_ONLY' || previousKey.state !== 'ACTIVE') {
+          return { applied: false, reason: 'SIGNING_KEY_PROMOTION_STATE_CONFLICT' };
+        }
+        replacementKey.state = 'ACTIVE';
+        previousKey.state = 'VERIFY_ONLY';
+      } else if (payload.action === 'RETIRE') {
+        if (!replacementKey || replacementKey.state !== 'ACTIVE' || previousKey.state !== 'VERIFY_ONLY') {
+          return { applied: false, reason: 'SIGNING_KEY_PROMOTION_NOT_APPLIED' };
+        }
+        const previousKeyAcceptUntil = Date.parse(payload.previousKeyAcceptUntil);
+        if (!Number.isFinite(previousKeyAcceptUntil) || previousKeyAcceptUntil > now.getTime()) {
+          return { applied: false, reason: 'OLD_SIGNING_KEY_RETENTION_NOT_ELAPSED' };
+        }
+        previousKey.state = 'REVOKED';
+        retiredPreviousKey = true;
+      } else {
+        if (previousKey.state === 'ACTIVE' && (!replacementKey || replacementKey.state === 'REVOKED')) {
+          return rotationCommandResult(payload, true);
+        }
+        if (previousKey.state === 'REVOKED') {
+          return { applied: false, reason: 'PREVIOUS_SIGNING_KEY_UNAVAILABLE' };
+        }
+        previousKey.state = 'ACTIVE';
+        cancelledReplacementKey = replacementKey !== null;
+      }
+
+      const reasonCode = {
+        PREPARE: 'SIGNING_KEY_PREPARED',
+        PROMOTE: 'SIGNING_KEY_PROMOTED',
+        RETIRE: 'SIGNING_KEY_RETIRED',
+        CANCEL: 'SIGNING_KEY_ROTATION_CANCELLED'
+      }[payload.action];
+      await this.appendAuditEvent({
+        eventType: 'KEY_ROTATION',
+        outcome: 'APPLIED',
+        scopeRef: this.asset.securityZone,
+        doorId: this.asset.doorId,
+        actorRef: 'system:key-rotation',
+        reasonCode
+      }, now, 'signing-key-rotation-command', {
+        rotationId: payload.rotationId,
+        action: payload.action,
+        previousKeyId: payload.previousKeyId,
+        replacementKeyId: payload.replacementKeyId,
+        rotationPayload: structuredClone(payload)
+      });
+      this.keys.set(payload.previousKeyId, previousKey);
+      if (replacementKey) this.keys.set(payload.replacementKeyId, replacementKey);
+      if (cancelledReplacementKey) {
+        replacementKey.state = 'REVOKED';
+        this.keys.set(payload.replacementKeyId, replacementKey);
+      }
+      if (retiredPreviousKey) {
+        if (this.snapshot?.keyId === payload.previousKeyId) this.snapshot = null;
+        if (this.credentialSnapshot?.keyId === payload.previousKeyId) this.credentialSnapshot = null;
+        if (this.consumptionSnapshot?.keyId === payload.previousKeyId) this.consumptionSnapshot = null;
+      }
+      return rotationCommandResult(payload, false);
+    });
+  }
+
   async recover({ synchronizeClock, fetchPermissionSnapshot, fetchCredentialSnapshot,
     fetchConsumptionSnapshot, uploadEvents }) {
     if (this.mode !== 'ONLINE') throw new Error('Controller recovery requires an online connection');
@@ -599,8 +728,39 @@ class Phase7AccessController {
         if (this.credentialSnapshot?.keyId === record.keyId) this.credentialSnapshot = null;
         if (this.consumptionSnapshot?.keyId === record.keyId) this.consumptionSnapshot = null;
       }
+    } else if (record.type === 'signing-key-rotation-command') {
+      this.applySigningKeyRotationRecord(record.rotationPayload);
+      if (record.event) this.rememberEvent(record.event);
     } else if (record.type === 'events-acknowledged') {
       record.eventIds.forEach(eventId => this.uploadedEventIds.add(eventId));
+    }
+  }
+
+  applySigningKeyRotationRecord(payload) {
+    if (payload?.action === 'PREPARE') {
+      this.keys.set(payload.replacementKeyId, {
+        publicKey: createPublicKey({ key: Buffer.from(payload.replacementPublicKeyX509Base64, 'base64'),
+          format: 'der', type: 'spki' }),
+        state: 'VERIFY_ONLY'
+      });
+    } else if (payload?.action === 'PROMOTE') {
+      const replacementKey = this.keys.get(payload.replacementKeyId);
+      const previousKey = this.keys.get(payload.previousKeyId);
+      if (replacementKey && previousKey) {
+        replacementKey.state = 'ACTIVE';
+        previousKey.state = 'VERIFY_ONLY';
+      }
+    } else if (payload?.action === 'RETIRE') {
+      const previousKey = this.keys.get(payload.previousKeyId);
+      if (previousKey) previousKey.state = 'REVOKED';
+      if (this.snapshot?.keyId === payload.previousKeyId) this.snapshot = null;
+      if (this.credentialSnapshot?.keyId === payload.previousKeyId) this.credentialSnapshot = null;
+      if (this.consumptionSnapshot?.keyId === payload.previousKeyId) this.consumptionSnapshot = null;
+    } else if (payload?.action === 'CANCEL') {
+      const previousKey = this.keys.get(payload.previousKeyId);
+      const replacementKey = this.keys.get(payload.replacementKeyId);
+      if (previousKey) previousKey.state = 'ACTIVE';
+      if (replacementKey) replacementKey.state = 'REVOKED';
     }
   }
 
@@ -610,6 +770,20 @@ class Phase7AccessController {
     if (!Number.isFinite(instant.getTime())) throw new TypeError('Controller clock returned an invalid instant');
     return instant;
   }
+}
+
+function rotationCommandResult(payload, duplicate) {
+  return {
+    applied: true,
+    duplicate,
+    payload: {
+      rotationId: payload.rotationId,
+      action: payload.action,
+      previousKeyId: payload.previousKeyId,
+      replacementKeyId: payload.replacementKeyId,
+      applied: true
+    }
+  };
 }
 
 function validateOptions(options) {

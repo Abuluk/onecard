@@ -5,6 +5,8 @@ import com.onecard.access.api.dto.AccessSnapshotGrantDTO;
 import com.onecard.access.api.dto.AccessCredentialSnapshotPayloadDTO;
 import com.onecard.access.api.dto.SignedAccessSnapshotVO;
 import com.onecard.access.api.dto.SignedAccessCredentialSnapshotVO;
+import com.onecard.access.api.dto.AccessConsumptionSnapshotPayloadDTO;
+import com.onecard.access.api.dto.SignedAccessConsumptionSnapshotVO;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
@@ -84,6 +86,27 @@ public final class AccessSnapshotCryptography {
         }
     }
 
+    public SignedAccessConsumptionSnapshotVO sign(AccessConsumptionSnapshotPayloadDTO payload, String keyId,
+            String algorithm, PrivateKey privateKey) {
+        Objects.requireNonNull(payload);
+        Objects.requireNonNull(privateKey);
+        validateSigningMetadata(keyId, algorithm);
+        byte[] canonicalPayload = canonicalPayload(payload);
+        String contentDigest = sha256(canonicalPayload);
+        byte[] signingInput = signingInput(keyId, algorithm, contentDigest, canonicalPayload);
+        try {
+            Signature signature = Signature.getInstance(algorithm);
+            signature.initSign(privateKey);
+            signature.update(signingInput);
+            String encodedSignature = Base64.getUrlEncoder().withoutPadding().encodeToString(signature.sign());
+            return new SignedAccessConsumptionSnapshotVO(payload, DIGEST_ALGORITHM, contentDigest, keyId, algorithm,
+                    encodedSignature);
+        } catch (GeneralSecurityException exception) {
+            throw new IllegalArgumentException("Consumption snapshot signing failed for the configured key and algorithm",
+                    exception);
+        }
+    }
+
     public boolean verify(SignedAccessSnapshotVO signedSnapshot, String trustedKeyId, String trustedAlgorithm,
             PublicKey publicKey) {
         if (signedSnapshot == null || signedSnapshot.payload() == null || publicKey == null
@@ -152,6 +175,35 @@ public final class AccessSnapshotCryptography {
         }
     }
 
+    public boolean verify(SignedAccessConsumptionSnapshotVO signedSnapshot, String trustedKeyId,
+            String trustedAlgorithm, PublicKey publicKey) {
+        if (signedSnapshot == null || signedSnapshot.payload() == null || publicKey == null
+                || !isTrustedMetadata(signedSnapshot.digestAlgorithm(), signedSnapshot.contentDigest(),
+                        signedSnapshot.keyId(), signedSnapshot.signatureAlgorithm(), signedSnapshot.signature(),
+                        trustedKeyId, trustedAlgorithm)) {
+            return false;
+        }
+        byte[] canonicalPayload;
+        try {
+            canonicalPayload = canonicalPayload(signedSnapshot.payload());
+        } catch (IllegalArgumentException exception) {
+            return false;
+        }
+        String actualDigest = sha256(canonicalPayload);
+        if (!MessageDigest.isEqual(actualDigest.getBytes(StandardCharsets.US_ASCII),
+                signedSnapshot.contentDigest().getBytes(StandardCharsets.US_ASCII))) {
+            return false;
+        }
+        try {
+            Signature signature = Signature.getInstance(trustedAlgorithm);
+            signature.initVerify(publicKey);
+            signature.update(signingInput(trustedKeyId, trustedAlgorithm, actualDigest, canonicalPayload));
+            return signature.verify(Base64.getUrlDecoder().decode(signedSnapshot.signature()));
+        } catch (GeneralSecurityException | IllegalArgumentException exception) {
+            return false;
+        }
+    }
+
     private byte[] canonicalPayload(AccessSnapshotPayloadDTO payload) {
         try {
             List<AccessSnapshotGrantDTO> orderedGrants = payload.grants().stream()
@@ -178,6 +230,15 @@ public final class AccessSnapshotCryptography {
             return jsonMapper.writeValueAsBytes(canonicalize(tree));
         } catch (Exception exception) {
             throw new IllegalArgumentException("Credential snapshot payload cannot be canonicalized", exception);
+        }
+    }
+
+    private byte[] canonicalPayload(AccessConsumptionSnapshotPayloadDTO payload) {
+        try {
+            JsonNode tree = jsonMapper.readTree(jsonMapper.writeValueAsBytes(payload));
+            return jsonMapper.writeValueAsBytes(canonicalize(tree));
+        } catch (Exception exception) {
+            throw new IllegalArgumentException("Consumption snapshot payload cannot be canonicalized", exception);
         }
     }
 

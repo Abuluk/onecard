@@ -25,7 +25,7 @@ class AccessPermissionMapperTest {
         SingleConnectionDataSource dataSource = dataSource("access_permission_revision");
         try {
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load();
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(13);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(18);
 
             JdbcTemplate jdbc = new JdbcTemplate(dataSource);
             AccessPermissionSyncService service = service(jdbc);

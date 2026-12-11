@@ -4,6 +4,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.AssertTrue;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.time.LocalDate;
 import java.util.UUID;
@@ -21,4 +23,10 @@ public record PersonnelMasterEventDTO(
         @NotNull LocalDate hireDate,
         LocalDate terminationDate,
         @NotBlank @Size(max = 128) String cardCredentialRef) {
+
+    @AssertTrue(message = "Termination date must be after the hire date")
+    @JsonIgnore
+    public boolean hasValidEmploymentDateRange() {
+        return terminationDate == null || (hireDate != null && terminationDate.isAfter(hireDate));
+    }
 }

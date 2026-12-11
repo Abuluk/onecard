@@ -11,7 +11,44 @@ tags:
     description: Restricted tenant-scoped door asset and door policy operations.
   - name: Access security audit
     description: Restricted tenant-scoped search of normalized access and safety events.
+  - name: Personnel access synchronization
+    description: Restricted write-only ingestion of HR master events and complete access assignment sets.
 paths:
+  /api/access/internal/v1/tenants/{tenantId}/personnel-events:
+    post:
+      operationId: synchronizePersonnelAccessEvents
+      summary: Apply an ordered batch of personnel access changes
+      description: Enabled only when onecard.access.personnel-sync.enabled=true. Requires scope onecard.access.personnel-sync.write, an allowlisted azp, and a tenant_id claim matching the path. HR remains the only personnel master writer. Event IDs are durable idempotency keys. Per-person sourceRevision is monotonic and contiguous after the first imported revision. Each event and its desired permission set apply in one transaction. Removing an assignment or setting employmentStatus to ON_LEAVE, TERMINATED, or FROZEN revokes existing permissions and credentials. cardCredentialRef must be an opaque upstream-tokenized reference and is stored only in the separate credential mapping and credential snapshot. Raw card numbers, names, departments, and document references are not copied into access permissions or devices.
+      tags: [Personnel access synchronization]
+      security:
+        - accessServiceBearer: []
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant namespace matching the authenticated service token tenant_id claim., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+      requestBody:
+        required: true
+        description: Ordered batch of 1 to 100 complete HR events. The first source revision initializes that person’s cursor. A revision gap rejects the whole request so the source can replay missing events.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PersonnelAccessSyncBatchDTO'}
+            example: {events: [{event: {eventId: 87567f7a-d4e1-44c8-9cba-b7d00129ec49, sourceRevision: 1, personId: person-00017, fullName: Synthetic Person, departmentCode: DEPT-02, personnelType: FORMAL, employmentStatus: ACTIVE, documentReference: doc-ref-synthetic, hireDate: '2024-09-01', terminationDate: null, cardCredentialRef: card-ref-synthetic}, assignments: [{permissionRef: north-egress, scopeRef: north-zone, validFrom: '2026-12-10T00:00:00Z', validUntil: '2027-12-10T00:00:00Z'}]}]}
+      responses:
+        '200':
+          description: Events were applied or identified as exact idempotent replays within the completed transaction.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PersonnelAccessSyncBatchResult'}
+              example: {code: SUCCESS, message: success, data: {results: [{eventId: 87567f7a-d4e1-44c8-9cba-b7d00129ec49, personId: person-00017, sourceRevision: 1, status: APPLIED, permissionChanges: 1}]}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+      x-onecard-pagination: {applicable: false, description: Bounded batch ingestion returns one result per source event.}
+      x-onecard-idempotency: {mode: natural, description: Each eventId and canonical payload digest identify the idempotent event. Reusing an eventId with changed content conflicts.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Personnel event ingestion is not authorized., trigger: Feature is disabled, caller is not allowlisted, required scope is missing, or token tenant differs from path tenant., retryable: false}
+        - {code: PERSONNEL_EVENT_ID_CONFLICT, httpStatus: 409, meaning: Event ID was reused with different content., trigger: Stored event digest differs from the submitted canonical event digest., retryable: false}
+        - {code: PERSONNEL_REVISION_STALE, httpStatus: 409, meaning: Source revision is older than the person cursor., trigger: Event revision is below or equal to the current cursor and is not an identical event replay., retryable: false}
+        - {code: PERSONNEL_REVISION_GAP, httpStatus: 409, meaning: One or more source revisions are missing., trigger: Event revision is not the next expected revision after cursor initialization., retryable: true}
   /api/access/audit/v1/tenants/{tenantId}/events:
     get:
       operationId: searchAccessSecurityAuditEvents
@@ -274,13 +311,193 @@ paths:
       x-onecard-error-codes:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: Snapshot delivery lookup is not authorized., trigger: Feature is disabled, caller is not allowlisted, required scope is missing, or token tenant differs from path tenant., retryable: false}
         - {code: NOT_FOUND, httpStatus: 404, meaning: No delivery with this UUID exists in the requested tenant., trigger: Delivery is absent or belongs to another tenant., retryable: false}
+  /api/access/management/v1/tenants/{tenantId}/signing-key-rotations:
+    post:
+      operationId: startAccessSigningKeyRotation
+      summary: Start a tenant-wide access snapshot signing-key rotation
+      description: Enabled only when onecard.access.signing-key-rotation.enabled=true. Requires an allowlisted service azp, scope onecard.access.signing-key-rotation.manage, and a tenant_id claim matching the path. Access targets every approved controller in the tenant and rejects incomplete approved door inventory. Rotation proceeds through durable PREPARE and PROMOTE commands, switches the tenant signer only after all controllers acknowledge promotion, then retains the prior key until all stored snapshots signed by it have expired plus a 60-second clock-skew margin. If preparation or promotion fails, CANCEL restores the prior key on every targeted controller. The workflow remains ABORTING until every controller acknowledges rollback. Device commands and state transitions are recorded as append-only KEY_ROTATION events. Repeating the same Idempotency-Key returns the original rotation.
+      tags: [Signing key rotation management]
+      security:
+        - accessServiceBearer: []
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant namespace owning all approved access controllers and matching the authenticated service token tenant_id claim., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+        - {name: Idempotency-Key, in: header, required: true, description: Stable caller retry key for this tenant-wide key rotation request. Reuse returns the existing rotation state., schema: {type: string, minLength: 8, maxLength: 128, pattern: '^[A-Za-z0-9._:-]+$'}, example: signing-key-rotation-20261211-001}
+      requestBody:
+        required: false
+        description: Empty request body. Tenant and idempotency key define the rotation request.
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, description: Empty key rotation request body.}
+            example: {}
+      responses:
+        '202':
+          description: Rotation was durably created and controller key preparation is asynchronous.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessSigningKeyRotationResult'}
+              example: {code: SUCCESS, message: success, data: {rotationId: ae8772ae-ce60-490f-b1db-26c90220bcfd, previousKeyId: access-key-v1, replacementKeyId: access-key-v2, status: PREPARING, targetCount: 20, acknowledgedCount: 0, timeoutAt: '2026-12-11T00:10:00Z', retireAt: null, failureCode: null, createdAt: '2026-12-11T00:00:00Z', updatedAt: '2026-12-11T00:00:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+      x-onecard-pagination: {applicable: false, description: Rotation creation returns one asynchronous workflow resource.}
+      x-onecard-idempotency: {mode: required, header: Idempotency-Key, description: Repeating the same tenant key returns its original rotation. A different key cannot start while another tenant rotation is active.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Signing-key rotation is not authorized., trigger: Feature is disabled, caller is not allowlisted, required scope is missing, or token tenant differs from path tenant., retryable: false}
+        - {code: SIGNING_KEY_ROTATION_CONFLICT, httpStatus: 409, meaning: Another signing-key rotation is active for the tenant., trigger: Tenant-scoped rotation lock has an active workflow., retryable: false}
+        - {code: SIGNING_KEY_ROTATION_ASSET_REQUIRED, httpStatus: 409, meaning: Approved controller inventory is incomplete or empty., trigger: An approved asset lacks a required controller, protocol, lock, capacity, or cache field., retryable: false}
+        - {code: SIGNING_KEY_ROTATION_TARGET_LIMIT, httpStatus: 413, meaning: The approved controller count exceeds one rotation batch limit., trigger: More than 5000 distinct controllers are approved in the tenant., retryable: false}
+  /api/access/management/v1/tenants/{tenantId}/signing-key-rotations/{rotationId}:
+    get:
+      operationId: getAccessSigningKeyRotation
+      summary: Read access signing-key rotation progress
+      description: Enabled only when onecard.access.signing-key-rotation.enabled=true. Requires an allowlisted service azp, scope onecard.access.signing-key-rotation.manage, and a tenant_id claim matching the path. Returns the current phase, targeted-controller acknowledgement progress, key identifiers, and prior-key retirement deadline without exposing key material.
+      tags: [Signing key rotation management]
+      security:
+        - accessServiceBearer: []
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant namespace owning the rotation and matching the authenticated token tenant_id claim., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+        - {name: rotationId, in: path, required: true, description: UUID returned when the rotation was started., schema: {type: string, format: uuid}, example: ae8772ae-ce60-490f-b1db-26c90220bcfd}
+      responses:
+        '200':
+          description: Current persisted rotation state and acknowledgement progress.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessSigningKeyRotationResult'}
+              example: {code: SUCCESS, message: success, data: {rotationId: ae8772ae-ce60-490f-b1db-26c90220bcfd, previousKeyId: access-key-v1, replacementKeyId: access-key-v2, status: RETIRING, targetCount: 20, acknowledgedCount: 18, timeoutAt: '2026-12-11T00:10:00Z', retireAt: '2026-12-11T01:00:00Z', failureCode: null, createdAt: '2026-12-11T00:00:00Z', updatedAt: '2026-12-11T00:20:00Z'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: One rotation status resource is returned.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only rotation status lookup has no side effect.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Signing-key rotation lookup is not authorized., trigger: Feature is disabled, caller is not allowlisted, required scope is missing, or token tenant differs from path tenant., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: Rotation does not exist in the requested tenant., trigger: UUID is absent or belongs to another tenant., retryable: false}
+  /api/access/management/v1/tenants/{tenantId}/audit-archives:
+    post:
+      operationId: createAccessAuditArchive
+      summary: Archive a retained audit time range to S3 Object Lock
+      description: Enabled only when onecard.access.audit.archive.enabled=true. Requires an allowlisted service azp, scope onecard.access.audit.archive.manage, and a tenant_id claim matching the path. The selected range must be older than the configured online retention period and must contain at most 10000 records across the Access security, door policy, and snapshot delivery audit chains. The configured bucket must have S3 Object Lock and versioning enabled. Objects are uploaded with COMPLIANCE retention, read back by exact version, and SHA-256 verified before archive metadata is stored. Repeating the same tenant and time range returns its existing archive when the content digest matches.
+      tags: [Audit archive management]
+      security:
+        - accessServiceBearer: []
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant whose immutable audit rows are archived and matching the authenticated token tenant_id claim., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+      requestBody:
+        required: true
+        description: Half-open UTC range selecting audit rows by occurred_at.
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AccessAuditArchiveCreateDTO'}
+            example: {rangeStart: '2020-01-01T00:00:00Z', rangeEnd: '2020-01-02T00:00:00Z'}
+      responses:
+        '200':
+          description: The immutable archive was created or an identical archive for the same range was returned.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessAuditArchiveResult'}
+              example: {code: SUCCESS, message: success, data: {archiveId: 70707070-1111-4222-8333-444444444444, tenantId: school-main, requestedBy: audit-archive-worker, rangeStart: '2020-01-01T00:00:00Z', rangeEnd: '2020-01-02T00:00:00Z', recordCount: 124, contentDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, retainUntil: '2030-01-02T00:00:00Z', createdAt: '2026-12-11T00:00:00Z'}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/ArchiveConflict'}
+        '502': {$ref: '#/components/responses/ArchiveStorageFailure'}
+        '503': {$ref: '#/components/responses/ArchiveStorageFailure'}
+      x-onecard-pagination: {applicable: false, description: One immutable archive metadata record is returned.}
+      x-onecard-idempotency: {mode: natural, description: Tenant ID plus exact half-open time range is unique. A retry with changed content for the same range fails closed.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Audit archive management is not authorized., trigger: Feature is disabled, caller is not allowlisted, required scope is missing, or token tenant differs from path tenant., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: Time range is invalid or not eligible for archival., trigger: Range is inverted, newer than online retention, empty, or exceeds the bounded record batch size., retryable: false}
+        - {code: AUDIT_ARCHIVE_POLICY_REQUIRED, httpStatus: 409, meaning: No effective WORM Object Lock retention policy is available., trigger: The latest effective retention policy does not select WORM_OBJECT_LOCK or has invalid retention periods., retryable: false}
+        - {code: S3_OBJECT_LOCK_REQUIRED, httpStatus: 409, meaning: Archive storage is not protected with required COMPLIANCE retention., trigger: Bucket lacks Object Lock or returned retention is absent or shorter than policy., retryable: false}
+        - {code: AUDIT_ARCHIVE_KEY_CONFLICT, httpStatus: 409, meaning: An immutable object or archive range is already stored with different content., trigger: The deterministic object key or tenant time range resolves to a different content digest., retryable: false}
+    get:
+      operationId: listAccessAuditArchives
+      summary: List archive metadata for a tenant
+      description: Enabled only when onecard.access.audit.archive.enabled=true. Requires scope onecard.access.audit.archive.manage, an allowlisted service azp, and a tenant_id claim matching the path. Lists retained archive metadata ordered by range_start. The API does not expose S3 credentials or object keys.
+      tags: [Audit archive management]
+      security:
+        - accessServiceBearer: []
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant whose archive metadata is listed and matching the authenticated token tenant_id claim., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+        - {name: page, in: query, required: false, description: Zero-based archive page index., schema: {type: integer, minimum: 0, default: 0}, example: 0}
+        - {name: size, in: query, required: false, description: 'Maximum number of archive entries, from 1 through 100.', schema: {type: integer, minimum: 1, maximum: 100, default: 50}, example: 50}
+      responses:
+        '200':
+          description: Tenant-scoped archive metadata page.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessAuditArchivePageResult'}
+              example: {code: SUCCESS, message: success, data: {total: 1, page: 0, size: 50, records: [{archiveId: 70707070-1111-4222-8333-444444444444, tenantId: school-main, requestedBy: audit-archive-worker, rangeStart: '2020-01-01T00:00:00Z', rangeEnd: '2020-01-02T00:00:00Z', recordCount: 124, contentDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, retainUntil: '2030-01-02T00:00:00Z', createdAt: '2026-12-11T00:00:00Z'}]}}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+      x-onecard-pagination: {applicable: true, description: Results use page and size with stable range_start and archive_id ordering.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only archive listing does not change state.}
+      x-onecard-error-codes:
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Audit archive listing is not authorized., trigger: Feature is disabled, caller is not allowlisted, required scope is missing, or token tenant differs from path tenant., retryable: false}
+  /api/access/management/v1/tenants/{tenantId}/audit-archives/{archiveId}:
+    get:
+      operationId: getAccessAuditArchive
+      summary: Read one archive metadata record
+      description: Enabled only when onecard.access.audit.archive.enabled=true. Requires scope onecard.access.audit.archive.manage, an allowlisted service azp, and a tenant_id claim matching the path. Returns an archive only from the requested tenant.
+      tags: [Audit archive management]
+      security:
+        - accessServiceBearer: []
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant owning the archive and matching the authenticated token tenant_id claim., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+        - {name: archiveId, in: path, required: true, description: UUID returned when the time range was archived., schema: {type: string, format: uuid}, example: 70707070-1111-4222-8333-444444444444}
+      responses:
+        '200':
+          description: Archive metadata without the object-store key or credentials.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessAuditArchiveResult'}
+              example: {code: SUCCESS, message: success, data: {archiveId: 70707070-1111-4222-8333-444444444444, tenantId: school-main, requestedBy: audit-archive-worker, rangeStart: '2020-01-01T00:00:00Z', rangeEnd: '2020-01-02T00:00:00Z', recordCount: 124, contentDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, retainUntil: '2030-01-02T00:00:00Z', createdAt: '2026-12-11T00:00:00Z'}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+      x-onecard-pagination: {applicable: false, description: One archive metadata record is returned.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only archive metadata lookup does not change state.}
+      x-onecard-error-codes:
+        - {code: NOT_FOUND, httpStatus: 404, meaning: No archive with this UUID exists in the requested tenant., trigger: Archive is absent or belongs to another tenant., retryable: false}
+  /api/access/management/v1/tenants/{tenantId}/audit-archives/{archiveId}/restoration:
+    get:
+      operationId: restoreAccessAuditArchive
+      summary: Retrieve and verify archived audit records
+      description: Enabled only when onecard.access.audit.archive.enabled=true. Requires scope onecard.access.audit.archive.manage, an allowlisted service azp, and a tenant_id claim matching the path. Reads the exact S3 object version, verifies its SHA-256 digest against immutable archive metadata, then returns the archived security, door policy, and snapshot delivery audit records.
+      tags: [Audit archive management]
+      security:
+        - accessServiceBearer: []
+      parameters:
+        - {name: tenantId, in: path, required: true, description: Tenant owning the archive and matching the authenticated token tenant_id claim., schema: {type: string, minLength: 1, maxLength: 64}, example: school-main}
+        - {name: archiveId, in: path, required: true, description: UUID of the immutable audit archive to restore., schema: {type: string, format: uuid}, example: 70707070-1111-4222-8333-444444444444}
+      responses:
+        '200':
+          description: Restored archive content whose SHA-256 matched the archived metadata.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AccessAuditArchiveRestorationResult'}
+              example: {code: SUCCESS, message: success, data: {archiveId: 70707070-1111-4222-8333-444444444444, contentDigest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, content: {tenantId: school-main, rangeStart: '2020-01-01T00:00:00Z', rangeEnd: '2020-01-02T00:00:00Z', securityEvents: [{eventId: 88888888-1111-4222-8333-444444444444, eventType: REVOCATION}], policyEvents: [], deliveryEvents: []}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/ArchiveIntegrityConflict'}
+        '502': {$ref: '#/components/responses/ArchiveStorageFailure'}
+        '503': {$ref: '#/components/responses/ArchiveStorageFailure'}
+      x-onecard-pagination: {applicable: false, description: One bounded archive payload is returned.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only restoration does not change archive state.}
+      x-onecard-error-codes:
+        - {code: AUDIT_ARCHIVE_DIGEST_MISMATCH, httpStatus: 409, meaning: Restored archive bytes do not match immutable archive metadata., trigger: Object content was altered or the wrong version was returned., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: No archive with this UUID exists in the requested tenant., trigger: Archive is absent or belongs to another tenant., retryable: false}
 components:
   securitySchemes:
     accessServiceBearer:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: OAuth 2.0 service token. Door management requires scope onecard.access.door-policy.manage and audit search requires scope onecard.access.audit.read. Both require an allowlisted azp and tenant_id equal to the path tenant.
+      description: OAuth 2.0 service token. Door management requires scope onecard.access.door-policy.manage, audit search requires onecard.access.audit.read, and audit archive management requires onecard.access.audit.archive.manage. Each requires an allowlisted azp and tenant_id equal to the path tenant.
   schemas:
     DoorType:
       type: string
@@ -290,6 +507,73 @@ components:
       type: string
       enum: [REVOCATION, FIRE_RELEASE, SNAPSHOT_EXPIRY, CONSUMPTION_FREEZE, PASSAGE_DECISION, KEY_ROTATION]
       description: Independently searchable normalized door audit category.
+    PersonnelEmploymentStatus:
+      type: string
+      enum: [ACTIVE, ON_LEAVE, TERMINATED, FROZEN]
+      description: HR employment lifecycle state. Every value other than ACTIVE revokes access assignments.
+    PersonnelMasterEventDTO:
+      type: object
+      additionalProperties: false
+      required: [eventId, sourceRevision, personId, fullName, departmentCode, personnelType, employmentStatus, documentReference, hireDate, cardCredentialRef]
+      properties:
+        eventId: {type: string, format: uuid, description: Stable HR event identity used for idempotent replay.}
+        sourceRevision: {type: integer, format: int64, minimum: 1, description: Monotonic per-person revision from the single HR writer.}
+        personId: {type: string, minLength: 1, maxLength: 128, description: Stable person primary key.}
+        fullName: {type: string, minLength: 1, maxLength: 128, description: HR display name retained only in the inbound event and excluded from access snapshots.}
+        departmentCode: {type: string, minLength: 1, maxLength: 64, description: HR department code retained only in the inbound event.}
+        personnelType: {type: string, minLength: 1, maxLength: 32, description: HR personnel category retained only in the inbound event.}
+        employmentStatus: {$ref: '#/components/schemas/PersonnelEmploymentStatus', description: Employment state used to activate or revoke access assignments.}
+        documentReference: {type: string, minLength: 1, maxLength: 128, description: Opaque HR document reference. Document content is never accepted or copied into access state.}
+        hireDate: {type: string, format: date, description: HR employment start date.}
+        terminationDate: {type: [string, 'null'], format: date, description: HR termination date when present.}
+        cardCredentialRef: {type: string, minLength: 1, maxLength: 128, description: Opaque credential reference. Raw card data is never accepted or copied into permission snapshots.}
+    PersonnelAccessAssignmentDTO:
+      type: object
+      additionalProperties: false
+      required: [permissionRef, scopeRef, validFrom, validUntil]
+      properties:
+        permissionRef: {type: string, minLength: 1, maxLength: 128, description: Stable access permission identifier.}
+        scopeRef: {type: string, minLength: 1, maxLength: 128, description: Exact access snapshot scope to authorize.}
+        validFrom: {type: string, format: date-time, description: Inclusive UTC start of the permission window.}
+        validUntil: {type: string, format: date-time, description: Exclusive UTC end later than validFrom.}
+    PersonnelAccessSyncDTO:
+      type: object
+      additionalProperties: false
+      required: [event, assignments]
+      properties:
+        event: {$ref: '#/components/schemas/PersonnelMasterEventDTO', description: One source-ordered HR master change.}
+        assignments: {type: array, maxItems: 1000, description: Complete desired access assignment set for this person. Missing existing assignments are revoked., items: {$ref: '#/components/schemas/PersonnelAccessAssignmentDTO'}}
+    PersonnelAccessSyncBatchDTO:
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events: {type: array, minItems: 1, maxItems: 100, description: Ordered batch applied atomically. Each person’s revisions must be consecutive after cursor initialization., items: {$ref: '#/components/schemas/PersonnelAccessSyncDTO'}}
+    PersonnelAccessSyncStatus:
+      type: string
+      enum: [APPLIED, DUPLICATE]
+      description: Result of applying an event or returning its exact idempotent replay.
+    PersonnelAccessSyncResultVO:
+      type: object
+      required: [eventId, personId, sourceRevision, status, permissionChanges]
+      properties:
+        eventId: {type: string, format: uuid, description: HR event identity.}
+        personId: {type: string, description: Stable person primary key.}
+        sourceRevision: {type: integer, format: int64, minimum: 1, description: Applied per-person source revision.}
+        status: {$ref: '#/components/schemas/PersonnelAccessSyncStatus', description: Whether the event was applied or was an exact replay.}
+        permissionChanges: {type: integer, minimum: 0, description: Number of permission rows applied by this event.}
+    PersonnelAccessSyncBatchVO:
+      type: object
+      required: [results]
+      properties:
+        results: {type: array, description: One result for each submitted event in request order., items: {$ref: '#/components/schemas/PersonnelAccessSyncResultVO'}}
+    PersonnelAccessSyncBatchResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS means every event was applied or exactly duplicated.}
+        message: {type: string, description: Safe human-readable result message.}
+        data: {$ref: '#/components/schemas/PersonnelAccessSyncBatchVO', description: Per-event synchronization outcomes.}
     AccessAuditEventVO:
       type: object
       required: [eventId, sourceId, actorId, eventType, outcome, doorId, scopeRef, occurredAt, receivedAt, payloadHash, eventHash]
@@ -537,6 +821,94 @@ components:
         code: {type: string, description: Result code; SUCCESS indicates the delivery resource was returned.}
         message: {type: string, description: Safe human-readable operation result.}
         data: {$ref: '#/components/schemas/AccessSnapshotDeliveryVO', description: Delivery status without signed snapshot contents.}
+    AccessSigningKeyRotationVO:
+      type: object
+      required: [rotationId, previousKeyId, replacementKeyId, status, targetCount, acknowledgedCount, timeoutAt, createdAt, updatedAt]
+      properties:
+        rotationId: {type: string, format: uuid, description: Stable identifier for the key rotation workflow.}
+        previousKeyId: {type: string, minLength: 1, maxLength: 128, description: Currently active snapshot signing key being replaced.}
+        replacementKeyId: {type: string, minLength: 1, maxLength: 128, description: Generated replacement signing key identifier. Private key material is not exposed.}
+        status: {type: string, enum: [PREPARING, PROMOTING, RETIRING, ABORTING, COMPLETED, ABORTED], description: Durable rotation phase. ABORTING waits for every controller to confirm restoration of the previous key.}
+        targetCount: {type: integer, minimum: 1, description: Number of distinct approved controllers in this tenant rotation.}
+        acknowledgedCount: {type: integer, minimum: 0, description: Number of controllers acknowledged for the current workflow phase.}
+        timeoutAt: {type: string, format: date-time, description: Deadline for PREPARING or PROMOTING phases.}
+        retireAt: {type: [string, 'null'], format: date-time, description: Earliest time the prior key may be retired after all snapshots signed by it expire plus a 60-second skew margin.}
+        failureCode: {type: [string, 'null'], maxLength: 64, description: Safe terminal reason when the workflow aborts.}
+        createdAt: {type: string, format: date-time, description: Time the rotation was created.}
+        updatedAt: {type: string, format: date-time, description: Time the rotation record last changed.}
+    AccessSigningKeyRotationResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the rotation state was returned.}
+        message: {type: string, description: Safe human-readable result message.}
+        data: {$ref: '#/components/schemas/AccessSigningKeyRotationVO', description: Persisted signing-key rotation state and progress.}
+    AccessAuditArchiveCreateDTO:
+      type: object
+      additionalProperties: false
+      required: [rangeStart, rangeEnd]
+      properties:
+        rangeStart: {type: string, format: date-time, description: Inclusive UTC lower bound for the audit occurred_at window.}
+        rangeEnd: {type: string, format: date-time, description: Exclusive UTC upper bound. Must be later than rangeStart and older than the configured online retention cutoff.}
+    AccessAuditArchiveVO:
+      type: object
+      required: [archiveId, tenantId, requestedBy, rangeStart, rangeEnd, recordCount, contentDigest, retainUntil, createdAt]
+      properties:
+        archiveId: {type: string, format: uuid, description: Stable archive metadata identifier.}
+        tenantId: {type: string, description: Tenant whose events are archived.}
+        requestedBy: {type: string, description: Allowlisted authenticated service caller that created the archive.}
+        rangeStart: {type: string, format: date-time, description: Inclusive archived occurred_at lower bound.}
+        rangeEnd: {type: string, format: date-time, description: Exclusive archived occurred_at upper bound.}
+        recordCount: {type: integer, minimum: 1, description: 'Number of security, door policy, and snapshot delivery events included.'}
+        contentDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: SHA-256 digest of the exact archived JSON payload.}
+        retainUntil: {type: string, format: date-time, description: S3 Object Lock COMPLIANCE retention expiration.}
+        createdAt: {type: string, format: date-time, description: UTC time the archive metadata was committed.}
+    AccessAuditArchiveResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates archive metadata was returned.}
+        message: {type: string, description: Safe human-readable operation result.}
+        data: {$ref: '#/components/schemas/AccessAuditArchiveVO', description: Tenant-scoped archive metadata.}
+    AccessAuditArchivePageResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the archive page was returned.}
+        message: {type: string, description: Safe human-readable operation result.}
+        data:
+          type: object
+          description: Page container with total count, current index, requested size, and archive metadata records.
+          required: [total, page, size, records]
+          properties:
+            total: {type: integer, minimum: 0, description: Total tenant archive records matching this page query.}
+            page: {type: integer, minimum: 0, description: Zero-based page index.}
+            size: {type: integer, minimum: 1, maximum: 100, description: Requested page size.}
+            records: {type: array, description: Archive metadata ordered by range start and archive ID., items: {$ref: '#/components/schemas/AccessAuditArchiveVO'}}
+    AccessAuditArchiveRestorationVO:
+      type: object
+      required: [archiveId, contentDigest, content]
+      properties:
+        archiveId: {type: string, format: uuid, description: Identifier of the restored archive.}
+        contentDigest: {type: string, pattern: '^[a-f0-9]{64}$', description: Verified SHA-256 digest of the restored bytes.}
+        content:
+          type: object
+          description: Exact archived audit content after byte digest and range verification.
+          required: [tenantId, rangeStart, rangeEnd, securityEvents, policyEvents, deliveryEvents]
+          properties:
+            tenantId: {type: string, description: Tenant of the archived data.}
+            rangeStart: {type: string, format: date-time, description: Inclusive archived time lower bound.}
+            rangeEnd: {type: string, format: date-time, description: Exclusive archived time upper bound.}
+            securityEvents: {type: array, description: Restored Access security audit rows., items: {type: object, additionalProperties: true}}
+            policyEvents: {type: array, description: Restored DoorPolicy audit rows., items: {type: object, additionalProperties: true}}
+            deliveryEvents: {type: array, description: Restored snapshot delivery audit rows., items: {type: object, additionalProperties: true}}
+    AccessAuditArchiveRestorationResult:
+      type: object
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: Result code; SUCCESS indicates the archive was restored and verified.}
+        message: {type: string, description: Safe human-readable operation result.}
+        data: {$ref: '#/components/schemas/AccessAuditArchiveRestorationVO', description: Restored content after digest verification.}
   responses:
     ValidationError:
       description: Path, query, header, or JSON fields failed validation.
@@ -568,3 +940,27 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/VoidResult'}
           example: {code: NOT_FOUND, message: Requested door scope was not found, data: null}
+    PayloadTooLarge:
+      description: Request exceeds the bounded number of controller targets.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/VoidResult'}
+          example: {code: SIGNING_KEY_ROTATION_TARGET_LIMIT, message: The approved controller count exceeds one rotation batch limit, data: null}
+    ArchiveConflict:
+      description: Archive retention policy or S3 Object Lock configuration conflicts with the request.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/VoidResult'}
+          example: {code: S3_OBJECT_LOCK_REQUIRED, message: The configured S3 archive bucket must have Object Lock enabled, data: null}
+    ArchiveIntegrityConflict:
+      description: Restored object bytes do not match immutable archive metadata.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/VoidResult'}
+          example: {code: AUDIT_ARCHIVE_DIGEST_MISMATCH, message: Archived audit content digest does not match its metadata, data: null}
+    ArchiveStorageFailure:
+      description: The configured S3 endpoint is unavailable or rejected an archive operation.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/VoidResult'}
+          example: {code: AUDIT_ARCHIVE_UNAVAILABLE, message: S3 audit archive upload failed, data: null}

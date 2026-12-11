@@ -43,6 +43,7 @@ public record DoorAccessAuditEventDTO(
             case REVOCATION, CONSUMPTION_FREEZE -> hasText(subjectRef);
             case SNAPSHOT_EXPIRY -> snapshotVersion != null && snapshotVersion > 0;
             case FIRE_RELEASE -> hasText(doorId);
+            case KEY_ROTATION -> hasText(scopeRef);
         };
     }
 

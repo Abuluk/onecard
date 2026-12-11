@@ -2,6 +2,9 @@ package com.onecard.access.exception;
 
 import com.onecard.access.service.DoorPolicyService;
 import com.onecard.access.service.AccessSnapshotDeliveryService;
+import com.onecard.access.service.AccessAuditArchiveException;
+import com.onecard.access.service.AccessSigningKeyRotationException;
+import com.onecard.access.service.PersonnelAccessConflictException;
 import com.onecard.common.result.Result;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -36,6 +39,23 @@ public class AccessApiExceptionHandler {
             AccessSnapshotDeliveryService.IdempotencyConflictException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(Result.failure("IDEMPOTENCY_CONFLICT", exception.getMessage()));
+    }
+
+    @ExceptionHandler(PersonnelAccessConflictException.class)
+    public ResponseEntity<Result<Void>> personnelConflict(PersonnelAccessConflictException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(Result.failure(exception.code(), exception.getMessage()));
+    }
+
+    @ExceptionHandler(AccessAuditArchiveException.class)
+    public ResponseEntity<Result<Void>> auditArchiveConflict(AccessAuditArchiveException exception) {
+        return ResponseEntity.status(exception.status()).body(Result.failure(exception.code(), exception.getMessage()));
+    }
+
+    @ExceptionHandler(AccessSigningKeyRotationException.class)
+    public ResponseEntity<Result<Void>> signingKeyRotationError(AccessSigningKeyRotationException exception) {
+        return ResponseEntity.status(exception.status())
+                .body(Result.failure(exception.code(), exception.getMessage()));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

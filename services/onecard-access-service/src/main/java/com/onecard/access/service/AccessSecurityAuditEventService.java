@@ -60,6 +60,44 @@ public class AccessSecurityAuditEventService {
         }
     }
 
+    @Transactional
+    public void appendCredentialRevocation(String tenantId, String sourceSystem, String subjectRef,
+            String scopeRef, String credentialRef, long sourceRevision, Instant occurredAt) {
+        String identity = "credential-revocation-v1\n" + tenantId + "\n" + sourceSystem + "\n" + subjectRef
+                + "\n" + scopeRef + "\n" + credentialRef + "\n" + sourceRevision;
+        String eventId = UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8)).toString();
+        String payloadHash = sha256(identity);
+        Instant eventAt = occurredAt.truncatedTo(ChronoUnit.MICROS);
+        String eventHash = sha256("access-credential-revocation-audit-v1\n" + eventId + "\n" + scopeRef + "\n"
+                + eventAt + "\n" + payloadHash);
+        AccessSecurityAuditEvent event = new AccessSecurityAuditEvent(tenantId, eventId, sourceSystem, sourceSystem,
+                AccessAuditEventType.REVOCATION, "APPLIED", null, scopeRef, subjectRef, null,
+                "HR_CREDENTIAL_REVOKED", credentialRef, null, eventAt, eventAt, payloadHash, eventHash);
+        AccessSecurityAuditEventMapper.Acceptance acceptance = mapper.append(event);
+        if (acceptance == AccessSecurityAuditEventMapper.Acceptance.CONFLICT) {
+            throw new IllegalStateException("Credential revocation audit identity conflicts with stored data");
+        }
+    }
+
+    @Transactional
+    public void appendSigningKeyRotationEvent(String tenantId, UUID rotationId, String deviceId, String keyId,
+            String action, String outcome, String actorId, Instant occurredAt) {
+        Instant eventAt = occurredAt.truncatedTo(ChronoUnit.MICROS);
+        String identity = "access-signing-key-rotation-v1\n" + tenantId + "\n" + rotationId + "\n"
+                + (deviceId == null ? "" : deviceId) + "\n" + keyId + "\n" + action + "\n" + outcome;
+        String eventId = UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8)).toString();
+        String payloadHash = sha256(identity);
+        String eventHash = sha256("access-signing-key-rotation-audit-v1\n" + eventId + "\n" + rotationId + "\n"
+                + eventAt + "\n" + payloadHash);
+        AccessSecurityAuditEvent event = new AccessSecurityAuditEvent(tenantId, eventId,
+                "ACCESS_SIGNING_KEY_ROTATION", actorId, AccessAuditEventType.KEY_ROTATION, outcome, null,
+                rotationId.toString(), keyId, null, action, null, null, eventAt, eventAt, payloadHash, eventHash);
+        AccessSecurityAuditEventMapper.Acceptance acceptance = mapper.append(event);
+        if (acceptance == AccessSecurityAuditEventMapper.Acceptance.CONFLICT) {
+            throw new IllegalStateException("Signing key rotation audit identity conflicts with stored data");
+        }
+    }
+
     private static String sha256(String value) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")

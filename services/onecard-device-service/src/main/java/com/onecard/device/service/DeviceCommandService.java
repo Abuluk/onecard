@@ -4,6 +4,7 @@ import com.onecard.common.exception.BizException;
 import com.onecard.device.api.dto.DeviceCommandStatus;
 import com.onecard.device.api.dto.DeviceStatus;
 import com.onecard.device.api.dto.AccessSnapshotCommandVO;
+import com.onecard.device.api.dto.AccessSigningKeyRotationCommandVO;
 import com.onecard.device.dto.CreateDeviceCommandDTO;
 import com.onecard.device.entity.DeviceCommandDeliveryRecord;
 import com.onecard.device.entity.DeviceCommandRecord;
@@ -125,6 +126,20 @@ public class DeviceCommandService {
                 command.payloadDigest(), command.acknowledgementDigest(), command.acknowledgementPayloadJson() == null
                         ? null : payloadCodec.parseJson(command.acknowledgementPayloadJson()),
                 command.deliveryAttempts(),
+                command.expiresAt(), command.updatedAt());
+    }
+
+    @Transactional(readOnly = true)
+    public AccessSigningKeyRotationCommandVO getSigningKeyRotationStatus(String tenantId, String terminalId,
+            UUID commandId) {
+        DeviceCommandRecord command = commandMapper.findByCommandId(tenantId, terminalId, commandId);
+        if (command == null || !"ACCESS_SIGNING_KEY_ROTATION".equals(command.commandType())) {
+            throw new BizException("NOT_FOUND", "Signing key rotation command was not found");
+        }
+        return new AccessSigningKeyRotationCommandVO(command.commandId(), command.tenantId(), command.terminalId(),
+                command.commandVersion(), command.status(), command.acknowledgementResult(),
+                command.acknowledgementPayloadJson() == null ? null
+                        : payloadCodec.parseJson(command.acknowledgementPayloadJson()),
                 command.expiresAt(), command.updatedAt());
     }
 

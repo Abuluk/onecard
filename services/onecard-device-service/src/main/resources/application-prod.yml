@@ -50,6 +50,7 @@ onecard:
       registry-manage: ${DEVICE_REGISTRY_MANAGE_CLIENTS:}
       capability-manage: ${DEVICE_CAPABILITY_MANAGE_CLIENTS:}
       access-snapshot-manage: ${DEVICE_ACCESS_SNAPSHOT_MANAGE_CLIENTS:}
+      signing-key-rotation-manage: ${DEVICE_SIGNING_KEY_ROTATION_MANAGE_CLIENTS:}
       registry-read: ${DEVICE_REGISTRY_READ_CLIENTS:}
   device:
     registry:
@@ -62,6 +63,8 @@ onecard:
       management-enabled: ${ONECARD_DEVICE_ACCESS_CAPABILITY_MANAGEMENT_ENABLED:false}
     access-snapshot:
       enabled: ${ONECARD_DEVICE_ACCESS_SNAPSHOT_ENABLED:false}
+    signing-key-rotation:
+      enabled: ${ONECARD_DEVICE_SIGNING_KEY_ROTATION_ENABLED:false}
 management:
   health:
     db:

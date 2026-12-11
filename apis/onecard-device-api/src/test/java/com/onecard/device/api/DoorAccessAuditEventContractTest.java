@@ -23,12 +23,18 @@ class DoorAccessAuditEventContractTest {
         assertThat(validator.validate(event(DoorAccessAuditEventType.SNAPSHOT_EXPIRY, null, 7L))).isEmpty();
         assertThat(validator.validate(event(DoorAccessAuditEventType.CONSUMPTION_FREEZE, "credential-ref", null)))
                 .isEmpty();
+        assertThat(validator.validate(new DoorAccessAuditEventDTO(1, UUID.randomUUID(),
+                DoorAccessAuditEventType.KEY_ROTATION, DoorAccessAuditOutcome.APPLIED, null, "north-zone",
+                "operator-ref", null, null, "OLD_KEY_REVOKED"))).isEmpty();
     }
 
     @Test
     void requiresTheReferenceNeededToInterpretAnAuditEvent() {
         assertThat(validator.validate(event(DoorAccessAuditEventType.REVOCATION, null, null))).isNotEmpty();
         assertThat(validator.validate(event(DoorAccessAuditEventType.SNAPSHOT_EXPIRY, null, null))).isNotEmpty();
+        assertThat(validator.validate(new DoorAccessAuditEventDTO(1, UUID.randomUUID(),
+                DoorAccessAuditEventType.KEY_ROTATION, DoorAccessAuditOutcome.APPLIED, null, null,
+                "operator-ref", null, null, "OLD_KEY_REVOKED"))).isNotEmpty();
     }
 
     @Test

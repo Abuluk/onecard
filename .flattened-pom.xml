@@ -45,6 +45,7 @@
         <spring-cloud.version>2025.1.4</spring-cloud.version>
         <spring-cloud-alibaba.version>2025.1.0.0</spring-cloud-alibaba.version>
         <nacos-client.version>3.3.0</nacos-client.version>
+        <aws.java.sdk.version>2.60.3</aws.java.sdk.version>
         <maven.version>[3.6.3,)</maven.version>
         <enforcer.version>3.6.1</enforcer.version>
         <flatten.version>1.7.3</flatten.version>
@@ -92,6 +93,13 @@
                 <groupId>com.fasterxml.jackson</groupId>
                 <artifactId>jackson-bom</artifactId>
                 <version>2.22.3</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>software.amazon.awssdk</groupId>
+                <artifactId>bom</artifactId>
+                <version>${aws.java.sdk.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>

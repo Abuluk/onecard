@@ -14,6 +14,7 @@ spring:
             scope:
               - onecard.device.registry.read
               - onecard.device.access-snapshot.manage
+              - onecard.device.signing-key-rotation.manage
         provider:
           test-issuer:
             token-uri: http://localhost/token
@@ -42,7 +43,19 @@ onecard:
     audience: onecard-access-service
     callers:
       access-snapshot-manage: phase7-snapshot-admin
+      personnel-sync-write: phase7-hr-sync
+      signing-key-rotation-manage: phase7-signing-key-rotation-admin
   access:
+    personnel-sync:
+      enabled: ${ACCESS_PERSONNEL_SYNC_ENABLED:false}
+    signing-key-rotation:
+      enabled: false
+    audit:
+      archive:
+        enabled: false
+        endpoint: ${ACCESS_AUDIT_ARCHIVE_ENDPOINT:}
+        region: us-east-1
+        bucket: onecard-access-audit-test
     snapshot:
       management:
         enabled: false

@@ -42,6 +42,20 @@ public class AccessCredentialSnapshotService {
     public SignedAccessCredentialSnapshotVO createAndStore(String tenantId, String scopeRef,
             List<AccessCredentialSnapshotEntryDTO> credentials, Duration maximumValidity, String keyId,
             String signatureAlgorithm, PrivateKey signingKey) {
+        return createAndStore(tenantId, scopeRef, credentials, maximumValidity, keyId, signatureAlgorithm,
+                signingKey, true);
+    }
+
+    public SignedAccessCredentialSnapshotVO createAndStoreForDelivery(String tenantId, String scopeRef,
+            List<AccessCredentialSnapshotEntryDTO> credentials, Duration maximumValidity, String keyId,
+            String signatureAlgorithm, PrivateKey signingKey) {
+        return createAndStore(tenantId, scopeRef, credentials, maximumValidity, keyId, signatureAlgorithm,
+                signingKey, false);
+    }
+
+    private SignedAccessCredentialSnapshotVO createAndStore(String tenantId, String scopeRef,
+            List<AccessCredentialSnapshotEntryDTO> credentials, Duration maximumValidity, String keyId,
+            String signatureAlgorithm, PrivateKey signingKey, boolean requestRefresh) {
         if (tenantId == null || tenantId.isBlank() || scopeRef == null || scopeRef.isBlank()
                 || maximumValidity == null || maximumValidity.isZero() || maximumValidity.isNegative()
                 || credentials == null || signingKey == null) {
@@ -60,7 +74,9 @@ public class AccessCredentialSnapshotService {
         try {
             String payloadJson = jsonMapper.writeValueAsString(signedSnapshot);
             mapper.insert(signedSnapshot, payloadJson, clock.instant().truncatedTo(ChronoUnit.MICROS));
-            refreshMapper.requestRefresh(tenantId, scopeRef, clock.instant().truncatedTo(ChronoUnit.MICROS));
+            if (requestRefresh) {
+                refreshMapper.requestRefresh(tenantId, scopeRef, clock.instant().truncatedTo(ChronoUnit.MICROS));
+            }
         } catch (Exception exception) {
             throw new IllegalStateException("Signed credential snapshot could not be stored", exception);
         }

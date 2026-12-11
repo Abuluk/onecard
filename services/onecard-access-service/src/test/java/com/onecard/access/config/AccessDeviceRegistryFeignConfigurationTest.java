@@ -2,6 +2,7 @@ package com.onecard.access.config;
 
 import com.onecard.device.api.DeviceRegistryApi;
 import com.onecard.device.api.DeviceAccessSnapshotApi;
+import com.onecard.device.api.DeviceSigningKeyRotationApi;
 import feign.RequestTemplate;
 import org.junit.jupiter.api.Test;
 import org.springframework.cloud.openfeign.FeignClient;
@@ -88,6 +89,30 @@ class AccessDeviceRegistryFeignConfigurationTest {
                 .isEqualTo("/api/device/internal/v1/tenants");
     }
 
+    @Test
+    void appliesTheTenantSpecificServiceCredentialToSigningKeyRotationCommands() {
+        List<OAuth2AuthorizeRequest> requests = new ArrayList<>();
+        AccessDeviceRegistryProperties properties = new AccessDeviceRegistryProperties();
+        properties.setClientRegistrationByTenant(Map.of("school-a", "device-school-a"));
+        var interceptor = new AccessDeviceRegistryFeignConfiguration()
+                .deviceRegistryAccessTokenInterceptor(request -> {
+                    requests.add(request);
+                    return authorizedClient(request);
+                }, properties);
+        RequestTemplate create = signingKeyRotationCommandRequest("school-a", null);
+        RequestTemplate status = signingKeyRotationCommandRequest("school-a",
+                "ae8772ae-ce60-490f-b1db-26c90220bcfd");
+
+        interceptor.apply(create);
+        interceptor.apply(status);
+
+        assertThat(requests).hasSize(2);
+        assertThat(create.headers().get("Authorization")).containsExactly("Bearer token-device-school-a");
+        assertThat(status.headers().get("Authorization")).containsExactly("Bearer token-device-school-a");
+        assertThat(DeviceSigningKeyRotationApi.class.getAnnotation(FeignClient.class).path())
+                .isEqualTo("/api/device/internal/v1/tenants");
+    }
+
     private static RequestTemplate capabilityRequest(String tenantId) {
         return new RequestTemplate().method("GET").uri(
                 "/" + tenantId + "/devices/controller-1/access-capability");
@@ -95,6 +120,12 @@ class AccessDeviceRegistryFeignConfigurationTest {
 
     private static RequestTemplate snapshotCommandRequest(String tenantId, String commandId) {
         String path = "/" + tenantId + "/devices/controller-1/access-snapshot-commands";
+        if (commandId != null) path += "/" + commandId;
+        return new RequestTemplate().method(commandId == null ? "POST" : "GET").uri(path);
+    }
+
+    private static RequestTemplate signingKeyRotationCommandRequest(String tenantId, String commandId) {
+        String path = "/" + tenantId + "/devices/controller-1/signing-key-rotation-commands";
         if (commandId != null) path += "/" + commandId;
         return new RequestTemplate().method(commandId == null ? "POST" : "GET").uri(path);
     }

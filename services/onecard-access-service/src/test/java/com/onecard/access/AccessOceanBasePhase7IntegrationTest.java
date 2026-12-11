@@ -33,6 +33,7 @@ class AccessOceanBasePhase7IntegrationTest {
         flyway.migrate();
 
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        grantRotationWorkflowUpdates(jdbc, applicationUsername);
         installAppendOnlyTriggers(jdbc);
         DriverManagerDataSource applicationDataSource = new DriverManagerDataSource(url, applicationUsername,
                 applicationPassword);
@@ -45,6 +46,11 @@ class AccessOceanBasePhase7IntegrationTest {
         String snapshotId = UUID.randomUUID().toString();
         String deliveryId = UUID.randomUUID().toString();
         String snapshotAuditId = UUID.randomUUID().toString();
+        String consumptionSnapshotId = UUID.randomUUID().toString();
+        String personnelEventId = UUID.randomUUID().toString();
+        String auditArchiveId = UUID.randomUUID().toString();
+        String rotationId = UUID.randomUUID().toString();
+        String rotationCommandId = UUID.randomUUID().toString();
 
         appJdbc.update("INSERT INTO device_event_inbox (tenant_id, terminal_id, message_id, local_seq_no, event_type, "
                         + "schema_version, payload_digest, event_digest, payload_json, issued_at, occurred_at, "
@@ -85,13 +91,67 @@ class AccessOceanBasePhase7IntegrationTest {
                         + "payload_hash, event_hash) VALUES (?, 'phase7-oceanbase', 'door-1', ?, 1, 'test', 'tester', "
                         + "'SNAPSHOT_QUEUED', ?, '{}', ?, ?)",
                 snapshotAuditId, deliveryId, Timestamp.from(now), "3".repeat(64), "4".repeat(64));
+        appJdbc.update("INSERT INTO access_consumption_snapshot_scope (tenant_id, scope_ref, current_version) "
+                        + "VALUES ('phase7-oceanbase', 'north-zone', 1)");
+        appJdbc.update("INSERT INTO access_consumption_snapshot (snapshot_id, tenant_id, scope_ref, version, issued_at, "
+                        + "expires_at, content_digest, key_id, signature_algorithm, payload_json) "
+                        + "VALUES (?, 'phase7-oceanbase', 'north-zone', 1, ?, ?, ?, 'dev-key-1', 'Ed25519', "
+                        + "'{\"payload\":{\"offlineLimitMinor\":25000}}')",
+                consumptionSnapshotId, Timestamp.from(now), Timestamp.from(now.plusSeconds(60)), "7".repeat(64));
+        appJdbc.update("INSERT INTO access_personnel_event_cursor (tenant_id, source_system, person_id, last_revision) "
+                        + "VALUES ('phase7-oceanbase', 'hr-master', 'person-ref', 4)");
+        appJdbc.update("INSERT INTO access_personnel_event_inbox (tenant_id, event_id, source_system, person_id, "
+                        + "source_revision, payload_digest, accepted_at) VALUES ('phase7-oceanbase', ?, 'hr-master', "
+                        + "'person-ref', 4, ?, ?)",
+                personnelEventId, "6".repeat(64), Timestamp.from(now));
+        appJdbc.update("INSERT INTO access_personnel_credential_ref (tenant_id, source_system, person_id, scope_ref, "
+                        + "credential_ref, valid_from, valid_until) VALUES ('phase7-oceanbase', 'hr-master', "
+                        + "'person-ref', 'north-zone', 'opaque-card-ref', ?, ?)",
+                Timestamp.from(now), Timestamp.from(now.plusSeconds(3600)));
+        appJdbc.update("INSERT INTO access_audit_archive (archive_id, tenant_id, requested_by, range_start, range_end, "
+                        + "record_count, content_digest, object_key, object_version_id, retain_until) "
+                        + "VALUES (?, 'phase7-oceanbase', 'archive-test-operator', ?, ?, 1, ?, ?, ?, ?)", auditArchiveId,
+                Timestamp.from(now.minusSeconds(3600)), Timestamp.from(now), "a".repeat(64),
+                "access-audit/phase7-oceanbase/test.json", "object-version-1", Timestamp.from(now.plusSeconds(86400)));
+        appJdbc.update("INSERT INTO access_signing_key_rotation_scope (tenant_id, active_rotation_id, update_time) "
+                        + "VALUES ('phase7-oceanbase', ?, ?)", rotationId, Timestamp.from(now));
+        appJdbc.update("INSERT INTO access_signing_key_rotation (rotation_id, tenant_id, idempotency_key, "
+                        + "previous_key_id, replacement_key_id, replacement_public_key_x509_base64, rotation_status, "
+                        + "created_by, timeout_at, create_time, update_time) "
+                        + "VALUES (?, 'phase7-oceanbase', 'rotation-test-1', 'dev-key-v1', 'dev-key-v2', ?, "
+                        + "'PREPARING', 'operator-1', ?, ?, ?)", rotationId, "MCowBQYDK2VwAyEA",
+                Timestamp.from(now.plusSeconds(600)), Timestamp.from(now), Timestamp.from(now));
+        appJdbc.update("INSERT INTO access_signing_key_rotation_target (tenant_id, rotation_id, device_id, "
+                        + "target_status, create_time, update_time) VALUES ('phase7-oceanbase', ?, 'controller-1', "
+                        + "'PREPARE_PENDING', ?, ?)", rotationId, Timestamp.from(now), Timestamp.from(now));
+        appJdbc.update("UPDATE access_signing_key_rotation_target SET target_status = 'PREPARE_SUBMITTED', "
+                        + "command_id = ?, update_time = ? WHERE tenant_id = 'phase7-oceanbase' AND rotation_id = ? "
+                        + "AND device_id = 'controller-1'",
+                rotationCommandId, Timestamp.from(now), rotationId);
+        appJdbc.update("UPDATE access_signing_key_rotation SET rotation_status = 'PROMOTING', update_time = ? "
+                        + "WHERE tenant_id = 'phase7-oceanbase' AND rotation_id = ?",
+                Timestamp.from(now), rotationId);
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1", Integer.class))
-                .isEqualTo(13);
+                .isEqualTo(18);
+        assertThat(appJdbc.queryForObject("SELECT rotation_status FROM access_signing_key_rotation "
+                + "WHERE rotation_id = ?", String.class, rotationId)).isEqualTo("PROMOTING");
+        assertThat(appJdbc.queryForObject("SELECT target_status FROM access_signing_key_rotation_target "
+                + "WHERE rotation_id = ? AND device_id = 'controller-1'", String.class, rotationId))
+                .isEqualTo("PREPARE_SUBMITTED");
         assertThat(appJdbc.queryForObject("SELECT credential_ref FROM access_security_audit_event WHERE tenant_id = ? "
                 + "AND event_id = ?", String.class, "phase7-oceanbase", auditEvent)).isEqualTo("credential-ref");
         assertThat(appJdbc.queryForObject("SELECT event_type FROM access_security_audit_event WHERE tenant_id = ? "
                 + "AND event_id = ?", String.class, "phase7-oceanbase", keyRotationEvent)).isEqualTo("KEY_ROTATION");
+        assertThat(appJdbc.queryForObject("SELECT payload_json FROM access_consumption_snapshot "
+                + "WHERE snapshot_id = ?", String.class, consumptionSnapshotId))
+                .contains("\"offlineLimitMinor\":25000");
+        assertThat(appJdbc.queryForObject("SELECT source_revision FROM access_personnel_event_inbox "
+                + "WHERE tenant_id = ? AND event_id = ?", Long.class, "phase7-oceanbase", personnelEventId))
+                .isEqualTo(4L);
+        assertThat(appJdbc.queryForObject("SELECT credential_ref FROM access_personnel_credential_ref "
+                + "WHERE tenant_id = ? AND person_id = ? AND scope_ref = ?", String.class,
+                "phase7-oceanbase", "person-ref", "north-zone")).isEqualTo("opaque-card-ref");
         assertApplicationCannotMutate(() -> appJdbc.update("UPDATE device_event_inbox SET payload_json = '{}' "
                 + "WHERE tenant_id = ? AND terminal_id = ? AND message_id = ?",
                 "phase7-oceanbase", "controller-1", inboxMessage));
@@ -122,6 +182,12 @@ class AccessOceanBasePhase7IntegrationTest {
                 + "AND policy_version = 1")).hasMessageContaining("append-only");
         assertApplicationCannotMutate(() -> appJdbc.update("DELETE FROM access_snapshot_delivery_audit WHERE event_id = ?",
                 snapshotAuditId));
+        assertApplicationCannotMutate(() -> appJdbc.update("UPDATE access_audit_archive SET record_count = 2 "
+                + "WHERE archive_id = ?", auditArchiveId));
+        assertApplicationCannotMutate(() -> appJdbc.update("DELETE FROM access_signing_key_rotation_target "
+                + "WHERE rotation_id = ? AND device_id = 'controller-1'", rotationId));
+        assertThatThrownBy(() -> jdbc.update("UPDATE access_audit_archive SET record_count = 2 WHERE archive_id = ?",
+                auditArchiveId)).hasMessageContaining("append-only");
 
         appJdbc.update("INSERT INTO access_snapshot_refresh_scope (tenant_id, scope_ref, requested_revision, "
                         + "processed_revision) VALUES (?, ?, 1, 0)",
@@ -136,7 +202,16 @@ class AccessOceanBasePhase7IntegrationTest {
         createTriggers(jdbc, "access_door_policy_audit_event");
         createTriggers(jdbc, "device_event_inbox");
         createTriggers(jdbc, "access_snapshot_delivery_audit");
+        createTriggers(jdbc, "access_audit_archive");
         createTriggers(jdbc, "access_audit_retention_policy");
+    }
+
+    private static void grantRotationWorkflowUpdates(JdbcTemplate jdbc, String username) {
+        int tenantSeparator = username.indexOf('@');
+        String databaseUser = tenantSeparator < 0 ? username : username.substring(0, tenantSeparator);
+        jdbc.execute("GRANT UPDATE ON access_signing_key_rotation_scope TO '" + databaseUser + "'");
+        jdbc.execute("GRANT UPDATE ON access_signing_key_rotation TO '" + databaseUser + "'");
+        jdbc.execute("GRANT UPDATE ON access_signing_key_rotation_target TO '" + databaseUser + "'");
     }
 
     private static void createTriggers(JdbcTemplate jdbc, String tableName) {

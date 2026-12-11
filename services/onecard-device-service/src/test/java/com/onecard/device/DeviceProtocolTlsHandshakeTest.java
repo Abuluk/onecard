@@ -193,6 +193,73 @@ class DeviceProtocolTlsHandshakeTest {
     }
 
     @Test
+    void rejectsUnknownAndExpiredClientCertificatesDuringTheTlsHandshake() throws Exception {
+        URI health = URI.create("https://localhost:" + TLS.port() + "/actuator/health");
+        HttpClient unknownClient = HttpClient.newBuilder().sslContext(TLS.unknownClientContext()).build();
+        HttpClient expiredClient = HttpClient.newBuilder().sslContext(TLS.expiredClientContext()).build();
+
+        assertThatThrownBy(() -> unknownClient.send(HttpRequest.newBuilder(health).GET().build(),
+                HttpResponse.BodyHandlers.ofString())).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> expiredClient.send(HttpRequest.newBuilder(health).GET().build(),
+                HttpResponse.BodyHandlers.ofString())).isInstanceOf(IOException.class);
+    }
+
+    @Test
+    void acceptsOldAndReplacementDeviceCertificatesOnlyDuringTheirConfiguredOverlap() throws Exception {
+        String tenantId = "rotation-school-" + UUID.randomUUID().toString().substring(0, 8);
+        String terminalId = "rotation-terminal-01";
+        SimulatorDevice oldDevice = TLS.simulatorDevices().get(0);
+        SimulatorDevice replacementDevice = TLS.simulatorDevices().get(1);
+        try {
+            registerSimulatorDevice(tenantId, terminalId, oldDevice.certificate());
+            HttpClient oldClient = HttpClient.newBuilder().sslContext(sslContext(oldDevice.keyStorePath(),
+                    TLS.deviceTrustStore(), true)).build();
+            String activationPath = "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId + "/activation";
+            UUID activationId = UUID.randomUUID();
+            String activationBody = "{\"messageId\":\"" + activationId + "\",\"localSeqNo\":1}";
+            assertThat(postSigned(oldClient, tenantId, terminalId, activationPath, activationId, 1, activationBody,
+                    oldDevice).statusCode()).isEqualTo(200);
+
+            Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+            Instant overlapUntil = now.plusSeconds(60);
+            X509Certificate oldCertificate = oldDevice.certificate();
+            X509Certificate replacementCertificate = replacementDevice.certificate();
+            String oldFingerprint = certificateFingerprint(oldCertificate);
+            String replacementFingerprint = certificateFingerprint(replacementCertificate);
+            jdbc.update("UPDATE device_certificate SET lifecycle_status = 'REPLACED', overlap_until = ?, update_time = ? "
+                            + "WHERE tenant_id = ? AND terminal_id = ? AND certificate_fingerprint = ?",
+                    java.sql.Timestamp.from(overlapUntil), java.sql.Timestamp.from(now), tenantId, terminalId,
+                    oldFingerprint);
+            insertDeviceCertificate(tenantId, terminalId, replacementCertificate);
+            jdbc.update("UPDATE device_registry SET certificate_fingerprint = ?, certificate_serial_number = ?, "
+                            + "certificate_not_after = ?, update_time = ? WHERE tenant_id = ? AND terminal_id = ?",
+                    replacementFingerprint, replacementCertificate.getSerialNumber().toString(16),
+                    java.sql.Timestamp.from(replacementCertificate.getNotAfter().toInstant()),
+                    java.sql.Timestamp.from(now), tenantId, terminalId);
+
+            String commandPath = "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId
+                    + "/commands?afterVersion=0&limit=50";
+            HttpClient replacementClient = HttpClient.newBuilder().sslContext(sslContext(
+                    replacementDevice.keyStorePath(), TLS.deviceTrustStore(), true)).build();
+            assertThat(getSigned(oldClient, tenantId, terminalId, commandPath, oldDevice).statusCode()).isEqualTo(200);
+            assertThat(getSigned(replacementClient, tenantId, terminalId, commandPath, replacementDevice).statusCode())
+                    .isEqualTo(200);
+
+            jdbc.update("UPDATE device_certificate SET overlap_until = ?, update_time = ? "
+                            + "WHERE tenant_id = ? AND terminal_id = ? AND certificate_fingerprint = ?",
+                    java.sql.Timestamp.from(now.minusSeconds(1)), java.sql.Timestamp.from(now), tenantId, terminalId,
+                    oldFingerprint);
+            HttpResponse<String> expiredOverlap = getSigned(oldClient, tenantId, terminalId, commandPath, oldDevice);
+            assertThat(expiredOverlap.statusCode()).isEqualTo(401);
+            assertThat(expiredOverlap.body()).contains("DEVICE_AUTHENTICATION_FAILED");
+            assertThat(getSigned(replacementClient, tenantId, terminalId, commandPath, replacementDevice).statusCode())
+                    .isEqualTo(200);
+        } finally {
+            cleanupSimulatorTenant(tenantId);
+        }
+    }
+
+    @Test
     void acceptsSignedOfflineConsumptionAndRelaysItsPersistedOutboxPayload() throws Exception {
         String tenantId = "offline-tls-" + UUID.randomUUID().toString().substring(0, 8);
         String terminalId = "offline-terminal-01";
@@ -388,7 +455,7 @@ class DeviceProtocolTlsHandshakeTest {
             environment.put("ONECARD_CARD_ID", cardId.toString());
             environment.put("ONECARD_DEVICE_CERTIFICATE", device.certificateFile().toString());
             environment.put("ONECARD_DEVICE_PRIVATE_KEY", device.privateKeyFile().toString());
-            environment.put("ONECARD_SERVER_CA", TLS.serverCertificate().toString());
+            environment.put("ONECARD_SERVER_CA", TLS.developmentCaCertificate().toString());
             environment.put("PHASE6_HTTP_TIMEOUT_MS", "2000");
             environment.put("PHASE6_RESPONSE_TIMEOUT_MS", "100");
             environment.put("PHASE6_BATCH_SIZE", "2");
@@ -790,6 +857,22 @@ class DeviceProtocolTlsHandshakeTest {
                 java.sql.Timestamp.from(certificateNotAfter), java.sql.Timestamp.from(now), java.sql.Timestamp.from(now));
     }
 
+    private void insertDeviceCertificate(String tenantId, String terminalId, X509Certificate certificate)
+            throws Exception {
+        String fingerprint = certificateFingerprint(certificate);
+        String serialNumber = certificate.getSerialNumber().toString(16);
+        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        jdbc.update("INSERT INTO device_certificate (certificate_fingerprint, tenant_id, terminal_id, "
+                        + "certificate_serial_number, certificate_not_after, lifecycle_status, create_time, update_time) "
+                        + "VALUES (?, ?, ?, ?, ?, 'CURRENT', ?, ?)", fingerprint, tenantId, terminalId, serialNumber,
+                java.sql.Timestamp.from(certificate.getNotAfter().toInstant()), java.sql.Timestamp.from(now),
+                java.sql.Timestamp.from(now));
+    }
+
+    private static String certificateFingerprint(X509Certificate certificate) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(certificate.getEncoded()));
+    }
+
     private UUID seedCommand(String tenantId, String terminalId) {
         UUID commandId = UUID.randomUUID();
         Instant expiresAt = Instant.now().plusSeconds(600);
@@ -832,7 +915,7 @@ class DeviceProtocolTlsHandshakeTest {
         environment.put("DEVICE_CERT_FILES", String.join(",", devices.stream()
                 .map(device -> device.certificateFile().toString()).toList()));
         environment.put("DEVICE_KEY_FILES", String.join(",", privateKeyFiles));
-        environment.put("DEVICE_CA_FILE", TLS.serverCertificate().toString());
+        environment.put("DEVICE_CA_FILE", TLS.developmentCaCertificate().toString());
         environment.put("SIMULATOR_FIRST_BUSINESS_SEQ_NO", Long.toString(firstBusinessSequence));
         environment.put("SIMULATOR_INVALID_SIGNATURE", Boolean.toString(invalidSignature));
         environment.put("SIMULATOR_CLOCK_OFFSET_SECONDS", Integer.toString(clockOffsetSeconds));
@@ -1007,26 +1090,52 @@ class DeviceProtocolTlsHandshakeTest {
             Path deviceKeyStore = directory.resolve("device.p12");
             Path serverTrustStore = directory.resolve("server-trust.p12");
             Path deviceTrustStore = directory.resolve("device-trust.p12");
+            Path developmentCaKeyStore = directory.resolve("development-ca.p12");
+            Path developmentCaCertificate = directory.resolve("development-ca.crt");
             Path serverCertificate = directory.resolve("server.crt");
-            Path deviceCertificate = directory.resolve("device.crt");
+            Path serverRequest = directory.resolve("server.csr");
+            Path deviceRequest = directory.resolve("device.csr");
+            Path unknownDeviceKeyStore = directory.resolve("unknown-device.p12");
+            Path expiredDeviceKeyStore = directory.resolve("expired-device.p12");
+            Path expiredDeviceCertificate = directory.resolve("expired-device.crt");
             List<SimulatorDevice> simulatorDevices = new ArrayList<>();
 
+            runKeytool("-genkeypair", "-alias", "development-ca", "-keyalg", "RSA", "-keysize", "2048",
+                    "-validity", "3650", "-dname", "CN=onecard-phase7-development-ca", "-ext", "BC=ca:true",
+                    "-ext", "KU=keyCertSign,cRLSign", "-storetype", "PKCS12", "-keystore",
+                    developmentCaKeyStore.toString(), "-storepass", new String(STORE_PASSWORD), "-keypass",
+                    new String(STORE_PASSWORD));
+            runKeytool("-exportcert", "-rfc", "-alias", "development-ca", "-keystore",
+                    developmentCaKeyStore.toString(), "-storepass", new String(STORE_PASSWORD), "-file",
+                    developmentCaCertificate.toString());
             runKeytool("-genkeypair", "-alias", "server", "-keyalg", "RSA", "-keysize", "2048",
                     "-validity", "2", "-dname", "CN=localhost", "-ext", "SAN=dns:localhost,ip:127.0.0.1",
                     "-ext", "KU=digitalSignature,keyEncipherment", "-ext", "EKU=serverAuth",
                     "-storetype", "PKCS12", "-keystore", serverKeyStore.toString(),
                     "-storepass", new String(STORE_PASSWORD), "-keypass", new String(STORE_PASSWORD));
+            issueCertificate(developmentCaKeyStore, developmentCaCertificate, serverKeyStore, "server", serverRequest,
+                    serverCertificate, null, "2", "SAN=dns:localhost,ip:127.0.0.1",
+                    "KU=digitalSignature,keyEncipherment", "EKU=serverAuth");
             runKeytool("-genkeypair", "-alias", "device", "-keyalg", "EC", "-groupname", "secp256r1",
                     "-validity", "2", "-dname", "CN=onecard-test-device", "-ext", "KU=digitalSignature",
                     "-ext", "EKU=clientAuth", "-storetype", "PKCS12", "-keystore", deviceKeyStore.toString(),
                     "-storepass", new String(STORE_PASSWORD), "-keypass", new String(STORE_PASSWORD));
-            runKeytool("-exportcert", "-rfc", "-alias", "server", "-keystore", serverKeyStore.toString(),
-                    "-storepass", new String(STORE_PASSWORD), "-file", serverCertificate.toString());
-            runKeytool("-exportcert", "-rfc", "-alias", "device", "-keystore", deviceKeyStore.toString(),
-                    "-storepass", new String(STORE_PASSWORD), "-file", deviceCertificate.toString());
-            importCertificate(serverTrustStore, "server", serverCertificate);
-            importCertificate(serverTrustStore, "device", deviceCertificate);
-            importCertificate(deviceTrustStore, "server", serverCertificate);
+            issueCertificate(developmentCaKeyStore, developmentCaCertificate, deviceKeyStore, "device", deviceRequest,
+                    directory.resolve("device.crt"), null, "2", "KU=digitalSignature", "EKU=clientAuth");
+            runKeytool("-genkeypair", "-alias", "unknown-device", "-keyalg", "EC", "-groupname", "secp256r1",
+                    "-validity", "2", "-dname", "CN=unknown-test-device", "-ext", "KU=digitalSignature",
+                    "-ext", "EKU=clientAuth", "-storetype", "PKCS12", "-keystore", unknownDeviceKeyStore.toString(),
+                    "-storepass", new String(STORE_PASSWORD), "-keypass", new String(STORE_PASSWORD));
+            runKeytool("-genkeypair", "-alias", "expired-device", "-keyalg", "EC", "-groupname", "secp256r1",
+                    "-validity", "365", "-dname", "CN=expired-test-device", "-ext", "KU=digitalSignature",
+                    "-ext", "EKU=clientAuth", "-storetype", "PKCS12",
+                    "-keystore", expiredDeviceKeyStore.toString(), "-storepass", new String(STORE_PASSWORD),
+                    "-keypass", new String(STORE_PASSWORD));
+            importCertificate(serverTrustStore, "development-ca", developmentCaCertificate);
+            importCertificate(deviceTrustStore, "development-ca", developmentCaCertificate);
+            issueCertificate(developmentCaKeyStore, developmentCaCertificate, expiredDeviceKeyStore, "expired-device",
+                    directory.resolve("expired-device.csr"), expiredDeviceCertificate,
+                    "2020/01/01 00:00:00", "1", "KU=digitalSignature", "EKU=clientAuth");
             String defaultSimulatorDeviceCount = "true".equalsIgnoreCase(
                     System.getenv("DEVICE_LOAD_BASELINE_ENABLED")) ? "150" : "3";
             int simulatorDeviceCount = Integer.parseInt(System.getenv()
@@ -1043,13 +1152,14 @@ class DeviceProtocolTlsHandshakeTest {
                         "-ext", "EKU=clientAuth", "-storetype", "PKCS12", "-keystore",
                         simulatorKeyStore.toString(), "-storepass", new String(STORE_PASSWORD), "-keypass",
                         new String(STORE_PASSWORD));
-                runKeytool("-exportcert", "-rfc", "-alias", alias, "-keystore", simulatorKeyStore.toString(),
-                        "-storepass", new String(STORE_PASSWORD), "-file", simulatorCertificate.toString());
-                importCertificate(serverTrustStore, alias, simulatorCertificate);
+                issueCertificate(developmentCaKeyStore, developmentCaCertificate, simulatorKeyStore, alias,
+                        directory.resolve(alias + ".csr"), simulatorCertificate, null, "2",
+                        "KU=digitalSignature", "EKU=clientAuth");
                 simulatorDevices.add(new SimulatorDevice(simulatorKeyStore, simulatorCertificate, alias));
             }
             return new TlsMaterial(directory, serverKeyStore, deviceKeyStore, serverTrustStore, deviceTrustStore,
-                    serverCertificate, List.copyOf(simulatorDevices), reservePort());
+                    unknownDeviceKeyStore, expiredDeviceKeyStore, developmentCaCertificate,
+                    List.copyOf(simulatorDevices), reservePort());
         } catch (Exception exception) {
             if (directory != null) {
                 try {
@@ -1069,6 +1179,29 @@ class DeviceProtocolTlsHandshakeTest {
                 Files.deleteIfExists(path);
             }
         }
+    }
+
+    private static void issueCertificate(Path caKeyStore, Path caCertificate, Path entityKeyStore, String alias,
+            Path requestFile, Path certificateFile, String startDate, String validity, String... extensions)
+            throws IOException, InterruptedException {
+        runKeytool("-certreq", "-alias", alias, "-keystore", entityKeyStore.toString(), "-storepass",
+                new String(STORE_PASSWORD), "-file", requestFile.toString());
+        List<String> signingArguments = new ArrayList<>(List.of("-gencert", "-rfc", "-alias", "development-ca",
+                "-keystore", caKeyStore.toString(), "-storepass", new String(STORE_PASSWORD), "-infile",
+                requestFile.toString(), "-outfile", certificateFile.toString(), "-validity", validity));
+        if (startDate != null) {
+            signingArguments.add("-startdate");
+            signingArguments.add(startDate);
+        }
+        for (String extension : extensions) {
+            signingArguments.add("-ext");
+            signingArguments.add(extension);
+        }
+        runKeytool(signingArguments.toArray(String[]::new));
+        importCertificate(entityKeyStore, "development-ca", caCertificate);
+        runKeytool("-importcert", "-noprompt", "-alias", alias, "-file", certificateFile.toString(),
+                "-storetype", "PKCS12", "-keystore", entityKeyStore.toString(), "-storepass",
+                new String(STORE_PASSWORD));
     }
 
     private static void importCertificate(Path trustStore, String alias, Path certificate) throws IOException,
@@ -1148,7 +1281,9 @@ class DeviceProtocolTlsHandshakeTest {
     }
 
     private record TlsMaterial(Path directory, Path serverKeyStore, Path deviceKeyStore, Path serverTrustStore,
-            Path deviceTrustStore, Path serverCertificate, List<SimulatorDevice> simulatorDevices, int port) {
+            Path deviceTrustStore, Path unknownDeviceKeyStore, Path expiredDeviceKeyStore,
+            Path developmentCaCertificate,
+            List<SimulatorDevice> simulatorDevices, int port) {
 
         X509Certificate deviceCertificate() throws Exception {
             return (X509Certificate) keyStore(deviceKeyStore).getCertificate("device");
@@ -1164,6 +1299,14 @@ class DeviceProtocolTlsHandshakeTest {
 
         SSLContext serverTrustOnlyContext() throws Exception {
             return sslContext(null, deviceTrustStore, false);
+        }
+
+        SSLContext unknownClientContext() throws Exception {
+            return sslContext(unknownDeviceKeyStore, deviceTrustStore, true);
+        }
+
+        SSLContext expiredClientContext() throws Exception {
+            return sslContext(expiredDeviceKeyStore, deviceTrustStore, true);
         }
 
         KeyStore keyStore(Path path) throws Exception {
