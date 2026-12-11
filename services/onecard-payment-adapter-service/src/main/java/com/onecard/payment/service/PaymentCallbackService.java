@@ -20,6 +20,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
+import java.net.URLDecoder;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -70,11 +73,39 @@ public class PaymentCallbackService {
         PaymentCallbackVerifier verifier = verifiers.stream().filter(value -> value.supports(profile)).findFirst()
                 .orElseThrow(() -> new BizException("CALLBACK_SIGNATURE_UNSUPPORTED", "Provider callback verifier is not configured"));
         ChannelCallbackDTO request = verifier.verifyAndNormalize(profile, timestamp, nonce, signature, rawBody);
+        return persistVerified(channelId, nonce, rawBody, request);
+    }
+
+    public PaymentCallbackEvent acceptAlipay(String channelId, String requestPath, String rawBody) {
+        if (!properties.getCallback().isEnabled()) {
+            throw new BizException("CALLBACK_DISABLED", "Payment callbacks are disabled");
+        }
+        byte[] body = rawBody.getBytes(StandardCharsets.UTF_8);
+        if (body.length > properties.getCallback().getMaxBodyBytes()) {
+            throw new BizException("CALLBACK_TOO_LARGE", "Callback request exceeds the configured size limit");
+        }
+        PaymentChannelProfile profile = channels.requireEnabled(channelId);
+        if (!profile.callbackPath().equals(requestPath)) {
+            throw new BizException("CALLBACK_ROUTE_INVALID", "Callback route does not match the channel profile");
+        }
+        Map<String, String> parameters = parseForm(rawBody);
+        String nonce = parameters.get("notify_id");
+        if (nonce == null || nonce.isBlank()) {
+            throw new BizException("CALLBACK_PAYLOAD_INVALID", "Alipay notification identifier is required");
+        }
+        PaymentCallbackVerifier verifier = verifiers.stream().filter(value -> value.supports(profile)).findFirst()
+                .orElseThrow(() -> new BizException("CALLBACK_SIGNATURE_UNSUPPORTED", "Provider callback verifier is not configured"));
+        ChannelCallbackDTO request = verifier.verifyAndNormalize(profile, parameters, rawBody);
+        return persistVerified(channelId, nonce, rawBody, request);
+    }
+
+    private PaymentCallbackEvent persistVerified(String channelId, String nonce, String rawBody,
+            ChannelCallbackDTO request) {
         if (!channelId.equals(request.channelId())) {
             throw new BizException("CALLBACK_CHANNEL_MISMATCH", "Callback channel does not match its route");
         }
-        String digest = sha256(body);
-        validateReference(request);
+        String digest = sha256(rawBody.getBytes(StandardCharsets.UTF_8));
+        PaymentIntent reference = validateReference(request);
         PaymentCallbackEvent existing = callbacks.find(channelId, request.eventId());
         if (existing != null) {
             if (!existing.payloadDigest().equalsIgnoreCase(digest) || !existing.callbackNonce().equals(nonce)) {
@@ -86,7 +117,7 @@ public class PaymentCallbackService {
         if (replay != null) throw new BizException("CALLBACK_REPLAY", "Callback nonce has already been used");
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         PaymentCallbackEvent value = new PaymentCallbackEvent(UUID.randomUUID(), channelId, request.eventId(),
-                request.eventType(), request.channelOrderNo(), request.paymentId(), request.refundId(),
+                request.eventType(), request.channelOrderNo(), reference.paymentId(), request.refundId(),
                 new BigDecimal(request.amount()), request.currency(), request.outcome(), digest, nonce,
                 "VERIFIED", "RECEIVED", now, now);
         try {
@@ -101,14 +132,39 @@ public class PaymentCallbackService {
         }
     }
 
-    private void validateReference(ChannelCallbackDTO request) {
+    private static Map<String, String> parseForm(String rawBody) {
+        Map<String, String> result = new LinkedHashMap<>();
+        try {
+            for (String pair : rawBody.split("&")) {
+                if (pair.isEmpty()) continue;
+                int separator = pair.indexOf('=');
+                String key = URLDecoder.decode(separator < 0 ? pair : pair.substring(0, separator), StandardCharsets.UTF_8);
+                String value = URLDecoder.decode(separator < 0 ? "" : pair.substring(separator + 1), StandardCharsets.UTF_8);
+                if (result.putIfAbsent(key, value) != null) {
+                    throw new BizException("CALLBACK_PAYLOAD_INVALID", "Alipay notification has duplicate form fields");
+                }
+            }
+        } catch (IllegalArgumentException malformedForm) {
+            throw new BizException("CALLBACK_PAYLOAD_INVALID", "Alipay notification form is malformed");
+        }
+        return result;
+    }
+
+    private PaymentIntent validateReference(ChannelCallbackDTO request) {
         if (request.eventType() == PaymentCallbackEventType.PAYMENT) {
+            String lookupOrderNo = request.merchantOrderNo() == null
+                    ? request.channelOrderNo() : request.merchantOrderNo();
             PaymentIntent payment = request.paymentId() == null
-                    ? payments.findByChannelOrderNo(request.channelId(), request.channelOrderNo())
+                    ? payments.findByChannelOrderNo(request.channelId(), lookupOrderNo)
                     : payments.findById(request.paymentId());
-            if (payment == null || !payment.channelId().equals(request.channelId())
-                    || !payment.merchantOrderNo().equals(request.channelOrderNo())
-                    && !request.channelOrderNo().equals(payment.channelOrderNo())
+            boolean orderMatches = payment != null && (request.merchantOrderNo() == null
+                    ? payment.merchantOrderNo().equals(request.channelOrderNo())
+                            || request.channelOrderNo().equals(payment.channelOrderNo())
+                    : payment.merchantOrderNo().equals(request.merchantOrderNo()));
+            boolean providerOrderMatches = payment != null && (payment.channelOrderNo() == null
+                    || request.channelOrderNo().equals(payment.channelOrderNo()));
+            if (payment == null || !payment.channelId().equals(request.channelId()) || !orderMatches
+                    || !providerOrderMatches
                     || payment.amount().compareTo(new BigDecimal(request.amount())) != 0
                     || payment.currency() != request.currency()) {
                 throw new BizException("CALLBACK_PAYMENT_MISMATCH", "Callback does not match a payment intent");
@@ -116,7 +172,7 @@ public class PaymentCallbackService {
             if (request.paymentId() != null && !payment.paymentId().equals(request.paymentId())) {
                 throw new BizException("CALLBACK_PAYMENT_MISMATCH", "Callback payment identifier is invalid");
             }
-            return;
+            return payment;
         }
         PaymentRefund refund = request.refundId() == null ? null : refunds.find(request.refundId());
         PaymentIntent payment = refund == null ? null : payments.findById(refund.paymentId());
@@ -130,6 +186,7 @@ public class PaymentCallbackService {
         if (request.paymentId() != null && !payment.paymentId().equals(request.paymentId())) {
             throw new BizException("CALLBACK_REFUND_MISMATCH", "Callback payment identifier is invalid");
         }
+        return payment;
     }
 
     private static String sha256(byte[] content) {

@@ -72,11 +72,11 @@ paths:
       security: [{paymentAdapterOAuth: [onecard.payment.intent.manage]}]
       requestBody:
         required: true
-        description: Stable platform payment intent without provider-specific credentials or raw fields.
+        description: Stable platform payment intent. The optional one-time Alipay barcode code is not stored or logged.
         content:
           application/json:
             schema: {$ref: '#/components/schemas/PaymentIntentDTO'}
-            example: {operationId: topup-001, accountId: 550e8400-e29b-41d4-a716-446655440000, amount: '10.00', currency: CNY, channelId: ALIPAY_DEV, merchantOrderNo: onecard-001, expiresAt: '2026-12-11T03:05:00Z'}
+            example: {operationId: topup-001, accountId: 550e8400-e29b-41d4-a716-446655440000, amount: '0.01', currency: CNY, channelId: ALIPAY_PRECREATE_DEV, merchantOrderNo: onecard-001, expiresAt: '2026-12-11T03:05:00Z'}
       responses:
         '200': {$ref: '#/components/responses/PaymentIntentResult'}
         '400': {$ref: '#/components/responses/Error'}
@@ -85,11 +85,14 @@ paths:
         '409': {$ref: '#/components/responses/Error'}
         '500': {$ref: '#/components/responses/Error'}
       x-onecard-pagination: {applicable: false, description: One payment intent is created per request.}
-      x-onecard-idempotency: {mode: required, description: operationId is unique and binds amount, account, currency, channel, merchant order number and expiry.}
+      x-onecard-idempotency: {mode: required, description: operationId binds amount, account, currency, channel, merchant order number and expiry. The one-time buyer barcode is excluded from the stored identity and is not persisted.}
       x-onecard-error-codes:
         - {code: CHANNEL_DISABLED, httpStatus: 400, meaning: The requested payment channel is disabled., trigger: The profile is not explicitly enabled., retryable: false}
         - {code: CHANNEL_ADAPTER_UNAVAILABLE, httpStatus: 400, meaning: No provider adapter is registered for the selected profile., trigger: The profile has no implementation for its provider and product., retryable: false}
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: The operation identity is bound to different content., trigger: A stable payment operation is reused with changed request content., retryable: false}
+        - {code: PAYMENT_AMOUNT_NOT_APPROVED, httpStatus: 400, meaning: The sandbox payment amount differs from the configured approved test amount., trigger: A sandbox Alipay payment requests an amount other than approvedTestAmount., retryable: false}
+        - {code: PAYMENT_AUTH_CODE_REQUIRED, httpStatus: 400, meaning: An Alipay barcode payment requires a buyer payment code., trigger: ALIPAY_BARCODE is selected without paymentAuthCode., retryable: false}
+        - {code: PAYMENT_AUTH_CODE_INVALID, httpStatus: 400, meaning: An Alipay precreate request cannot contain a buyer barcode code., trigger: ALIPAY_PRECREATE receives paymentAuthCode., retryable: false}
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: The caller cannot create payment intents., trigger: The scope or approved azp is missing or the route is disabled., retryable: false}
   /api/payment-adapter/internal/v1/payments/{paymentId}:
     get:
@@ -113,7 +116,7 @@ paths:
     post:
       operationId: createPaymentRefund
       summary: Create an idempotent refund request
-      description: Requires an enabled payment profile and provider adapter. The original payment must be channel-successful and account-posted. The same refundId and refundRequestNo are reused for retries. The adapter will reject the request before persistence when its provider implementation is unavailable.
+      description: Requires an enabled payment profile. The original payment must be channel-successful and account-posted. Alipay refunds bind the original order to one stable refundRequestNo, query uncertain outcomes, and reverse the posted account credit only after provider confirmation.
       tags: [Refunds]
       security: [{paymentAdapterOAuth: [onecard.payment.intent.manage]}]
       parameters:
@@ -136,8 +139,9 @@ paths:
       x-onecard-pagination: {applicable: false, description: One refund identity is submitted per request.}
       x-onecard-idempotency: {mode: required, description: refundId and refundRequestNo bind the original payment, amount, currency and reason.}
       x-onecard-error-codes:
-        - {code: CHANNEL_ADAPTER_UNAVAILABLE, httpStatus: 400, meaning: No refund-capable provider adapter is available., trigger: The selected profile has no implemented provider adapter., retryable: false}
+        - {code: CHANNEL_ADAPTER_UNAVAILABLE, httpStatus: 400, meaning: No refund-capable provider adapter is available., trigger: The selected profile has no refund-capable provider adapter., retryable: false}
         - {code: PAYMENT_NOT_REFUNDABLE, httpStatus: 400, meaning: The original payment is not eligible for refund., trigger: The channel payment is not successful or its account credit is not posted., retryable: false}
+        - {code: REFUND_REQUEST_NO_INVALID, httpStatus: 400, meaning: The Alipay refund request number exceeds the provider limit., trigger: An Alipay refundRequestNo contains more than 64 characters., retryable: false}
         - {code: REFUND_AMOUNT_EXCEEDED, httpStatus: 409, meaning: Cumulative refund amount exceeds the original payment., trigger: Previously requested refunds plus this amount exceed the posted credit., retryable: false}
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Refund identity is bound to different content., trigger: The same refund identity is reused with a changed amount or payment., retryable: false}
   /api/payment-adapter/internal/v1/refunds/{refundId}:
@@ -162,30 +166,40 @@ paths:
     post:
       operationId: receivePaymentChannelCallback
       summary: Receive a signed payment or refund callback
-      description: Available only when onecard.payment.callback.enabled is true and the channel profile is enabled. Provider signatures must be checked by that provider's implementation. The generic HMAC verifier is restricted to the test Spring profile and cannot be enabled in development or production profiles. A validated callback identity, digest and nonce are durably stored before returning 204. Raw callback bodies are not stored.
+      description: Available only when onecard.payment.callback.enabled is true and the channel profile is enabled. Alipay notifications use RSA2 form verification and return plain-text success after durable idempotent storage. The generic HMAC JSON verifier is restricted to the test Spring profile. Verified events are asynchronously reconciled to the account ledger, and raw callback bodies are not stored.
       tags: [Channel Callbacks]
       security: []
       parameters:
-        - {name: channelId, in: path, required: true, description: Registered internal channel profile identifier., schema: {type: string, minLength: 1, maxLength: 64}, example: ALIPAY_DEV}
-        - {name: X-Channel-Timestamp, in: header, required: true, description: Provider timestamp or test verifier timestamp in epoch seconds., schema: {type: string}, example: '1797000000'}
-        - {name: X-Channel-Nonce, in: header, required: true, description: Unique provider callback nonce used for replay detection., schema: {type: string, minLength: 1, maxLength: 128}, example: nonce-001}
-        - {name: X-Channel-Signature, in: header, required: true, description: Signature value interpreted only by the configured provider verifier., schema: {type: string}, example: sha256=0123456789abcdef}
+        - {name: channelId, in: path, required: true, description: Registered internal channel profile identifier., schema: {type: string, minLength: 1, maxLength: 64}, example: ALIPAY_PRECREATE_DEV}
+        - {name: X-Channel-Timestamp, in: header, required: false, description: Timestamp in epoch seconds for test-profile HMAC notifications., schema: {type: string}, example: '1797000000'}
+        - {name: X-Channel-Nonce, in: header, required: false, description: Nonce for test-profile HMAC notifications. Alipay uses notify_id from its signed form body., schema: {type: string, minLength: 1, maxLength: 128}, example: nonce-001}
+        - {name: X-Channel-Signature, in: header, required: false, description: HMAC signature for test-profile JSON notifications. Alipay uses the signed form sign field., schema: {type: string}, example: sha256=0123456789abcdef}
       requestBody:
         required: true
-        description: Normalized provider callback after signature verification. Raw provider fields must not be added to the shared contract.
+        description: Alipay sends its original URL-encoded notification fields. JSON is accepted only for the test-profile HMAC verifier.
         content:
+          application/x-www-form-urlencoded:
+            schema: {$ref: '#/components/schemas/AlipayNotificationForm'}
+            example: {notify_id: notification-001, app_id: sandbox-app, seller_id: sandbox-seller, out_trade_no: onecard-001, trade_no: alipay-trade-001, total_amount: '0.01', trade_status: TRADE_SUCCESS, sign_type: RSA2, sign: provider-signature}
           application/json:
             schema: {$ref: '#/components/schemas/ChannelCallbackDTO'}
             example: {eventId: event-001, channelId: ALIPAY_DEV, eventType: PAYMENT, channelOrderNo: onecard-001, paymentId: 550e8400-e29b-41d4-a716-446655440010, refundId: null, amount: '10.00', currency: CNY, outcome: SUCCESS}
       responses:
-        '204': {description: Verified callback identity was durably stored or an identical retry was recognized.}
+        '200':
+          description: Alipay notification was durably stored or an identical retry was recognized. The exact plain-text body is success.
+          content:
+            text/plain:
+              schema: {type: string, description: Alipay acknowledgement required after a verified notification is stored.}
+              example: success
+        '204': {description: Test-profile HMAC notification was durably stored or an identical retry was recognized.}
         '400': {$ref: '#/components/responses/Error'}
-        '404': {$ref: '#/components/responses/Error'}
         '409': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
       x-onecard-pagination: {applicable: false, description: One provider event is accepted per callback request.}
       x-onecard-idempotency: {mode: required, description: channelId and eventId bind the signed body digest. A callback nonce is accepted once per channel.}
       x-onecard-error-codes:
         - {code: CALLBACK_SIGNATURE_INVALID, httpStatus: 400, meaning: The provider signature or body digest is invalid., trigger: The configured verifier rejects the signature or digest., retryable: false}
+        - {code: CALLBACK_MERCHANT_MISMATCH, httpStatus: 400, meaning: Alipay app or seller identity does not match the enabled channel., trigger: The signed notification app_id or seller_id differs from runtime configuration., retryable: false}
         - {code: CALLBACK_REPLAY, httpStatus: 409, meaning: Callback nonce was already consumed., trigger: The same channel nonce is presented for another event., retryable: false}
         - {code: CALLBACK_PAYMENT_MISMATCH, httpStatus: 409, meaning: Callback does not match a payment intent., trigger: Channel, order, amount or currency differs from the stored intent., retryable: false}
   /api/payment-adapter/internal/v1/reconciliation/imports:
@@ -248,7 +262,7 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/PaymentIntentResultVO'}
-          example: {code: SUCCESS, message: success, data: {paymentId: 550e8400-e29b-41d4-a716-446655440010, operationId: topup-001, accountId: 550e8400-e29b-41d4-a716-446655440000, amount: '10.00', currency: CNY, channelId: ALIPAY_DEV, merchantOrderNo: onecard-001, channelOrderNo: null, platformStatus: CREATED, channelStatus: NOT_SUBMITTED, accountStatus: NOT_SUBMITTED, refundStatus: NOT_REQUESTED, clearingStatus: UNMATCHED, accountJournalId: null, failureCode: null, createdAt: '2026-12-11T03:00:00Z', updatedAt: '2026-12-11T03:00:00Z'}}
+          example: {code: SUCCESS, message: success, data: {paymentId: 550e8400-e29b-41d4-a716-446655440010, operationId: topup-001, accountId: 550e8400-e29b-41d4-a716-446655440000, amount: '0.01', currency: CNY, channelId: ALIPAY_PRECREATE_DEV, merchantOrderNo: onecard-001, channelOrderNo: null, platformStatus: PENDING, channelStatus: ACCEPTED, accountStatus: NOT_SUBMITTED, refundStatus: NOT_REQUESTED, clearingStatus: UNMATCHED, accountJournalId: null, failureCode: null, createdAt: '2026-12-11T03:00:00Z', updatedAt: '2026-12-11T03:00:00Z', paymentPayload: 'https://qr.alipay.com/sandbox-code'}}
     PaymentRefundResult:
       description: Durable provider refund and account reversal state.
       content:
@@ -286,7 +300,7 @@ components:
         transactionState: {type: [string, 'null'], enum: [CREDIT_PENDING, CREDIT_UNKNOWN, COMPLETED, REJECTED, 'null'], description: Last transaction service state known to the adapter.}
     PaymentIntentDTO:
       type: object
-      description: Provider-neutral payment intent. Provider credentials and raw protocol fields are excluded.
+      description: Provider-neutral payment intent. The optional Alipay barcode auth code is transient payment input and is never persisted or logged.
       required: [operationId, accountId, amount, currency, channelId, merchantOrderNo, expiresAt]
       properties:
         operationId: {type: string, minLength: 1, maxLength: 128, description: Stable identifier reused for the platform intent and account credit.}
@@ -296,6 +310,7 @@ components:
         channelId: {type: string, minLength: 1, maxLength: 64, description: Explicit channel profile that must be enabled and implemented.}
         merchantOrderNo: {type: string, minLength: 1, maxLength: 128, description: Stable platform merchant order number sent to the selected provider.}
         expiresAt: {type: string, format: date-time, description: UTC expiry after which new provider submission is rejected.}
+        paymentAuthCode: {type: [string, 'null'], minLength: 16, maxLength: 32, pattern: '^[0-9]{16,32}$', description: One-time buyer barcode value required only for the ALIPAY_BARCODE profile. Sensitive input is used for this request only and is not stored or logged.}
     PaymentIntentResultVO:
       type: object
       description: Standard Result envelope with independent payment, channel, account and clearing states.
@@ -307,7 +322,7 @@ components:
     PaymentIntentVO:
       type: object
       description: Provider-neutral payment state. Provider details remain internal to payment-adapter.
-      required: [paymentId, operationId, accountId, amount, currency, channelId, merchantOrderNo, platformStatus, channelStatus, accountStatus, refundStatus, clearingStatus, createdAt, updatedAt]
+      required: [paymentId, operationId, accountId, amount, currency, channelId, merchantOrderNo, platformStatus, channelStatus, accountStatus, refundStatus, clearingStatus, createdAt, updatedAt, paymentPayload]
       properties:
         paymentId: {type: string, format: uuid, description: Stable platform payment identifier.}
         operationId: {type: string, description: Stable account and transaction operation identifier.}
@@ -326,6 +341,7 @@ components:
         failureCode: {type: [string, 'null'], description: Safe normalized failure code without raw provider payload.}
         createdAt: {type: string, format: date-time, description: UTC creation time.}
         updatedAt: {type: string, format: date-time, description: UTC last update time.}
+        paymentPayload: {type: [string, 'null'], maxLength: 2048, description: Alipay precreate payment QR URL for the buyer. Null for barcode payments and after the provider does not return a payment payload.}
     PaymentRefundDTO:
       type: object
       description: Stable provider refund request bound to one posted payment.
@@ -375,6 +391,22 @@ components:
         amount: {type: string, pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$', description: Provider-confirmed positive CNY amount.}
         currency: {type: string, enum: [CNY], description: Provider-confirmed currency.}
         outcome: {type: string, enum: [SUCCESS, FAILED, PENDING], description: Normalized provider outcome.}
+        merchantOrderNo: {type: [string, 'null'], maxLength: 128, description: Platform merchant order number used to bind Alipay form notifications to their payment intent.}
+    AlipayNotificationForm:
+      type: object
+      description: Original Alipay RSA2 asynchronous notification form. The signature covers all supplied fields except sign and sign_type. Unknown provider fields are retained for signature verification but are not persisted.
+      required: [notify_id, app_id, seller_id, out_trade_no, trade_no, total_amount, trade_status, sign_type, sign]
+      additionalProperties: true
+      properties:
+        notify_id: {type: string, minLength: 1, maxLength: 128, description: Alipay notification identity used for durable replay detection.}
+        app_id: {type: string, minLength: 1, maxLength: 32, description: Sandbox application identifier matched to configured Alipay credentials.}
+        seller_id: {type: string, minLength: 1, maxLength: 64, description: Receiving seller identifier matched to the enabled channel profile.}
+        out_trade_no: {type: string, minLength: 1, maxLength: 128, description: Merchant order number that binds the notification to a stored payment intent.}
+        trade_no: {type: string, minLength: 1, maxLength: 64, description: Alipay provider trade identifier.}
+        total_amount: {type: string, pattern: '^\d{1,17}\.\d{2}$', description: Provider-reported CNY total amount compared with the stored payment intent.}
+        trade_status: {type: string, enum: [TRADE_SUCCESS, TRADE_FINISHED, WAIT_BUYER_PAY, TRADE_CLOSED], description: Alipay trade state normalized to the payment state machine.}
+        sign_type: {type: string, enum: [RSA2], description: Alipay callback signature algorithm.}
+        sign: {type: string, minLength: 1, description: Alipay RSA2 signature verified with the configured Alipay public key.}
     ErrorResultVO:
       type: object
       description: Uniform safe error envelope.

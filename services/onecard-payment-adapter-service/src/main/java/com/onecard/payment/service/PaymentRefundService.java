@@ -9,6 +9,7 @@ import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
 import com.onecard.payment.api.dto.PaymentAccountStatus;
 import com.onecard.payment.api.dto.PaymentProviderOutcome;
+import com.onecard.payment.api.dto.PaymentProvider;
 import com.onecard.payment.api.dto.PaymentRefundDTO;
 import com.onecard.payment.api.dto.PaymentRefundStatus;
 import com.onecard.payment.config.PaymentChannelProfile;
@@ -88,6 +89,9 @@ public class PaymentRefundService {
         if (payment == null) throw new BizException("NOT_FOUND", "Payment intent was not found");
         PaymentChannelProfile profile = channels.requireEnabled(payment.channelId());
         channels.requireAdapter(profile);
+        if (profile.provider() == PaymentProvider.ALIPAY && request.refundRequestNo().length() > 64) {
+            throw new BizException("REFUND_REQUEST_NO_INVALID", "Alipay refund request number cannot exceed 64 characters");
+        }
         if (payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.SUCCEEDED
                 || payment.accountStatus() != PaymentAccountStatus.POSTED) {
             throw new BizException("PAYMENT_NOT_REFUNDABLE", "Only a posted payment can be refunded");

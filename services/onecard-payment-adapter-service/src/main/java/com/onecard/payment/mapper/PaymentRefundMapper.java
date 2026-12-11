@@ -51,10 +51,11 @@ public class PaymentRefundMapper {
 
     public List<PaymentRefund> nextForProvider(Instant staleSubmissionBefore, int limit) {
         return jdbc.query("SELECT " + COLUMNS + " FROM payment_refund "
-                        + "WHERE refund_status IN ('REFUND_REQUESTED', 'REFUND_PENDING', 'REFUND_SUCCEEDED', 'REFUND_UNKNOWN') "
+                        + "WHERE refund_status = 'REFUND_REQUESTED' "
+                        + "OR (refund_status IN ('REFUND_PENDING', 'REFUND_SUCCEEDED', 'REFUND_UNKNOWN') AND update_time <= ?) "
                         + "OR (refund_status = 'REFUND_SUBMITTED' AND update_time <= ?) "
                         + "ORDER BY update_time ASC, refund_id ASC LIMIT ?", PaymentRefundMapper::map,
-                Timestamp.from(staleSubmissionBefore), limit);
+                Timestamp.from(staleSubmissionBefore), Timestamp.from(staleSubmissionBefore), limit);
     }
 
     public boolean claimProviderAttempt(UUID refundId, PaymentRefundStatus expected, Instant staleSubmissionBefore,

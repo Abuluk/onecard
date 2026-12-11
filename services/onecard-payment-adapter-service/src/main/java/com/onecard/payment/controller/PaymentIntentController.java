@@ -76,7 +76,7 @@ public class PaymentIntentController {
                 value.amount().toPlainString(), value.currency(), value.channelId(), value.merchantOrderNo(),
                 value.channelOrderNo(), value.platformStatus(), value.channelStatus(), value.accountStatus(),
                 value.refundStatus(), value.clearingStatus(), value.accountJournalId(), value.failureCode(),
-                value.createdAt(), value.updatedAt());
+                value.createdAt(), value.updatedAt(), value.paymentPayload());
     }
 
     private static PaymentRefundVO toResponse(PaymentRefund value) {

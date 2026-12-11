@@ -1,0 +1,119 @@
+package com.onecard.payment.service;
+
+import com.onecard.account.api.AccountServiceClient;
+import com.onecard.account.api.dto.AccountOperationType;
+import com.onecard.account.api.dto.AccountOperationVO;
+import com.onecard.account.api.dto.CurrencyCode;
+import com.onecard.account.api.dto.OperationStatus;
+import com.onecard.common.result.Result;
+import com.onecard.payment.api.dto.PaymentAccountStatus;
+import com.onecard.payment.api.dto.PaymentChannelStatus;
+import com.onecard.payment.api.dto.PaymentClearingStatus;
+import com.onecard.payment.api.dto.PaymentCreditCurrency;
+import com.onecard.payment.api.dto.PaymentEnvironment;
+import com.onecard.payment.api.dto.PaymentPlatformStatus;
+import com.onecard.payment.api.dto.PaymentProvider;
+import com.onecard.payment.api.dto.PaymentProviderOutcome;
+import com.onecard.payment.api.dto.PaymentRefundDTO;
+import com.onecard.payment.api.dto.PaymentRefundStatus;
+import com.onecard.payment.config.PaymentChannelProfile;
+import com.onecard.payment.config.PaymentChannelRegistry;
+import com.onecard.payment.entity.PaymentIntent;
+import com.onecard.payment.entity.PaymentRefund;
+import com.onecard.payment.mapper.PaymentChannelAttemptMapper;
+import com.onecard.payment.mapper.PaymentIntentMapper;
+import com.onecard.payment.mapper.PaymentRefundMapper;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class PaymentRefundServiceTest {
+    @Test
+    void fullRefundReversesTheAccountCreditAndAnIdenticalRetryDoesNotCallAlipayAgain() {
+        UUID refundId = UUID.fromString("550e8400-e29b-41d4-a716-446655440011");
+        UUID journalId = UUID.fromString("550e8400-e29b-41d4-a716-446655440012");
+        PaymentIntent payment = payment();
+        PaymentRefundDTO request = new PaymentRefundDTO(refundId, payment.paymentId(), "refund-request-1", "0.01",
+                PaymentCreditCurrency.CNY, "Sandbox top-up refund");
+        PaymentRefund registered = refund(request, PaymentRefundStatus.REFUND_REQUESTED,
+                PaymentAccountStatus.NOT_SUBMITTED, null);
+        PaymentRefund reversed = refund(request, PaymentRefundStatus.REVERSED, PaymentAccountStatus.POSTED, null);
+        PaymentRefundMapper refunds = mock(PaymentRefundMapper.class);
+        PaymentIntentMapper payments = mock(PaymentIntentMapper.class);
+        PaymentChannelRegistry channels = mock(PaymentChannelRegistry.class);
+        PaymentChannelAttemptMapper attempts = mock(PaymentChannelAttemptMapper.class);
+        AccountServiceClient account = mock(AccountServiceClient.class);
+        PaymentProviderAdapter adapter = mock(PaymentProviderAdapter.class);
+        PaymentChannelProfile profile = profile();
+        when(refunds.find(refundId)).thenReturn(null, registered, reversed);
+        when(refunds.findByRequest(payment.paymentId(), "refund-request-1")).thenReturn(null);
+        when(refunds.totalRequested(payment.paymentId())).thenReturn(BigDecimal.ZERO);
+        when(payments.findForUpdate(payment.paymentId())).thenReturn(payment);
+        when(payments.findById(payment.paymentId())).thenReturn(payment);
+        when(channels.requireEnabled(payment.channelId())).thenReturn(profile);
+        when(channels.requireAdapter(profile)).thenReturn(adapter);
+        when(refunds.claimProviderAttempt(eq(refundId), eq(PaymentRefundStatus.REFUND_REQUESTED), any(), any()))
+                .thenReturn(true);
+        when(attempts.begin(eq(payment.paymentId()), eq("REFUND_CREATE"), eq("refund-request-1"), any()))
+                .thenReturn(UUID.randomUUID());
+        when(adapter.refund(profile, payment, "refund-request-1", new BigDecimal("0.01")))
+                .thenReturn(new PaymentProviderAdapter.ProviderPaymentResult(null, "10000",
+                        PaymentProviderOutcome.SUCCEEDED, "a".repeat(64)));
+        when(account.reverseCredit(any())).thenReturn(Result.success(new AccountOperationVO(
+                PaymentRefundService.accountReversalOperationId(registered), payment.accountId(),
+                AccountOperationType.CREDIT_REVERSAL, OperationStatus.POSTED, "0.01", CurrencyCode.CNY, journalId)));
+
+        PaymentRefundService service = new PaymentRefundService(refunds, payments, channels, attempts, account,
+                new DataSourceTransactionManager(new DriverManagerDataSource(
+                        "jdbc:h2:mem:payment_refund_service_test;MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "")),
+                java.time.Clock.fixed(Instant.parse("2026-12-11T00:00:00Z"), java.time.ZoneOffset.UTC));
+
+        PaymentRefund first = service.create(request);
+        PaymentRefund duplicate = service.create(request);
+
+        assertThat(first.refundStatus()).isEqualTo(PaymentRefundStatus.REVERSED);
+        assertThat(duplicate.refundStatus()).isEqualTo(PaymentRefundStatus.REVERSED);
+        verify(adapter, times(1)).refund(profile, payment, "refund-request-1", new BigDecimal("0.01"));
+        verify(account, times(1)).reverseCredit(any());
+        verify(account, never()).credit(any());
+    }
+
+    private static PaymentChannelProfile profile() {
+        return new PaymentChannelProfile("ALIPAY_PRECREATE_DEV", PaymentProvider.ALIPAY, "ALIPAY_PRECREATE",
+                PaymentEnvironment.SANDBOX, "https://openapi-sandbox.dl.alipaydev.com/gateway.do",
+                "sandbox-seller", "private-key-ref", "public-key-ref",
+                "/api/payment-adapter/channel/v1/ALIPAY_PRECREATE_DEV/callbacks", "QUERY_BY_ORDER_NO",
+                "REFUND_BY_REQUEST_NO", "alipay-sandbox-v1", "0.01", "public-key-ref", "PROVIDER", true,
+                "https://tunnel.example.net/api/payment-adapter/channel/v1/ALIPAY_PRECREATE_DEV/callbacks");
+    }
+
+    private static PaymentIntent payment() {
+        Instant now = Instant.parse("2026-12-11T00:00:00Z");
+        return new PaymentIntent(UUID.fromString("550e8400-e29b-41d4-a716-446655440010"), "operation-1",
+                UUID.fromString("550e8400-e29b-41d4-a716-446655440000"), new BigDecimal("0.01"),
+                PaymentCreditCurrency.CNY, "ALIPAY_PRECREATE_DEV", "merchant-order-1", "alipay-trade-1",
+                PaymentPlatformStatus.SUCCEEDED, PaymentChannelStatus.SUCCEEDED, PaymentAccountStatus.POSTED,
+                PaymentRefundStatus.NOT_REQUESTED, PaymentClearingStatus.UNMATCHED, UUID.randomUUID(), null,
+                "a".repeat(64), now.plusSeconds(300), now, now);
+    }
+
+    private static PaymentRefund refund(PaymentRefundDTO request, PaymentRefundStatus refundStatus,
+            PaymentAccountStatus accountStatus, String channelRefundNo) {
+        Instant now = Instant.parse("2026-12-11T00:00:00Z");
+        return new PaymentRefund(request.refundId(), request.paymentId(), request.refundRequestNo(),
+                new BigDecimal(request.amount()), request.currency(), refundStatus, accountStatus, channelRefundNo,
+                null, request.reason(), now, now);
+    }
+}

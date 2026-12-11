@@ -10,19 +10,19 @@
 
 - [x] 阶段 2 开发账户、卡务、账本和幂等契约可复用，账户服务仍是余额和账本唯一写入方。
 - [x] 阶段 4 开发支付适配器充值编排、transaction 充值意图和 account credit 契约可复用。
-- [x] 当前 payment-adapter 已有受信充值确认和结果查询入口，真实支付宝、微信支付、银联请求/回调/查单/退款适配尚未实现。
+- [x] 当前 payment-adapter 已有受信充值确认和结果查询入口；支付宝沙箱条码、预创建、查单、RSA2 通知验签和退款适配代码已实现，真实付款、回调、账户入账和退款验收仍待执行。
 - [x] 真实渠道开发环境要求、凭证注入和测试资金保护已记录在 [阶段 8 支付渠道契约草案](../docs/阶段8-支付渠道契约草案.md) 与 [ADR-0018](../docs/adr/0018-phase8-real-payment-channel-adapters.md)。
 - [x] 已复核阶段 2/4 的账户唯一写账、稳定 operationId、充值意图和未知结果恢复接口，新增退款冲正保持 account 独占写账。
-- [x] 已建立三家 provider-neutral disabled profiles 和缺字段启动校验；三个 profile 均保持 `enabled=false`。
+- [x] 已建立支付宝条码与预创建沙箱 profile、微信支付和银联 disabled profiles，以及公网 HTTPS `notify_url` 校验；默认仍保持关闭。
 - [x] 已增加 payment intent、refund、callback、channel attempt、reconciliation import 持久化模型，以及独立 `CREDIT_REVERSAL` 账户操作。
 - [x] 已增加 clearing 文件引用注册接口、持久化迁移、服务间契约/降级、专用 scope/azp 校验和 OpenAPI。
-- [x] 已增加 provider adapter/verifier 扩展契约。缺少 provider 实现时支付/退款拒绝创建，测试 HMAC verifier 限定 test profile。
+- [x] 已增加 provider adapter/verifier 扩展契约和支付宝 RSA2 adapter/verifier。HMAC verifier 仍限定 test profile，微信支付与银联实现缺失时继续保持关闭。
 - [ ] 支付宝测试商户、明确产品类型、沙箱或批准测试端点、RSA2 密钥引用和回调入口已登记并通过最小支付探针。
 - [ ] 微信支付测试商户、API v3 证书/公钥、API v3 密钥、产品类型和回调入口已登记并通过最小支付探针。
 - [ ] 银联测试商户、选定产品、商户签名证书、银联验签证书、端点和后台通知入口已登记并通过最小支付探针。
 - [ ] 开发环境测试金额、每日上限、回调公网访问、凭证轮换、测试后撤销和审计责任已登记。
 
-当前实际阻断：仓库没有三家渠道测试商户、产品决定、真实端点、证书/Secret 引用、公网回调地址或厂商批准配额。三家 profile 和支付/回调入口保持关闭，未产生虚拟真实成功证据。
+当前实际阻断：支付宝沙箱代码和 profile 已就绪，已通过真实沙箱 `precreate` 请求并返回 0.01 元付款二维码，公网 HTTPS 隧道可访问回调 Controller，非法签名请求会被拒绝。二维码尚未由沙箱钱包完成支付，因此真实成功通知、账户入账、退款和重复退款证据尚未产生。微信支付、银联仍缺测试商户、产品、凭证和 adapter，保持关闭。
 
 ## 任务 0：阶段准入与真实渠道配置
 

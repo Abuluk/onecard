@@ -1,5 +1,10 @@
 server:
   port: ${SERVER_PORT:8084}
+logging:
+  level:
+    sdk.biz.info: OFF
+    sdk.biz.err: OFF
+    sdk.comm.err: OFF
 spring:
   application:
     name: onecard-payment-adapter-service
@@ -27,20 +32,38 @@ onecard:
     channels:
       ALIPAY_DEV:
         provider: ALIPAY
-        product: ALIPAY_PRODUCT_PENDING
+        product: ALIPAY_BARCODE
         environment: SANDBOX
-        endpoint-ref: ""
-        merchant-ref: ""
-        signing-key-ref: ""
-        platform-certificate-ref: ""
+        endpoint-ref: ${ALIPAY_GATEWAY_URL:https://openapi-sandbox.dl.alipaydev.com/gateway.do}
+        merchant-ref: ${ALIPAY_SELLER_ID:}
+        signing-key-ref: env:ALIPAY_APP_PRIVATE_KEY
+        platform-certificate-ref: env:ALIPAY_PUBLIC_KEY
         callback-path: /api/payment-adapter/channel/v1/ALIPAY_DEV/callbacks
-        query-policy: ""
-        refund-policy: ""
-        settlement-rule-version: ""
+        notify-url: ${ALIPAY_NOTIFY_URL:}
+        query-policy: QUERY_BY_ORDER_NO
+        refund-policy: REFUND_BY_REQUEST_NO
+        settlement-rule-version: alipay-sandbox-v1
         approved-test-amount: "0.01"
-        callback-secret-ref: ""
+        callback-secret-ref: env:ALIPAY_PUBLIC_KEY
         signature-mode: PROVIDER
-        enabled: false
+        enabled: ${ALIPAY_CHANNEL_ENABLED:false}
+      ALIPAY_PRECREATE_DEV:
+        provider: ALIPAY
+        product: ALIPAY_PRECREATE
+        environment: SANDBOX
+        endpoint-ref: ${ALIPAY_GATEWAY_URL:https://openapi-sandbox.dl.alipaydev.com/gateway.do}
+        merchant-ref: ${ALIPAY_SELLER_ID:}
+        signing-key-ref: env:ALIPAY_APP_PRIVATE_KEY
+        platform-certificate-ref: env:ALIPAY_PUBLIC_KEY
+        callback-path: /api/payment-adapter/channel/v1/ALIPAY_PRECREATE_DEV/callbacks
+        notify-url: ${ALIPAY_PRECREATE_NOTIFY_URL:${ALIPAY_NOTIFY_URL:}}
+        query-policy: QUERY_BY_ORDER_NO
+        refund-policy: REFUND_BY_REQUEST_NO
+        settlement-rule-version: alipay-sandbox-v1
+        approved-test-amount: "0.01"
+        callback-secret-ref: env:ALIPAY_PUBLIC_KEY
+        signature-mode: PROVIDER
+        enabled: ${ALIPAY_PRECREATE_CHANNEL_ENABLED:false}
       WECHATPAY_DEV:
         provider: WECHAT_PAY
         product: WECHAT_PRODUCT_PENDING
@@ -74,8 +97,13 @@ onecard:
         signature-mode: PROVIDER
         enabled: false
     callback:
-      enabled: false
+      enabled: ${PAYMENT_CALLBACK_ENABLED:false}
       max-body-bytes: 65536
       timestamp-skew-seconds: 300
       test-only-hmac-enabled: false
       hmac-secrets: {}
+    alipay:
+      app-id: ${ALIPAY_APP_ID:}
+      private-key: ${ALIPAY_APP_PRIVATE_KEY:}
+      alipay-public-key: ${ALIPAY_PUBLIC_KEY:}
+      seller-id: ${ALIPAY_SELLER_ID:}

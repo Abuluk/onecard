@@ -2,6 +2,8 @@ package com.onecard.payment.service;
 
 import com.onecard.common.exception.BizException;
 import com.onecard.payment.api.dto.PaymentIntentDTO;
+import com.onecard.payment.api.dto.PaymentEnvironment;
+import com.onecard.payment.api.dto.PaymentProvider;
 import com.onecard.payment.config.PaymentChannelRegistry;
 import com.onecard.payment.entity.PaymentIntent;
 import com.onecard.payment.api.dto.PaymentAccountStatus;
@@ -23,6 +25,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class PaymentIntentService {
+    private static final String ALIPAY_BARCODE_PRODUCT = "ALIPAY_BARCODE";
+    private static final String ALIPAY_PRECREATE_PRODUCT = "ALIPAY_PRECREATE";
     private final PaymentIntentMapper mapper;
     private final PaymentChannelRegistry channels;
     private final PaymentChannelAttemptMapper attempts;
@@ -47,6 +51,7 @@ public class PaymentIntentService {
     public PaymentIntent create(PaymentIntentDTO request) {
         var profile = channels.requireEnabled(request.channelId());
         channels.requireAdapter(profile);
+        validateProviderRequest(profile, request);
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         if (!request.expiresAt().isAfter(now)) throw new BizException("PAYMENT_EXPIRED", "Payment expiry must be in the future");
         String digest = digest(request);
@@ -61,10 +66,14 @@ public class PaymentIntentService {
                 throw new BizException("IDEMPOTENCY_CONFLICT", "Payment intent identity conflicts with an existing request");
             }
         }
-        return submitIfCreated(payment);
+        return submitIfCreated(payment, request.paymentAuthCode());
     }
 
     public PaymentIntent submitIfCreated(PaymentIntent payment) {
+        return submitIfCreated(payment, null);
+    }
+
+    private PaymentIntent submitIfCreated(PaymentIntent payment, String paymentAuthCode) {
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         if (!mapper.claimSubmission(payment.paymentId(), now)) return mapper.findById(payment.paymentId());
         PaymentIntent submitting = mapper.findById(payment.paymentId());
@@ -73,7 +82,7 @@ public class PaymentIntentService {
         UUID attemptId = attempts.begin(submitting.paymentId(), "PAYMENT_CREATE", submitting.merchantOrderNo(), now);
         PaymentProviderAdapter.ProviderPaymentResult result;
         try {
-            result = java.util.Objects.requireNonNull(adapter.create(profile, submitting),
+            result = java.util.Objects.requireNonNull(adapter.create(profile, submitting, paymentAuthCode),
                     "Provider adapter must return a normalized result");
         } catch (RuntimeException uncertain) {
             Instant completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
@@ -86,6 +95,9 @@ public class PaymentIntentService {
         Instant completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
         mapper.updateChannelOutcome(submitting.paymentId(), result.channelOrderNo(), result.platformStatus(),
                 result.channelStatus(), result.providerCode(), completedAt);
+        if (result.paymentPayload() != null) {
+            mapper.updatePaymentPayload(submitting.paymentId(), result.paymentPayload(), completedAt);
+        }
         attempts.complete(attemptId, result.outcome().name(), result.providerCode(), result.responseDigest(), null,
                 completedAt);
         if (result.outcome() == PaymentProviderOutcome.SUCCEEDED) postAccountCredit(submitting);
@@ -153,6 +165,23 @@ public class PaymentIntentService {
                     .digest(value.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException("SHA-256 is unavailable", impossible);
+        }
+    }
+
+    private static void validateProviderRequest(com.onecard.payment.config.PaymentChannelProfile profile,
+            PaymentIntentDTO request) {
+        if (profile.provider() != PaymentProvider.ALIPAY) return;
+        if (profile.environment() == PaymentEnvironment.SANDBOX
+                && new java.math.BigDecimal(request.amount()).compareTo(new java.math.BigDecimal(profile.approvedTestAmount())) != 0) {
+            throw new BizException("PAYMENT_AMOUNT_NOT_APPROVED", "Sandbox payment amount does not match the approved test amount");
+        }
+        if (ALIPAY_BARCODE_PRODUCT.equals(profile.product())
+                && (request.paymentAuthCode() == null || request.paymentAuthCode().isBlank())) {
+            throw new BizException("PAYMENT_AUTH_CODE_REQUIRED", "Alipay barcode payment requires a buyer auth code");
+        }
+        if (ALIPAY_PRECREATE_PRODUCT.equals(profile.product())
+                && request.paymentAuthCode() != null && !request.paymentAuthCode().isBlank()) {
+            throw new BizException("PAYMENT_AUTH_CODE_INVALID", "Alipay precreate does not accept a buyer auth code");
         }
     }
 }

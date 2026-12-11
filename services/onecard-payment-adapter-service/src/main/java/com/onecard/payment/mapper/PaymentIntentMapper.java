@@ -20,7 +20,7 @@ import org.springframework.stereotype.Repository;
 public class PaymentIntentMapper {
     private static final String COLUMNS = "payment_id, operation_id, account_id, amount, currency, channel_id, "
             + "merchant_order_no, channel_order_no, platform_status, channel_status, account_status, refund_status, "
-            + "clearing_status, account_journal_id, failure_code, request_digest, expires_at, create_time, update_time";
+            + "clearing_status, account_journal_id, failure_code, request_digest, expires_at, payment_payload, create_time, update_time";
     private final JdbcTemplate jdbc;
 
     public PaymentIntentMapper(JdbcTemplate jdbc) {
@@ -101,6 +101,11 @@ public class PaymentIntentMapper {
                 status.name(), Timestamp.from(now), paymentId.toString()) == 1;
     }
 
+    public boolean updatePaymentPayload(UUID paymentId, String paymentPayload, Instant now) {
+        return jdbc.update("UPDATE payment_intent SET payment_payload = ?, update_time = ? WHERE payment_id = ?",
+                paymentPayload, Timestamp.from(now), paymentId.toString()) == 1;
+    }
+
     private PaymentIntent find(String clause, Object parameter) {
         List<PaymentIntent> rows = jdbc.query("SELECT " + COLUMNS + " FROM payment_intent " + clause,
                 PaymentIntentMapper::map, parameter);
@@ -120,6 +125,7 @@ public class PaymentIntentMapper {
                 PaymentClearingStatus.valueOf(rs.getString("clearing_status")),
                 journalId == null ? null : UUID.fromString(journalId), rs.getString("failure_code"),
                 rs.getString("request_digest"), rs.getTimestamp("expires_at").toInstant(),
-                rs.getTimestamp("create_time").toInstant(), rs.getTimestamp("update_time").toInstant());
+                rs.getTimestamp("create_time").toInstant(), rs.getTimestamp("update_time").toInstant(),
+                rs.getString("payment_payload"));
     }
 }

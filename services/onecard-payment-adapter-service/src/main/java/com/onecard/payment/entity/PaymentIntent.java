@@ -29,5 +29,17 @@ public record PaymentIntent(
         String requestDigest,
         Instant expiresAt,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        String paymentPayload) {
+
+    public PaymentIntent(UUID paymentId, String operationId, UUID accountId, BigDecimal amount,
+            PaymentCreditCurrency currency, String channelId, String merchantOrderNo, String channelOrderNo,
+            PaymentPlatformStatus platformStatus, PaymentChannelStatus channelStatus,
+            PaymentAccountStatus accountStatus, PaymentRefundStatus refundStatus,
+            PaymentClearingStatus clearingStatus, UUID accountJournalId, String failureCode, String requestDigest,
+            Instant expiresAt, Instant createdAt, Instant updatedAt) {
+        this(paymentId, operationId, accountId, amount, currency, channelId, merchantOrderNo, channelOrderNo,
+                platformStatus, channelStatus, accountStatus, refundStatus, clearingStatus, accountJournalId,
+                failureCode, requestDigest, expiresAt, createdAt, updatedAt, null);
+    }
 }

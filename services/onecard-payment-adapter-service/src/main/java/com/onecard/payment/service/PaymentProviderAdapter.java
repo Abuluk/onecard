@@ -10,7 +10,7 @@ import com.onecard.payment.entity.PaymentRefund;
 public interface PaymentProviderAdapter {
     boolean supports(PaymentChannelProfile profile);
 
-    ProviderPaymentResult create(PaymentChannelProfile profile, PaymentIntent payment);
+    ProviderPaymentResult create(PaymentChannelProfile profile, PaymentIntent payment, String paymentAuthCode);
 
     ProviderPaymentResult query(PaymentChannelProfile profile, PaymentIntent payment);
 
@@ -20,7 +20,12 @@ public interface PaymentProviderAdapter {
     ProviderPaymentResult queryRefund(PaymentChannelProfile profile, PaymentIntent payment, PaymentRefund refund);
 
     record ProviderPaymentResult(String channelOrderNo, String providerCode, PaymentProviderOutcome outcome,
-            String responseDigest) {
+            String responseDigest, String paymentPayload) {
+        public ProviderPaymentResult(String channelOrderNo, String providerCode, PaymentProviderOutcome outcome,
+                String responseDigest) {
+            this(channelOrderNo, providerCode, outcome, responseDigest, null);
+        }
+
         public ProviderPaymentResult {
             if (outcome == null) throw new IllegalArgumentException("Provider outcome is required");
         }

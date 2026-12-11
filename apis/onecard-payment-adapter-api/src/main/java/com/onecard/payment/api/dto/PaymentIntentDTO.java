@@ -14,5 +14,11 @@ public record PaymentIntentDTO(
         @NotNull PaymentCreditCurrency currency,
         @NotBlank @Size(max = 64) String channelId,
         @NotBlank @Size(max = 128) String merchantOrderNo,
-        @NotNull Instant expiresAt) {
+        @NotNull Instant expiresAt,
+        @Size(max = 32) @Pattern(regexp = "^[0-9]{16,32}$") String paymentAuthCode) {
+
+    public PaymentIntentDTO(String operationId, UUID accountId, String amount, PaymentCreditCurrency currency,
+            String channelId, String merchantOrderNo, Instant expiresAt) {
+        this(operationId, accountId, amount, currency, channelId, merchantOrderNo, expiresAt, null);
+    }
 }

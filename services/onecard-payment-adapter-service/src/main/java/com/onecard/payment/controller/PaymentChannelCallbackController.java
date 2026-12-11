@@ -1,6 +1,7 @@
 package com.onecard.payment.controller;
 
 import com.onecard.payment.service.PaymentCallbackService;
+import org.springframework.http.MediaType;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -18,7 +19,7 @@ public class PaymentChannelCallbackController {
 
     public PaymentChannelCallbackController(PaymentCallbackService callbacks) { this.callbacks = callbacks; }
 
-    @PostMapping
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Void> receive(@PathVariable String channelId,
             @RequestHeader("X-Channel-Timestamp") String timestamp,
             @RequestHeader("X-Channel-Nonce") String nonce,
@@ -27,5 +28,11 @@ public class PaymentChannelCallbackController {
         callbacks.accept(channelId, "/api/payment-adapter/channel/v1/" + channelId + "/callbacks",
                 timestamp, nonce, signature, rawBody);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping(consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE, produces = MediaType.TEXT_PLAIN_VALUE)
+    public ResponseEntity<String> receiveAlipay(@PathVariable String channelId, @RequestBody String rawBody) {
+        callbacks.acceptAlipay(channelId, "/api/payment-adapter/channel/v1/" + channelId + "/callbacks", rawBody);
+        return ResponseEntity.ok("success");
     }
 }
