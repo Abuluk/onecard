@@ -67,7 +67,8 @@ public class PaymentIntentMapper {
 
     public List<UUID> nextProviderRecoveryBatch(Instant before, int limit) {
         return jdbc.query("SELECT payment_id FROM payment_intent "
-                        + "WHERE platform_status IN ('SUBMITTING', 'PENDING', 'UNKNOWN') AND update_time <= ? "
+                        + "WHERE (platform_status IN ('SUBMITTING', 'PENDING', 'UNKNOWN') "
+                        + "OR (platform_status = 'FAILED' AND failure_code LIKE '%ACQ.SYSTEM_ERROR')) AND update_time <= ? "
                         + "ORDER BY update_time ASC, payment_id ASC LIMIT ?",
                 (rs, row) -> UUID.fromString(rs.getString(1)), Timestamp.from(before), limit);
     }

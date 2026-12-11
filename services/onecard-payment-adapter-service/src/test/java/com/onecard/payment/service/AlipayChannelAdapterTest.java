@@ -123,6 +123,20 @@ class AlipayChannelAdapterTest {
     }
 
     @Test
+    void treatsPrefixedProviderSystemErrorsAsUnknown() throws Exception {
+        AlipayClient client = mock(AlipayClient.class);
+        when(clients.forProfile(barcodeProfile())).thenReturn(client);
+        AlipayTradeQueryResponse response = new AlipayTradeQueryResponse();
+        response.setCode("40004");
+        response.setSubCode("aop.ACQ.SYSTEM_ERROR");
+        when(client.execute(any(AlipayTradeQueryRequest.class))).thenReturn(response);
+
+        PaymentProviderAdapter.ProviderPaymentResult result = adapter.query(barcodeProfile(), payment());
+
+        assertThat(result.outcome()).isEqualTo(PaymentProviderOutcome.UNKNOWN);
+    }
+
+    @Test
     void submitsRefundWithTheStableRequestNumberAndExactAmount() throws Exception {
         AlipayClient client = mock(AlipayClient.class);
         when(clients.forProfile(barcodeProfile())).thenReturn(client);

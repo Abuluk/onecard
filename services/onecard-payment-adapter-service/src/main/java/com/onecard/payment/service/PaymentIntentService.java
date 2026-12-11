@@ -108,7 +108,9 @@ public class PaymentIntentService {
         PaymentIntent payment = get(paymentId);
         if (payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.UNKNOWN
                 && payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.PENDING
-                && payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.SUBMITTING) return payment;
+                && payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.SUBMITTING
+                && !(payment.platformStatus() == com.onecard.payment.api.dto.PaymentPlatformStatus.FAILED
+                        && uncertainProviderFailure(payment.failureCode()))) return payment;
         var profile = channels.requireEnabled(payment.channelId());
         PaymentProviderAdapter adapter = channels.requireAdapter(profile);
         Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
@@ -183,5 +185,11 @@ public class PaymentIntentService {
                 && request.paymentAuthCode() != null && !request.paymentAuthCode().isBlank()) {
             throw new BizException("PAYMENT_AUTH_CODE_INVALID", "Alipay precreate does not accept a buyer auth code");
         }
+    }
+
+    private static boolean uncertainProviderFailure(String failureCode) {
+        return failureCode != null && (failureCode.endsWith("ACQ.SYSTEM_ERROR")
+                || failureCode.endsWith("ACQ.TRADE_STATUS_ERROR")
+                || failureCode.endsWith("ACQ.TRADE_NOT_EXIST"));
     }
 }

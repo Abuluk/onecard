@@ -228,8 +228,13 @@ public class AlipayChannelAdapter implements PaymentProviderAdapter {
     }
 
     private static boolean isUncertainCode(String code, String subCode) {
-        return "10003".equals(code) || "ACQ.SYSTEM_ERROR".equals(subCode)
-                || "ACQ.TRADE_STATUS_ERROR".equals(subCode) || "ACQ.TRADE_NOT_EXIST".equals(subCode);
+        return "10003".equals(code) || endsWithCode(subCode, "ACQ.SYSTEM_ERROR")
+                || endsWithCode(subCode, "ACQ.TRADE_STATUS_ERROR")
+                || endsWithCode(subCode, "ACQ.TRADE_NOT_EXIST");
+    }
+
+    private static boolean endsWithCode(String value, String code) {
+        return value != null && (value.equals(code) || value.endsWith("." + code));
     }
 
     private static String providerCode(String subCode, String code) {

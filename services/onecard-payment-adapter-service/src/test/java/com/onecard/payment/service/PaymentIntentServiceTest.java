@@ -127,6 +127,37 @@ class PaymentIntentServiceTest {
         verify(mapper, never()).updateAccountOutcome(eq(payment.paymentId()), any(), any(), any(), any());
     }
 
+    @Test
+    void rechecksAndSettlesAProviderSystemErrorPreviouslyMarkedFailed() {
+        PaymentIntentMapper mapper = mock(PaymentIntentMapper.class);
+        PaymentChannelRegistry channels = mock(PaymentChannelRegistry.class);
+        PaymentChannelAttemptMapper attempts = mock(PaymentChannelAttemptMapper.class);
+        PaymentCreditService credits = mock(PaymentCreditService.class);
+        PaymentProviderAdapter adapter = mock(PaymentProviderAdapter.class);
+        PaymentChannelProfile profile = profile();
+        PaymentIntent payment = failedIntent("aop.ACQ.SYSTEM_ERROR");
+        Instant now = Instant.parse("2026-12-11T00:00:00Z");
+        when(mapper.findById(payment.paymentId())).thenReturn(payment);
+        when(channels.requireEnabled(profile.channelId())).thenReturn(profile);
+        when(channels.requireAdapter(profile)).thenReturn(adapter);
+        when(attempts.begin(eq(payment.paymentId()), eq("PAYMENT_QUERY"), eq(payment.merchantOrderNo()), any()))
+                .thenReturn(UUID.randomUUID());
+        when(adapter.query(profile, payment)).thenReturn(new PaymentProviderAdapter.ProviderPaymentResult(
+                "provider-order-1", "10000", PaymentProviderOutcome.SUCCEEDED, "a".repeat(64)));
+        when(credits.submit(any())).thenReturn(new PaymentCredit(payment.operationId(), payment.accountId(),
+                payment.amount(), payment.currency(), "PAYMENT_CHANNEL", "PAYMENT_INTENT:" + payment.paymentId(),
+                PaymentCredit.State.COMPLETED, UUID.randomUUID(), "COMPLETED"));
+        PaymentIntentService service = new PaymentIntentService(mapper, channels, attempts, credits,
+                Clock.fixed(now, ZoneOffset.UTC));
+
+        service.queryProviderState(payment.paymentId());
+
+        verify(adapter).query(profile, payment);
+        verify(mapper).updateChannelOutcome(payment.paymentId(), "provider-order-1", PaymentPlatformStatus.SUCCEEDED,
+                PaymentChannelStatus.SUCCEEDED, "10000", now);
+        verify(credits).submit(any());
+    }
+
     private static PaymentIntentDTO request() {
         return new PaymentIntentDTO("operation-1", UUID.randomUUID(), "0.01", PaymentCreditCurrency.CNY,
                 "ALIPAY_DEV", "merchant-order-1", Instant.parse("2026-12-11T00:05:00Z"));
@@ -160,5 +191,14 @@ class PaymentIntentServiceTest {
                 PaymentRefundStatus.NOT_REQUESTED, PaymentClearingStatus.UNMATCHED, null, null, "a".repeat(64),
                 Instant.parse("2026-12-11T00:05:00Z"), Instant.parse("2026-12-11T00:00:00Z"),
                 Instant.parse("2026-12-11T00:00:00Z"));
+    }
+
+    private static PaymentIntent failedIntent(String failureCode) {
+        PaymentIntent value = intent();
+        return new PaymentIntent(value.paymentId(), value.operationId(), value.accountId(), value.amount(),
+                value.currency(), value.channelId(), value.merchantOrderNo(), null, PaymentPlatformStatus.FAILED,
+                PaymentChannelStatus.FAILED, PaymentAccountStatus.NOT_SUBMITTED, value.refundStatus(),
+                value.clearingStatus(), null, failureCode, value.requestDigest(), value.expiresAt(),
+                value.createdAt(), value.updatedAt());
     }
 }
