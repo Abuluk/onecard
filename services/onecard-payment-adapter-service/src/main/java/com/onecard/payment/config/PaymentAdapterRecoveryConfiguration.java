@@ -3,6 +3,14 @@ package com.onecard.payment.config;
 import com.onecard.payment.mapper.PaymentCreditMapper;
 import com.onecard.payment.service.PaymentCreditRecoveryService;
 import com.onecard.payment.service.PaymentCreditService;
+import com.onecard.payment.service.PaymentIntentService;
+import com.onecard.payment.service.PaymentRefundService;
+import com.onecard.payment.service.PaymentRefundRecoveryService;
+import com.onecard.payment.service.PaymentCallbackRecoveryService;
+import com.onecard.payment.mapper.PaymentCallbackMapper;
+import com.onecard.payment.mapper.PaymentIntentMapper;
+import com.onecard.payment.mapper.PaymentRefundMapper;
+import com.onecard.account.api.AccountServiceClient;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -32,5 +40,18 @@ public class PaymentAdapterRecoveryConfiguration {
     PaymentCreditRecoveryService paymentCreditRecoveryService(PaymentCreditMapper mapper,
             PaymentCreditService service, ThreadPoolTaskExecutor paymentRecoveryExecutor) {
         return new PaymentCreditRecoveryService(mapper, service, java.time.Clock.systemUTC(), paymentRecoveryExecutor);
+    }
+
+    @Bean
+    PaymentCallbackRecoveryService paymentCallbackRecoveryService(PaymentCallbackMapper callbacks,
+            PaymentIntentMapper payments, PaymentRefundMapper refunds, PaymentCreditService credits,
+            PaymentIntentService paymentIntents, AccountServiceClient account) {
+        return new PaymentCallbackRecoveryService(callbacks, payments, refunds, credits, paymentIntents, account,
+                java.time.Clock.systemUTC());
+    }
+
+    @Bean
+    PaymentRefundRecoveryService paymentRefundRecoveryService(PaymentRefundMapper refunds, PaymentRefundService service) {
+        return new PaymentRefundRecoveryService(refunds, service, java.time.Clock.systemUTC());
     }
 }

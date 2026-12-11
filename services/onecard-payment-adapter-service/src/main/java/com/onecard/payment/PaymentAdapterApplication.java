@@ -4,12 +4,16 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.cloud.openfeign.EnableFeignClients;
 import org.springframework.context.annotation.Import;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import com.onecard.account.api.AccountServiceFallbackFactory;
 import com.onecard.transaction.api.TransactionServiceClientFallbackFactory;
+import com.onecard.clearing.api.ClearingServiceFallbackFactory;
+import com.onecard.payment.config.PaymentChannelProperties;
 
 @SpringBootApplication
-@EnableFeignClients(basePackages = {"com.onecard.account.api", "com.onecard.transaction.api"})
-@Import({AccountServiceFallbackFactory.class, TransactionServiceClientFallbackFactory.class})
+@EnableFeignClients(basePackages = {"com.onecard.account.api", "com.onecard.transaction.api", "com.onecard.clearing.api"})
+@EnableConfigurationProperties(PaymentChannelProperties.class)
+@Import({AccountServiceFallbackFactory.class, TransactionServiceClientFallbackFactory.class, ClearingServiceFallbackFactory.class})
 public class PaymentAdapterApplication {
 
     public static void main(String[] args) {

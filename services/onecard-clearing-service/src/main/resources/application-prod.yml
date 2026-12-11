@@ -1,3 +1,34 @@
 spring:
   config:
     import: nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
+  datasource:
+    url: ${CLEARING_DB_URL}
+    username: ${CLEARING_DB_USERNAME}
+    password: ${CLEARING_DB_PASSWORD}
+  flyway:
+    enabled: true
+    url: ${CLEARING_DB_MIGRATION_URL:${CLEARING_DB_URL}}
+    user: ${CLEARING_DB_MIGRATION_USERNAME}
+    password: ${CLEARING_DB_MIGRATION_PASSWORD}
+    schemas: ${CLEARING_DB_SCHEMA:onecard_clearing}
+    default-schema: ${CLEARING_DB_SCHEMA:onecard_clearing}
+    locations: classpath:db/migration
+    create-schemas: false
+    baseline-on-migrate: false
+    clean-disabled: true
+    out-of-order: false
+    validate-on-migrate: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${SERVICE_OIDC_JWKS_URI}
+management:
+  health:
+    db:
+      enabled: ${CLEARING_DB_ENABLED:true}
+onecard:
+  clearing:
+    api:
+      enabled: ${CLEARING_API_ENABLED:false}
+      allowed-clients: ${CLEARING_API_ALLOWED_CLIENTS}

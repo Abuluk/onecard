@@ -13,7 +13,7 @@ flowchart LR
   end
 
   subgraph providers[外部业务系统]
-    paymentChannel[支付渠道：启用范围待确认]
+    paymentChannel[支付渠道：阶段 8 按渠道 profile 接入]
     personSource[人员主数据源：系统待确认]
     noticeProvider[短信 / Push 服务：供应商待确认]
   end
@@ -56,7 +56,7 @@ flowchart LR
   personSource --> access
 ```
 
-此图表达目标业务上下文和调用责任，不表示现有 Gateway 路由已安全开放，也不表示外部系统、身份方式或接口契约已选定。支付回调方向/协议、人员主数据来源、通知供应商和设备接入网络仍待阶段 0 确认；当前风险/设备 Gateway 路由与安全缺口见 [`阶段0-安全与数据边界初稿.md`](阶段0-安全与数据边界初稿.md)。
+此图表达目标业务上下文和调用责任，不表示现有 Gateway 路由已安全开放，也不表示支付渠道已经启用。支付回调按阶段 8 的支付宝、微信支付和银联渠道 profile 分别定义，人员主数据来源、通知供应商和设备接入网络仍按各自阶段的契约管理；当前风险/设备 Gateway 路由与安全缺口见 [`阶段0-安全与数据边界初稿.md`](阶段0-安全与数据边界初稿.md)。
 
 `docs/微服务划分.md` defines the eight business boundaries. The root Maven
 project aggregates `common`, `gateway`, the service modules, and their public
@@ -64,7 +64,7 @@ contracts under `apis/`.
 
 ```text
 user/admin clients -> gateway -> allowlisted user/admin APIs
-payment channels -> signed callback ingress -> payment-adapter (ingress path TBD)
+payment channels -> channel-specific signed callback ingress -> payment-adapter (phase 8 contract)
 terminal controllers -> device-service (authenticated protocol ingress)
 
 transaction -> account-api, risk-api, payment-adapter-api
@@ -85,8 +85,11 @@ device delivery remain separate concerns. Monitoring is composed only from
 `deploy/monitoring/`.
 
 The current skeleton POMs include `transaction -> account/risk` and
-`access -> device` API dependencies. Payment callbacks and clearing settlement
-still need contracts and implementation. Gateway now validates OIDC JWTs,
+`access -> device` API dependencies. Phase 8 now records the real-channel
+contracts. Payment intent state, callback verification boundary, account top-up
+reversal and controlled clearing-file registration have development
+implementations. Provider protocols and reconciliation matching remain gated
+on selected products and approved test credentials. Gateway now validates OIDC JWTs,
 applies a development path/method/role allowlist, strips untrusted identity
 headers, and keeps Actuator on a separate management port. The route matrix is
 development scaffolding; production exposure, shared rate limits, signed

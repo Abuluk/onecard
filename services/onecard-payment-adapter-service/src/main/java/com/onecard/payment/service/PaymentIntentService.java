@@ -1,0 +1,158 @@
+package com.onecard.payment.service;
+
+import com.onecard.common.exception.BizException;
+import com.onecard.payment.api.dto.PaymentIntentDTO;
+import com.onecard.payment.config.PaymentChannelRegistry;
+import com.onecard.payment.entity.PaymentIntent;
+import com.onecard.payment.api.dto.PaymentAccountStatus;
+import com.onecard.payment.api.dto.PaymentCreditConfirmationDTO;
+import com.onecard.payment.api.dto.PaymentProviderOutcome;
+import com.onecard.payment.mapper.PaymentChannelAttemptMapper;
+import com.onecard.payment.mapper.PaymentIntentMapper;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.HexFormat;
+import java.util.UUID;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+@Service
+public class PaymentIntentService {
+    private final PaymentIntentMapper mapper;
+    private final PaymentChannelRegistry channels;
+    private final PaymentChannelAttemptMapper attempts;
+    private final PaymentCreditService credits;
+    private final Clock clock;
+
+    @Autowired
+    public PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
+            PaymentChannelAttemptMapper attempts, PaymentCreditService credits) {
+        this(mapper, channels, attempts, credits, Clock.systemUTC());
+    }
+
+    PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
+            PaymentChannelAttemptMapper attempts, PaymentCreditService credits, Clock clock) {
+        this.mapper = mapper;
+        this.channels = channels;
+        this.attempts = attempts;
+        this.credits = credits;
+        this.clock = clock;
+    }
+
+    public PaymentIntent create(PaymentIntentDTO request) {
+        var profile = channels.requireEnabled(request.channelId());
+        channels.requireAdapter(profile);
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        if (!request.expiresAt().isAfter(now)) throw new BizException("PAYMENT_EXPIRED", "Payment expiry must be in the future");
+        String digest = digest(request);
+        UUID paymentId = UUID.randomUUID();
+        PaymentIntent payment;
+        try {
+            mapper.insert(paymentId, request, digest, now);
+            payment = mapper.findById(paymentId);
+        } catch (DuplicateKeyException conflict) {
+            payment = mapper.findByOperationId(request.operationId());
+            if (payment == null || !payment.requestDigest().equals(digest)) {
+                throw new BizException("IDEMPOTENCY_CONFLICT", "Payment intent identity conflicts with an existing request");
+            }
+        }
+        return submitIfCreated(payment);
+    }
+
+    public PaymentIntent submitIfCreated(PaymentIntent payment) {
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        if (!mapper.claimSubmission(payment.paymentId(), now)) return mapper.findById(payment.paymentId());
+        PaymentIntent submitting = mapper.findById(payment.paymentId());
+        var profile = channels.requireEnabled(submitting.channelId());
+        PaymentProviderAdapter adapter = channels.requireAdapter(profile);
+        UUID attemptId = attempts.begin(submitting.paymentId(), "PAYMENT_CREATE", submitting.merchantOrderNo(), now);
+        PaymentProviderAdapter.ProviderPaymentResult result;
+        try {
+            result = java.util.Objects.requireNonNull(adapter.create(profile, submitting),
+                    "Provider adapter must return a normalized result");
+        } catch (RuntimeException uncertain) {
+            Instant completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+            mapper.updateChannelOutcome(submitting.paymentId(), null,
+                    com.onecard.payment.api.dto.PaymentPlatformStatus.UNKNOWN,
+                    com.onecard.payment.api.dto.PaymentChannelStatus.UNKNOWN, "CHANNEL_OUTCOME_UNKNOWN", completedAt);
+            attempts.complete(attemptId, "UNKNOWN", null, null, "PROVIDER_RESULT_UNKNOWN", completedAt);
+            return mapper.findById(submitting.paymentId());
+        }
+        Instant completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        mapper.updateChannelOutcome(submitting.paymentId(), result.channelOrderNo(), result.platformStatus(),
+                result.channelStatus(), result.providerCode(), completedAt);
+        attempts.complete(attemptId, result.outcome().name(), result.providerCode(), result.responseDigest(), null,
+                completedAt);
+        if (result.outcome() == PaymentProviderOutcome.SUCCEEDED) postAccountCredit(submitting);
+        return mapper.findById(submitting.paymentId());
+    }
+
+    public PaymentIntent queryProviderState(UUID paymentId) {
+        PaymentIntent payment = get(paymentId);
+        if (payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.UNKNOWN
+                && payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.PENDING
+                && payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.SUBMITTING) return payment;
+        var profile = channels.requireEnabled(payment.channelId());
+        PaymentProviderAdapter adapter = channels.requireAdapter(profile);
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        UUID attemptId = attempts.begin(payment.paymentId(), "PAYMENT_QUERY", payment.merchantOrderNo(), now);
+        try {
+            PaymentProviderAdapter.ProviderPaymentResult result = adapter.query(profile, payment);
+            Instant completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+            mapper.updateChannelOutcome(payment.paymentId(), result.channelOrderNo(), result.platformStatus(),
+                    result.channelStatus(), result.providerCode(), completedAt);
+            attempts.complete(attemptId, result.outcome().name(), result.providerCode(), result.responseDigest(), null,
+                    completedAt);
+            if (result.outcome() == PaymentProviderOutcome.SUCCEEDED
+                    && payment.accountStatus() != PaymentAccountStatus.POSTED) postAccountCredit(payment);
+        } catch (RuntimeException uncertain) {
+            attempts.complete(attemptId, "UNKNOWN", null, null, "PROVIDER_QUERY_UNKNOWN",
+                    clock.instant().truncatedTo(ChronoUnit.MICROS));
+        }
+        return mapper.findById(paymentId);
+    }
+
+    private void postAccountCredit(PaymentIntent payment) {
+        try {
+            com.onecard.payment.entity.PaymentCredit credit = credits.submit(new PaymentCreditConfirmationDTO(
+                    payment.operationId(), payment.accountId(), payment.amount().toPlainString(), payment.currency(),
+                    "PAYMENT_CHANNEL", "PAYMENT_INTENT:" + payment.paymentId()));
+            PaymentAccountStatus status = credit.accountJournalId() == null
+                    ? PaymentAccountStatus.UNKNOWN : PaymentAccountStatus.POSTED;
+            mapper.updateAccountOutcome(payment.paymentId(), status, credit.accountJournalId(),
+                    status == PaymentAccountStatus.UNKNOWN ? "ACCOUNT_OUTCOME_UNKNOWN" : null,
+                    clock.instant().truncatedTo(ChronoUnit.MICROS));
+        } catch (RuntimeException unresolved) {
+            mapper.updateAccountOutcome(payment.paymentId(), PaymentAccountStatus.UNKNOWN, null,
+                    "ACCOUNT_OUTCOME_UNKNOWN", clock.instant().truncatedTo(ChronoUnit.MICROS));
+        }
+    }
+
+    public PaymentIntent get(UUID paymentId) {
+        PaymentIntent value = mapper.findById(paymentId);
+        if (value == null) throw new BizException("NOT_FOUND", "Payment intent was not found");
+        return value;
+    }
+
+    public PaymentIntent getByOperationId(String operationId) {
+        PaymentIntent value = mapper.findByOperationId(operationId);
+        if (value == null) throw new BizException("NOT_FOUND", "Payment intent was not found");
+        return value;
+    }
+
+    private static String digest(PaymentIntentDTO request) {
+        String value = request.operationId() + "|" + request.accountId() + "|" + request.amount() + "|"
+                + request.currency() + "|" + request.channelId() + "|" + request.merchantOrderNo() + "|" + request.expiresAt();
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is unavailable", impossible);
+        }
+    }
+}

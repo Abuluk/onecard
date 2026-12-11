@@ -24,6 +24,7 @@ import com.onecard.account.api.dto.ReservationDecision;
 import com.onecard.account.api.dto.ReservationStatus;
 import com.onecard.account.api.dto.ReservationVO;
 import com.onecard.account.api.dto.ReverseFundsDTO;
+import com.onecard.account.api.dto.ReverseCreditFundsDTO;
 import com.onecard.account.api.dto.SettleReservationDTO;
 import com.onecard.account.mapper.AccountQueryMapper;
 import com.onecard.account.mapper.AccountLedgerMapper;
@@ -295,6 +296,38 @@ public class AccountDomainService {
                     audit(request.operationId(), actor, "FUNDS_REVERSED", "ACCOUNT", request.accountId(),
                             request.reason(), "SUCCESS");
                     enqueue(request.operationId(), "FUNDS_REVERSED", "ACCOUNT", request.accountId().toString(), result);
+                    return result;
+                });
+    }
+
+    public AccountOperationVO reverseCredit(ReverseCreditFundsDTO request, String actor) {
+        BigDecimal amount = AccountMoney.parsePositive(request.amount());
+        return postFunds(request.operationId(), "CREDIT_REVERSAL", request, request.accountId(), amount,
+                request.sourceType(), request.sourceRef(), request.originalOperationId(), actor, () -> {
+                    AccountStatus status = lockAccount(request.accountId());
+                    requireAllowed(status == AccountStatus.ACTIVE, "Account must be active for a credit reversal");
+                    AccountOperationVO original = dataMapper.findOperation(request.originalOperationId(), false, true);
+                    if (original == null) throw notFound("Original credit operation was not found");
+                    requireAllowed(original.operationType() == AccountOperationType.CREDIT
+                                    && original.status() == OperationStatus.POSTED
+                                    && original.accountId().equals(request.accountId()),
+                            "Only a posted credit for this account can be reversed");
+                    BigDecimal reversed = dataMapper.reversedAmount(request.originalOperationId());
+                    requireAllowed(reversed.add(amount).compareTo(new BigDecimal(original.amount())) <= 0,
+                            "Cumulative credit reversals exceed the original credit");
+                    AccountDataMapper.LockedBalance balance = lockBalance(request.accountId());
+                    requireAllowed(balance.available().compareTo(amount) >= 0,
+                            "Account has insufficient available balance for the credit reversal");
+                    UUID journalId = UUID.randomUUID();
+                    dataMapper.debitBalance(request.accountId(), amount);
+                    AccountOperationVO result = operationResult(request.operationId(), request.accountId(),
+                            AccountOperationType.CREDIT_REVERSAL, amount, journalId);
+                    postJournal(journalId, request.operationId(), request.accountId(), "CREDIT_REVERSAL",
+                            request.originalOperationId(), amount,
+                            customerLedger(request.accountId(), "CUSTOMER_AVAILABLE"), TOP_UP_CLEARING);
+                    audit(request.operationId(), actor, "FUNDS_CREDIT_REVERSED", "ACCOUNT", request.accountId(),
+                            request.reason(), "SUCCESS");
+                    enqueue(request.operationId(), "FUNDS_CREDIT_REVERSED", "ACCOUNT", request.accountId().toString(), result);
                     return result;
                 });
     }

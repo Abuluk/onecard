@@ -16,6 +16,7 @@ import com.onecard.account.api.dto.RegisterCardDTO;
 import com.onecard.account.api.dto.ReleaseReservationDTO;
 import com.onecard.account.api.dto.ReservationVO;
 import com.onecard.account.api.dto.ReverseFundsDTO;
+import com.onecard.account.api.dto.ReverseCreditFundsDTO;
 import com.onecard.account.api.dto.SettleReservationDTO;
 
 import com.onecard.common.result.Result;
@@ -81,6 +82,9 @@ public interface AccountServiceClient {
 
     @PostMapping("/funds/reversals")
     Result<AccountOperationVO> reverse(@Valid @RequestBody ReverseFundsDTO request);
+
+    @PostMapping("/funds/credit-reversals")
+    Result<AccountOperationVO> reverseCredit(@Valid @RequestBody ReverseCreditFundsDTO request);
 
     @GetMapping("/operations/{operationId}")
     Result<AccountOperationVO> getOperation(@PathVariable String operationId);

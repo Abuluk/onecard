@@ -1,0 +1,88 @@
+package com.onecard.payment.mapper;
+
+import com.onecard.payment.api.dto.PaymentAccountStatus;
+import com.onecard.payment.api.dto.PaymentCreditCurrency;
+import com.onecard.payment.api.dto.PaymentRefundDTO;
+import com.onecard.payment.api.dto.PaymentRefundStatus;
+import com.onecard.payment.entity.PaymentRefund;
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+@Repository
+public class PaymentRefundMapper {
+    private static final String COLUMNS = "refund_id, payment_id, refund_request_no, amount, currency, refund_status, "
+            + "account_status, channel_refund_no, failure_code, reason, create_time, update_time";
+    private final JdbcTemplate jdbc;
+
+    public PaymentRefundMapper(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public void insert(PaymentRefundDTO request, Instant now) {
+        jdbc.update("INSERT INTO payment_refund (refund_id, payment_id, refund_request_no, amount, currency, "
+                        + "refund_status, account_status, reason, create_time, update_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                request.refundId().toString(), request.paymentId().toString(), request.refundRequestNo(),
+                new BigDecimal(request.amount()), request.currency().name(), PaymentRefundStatus.REFUND_REQUESTED.name(),
+                PaymentAccountStatus.NOT_SUBMITTED.name(), request.reason(), Timestamp.from(now), Timestamp.from(now));
+    }
+
+    public PaymentRefund find(UUID refundId) {
+        List<PaymentRefund> rows = jdbc.query("SELECT " + COLUMNS + " FROM payment_refund WHERE refund_id = ?",
+                PaymentRefundMapper::map, refundId.toString());
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    public PaymentRefund findByRequest(UUID paymentId, String refundRequestNo) {
+        List<PaymentRefund> rows = jdbc.query("SELECT " + COLUMNS + " FROM payment_refund "
+                        + "WHERE payment_id = ? AND refund_request_no = ?", PaymentRefundMapper::map,
+                paymentId.toString(), refundRequestNo);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    public BigDecimal totalRequested(UUID paymentId) {
+        return jdbc.queryForObject("SELECT COALESCE(SUM(amount), 0) FROM payment_refund "
+                + "WHERE payment_id = ? AND refund_status <> 'REFUND_FAILED'", BigDecimal.class, paymentId.toString());
+    }
+
+    public List<PaymentRefund> nextForProvider(Instant staleSubmissionBefore, int limit) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM payment_refund "
+                        + "WHERE refund_status IN ('REFUND_REQUESTED', 'REFUND_PENDING', 'REFUND_SUCCEEDED', 'REFUND_UNKNOWN') "
+                        + "OR (refund_status = 'REFUND_SUBMITTED' AND update_time <= ?) "
+                        + "ORDER BY update_time ASC, refund_id ASC LIMIT ?", PaymentRefundMapper::map,
+                Timestamp.from(staleSubmissionBefore), limit);
+    }
+
+    public boolean claimProviderAttempt(UUID refundId, PaymentRefundStatus expected, Instant staleSubmissionBefore,
+            Instant now) {
+        if (expected == PaymentRefundStatus.REFUND_SUBMITTED) {
+            return jdbc.update("UPDATE payment_refund SET update_time = ? WHERE refund_id = ? "
+                            + "AND refund_status = 'REFUND_SUBMITTED' AND update_time <= ?",
+                    Timestamp.from(now), refundId.toString(), Timestamp.from(staleSubmissionBefore)) == 1;
+        }
+        return jdbc.update("UPDATE payment_refund SET refund_status = 'REFUND_SUBMITTED', update_time = ? "
+                        + "WHERE refund_id = ? AND refund_status = ?", Timestamp.from(now), refundId.toString(),
+                expected.name()) == 1;
+    }
+
+    public boolean updateOutcome(UUID refundId, PaymentRefundStatus status, PaymentAccountStatus accountStatus,
+            String channelRefundNo, String failureCode, Instant now) {
+        return jdbc.update("UPDATE payment_refund SET refund_status = ?, account_status = ?, channel_refund_no = COALESCE(?, channel_refund_no), "
+                        + "failure_code = ?, update_time = ? WHERE refund_id = ?", status.name(), accountStatus.name(),
+                channelRefundNo, failureCode, Timestamp.from(now), refundId.toString()) == 1;
+    }
+
+    private static PaymentRefund map(java.sql.ResultSet rs, int rowNumber) throws java.sql.SQLException {
+        return new PaymentRefund(UUID.fromString(rs.getString("refund_id")), UUID.fromString(rs.getString("payment_id")),
+                rs.getString("refund_request_no"), rs.getBigDecimal("amount"),
+                PaymentCreditCurrency.valueOf(rs.getString("currency")),
+                PaymentRefundStatus.valueOf(rs.getString("refund_status")),
+                PaymentAccountStatus.valueOf(rs.getString("account_status")), rs.getString("channel_refund_no"),
+                rs.getString("failure_code"), rs.getString("reason"), rs.getTimestamp("create_time").toInstant(),
+                rs.getTimestamp("update_time").toInstant());
+    }
+}

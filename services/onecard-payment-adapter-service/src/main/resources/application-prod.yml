@@ -22,6 +22,7 @@ spring:
             scope:
               - onecard.account.balance.read
               - onecard.account.funds.credit
+              - onecard.account.funds.reverse
           onecard-transaction-service:
             provider: service-identity
             client-id: ${SERVICE_TRANSACTION_CLIENT_ID}
@@ -29,6 +30,13 @@ spring:
             authorization-grant-type: client_credentials
             scope:
               - onecard.transaction.credit
+          onecard-clearing-service:
+            provider: service-identity
+            client-id: ${SERVICE_CLEARING_CLIENT_ID}
+            client-secret: ${SERVICE_CLEARING_CLIENT_SECRET}
+            authorization-grant-type: client_credentials
+            scope:
+              - onecard.clearing.reconciliation.import
         provider:
           service-identity:
             token-uri: ${SERVICE_OIDC_TOKEN_URI}

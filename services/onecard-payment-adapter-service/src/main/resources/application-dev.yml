@@ -41,6 +41,7 @@ spring:
             scope:
               - onecard.account.balance.read
               - onecard.account.funds.credit
+              - onecard.account.funds.reverse
           onecard-transaction-service:
             provider: service-identity
             client-id: ${SERVICE_TRANSACTION_CLIENT_ID:onecard-payment-adapter-to-transaction}
@@ -48,6 +49,13 @@ spring:
             authorization-grant-type: client_credentials
             scope:
               - onecard.transaction.credit
+          onecard-clearing-service:
+            provider: service-identity
+            client-id: ${SERVICE_CLEARING_CLIENT_ID:onecard-payment-adapter-to-clearing}
+            client-secret: ${SERVICE_CLEARING_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
+            scope:
+              - onecard.clearing.reconciliation.import
         provider:
           service-identity:
             token-uri: ${SERVICE_OIDC_TOKEN_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/token}

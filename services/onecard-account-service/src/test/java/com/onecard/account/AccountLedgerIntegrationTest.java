@@ -22,6 +22,7 @@ import com.onecard.account.api.dto.ReleaseReservationDTO;
 import com.onecard.account.api.dto.ReservationDecision;
 import com.onecard.account.api.dto.ReservationStatus;
 import com.onecard.account.api.dto.ReverseFundsDTO;
+import com.onecard.account.api.dto.ReverseCreditFundsDTO;
 import com.onecard.account.api.dto.SettleReservationDTO;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.BeforeEach;
@@ -1142,6 +1143,48 @@ class AccountLedgerIntegrationTest {
     }
 
     @Test
+    void reversesPostedTopUpCreditsIdempotentlyWithoutExceedingOriginalAmount() {
+        var account = createAccount();
+        AccountOperationVO original = accountService.credit(new CreditFundsDTO("credit-reversal-original",
+                account.accountId(), "10.00", CurrencyCode.CNY, "PAYMENT", "channel-payment-1"), "payment-adapter");
+        ReverseCreditFundsDTO firstRequest = reverseCredit("credit-reversal-1", account.accountId(),
+                original.operationId(), "3.00", "channel-refund-1");
+
+        AccountOperationVO first = accountService.reverseCredit(firstRequest, "payment-adapter");
+        AccountOperationVO retry = accountService.reverseCredit(firstRequest, "payment-adapter");
+
+        assertThat(first.operationType()).isEqualTo(com.onecard.account.api.dto.AccountOperationType.CREDIT_REVERSAL);
+        assertThat(retry.journalId()).isEqualTo(first.journalId());
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("7.00");
+        assertThatThrownBy(() -> accountService.reverseCredit(reverseCredit("credit-reversal-overrun",
+                account.accountId(), original.operationId(), "7.01", "channel-refund-2"), "payment-adapter"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(jdbc.queryForObject("SELECT SUM(l.debit_amount) - SUM(l.credit_amount) "
+                        + "FROM account_journal_line l JOIN account_journal j ON j.journal_id = l.journal_id "
+                        + "WHERE j.operation_id = ?", BigDecimal.class, first.operationId()))
+                .isEqualByComparingTo("0.00");
+        assertThat(reconciliationService.reconcile().accountMismatches()).isEmpty();
+        assertThat(reconciliationService.reconcile().unbalancedJournalIds()).isEmpty();
+    }
+
+    @Test
+    void refusesCreditReversalWhenFundsAreNoLongerAvailable() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        AccountOperationVO original = accountService.credit(new CreditFundsDTO("credit-reversal-spent-original",
+                account.accountId(), "10.00", CurrencyCode.CNY, "PAYMENT", "channel-payment-2"), "payment-adapter");
+        accountService.debit(new DebitFundsDTO("credit-reversal-spend", account.accountId(), card.cardId(), "8.00",
+                CurrencyCode.CNY, "SALE", "sale-credit-reversal"), "transaction");
+
+        assertThatThrownBy(() -> accountService.reverseCredit(reverseCredit("credit-reversal-insufficient",
+                account.accountId(), original.operationId(), "3.00", "channel-refund-3"), "payment-adapter"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("2.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id = ?",
+                Integer.class, "credit-reversal-insufficient")).isZero();
+    }
+
+    @Test
     void approvedOfflineReviewPostsExactlyOnceAndPreservesOtherHolds() {
         var account = createAccount();
         var card = registerAndBind(account.accountId());
@@ -1662,5 +1705,11 @@ class AccountLedgerIntegrationTest {
             String amount, String sourceRef) {
         return new ReverseFundsDTO(operationId, accountId, originalOperationId, amount, CurrencyCode.CNY,
                 "REFUND", sourceRef, "Customer refund");
+    }
+
+    private static ReverseCreditFundsDTO reverseCredit(String operationId, UUID accountId, String originalOperationId,
+            String amount, String sourceRef) {
+        return new ReverseCreditFundsDTO(operationId, accountId, originalOperationId, amount, CurrencyCode.CNY,
+                "PAYMENT_REFUND", sourceRef, "Confirmed channel refund");
     }
 }

@@ -8,6 +8,7 @@
     <dependencies>
         <dependency><groupId>com.onecard</groupId><artifactId>onecard-common</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.onecard</groupId><artifactId>onecard-payment-adapter-api</artifactId><version>${project.version}</version></dependency>
+        <dependency><groupId>com.onecard</groupId><artifactId>onecard-clearing-api</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.onecard</groupId><artifactId>onecard-account-api</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>com.onecard</groupId><artifactId>onecard-transaction-api</artifactId><version>${project.version}</version></dependency>
         <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>

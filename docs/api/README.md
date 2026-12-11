@@ -2,6 +2,8 @@
 
 OpenAPI 3.x YAML under `docs/api/openapi/<service>.yaml` is the canonical HTTP
 contract. Keep it in the same change as the service DTOs and implementation.
+The clearing contract includes controlled reconciliation file-reference
+registration. Payment-provider protocol fields remain inside payment-adapter.
 Internal account endpoints are intended for service-to-service calls, not as
 front-end contracts. The compose gateway route matches `/api/account/**`,
 including internal paths; gateway security denies business requests by default,

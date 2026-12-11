@@ -22,3 +22,60 @@ management:
   endpoint:
     health:
       show-details: never
+onecard:
+  payment:
+    channels:
+      ALIPAY_DEV:
+        provider: ALIPAY
+        product: ALIPAY_PRODUCT_PENDING
+        environment: SANDBOX
+        endpoint-ref: ""
+        merchant-ref: ""
+        signing-key-ref: ""
+        platform-certificate-ref: ""
+        callback-path: /api/payment-adapter/channel/v1/ALIPAY_DEV/callbacks
+        query-policy: ""
+        refund-policy: ""
+        settlement-rule-version: ""
+        approved-test-amount: "0.01"
+        callback-secret-ref: ""
+        signature-mode: PROVIDER
+        enabled: false
+      WECHATPAY_DEV:
+        provider: WECHAT_PAY
+        product: WECHAT_PRODUCT_PENDING
+        environment: TEST
+        endpoint-ref: ""
+        merchant-ref: ""
+        signing-key-ref: ""
+        platform-certificate-ref: ""
+        callback-path: /api/payment-adapter/channel/v1/WECHATPAY_DEV/callbacks
+        query-policy: ""
+        refund-policy: ""
+        settlement-rule-version: ""
+        approved-test-amount: "0.01"
+        callback-secret-ref: ""
+        signature-mode: PROVIDER
+        enabled: false
+      UNIONPAY_DEV:
+        provider: UNIONPAY
+        product: UNIONPAY_PRODUCT_PENDING
+        environment: TEST
+        endpoint-ref: ""
+        merchant-ref: ""
+        signing-key-ref: ""
+        platform-certificate-ref: ""
+        callback-path: /api/payment-adapter/channel/v1/UNIONPAY_DEV/callbacks
+        query-policy: ""
+        refund-policy: ""
+        settlement-rule-version: ""
+        approved-test-amount: "0.01"
+        callback-secret-ref: ""
+        signature-mode: PROVIDER
+        enabled: false
+    callback:
+      enabled: false
+      max-body-bytes: 65536
+      timestamp-skew-seconds: 300
+      test-only-hmac-enabled: false
+      hmac-secrets: {}

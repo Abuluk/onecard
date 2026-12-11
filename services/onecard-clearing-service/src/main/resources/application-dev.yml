@@ -1,3 +1,32 @@
 spring:
+  datasource:
+    url: ${CLEARING_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_clearing}
+    username: ${CLEARING_DB_USERNAME:onecard_clearing_app@onecard}
+    password: ${CLEARING_DB_PASSWORD:}
+    hikari:
+      initialization-fail-timeout: -1
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${SERVICE_OIDC_JWKS_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
+  flyway:
+    enabled: ${CLEARING_DB_ENABLED:false}
+    url: ${CLEARING_DB_MIGRATION_URL:${CLEARING_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_clearing}}
+    user: ${CLEARING_DB_MIGRATION_USERNAME:onecard_clearing_migrator@onecard}
+    password: ${CLEARING_DB_MIGRATION_PASSWORD:}
+    schemas: ${CLEARING_DB_SCHEMA:onecard_clearing}
+    default-schema: ${CLEARING_DB_SCHEMA:onecard_clearing}
+    locations: classpath:db/migration
+    create-schemas: false
+    baseline-on-migrate: false
+    clean-disabled: true
+    out-of-order: false
+    validate-on-migrate: true
   config:
     import: optional:nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
+onecard:
+  clearing:
+    api:
+      enabled: ${CLEARING_API_ENABLED:false}
+      allowed-clients: ${CLEARING_API_ALLOWED_CLIENTS:onecard-payment-adapter-service}

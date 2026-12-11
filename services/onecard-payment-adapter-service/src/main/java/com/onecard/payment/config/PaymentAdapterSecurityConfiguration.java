@@ -54,6 +54,15 @@ public class PaymentAdapterSecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/payment-adapter/internal/v1/credits/*")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), clients)))
+                        .requestMatchers(HttpMethod.POST, "/api/payment-adapter/internal/v1/payments",
+                                "/api/payment-adapter/internal/v1/payments/*/refunds",
+                                "/api/payment-adapter/internal/v1/reconciliation/imports")
+                        .access((authentication, context) -> new AuthorizationDecision(allowed(authentication.get(),
+                                clients, "onecard.payment.intent.manage")))
+                        .requestMatchers(HttpMethod.GET, "/api/payment-adapter/internal/v1/payments/*",
+                                "/api/payment-adapter/internal/v1/refunds/*")
+                        .access((authentication, context) -> new AuthorizationDecision(allowed(authentication.get(),
+                                clients, "onecard.payment.intent.manage")))
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(entry).accessDeniedHandler(denied))
                 .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(entry).accessDeniedHandler(denied)
@@ -62,9 +71,14 @@ public class PaymentAdapterSecurityConfiguration {
     }
 
     private static boolean allowed(org.springframework.security.core.Authentication authentication, List<String> clients) {
+        return allowed(authentication, clients, "onecard.payment.credit.confirm");
+    }
+
+    private static boolean allowed(org.springframework.security.core.Authentication authentication, List<String> clients,
+            String requiredScope) {
         if (!(authentication instanceof JwtAuthenticationToken token)) return false;
         String client = token.getToken().getClaimAsString("azp");
         return client != null && !client.isBlank() && clients.contains(client) && token.getAuthorities().stream()
-                .anyMatch(authority -> "SCOPE_onecard.payment.credit.confirm".equals(authority.getAuthority()));
+                .anyMatch(authority -> ("SCOPE_" + requiredScope).equals(authority.getAuthority()));
     }
 }

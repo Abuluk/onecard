@@ -21,3 +21,4 @@ file and include context, decision, and consequences.
 - [ADR-0014: Payment adapter account credit orchestration](0014-payment-adapter-account-credit-orchestration.md)
 - [ADR-0015: Device protocol, identity, and registration boundary](0015-device-protocol-and-identity.md)
 - [ADR-0017: Phase 7 personnel access and snapshot protocol](0017-phase7-personnel-access-snapshot-protocol.md)
+- [ADR-0018: Phase 8 real payment channel adapters](0018-phase8-real-payment-channel-adapters.md)

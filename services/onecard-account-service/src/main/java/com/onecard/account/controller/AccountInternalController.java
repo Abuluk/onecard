@@ -17,6 +17,7 @@ import com.onecard.account.api.dto.RegisterCardDTO;
 import com.onecard.account.api.dto.ReleaseReservationDTO;
 import com.onecard.account.api.dto.ReservationVO;
 import com.onecard.account.api.dto.ReverseFundsDTO;
+import com.onecard.account.api.dto.ReverseCreditFundsDTO;
 import com.onecard.account.api.dto.SettleReservationDTO;
 import com.onecard.common.result.Result;
 import jakarta.validation.Valid;
@@ -129,6 +130,11 @@ public class AccountInternalController {
     @PostMapping("/funds/reversals")
     public Result<AccountOperationVO> reverse(@Valid @RequestBody ReverseFundsDTO request) {
         return Result.success(accountService.reverse(request, caller()));
+    }
+
+    @PostMapping("/funds/credit-reversals")
+    public Result<AccountOperationVO> reverseCredit(@Valid @RequestBody ReverseCreditFundsDTO request) {
+        return Result.success(accountService.reverseCredit(request, caller()));
     }
 
     @GetMapping("/operations/{operationId}")

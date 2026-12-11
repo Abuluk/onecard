@@ -998,6 +998,53 @@ paths:
           meaning: The original operation cannot be reversed by this amount or status.
           trigger: The original operation is not a posted debit or cumulative reversals would exceed its amount.
           retryable: false
+  /api/account/internal/v1/funds/credit-reversals:
+    post:
+      operationId: reversePostedCredit
+      summary: Reverse a posted top-up credit
+      description: Debits available stored value and appends a balanced journal against the original posted CREDIT. The account must be active and have enough available funds. Partial reversals are allowed while their cumulative amount does not exceed the original credit. This operation is distinct from reversing a purchase debit.
+      tags: [Funds]
+      security:
+        - accountServiceOAuth:
+            - onecard.account.funds.reverse
+      requestBody:
+        $ref: '#/components/requestBodies/ReverseCreditFundsDTO'
+      responses:
+        '200':
+          description: The durable credit reversal operation result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountOperationResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  operationId: op_01J8Z7Y9TOPUPREFUND
+                  accountId: 550e8400-e29b-41d4-a716-446655440000
+                  operationType: CREDIT_REVERSAL
+                  status: POSTED
+                  amount: '1.00'
+                  currency: CNY
+                  journalId: 3d37528b-0bb0-4c89-a45a-df2b0bb10c3d
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '500': {$ref: '#/components/responses/InternalError'}
+      x-onecard-pagination:
+        applicable: false
+        description: One credit reversal result is returned per request.
+      x-onecard-idempotency:
+        mode: required
+        description: Reuse operationId and all request fields on retry. The originalOperationId binds the reversal to one posted top-up credit.
+      x-onecard-error-codes:
+        - {code: AUTHENTICATION_REQUIRED, httpStatus: 401, meaning: A valid service access token is required., trigger: The request has no valid token for the account service audience., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: The amount or reason is invalid., trigger: The amount is not positive CNY with two decimal places or the reason is blank., retryable: false}
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: The caller is not authorized to reverse a posted credit., trigger: The token lacks funds.reverse or its azp is not an approved caller., retryable: false}
+        - {code: NOT_FOUND, httpStatus: 404, meaning: The account or original credit does not exist., trigger: Either referenced identifier has no matching record., retryable: false}
+        - {code: CONFLICT, httpStatus: 409, meaning: The reversal cannot be posted for the supplied state or amount., trigger: The original is not a posted credit, the account is inactive, available value is insufficient, or cumulative reversals exceed the original credit., retryable: false}
   /api/account/internal/v1/operations/{operationId}:
     get:
       operationId: getAccountOperation
@@ -1588,6 +1635,22 @@ components:
             sourceType: REFUND
             sourceRef: refund-3354
             reason: Partial purchase refund
+    ReverseCreditFundsDTO:
+      required: true
+      description: Idempotent partial or full reversal instruction for a posted stored-value top-up credit.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ReverseCreditFundsDTO'
+          example:
+            operationId: op_01J8Z7Y9TOPUPREFUND
+            accountId: 550e8400-e29b-41d4-a716-446655440000
+            originalOperationId: op_01J8Z7Y9CREDIT
+            amount: '1.00'
+            currency: CNY
+            sourceType: PAYMENT_REFUND
+            sourceRef: channel-refund-3354
+            reason: Confirmed provider top-up refund
     CreateReservationDTO:
       required: true
       description: Reserve available CNY against one active card and device; expiry does not release funds automatically.
@@ -1888,7 +1951,7 @@ components:
           description: Account affected by the posted operation.
         operationType:
           type: string
-          enum: [CREDIT, DEBIT, REVERSAL, RESERVATION, RESERVATION_SETTLEMENT, RESERVATION_RELEASE]
+          enum: [CREDIT, CREDIT_REVERSAL, DEBIT, REVERSAL, RESERVATION, RESERVATION_SETTLEMENT, RESERVATION_RELEASE]
           description: Durable account operation category.
         status:
           type: string
@@ -2317,3 +2380,45 @@ components:
           minLength: 1
           maxLength: 256
           description: Business reason for the reversal; do not include personal data.
+    ReverseCreditFundsDTO:
+      type: object
+      description: Caller-generated idempotent partial or full reversal instruction for a posted top-up CREDIT.
+      required: [operationId, accountId, originalOperationId, amount, currency, sourceType, sourceRef, reason]
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: New stable identifier generated before the first credit reversal attempt and reused on retries.
+        accountId:
+          type: string
+          format: uuid
+          description: Internal UUID of the account that received the original top-up credit.
+        originalOperationId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Identifier of the already posted CREDIT operation being reversed.
+        amount:
+          type: string
+          pattern: '^(?!0+\.00$)\d{1,17}\.\d{2}$'
+          description: Positive CNY amount with exactly two decimal places. Cumulative credit reversals cannot exceed the original credit, and available balance must cover this amount.
+        currency:
+          type: string
+          enum: [CNY]
+          description: ISO 4217 currency code. Only CNY is accepted.
+        sourceType:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Stable business source category for the confirmed channel refund.
+        sourceRef:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable provider refund reference used for account idempotency and reconciliation.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Audit reason for the top-up credit reversal without personal data.

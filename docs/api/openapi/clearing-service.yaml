@@ -1,0 +1,178 @@
+openapi: 3.1.0
+info:
+  title: OneCard Clearing Service
+  version: 1.0.0
+  description: Private idempotent registration of controlled reconciliation file references.
+servers:
+  - url: /
+    description: Private service address resolved from deployment configuration.
+tags:
+  - name: Reconciliation Imports
+    description: Registers controlled references to channel reconciliation files.
+paths:
+  /api/clearing/internal/v1/reconciliation/imports:
+    post:
+      operationId: registerReconciliationImport
+      summary: Register a channel reconciliation file reference
+      description: Enabled only by onecard.clearing.api.enabled and an explicit allowed-client list. Requires onecard-clearing-service audience, onecard.clearing.reconciliation.import scope and an approved azp. The service stores a controlled object reference and digest only. File parsing, matching, settlement and account posting are separate operations.
+      tags: [Reconciliation Imports]
+      security:
+        - clearingOAuth:
+            - onecard.clearing.reconciliation.import
+      requestBody:
+        required: true
+        description: Controlled non-public object reference and immutable file digest.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReconciliationImportDTO'
+            example:
+              channelId: ALIPAY_DEV
+              batchId: batch-20261211-01
+              objectRef: vault://clearing/alipay/batch-20261211-01
+              objectSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+              rowCount: 120
+      responses:
+        '200':
+          description: The durable registration result was returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationImportResultVO'
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  importId: 550e8400-e29b-41d4-a716-446655440001
+                  channelId: ALIPAY_DEV
+                  batchId: batch-20261211-01
+                  objectRef: vault://clearing/alipay/batch-20261211-01
+                  objectSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                  rowCount: 120
+                  status: REGISTERED
+                  createdAt: '2026-12-11T03:00:00Z'
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination:
+        applicable: false
+        description: One reconciliation file reference is registered per request.
+      x-onecard-idempotency:
+        mode: required
+        description: channelId and batchId identify the registration. Reuse of the same identity with different object reference, digest or row count conflicts.
+      x-onecard-error-codes:
+        - {code: AUTHENTICATION_REQUIRED, httpStatus: 401, meaning: A valid service token is required., trigger: The token is absent, expired or has the wrong audience., retryable: false}
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: The caller cannot register reconciliation files., trigger: The scope or approved azp is missing., retryable: false}
+        - {code: VALIDATION_ERROR, httpStatus: 400, meaning: The file reference metadata is invalid., trigger: A required field, digest or row count is invalid., retryable: false}
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: The batch identity is bound to different file content., trigger: A batch id or digest is reused with conflicting metadata., retryable: false}
+components:
+  securitySchemes:
+    clearingOAuth:
+      type: oauth2
+      description: Service identity with an approved client identifier.
+      flows:
+        clientCredentials:
+          tokenUrl: https://identity.example.invalid/oauth/token
+          scopes:
+            onecard.clearing.reconciliation.import: Register a controlled channel reconciliation file reference.
+  responses:
+    Error:
+      description: Uniform Result error with null data.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResultVO'
+          example:
+            code: ACCESS_DENIED
+            message: Access is denied
+            data: null
+  schemas:
+    ReconciliationImportDTO:
+      type: object
+      description: Idempotent metadata for a controlled channel file object. The service does not receive file bytes in this request.
+      required: [channelId, batchId, objectRef, objectSha256, rowCount]
+      properties:
+        channelId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Stable platform channel profile identifier.
+        batchId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Stable provider reconciliation batch identifier.
+        objectRef:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Access-controlled object reference. Do not provide a public URL, credential or signed download token.
+        objectSha256:
+          type: string
+          pattern: '^[0-9a-fA-F]{64}$'
+          description: SHA-256 digest of the immutable reconciliation file in hexadecimal form.
+        rowCount:
+          type: integer
+          minimum: 0
+          description: Provider-declared row count retained for later parse verification.
+    ReconciliationImportResultVO:
+      type: object
+      description: Standard Result envelope containing the durable import registration.
+      required: [code, message, data]
+      properties:
+        code:
+          type: string
+          description: SUCCESS when the request is registered or an identical retry is recognized.
+        message:
+          type: string
+          description: Safe human-readable result summary.
+        data:
+          $ref: '#/components/schemas/ReconciliationImportVO'
+          description: Durable registered object reference and state.
+    ReconciliationImportVO:
+      type: object
+      description: Controlled reconciliation file registration record.
+      required: [importId, channelId, batchId, objectRef, objectSha256, rowCount, status, createdAt]
+      properties:
+        importId:
+          type: string
+          format: uuid
+          description: Stable identifier assigned to this import registration.
+        channelId:
+          type: string
+          description: Channel profile that produced the file.
+        batchId:
+          type: string
+          description: Provider reconciliation batch identifier.
+        objectRef:
+          type: string
+          description: Access-controlled file reference without embedded credentials.
+        objectSha256:
+          type: string
+          description: SHA-256 digest of the immutable file.
+        rowCount:
+          type: integer
+          description: Provider-declared row count.
+        status:
+          type: string
+          enum: [REGISTERED]
+          description: REGISTERED means metadata is stored. It does not mean the file has been parsed or reconciled.
+        createdAt:
+          type: string
+          format: date-time
+          description: UTC timestamp when this import identity was first registered.
+    ErrorResultVO:
+      type: object
+      description: Uniform safe error envelope.
+      properties:
+        code:
+          type: string
+          description: Stable error code.
+        message:
+          type: string
+          description: Safe error description.
+        data:
+          type: 'null'
+          description: No result on error.
