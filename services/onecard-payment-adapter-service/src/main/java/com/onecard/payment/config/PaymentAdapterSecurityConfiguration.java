@@ -55,6 +55,7 @@ public class PaymentAdapterSecurityConfiguration {
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), clients)))
                         .requestMatchers(HttpMethod.POST, "/api/payment-adapter/internal/v1/payments",
+                                "/api/payment-adapter/internal/v1/payments/*/close",
                                 "/api/payment-adapter/internal/v1/payments/*/refunds",
                                 "/api/payment-adapter/internal/v1/reconciliation/imports")
                         .access((authentication, context) -> new AuthorizationDecision(allowed(authentication.get(),

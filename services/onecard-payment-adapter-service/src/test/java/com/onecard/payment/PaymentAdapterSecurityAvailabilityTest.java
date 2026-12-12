@@ -8,6 +8,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {"onecard.payment.api.enabled=false",
@@ -25,6 +26,12 @@ class PaymentAdapterSecurityAvailabilityTest {
     @Test
     void deniesApplicationRequestsWhenTheInternalApiIsDisabled() throws Exception {
         mvc.perform(get("/api/payment-adapter/internal/v1/credits/credit-1"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void deniesCloseRequestsWhenTheInternalApiIsDisabled() throws Exception {
+        mvc.perform(post("/api/payment-adapter/internal/v1/payments/550e8400-e29b-41d4-a716-446655440010/close"))
                 .andExpect(status().isForbidden());
     }
 }

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +42,16 @@ if (!changes) {
 const tempDirectory = mkdtempSync(path.join(os.tmpdir(), "onecard-openapi-diff-"));
 let failed = false;
 try {
+  const baseContracts = git(["ls-tree", "-r", "--name-only", base, "--", contractDirectory])
+    .trim()
+    .split(/\r?\n/)
+    .filter((relativePath) => /\.ya?ml$/i.test(relativePath));
+  for (const relativePath of baseContracts) {
+    const baseFile = path.join(tempDirectory, relativePath);
+    mkdirSync(path.dirname(baseFile), { recursive: true });
+    writeFileSync(baseFile, git(["show", `${base}:${relativePath}`]), "utf8");
+  }
+
   for (const line of changes.split(/\r?\n/)) {
     const [status, relativePath] = line.split("\t");
     if (!relativePath || !/\.ya?ml$/i.test(relativePath)) continue;
@@ -52,9 +62,7 @@ try {
     }
     if (status !== "M") continue;
 
-    const baseContent = git(["show", `${base}:${relativePath}`]);
-    const baseFile = path.join(tempDirectory, path.basename(relativePath));
-    writeFileSync(baseFile, baseContent, "utf8");
+    const baseFile = path.join(tempDirectory, relativePath);
     const result = spawnSync(process.execPath, [
       redoclyEntry,
       "diff",

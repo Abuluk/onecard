@@ -50,6 +50,11 @@ public class PaymentIntentController {
         return Result.success(toResponse(payments.get(paymentId)));
     }
 
+    @PostMapping("/payments/{paymentId}/close")
+    public Result<PaymentIntentVO> close(@PathVariable UUID paymentId) {
+        return Result.success(toResponse(payments.close(paymentId)));
+    }
+
     @PostMapping("/payments/{paymentId}/refunds")
     public Result<PaymentRefundVO> refund(@PathVariable UUID paymentId, @Valid @RequestBody PaymentRefundDTO request) {
         if (!paymentId.equals(request.paymentId())) throw new BizException("REFUND_PAYMENT_MISMATCH", "Refund path and body payment identifiers differ");

@@ -131,6 +131,41 @@ public class PaymentIntentService {
         return mapper.findById(paymentId);
     }
 
+    public PaymentIntent close(UUID paymentId) {
+        PaymentIntent payment = get(paymentId);
+        if (payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.PENDING
+                && payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.UNKNOWN) {
+            throw new BizException("PAYMENT_NOT_CLOSABLE", "Only pending or unknown payments can be closed");
+        }
+        var profile = channels.requireEnabled(payment.channelId());
+        PaymentProviderAdapter adapter = channels.requireAdapter(profile);
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        UUID attemptId = attempts.begin(payment.paymentId(), "PAYMENT_CLOSE", payment.merchantOrderNo(), now);
+        PaymentProviderAdapter.ProviderPaymentResult result;
+        try {
+            result = java.util.Objects.requireNonNull(adapter.close(profile, payment),
+                    "Provider adapter must return a normalized close result");
+        } catch (RuntimeException uncertain) {
+            Instant completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+            mapper.updateChannelOutcome(payment.paymentId(), null,
+                    com.onecard.payment.api.dto.PaymentPlatformStatus.UNKNOWN,
+                    com.onecard.payment.api.dto.PaymentChannelStatus.UNKNOWN, "CHANNEL_CLOSE_OUTCOME_UNKNOWN", completedAt);
+            attempts.complete(attemptId, "UNKNOWN", null, null, "PROVIDER_CLOSE_OUTCOME_UNKNOWN", completedAt);
+            return mapper.findById(paymentId);
+        }
+        Instant completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        attempts.complete(attemptId, result.outcome().name(), result.providerCode(), result.responseDigest(), null,
+                completedAt);
+        if (result.outcome() == PaymentProviderOutcome.CLOSED || result.outcome() == PaymentProviderOutcome.UNKNOWN) {
+            mapper.updateChannelOutcome(payment.paymentId(), result.channelOrderNo(), result.platformStatus(),
+                    result.channelStatus(), result.providerCode(), completedAt);
+        }
+        if (result.outcome() == PaymentProviderOutcome.FAILED) {
+            throw new BizException("PAYMENT_CLOSE_REJECTED", "The provider did not close the payment");
+        }
+        return mapper.findById(paymentId);
+    }
+
     private void postAccountCredit(PaymentIntent payment) {
         try {
             com.onecard.payment.entity.PaymentCredit credit = credits.submit(new PaymentCreditConfirmationDTO(

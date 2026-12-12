@@ -5,16 +5,19 @@ import com.alipay.api.AlipayClient;
 import com.alipay.api.domain.AlipayTradePayModel;
 import com.alipay.api.domain.AlipayTradePrecreateModel;
 import com.alipay.api.domain.AlipayTradeQueryModel;
+import com.alipay.api.domain.AlipayTradeCloseModel;
 import com.alipay.api.domain.AlipayTradeRefundModel;
 import com.alipay.api.domain.AlipayTradeFastpayRefundQueryModel;
 import com.alipay.api.request.AlipayTradePayRequest;
 import com.alipay.api.request.AlipayTradePrecreateRequest;
 import com.alipay.api.request.AlipayTradeQueryRequest;
+import com.alipay.api.request.AlipayTradeCloseRequest;
 import com.alipay.api.request.AlipayTradeRefundRequest;
 import com.alipay.api.request.AlipayTradeFastpayRefundQueryRequest;
 import com.alipay.api.response.AlipayTradePayResponse;
 import com.alipay.api.response.AlipayTradePrecreateResponse;
 import com.alipay.api.response.AlipayTradeQueryResponse;
+import com.alipay.api.response.AlipayTradeCloseResponse;
 import com.alipay.api.response.AlipayTradeRefundResponse;
 import com.alipay.api.response.AlipayTradeFastpayRefundQueryResponse;
 import com.onecard.payment.api.dto.PaymentEnvironment;
@@ -77,9 +80,37 @@ public class AlipayChannelAdapter implements PaymentProviderAdapter {
             throw new IllegalStateException("Alipay trade query failed", failure);
         }
         if (response == null) throw new IllegalStateException("Alipay trade query returned no response");
-        PaymentProviderOutcome outcome = queryOutcome(response);
-        return result(response.getTradeNo(), providerCode(response.getSubCode(), response.getCode()), outcome,
+        boolean precreateWaitingForScan = PRECREATE_PRODUCT.equals(profile.product())
+                && endsWithCode(response.getSubCode(), "ACQ.TRADE_NOT_EXIST");
+        PaymentProviderOutcome outcome = precreateWaitingForScan ? PaymentProviderOutcome.PENDING
+                : queryOutcome(response);
+        String normalizedCode = precreateWaitingForScan ? "PRECREATE_WAITING_FOR_SCAN"
+                : providerCode(response.getSubCode(), response.getCode());
+        return result(response.getTradeNo(), normalizedCode, outcome,
                 response.getCode(), response.getTradeNo(), response.getTradeStatus());
+    }
+
+    @Override
+    public ProviderPaymentResult close(PaymentChannelProfile profile, PaymentIntent payment) {
+        AlipayTradeCloseModel model = new AlipayTradeCloseModel();
+        if (payment.channelOrderNo() == null || payment.channelOrderNo().isBlank()) {
+            model.setOutTradeNo(payment.merchantOrderNo());
+        } else {
+            model.setTradeNo(payment.channelOrderNo());
+        }
+        AlipayTradeCloseRequest request = new AlipayTradeCloseRequest();
+        request.setBizModel(model);
+        try {
+            AlipayTradeCloseResponse response = clients.forProfile(profile).execute(request);
+            if (response == null) throw new IllegalStateException("Alipay trade close returned no response");
+            PaymentProviderOutcome outcome = response.isSuccess() ? PaymentProviderOutcome.CLOSED
+                    : isUncertainCode(response.getCode(), response.getSubCode())
+                            ? PaymentProviderOutcome.UNKNOWN : PaymentProviderOutcome.FAILED;
+            return result(response.getTradeNo(), providerCode(response.getSubCode(), response.getCode()), outcome,
+                    response.getCode(), response.getTradeNo(), response.getOutTradeNo());
+        } catch (AlipayApiException failure) {
+            throw new IllegalStateException("Alipay trade close outcome is unknown", failure);
+        }
     }
 
     @Override

@@ -14,6 +14,8 @@ public interface PaymentProviderAdapter {
 
     ProviderPaymentResult query(PaymentChannelProfile profile, PaymentIntent payment);
 
+    ProviderPaymentResult close(PaymentChannelProfile profile, PaymentIntent payment);
+
     ProviderPaymentResult refund(PaymentChannelProfile profile, PaymentIntent payment, String refundRequestNo,
             java.math.BigDecimal amount);
 

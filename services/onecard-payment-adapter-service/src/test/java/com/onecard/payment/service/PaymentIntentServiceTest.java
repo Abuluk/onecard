@@ -158,6 +158,85 @@ class PaymentIntentServiceTest {
         verify(credits).submit(any());
     }
 
+    @Test
+    void closesPendingProviderPaymentAndRecordsTheCloseAttempt() {
+        PaymentIntentMapper mapper = mock(PaymentIntentMapper.class);
+        PaymentChannelRegistry channels = mock(PaymentChannelRegistry.class);
+        PaymentChannelAttemptMapper attempts = mock(PaymentChannelAttemptMapper.class);
+        PaymentProviderAdapter adapter = mock(PaymentProviderAdapter.class);
+        PaymentChannelProfile profile = barcodeProfile();
+        PaymentIntent payment = pendingIntent();
+        Instant now = Instant.parse("2026-12-11T00:00:00Z");
+        when(mapper.findById(payment.paymentId())).thenReturn(payment);
+        when(channels.requireEnabled(profile.channelId())).thenReturn(profile);
+        when(channels.requireAdapter(profile)).thenReturn(adapter);
+        UUID attemptId = UUID.randomUUID();
+        when(attempts.begin(eq(payment.paymentId()), eq("PAYMENT_CLOSE"), eq(payment.merchantOrderNo()), any()))
+                .thenReturn(attemptId);
+        when(adapter.close(profile, payment)).thenReturn(new PaymentProviderAdapter.ProviderPaymentResult(
+                null, "10000", PaymentProviderOutcome.CLOSED, "a".repeat(64)));
+        PaymentIntentService service = new PaymentIntentService(mapper, channels, attempts,
+                mock(PaymentCreditService.class), Clock.fixed(now, ZoneOffset.UTC));
+
+        service.close(payment.paymentId());
+
+        verify(adapter).close(profile, payment);
+        verify(attempts).complete(attemptId, "CLOSED", "10000", "a".repeat(64), null, now);
+        verify(mapper).updateChannelOutcome(payment.paymentId(), null, PaymentPlatformStatus.CLOSED,
+                PaymentChannelStatus.CLOSED, "10000", now);
+    }
+
+    @Test
+    void keepsPaymentPendingWhenProviderDefinitelyRejectsClose() {
+        PaymentIntentMapper mapper = mock(PaymentIntentMapper.class);
+        PaymentChannelRegistry channels = mock(PaymentChannelRegistry.class);
+        PaymentChannelAttemptMapper attempts = mock(PaymentChannelAttemptMapper.class);
+        PaymentProviderAdapter adapter = mock(PaymentProviderAdapter.class);
+        PaymentChannelProfile profile = barcodeProfile();
+        PaymentIntent payment = pendingIntent();
+        Instant now = Instant.parse("2026-12-11T00:00:00Z");
+        UUID attemptId = UUID.randomUUID();
+        when(mapper.findById(payment.paymentId())).thenReturn(payment);
+        when(channels.requireEnabled(profile.channelId())).thenReturn(profile);
+        when(channels.requireAdapter(profile)).thenReturn(adapter);
+        when(attempts.begin(eq(payment.paymentId()), eq("PAYMENT_CLOSE"), eq(payment.merchantOrderNo()), any()))
+                .thenReturn(attemptId);
+        when(adapter.close(profile, payment)).thenReturn(new PaymentProviderAdapter.ProviderPaymentResult(
+                null, "ACQ.INVALID_PARAMETER", PaymentProviderOutcome.FAILED, "b".repeat(64)));
+        PaymentIntentService service = new PaymentIntentService(mapper, channels, attempts,
+                mock(PaymentCreditService.class), Clock.fixed(now, ZoneOffset.UTC));
+
+        assertThatThrownBy(() -> service.close(payment.paymentId())).isInstanceOf(BizException.class)
+                .hasMessageContaining("provider did not close");
+
+        verify(attempts).complete(attemptId, "FAILED", "ACQ.INVALID_PARAMETER", "b".repeat(64), null, now);
+        verify(mapper, never()).updateChannelOutcome(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void rejectsCloseForAlreadySucceededPaymentWithoutCallingProvider() {
+        PaymentIntentMapper mapper = mock(PaymentIntentMapper.class);
+        PaymentChannelRegistry channels = mock(PaymentChannelRegistry.class);
+        PaymentProviderAdapter adapter = mock(PaymentProviderAdapter.class);
+        PaymentChannelProfile profile = barcodeProfile();
+        PaymentIntent payment = intent();
+        PaymentIntent succeeded = new PaymentIntent(payment.paymentId(), payment.operationId(), payment.accountId(),
+                payment.amount(), payment.currency(), payment.channelId(), payment.merchantOrderNo(),
+                "provider-trade-1", PaymentPlatformStatus.SUCCEEDED, PaymentChannelStatus.SUCCEEDED,
+                payment.accountStatus(), payment.refundStatus(), payment.clearingStatus(), payment.accountJournalId(),
+                payment.failureCode(), payment.requestDigest(), payment.expiresAt(), payment.createdAt(),
+                payment.updatedAt());
+        when(mapper.findById(payment.paymentId())).thenReturn(succeeded);
+        PaymentIntentService service = new PaymentIntentService(mapper, channels,
+                mock(PaymentChannelAttemptMapper.class), mock(PaymentCreditService.class),
+                Clock.fixed(Instant.parse("2026-12-11T00:00:00Z"), ZoneOffset.UTC));
+
+        assertThatThrownBy(() -> service.close(payment.paymentId())).isInstanceOf(BizException.class)
+                .hasMessageContaining("Only pending or unknown payments");
+        verify(channels, never()).requireAdapter(profile);
+        verify(adapter, never()).close(any(), any());
+    }
+
     private static PaymentIntentDTO request() {
         return new PaymentIntentDTO("operation-1", UUID.randomUUID(), "0.01", PaymentCreditCurrency.CNY,
                 "ALIPAY_DEV", "merchant-order-1", Instant.parse("2026-12-11T00:05:00Z"));
@@ -200,5 +279,13 @@ class PaymentIntentServiceTest {
                 PaymentChannelStatus.FAILED, PaymentAccountStatus.NOT_SUBMITTED, value.refundStatus(),
                 value.clearingStatus(), null, failureCode, value.requestDigest(), value.expiresAt(),
                 value.createdAt(), value.updatedAt());
+    }
+
+    private static PaymentIntent pendingIntent() {
+        PaymentIntent value = intent();
+        return new PaymentIntent(value.paymentId(), value.operationId(), value.accountId(), value.amount(),
+                value.currency(), value.channelId(), value.merchantOrderNo(), null, PaymentPlatformStatus.PENDING,
+                PaymentChannelStatus.ACCEPTED, value.accountStatus(), value.refundStatus(), value.clearingStatus(),
+                null, null, value.requestDigest(), value.expiresAt(), value.createdAt(), value.updatedAt());
     }
 }

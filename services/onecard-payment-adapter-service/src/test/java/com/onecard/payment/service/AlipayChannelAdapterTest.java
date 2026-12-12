@@ -4,16 +4,19 @@ import com.alipay.api.AlipayClient;
 import com.alipay.api.domain.AlipayTradePayModel;
 import com.alipay.api.domain.AlipayTradePrecreateModel;
 import com.alipay.api.domain.AlipayTradeQueryModel;
+import com.alipay.api.domain.AlipayTradeCloseModel;
 import com.alipay.api.domain.AlipayTradeRefundModel;
 import com.alipay.api.domain.AlipayTradeFastpayRefundQueryModel;
 import com.alipay.api.request.AlipayTradePayRequest;
 import com.alipay.api.request.AlipayTradePrecreateRequest;
 import com.alipay.api.request.AlipayTradeQueryRequest;
+import com.alipay.api.request.AlipayTradeCloseRequest;
 import com.alipay.api.request.AlipayTradeRefundRequest;
 import com.alipay.api.request.AlipayTradeFastpayRefundQueryRequest;
 import com.alipay.api.response.AlipayTradePayResponse;
 import com.alipay.api.response.AlipayTradePrecreateResponse;
 import com.alipay.api.response.AlipayTradeQueryResponse;
+import com.alipay.api.response.AlipayTradeCloseResponse;
 import com.alipay.api.response.AlipayTradeRefundResponse;
 import com.alipay.api.response.AlipayTradeFastpayRefundQueryResponse;
 import com.onecard.payment.api.dto.PaymentChannelStatus;
@@ -134,6 +137,68 @@ class AlipayChannelAdapterTest {
         PaymentProviderAdapter.ProviderPaymentResult result = adapter.query(barcodeProfile(), payment());
 
         assertThat(result.outcome()).isEqualTo(PaymentProviderOutcome.UNKNOWN);
+    }
+
+    @Test
+    void treatsAnUnscannedPrecreateOrderAsPendingWhenAlipayHasNotCreatedTheTradeYet() throws Exception {
+        AlipayClient client = mock(AlipayClient.class);
+        PaymentChannelProfile profile = precreateProfile();
+        when(clients.forProfile(profile)).thenReturn(client);
+        AlipayTradeQueryResponse response = new AlipayTradeQueryResponse();
+        response.setCode("40004");
+        response.setSubCode("aop.ACQ.TRADE_NOT_EXIST");
+        when(client.execute(any(AlipayTradeQueryRequest.class))).thenReturn(response);
+
+        PaymentProviderAdapter.ProviderPaymentResult result = adapter.query(profile, payment());
+
+        assertThat(result.outcome()).isEqualTo(PaymentProviderOutcome.PENDING);
+        assertThat(result.providerCode()).isEqualTo("PRECREATE_WAITING_FOR_SCAN");
+    }
+
+    @Test
+    void closesAnUnpaidTradeUsingItsProviderTradeNumber() throws Exception {
+        AlipayClient client = mock(AlipayClient.class);
+        when(clients.forProfile(barcodeProfile())).thenReturn(client);
+        AlipayTradeCloseResponse response = new AlipayTradeCloseResponse();
+        response.setCode("10000");
+        response.setTradeNo("alipay-trade-1");
+        when(client.execute(any(AlipayTradeCloseRequest.class))).thenReturn(response);
+
+        PaymentProviderAdapter.ProviderPaymentResult result = adapter.close(barcodeProfile(),
+                paymentWithChannelOrderNo("alipay-trade-1"));
+
+        ArgumentCaptor<AlipayTradeCloseRequest> requestCaptor = ArgumentCaptor.forClass(AlipayTradeCloseRequest.class);
+        verify(client).execute(requestCaptor.capture());
+        AlipayTradeCloseModel model = (AlipayTradeCloseModel) requestCaptor.getValue().getBizModel();
+        assertThat(model.getTradeNo()).isEqualTo("alipay-trade-1");
+        assertThat(model.getOutTradeNo()).isNull();
+        assertThat(result.outcome()).isEqualTo(PaymentProviderOutcome.CLOSED);
+    }
+
+    @Test
+    void treatsUncertainCloseResponsesAsUnknownForFollowUpQuery() throws Exception {
+        AlipayClient client = mock(AlipayClient.class);
+        when(clients.forProfile(barcodeProfile())).thenReturn(client);
+        AlipayTradeCloseResponse response = new AlipayTradeCloseResponse();
+        response.setCode("40004");
+        response.setSubCode("aop.ACQ.TRADE_STATUS_ERROR");
+        when(client.execute(any(AlipayTradeCloseRequest.class))).thenReturn(response);
+
+        assertThat(adapter.close(barcodeProfile(), payment()).outcome())
+                .isEqualTo(PaymentProviderOutcome.UNKNOWN);
+    }
+
+    @Test
+    void keepsDefiniteCloseRejectionsDistinctFromUnknownProviderResults() throws Exception {
+        AlipayClient client = mock(AlipayClient.class);
+        when(clients.forProfile(barcodeProfile())).thenReturn(client);
+        AlipayTradeCloseResponse response = new AlipayTradeCloseResponse();
+        response.setCode("40004");
+        response.setSubCode("ACQ.INVALID_PARAMETER");
+        when(client.execute(any(AlipayTradeCloseRequest.class))).thenReturn(response);
+
+        assertThat(adapter.close(barcodeProfile(), payment()).outcome())
+                .isEqualTo(PaymentProviderOutcome.FAILED);
     }
 
     @Test

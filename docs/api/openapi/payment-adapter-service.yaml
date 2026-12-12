@@ -144,6 +144,34 @@ paths:
         - {code: REFUND_REQUEST_NO_INVALID, httpStatus: 400, meaning: The Alipay refund request number exceeds the provider limit., trigger: An Alipay refundRequestNo contains more than 64 characters., retryable: false}
         - {code: REFUND_AMOUNT_EXCEEDED, httpStatus: 409, meaning: Cumulative refund amount exceeds the original payment., trigger: Previously requested refunds plus this amount exceed the posted credit., retryable: false}
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Refund identity is bound to different content., trigger: The same refund identity is reused with a changed amount or payment., retryable: false}
+  /api/payment-adapter/internal/v1/payments/{paymentId}/close:
+    post:
+      operationId: closePaymentIntent
+      summary: Close an unpaid provider payment
+      description: Requires onecard.payment.intent.manage scope and an approved azp. Only PENDING or UNKNOWN payment intents may be closed. A provider result that is uncertain remains UNKNOWN and is resolved with the normal query recovery path. A payment confirmed as successful cannot be closed.
+      tags: [Payments]
+      security: [{paymentAdapterOAuth: [onecard.payment.intent.manage]}]
+      parameters:
+        - {name: paymentId, in: path, required: true, description: Platform payment identifier to close., schema: {type: string, format: uuid}, example: 550e8400-e29b-41d4-a716-446655440010}
+      requestBody:
+        required: false
+        description: No fields are required. An empty JSON object may be sent by clients that require a body for POST requests.
+        content:
+          application/json:
+            schema: {type: object, maxProperties: 0, additionalProperties: false, description: Empty close command.}
+            example: {}
+      responses:
+        '200': {$ref: '#/components/responses/PaymentIntentResult'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: One close request for one payment intent.}
+      x-onecard-idempotency: {mode: required, description: The provider close operation uses the original merchant order number and does not create a new payment identity.}
+      x-onecard-error-codes:
+        - {code: PAYMENT_NOT_CLOSABLE, httpStatus: 409, meaning: The payment is not pending or unknown., trigger: A successful, failed, closed or not-yet-submitted payment was selected., retryable: false}
+        - {code: PAYMENT_CLOSE_REJECTED, httpStatus: 409, meaning: The provider did not close the payment., trigger: The provider returned a definite close rejection., retryable: false}
   /api/payment-adapter/internal/v1/refunds/{refundId}:
     get:
       operationId: getPaymentRefund
