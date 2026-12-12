@@ -20,9 +20,30 @@ spring:
     validate-on-migrate: true
   security:
     oauth2:
+      client:
+        registration:
+          onecard-payment-adapter-service:
+            provider: service-identity
+            client-id: ${SERVICE_CLEARING_TO_PAYMENT_ADAPTER_CLIENT_ID}
+            client-secret: ${SERVICE_CLEARING_TO_PAYMENT_ADAPTER_CLIENT_SECRET}
+            authorization-grant-type: client_credentials
+            scope:
+              - onecard.payment.reconciliation.read
+        provider:
+          service-identity:
+            token-uri: ${SERVICE_OIDC_TOKEN_URI}
       resourceserver:
         jwt:
           jwk-set-uri: ${SERVICE_OIDC_JWKS_URI}
+  cloud:
+    openfeign:
+      oauth2:
+        enabled: true
+      client:
+        config:
+          default:
+            connect-timeout: 1000
+            read-timeout: 2000
 management:
   health:
     db:

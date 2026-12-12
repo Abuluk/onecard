@@ -48,7 +48,8 @@ public class ClearingSecurityConfiguration {
                 .logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
-                        .requestMatchers(HttpMethod.POST, "/api/clearing/internal/v1/reconciliation/imports")
+                        .requestMatchers(HttpMethod.POST, "/api/clearing/internal/v1/reconciliation/imports",
+                                "/api/clearing/internal/v1/reconciliation/imports/*/alipay-trade-bill")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), clients)))
                         .anyRequest().denyAll())

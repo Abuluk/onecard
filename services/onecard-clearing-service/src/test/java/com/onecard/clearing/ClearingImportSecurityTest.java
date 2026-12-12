@@ -41,7 +41,7 @@ class ClearingImportSecurityTest {
         when(clearingJwtDecoder.decode("wrong-client"))
                 .thenReturn(token("other-service", "onecard.clearing.reconciliation.import"));
         when(imports.register(any())).thenReturn(new ReconciliationImport(UUID.randomUUID(), "ALIPAY_DEV", "batch-1",
-                "vault://clearing/batch-1", "a".repeat(64), 1, "REGISTERED", Instant.now()));
+                "vault://clearing/batch-1", "a".repeat(64), 1, "REGISTERED", 0, 0, Instant.now()));
         String body = "{\"channelId\":\"ALIPAY_DEV\",\"batchId\":\"batch-1\","
                 + "\"objectRef\":\"vault://clearing/batch-1\",\"objectSha256\":\""
                 + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"rowCount\":1}";

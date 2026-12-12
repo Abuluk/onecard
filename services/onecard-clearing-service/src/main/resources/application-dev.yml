@@ -5,8 +5,29 @@ spring:
     password: ${CLEARING_DB_PASSWORD:}
     hikari:
       initialization-fail-timeout: -1
+  cloud:
+    openfeign:
+      oauth2:
+        enabled: true
+      client:
+        config:
+          default:
+            connect-timeout: 1000
+            read-timeout: 2000
   security:
     oauth2:
+      client:
+        registration:
+          onecard-payment-adapter-service:
+            provider: service-identity
+            client-id: ${SERVICE_CLEARING_TO_PAYMENT_ADAPTER_CLIENT_ID:onecard-clearing-service}
+            client-secret: ${SERVICE_CLEARING_TO_PAYMENT_ADAPTER_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
+            scope:
+              - onecard.payment.reconciliation.read
+        provider:
+          service-identity:
+            token-uri: ${SERVICE_OIDC_TOKEN_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/token}
       resourceserver:
         jwt:
           jwk-set-uri: ${SERVICE_OIDC_JWKS_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}

@@ -2,6 +2,9 @@ package com.onecard.payment.mapper;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -25,5 +28,23 @@ public class PaymentChannelAttemptMapper {
         return jdbc.update("UPDATE payment_channel_attempt SET response_time = ?, status = ?, provider_code = ?, "
                         + "response_digest = ?, retry_reason = ? WHERE attempt_id = ? AND status = 'SUBMITTING'",
                 Timestamp.from(now), status, providerCode, responseDigest, retryReason, attemptId.toString()) == 1;
+    }
+
+    public Map<UUID, Instant> firstSuccessfulResponses(List<UUID> paymentIds) {
+        if (paymentIds.isEmpty()) return Map.of();
+        String placeholders = String.join(",", java.util.Collections.nCopies(paymentIds.size(), "?"));
+        List<PaymentResponseTime> rows = jdbc.query("SELECT payment_id, MIN(response_time) AS response_time "
+                        + "FROM payment_channel_attempt WHERE payment_id IN (" + placeholders + ") "
+                        + "AND request_type IN ('PAYMENT_CREATE', 'PAYMENT_QUERY') AND status = 'SUCCEEDED' "
+                        + "GROUP BY payment_id", (rs, row) -> new PaymentResponseTime(
+                                UUID.fromString(rs.getString("payment_id")),
+                                rs.getTimestamp("response_time").toInstant()),
+                paymentIds.stream().map(UUID::toString).toArray());
+        Map<UUID, Instant> result = new LinkedHashMap<>();
+        rows.forEach(value -> result.put(value.paymentId(), value.responseTime()));
+        return Map.copyOf(result);
+    }
+
+    private record PaymentResponseTime(UUID paymentId, Instant responseTime) {
     }
 }

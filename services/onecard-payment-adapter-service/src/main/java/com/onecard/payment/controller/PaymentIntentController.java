@@ -9,12 +9,15 @@ import com.onecard.payment.api.dto.PaymentIntentDTO;
 import com.onecard.payment.api.dto.PaymentIntentVO;
 import com.onecard.payment.api.dto.PaymentRefundDTO;
 import com.onecard.payment.api.dto.PaymentRefundVO;
+import com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO;
 import com.onecard.payment.entity.PaymentIntent;
 import com.onecard.payment.entity.PaymentRefund;
 import com.onecard.payment.service.PaymentIntentService;
 import com.onecard.payment.service.PaymentRefundService;
 import jakarta.validation.Valid;
 import java.util.UUID;
+import java.time.Instant;
+import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,6 +26,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestParam;
 
 @RestController
 @Validated
@@ -48,6 +52,17 @@ public class PaymentIntentController {
     @GetMapping("/payments/{paymentId}")
     public Result<PaymentIntentVO> get(@PathVariable UUID paymentId) {
         return Result.success(toResponse(payments.get(paymentId)));
+    }
+
+    @GetMapping("/payments/{paymentId}/query")
+    public Result<PaymentIntentVO> queryProviderState(@PathVariable UUID paymentId) {
+        return Result.success(toResponse(payments.queryProviderState(paymentId)));
+    }
+
+    @GetMapping("/reconciliation/snapshots")
+    public Result<List<PaymentReconciliationSnapshotVO>> reconciliationSnapshots(@RequestParam String channelId,
+            @RequestParam Instant from, @RequestParam Instant to) {
+        return Result.success(payments.reconciliationSnapshots(channelId, from, to));
     }
 
     @PostMapping("/payments/{paymentId}/close")

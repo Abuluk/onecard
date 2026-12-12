@@ -1,0 +1,79 @@
+package com.onecard.clearing.service;
+
+import com.onecard.clearing.entity.AlipayTradeBillRow;
+import com.onecard.payment.api.dto.PaymentAccountStatus;
+import com.onecard.payment.api.dto.PaymentPlatformStatus;
+import com.onecard.payment.api.dto.PaymentReconciliationRefundVO;
+import com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO;
+import com.onecard.payment.api.dto.PaymentRefundStatus;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class AlipayReconciliationMatcherTest {
+    private static final Instant FROM = Instant.parse("2026-12-12T00:00:00Z");
+    private static final Instant TO = Instant.parse("2026-12-13T00:00:00Z");
+    private final AlipayReconciliationMatcher matcher = new AlipayReconciliationMatcher();
+
+    @Test
+    void matchesPaidAndRefundRowsAndIsStableAcrossRuns() {
+        UUID paymentId = UUID.randomUUID();
+        UUID refundId = UUID.randomUUID();
+        PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId, "merchant-1",
+                "trade-1", "0.01", Instant.parse("2026-12-12T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
+                PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of(new PaymentReconciliationRefundVO(refundId,
+                        "refund-1", "0.01", PaymentRefundStatus.REVERSED, PaymentAccountStatus.POSTED,
+                        Instant.parse("2026-12-12T08:10:00Z"))));
+        List<AlipayTradeBillRow> rows = List.of(
+                new AlipayTradeBillRow(3, "trade-1", "merchant-1", "交易", new BigDecimal("0.01"),
+                        BigDecimal.ZERO, null, null),
+                new AlipayTradeBillRow(4, "trade-1", "merchant-1", "退款", new BigDecimal("0.01"),
+                        BigDecimal.ZERO, "refund-1", null));
+
+        var first = matcher.match(UUID.randomUUID(), rows, List.of(payment), FROM, TO);
+        var second = matcher.match(UUID.randomUUID(), rows, List.of(payment), FROM, TO);
+
+        assertThat(first).extracting(row -> row.matchStatus()).containsExactly("MATCHED", "MATCHED");
+        assertThat(first).extracting(row -> row.paymentId()).containsOnly(paymentId);
+        assertThat(first.get(1).refundId()).isEqualTo(refundId);
+        assertThat(second).isEqualTo(first);
+    }
+
+    @Test
+    void classifiesAmountMismatchDuplicateAndMissingProviderRows() {
+        UUID paymentId = UUID.randomUUID();
+        PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId, "merchant-1",
+                "trade-1", "0.01", Instant.parse("2026-12-12T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
+                PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of());
+        List<AlipayTradeBillRow> rows = List.of(
+                new AlipayTradeBillRow(3, "trade-1", "merchant-1", "交易", new BigDecimal("0.02"),
+                        BigDecimal.ZERO, null, null),
+                new AlipayTradeBillRow(4, "trade-1", "merchant-1", "交易", new BigDecimal("0.02"),
+                        BigDecimal.ZERO, null, null));
+
+        var result = matcher.match(UUID.randomUUID(), rows, List.of(payment), FROM, TO);
+
+        assertThat(result).extracting(row -> row.differenceCode()).containsExactly(
+                "AMOUNT_MISMATCH", "DUPLICATE_PROVIDER_ENTRY");
+        assertThat(matcher.match(UUID.randomUUID(), List.of(), List.of(payment), FROM, TO))
+                .extracting(row -> row.differenceCode()).containsExactly("MISSING_PROVIDER_ENTRY");
+    }
+
+    @Test
+    void routesUnknownBusinessTypesAndUnmatchedRefundsToManualReview() {
+        List<AlipayTradeBillRow> rows = List.of(
+                new AlipayTradeBillRow(3, "trade-1", "merchant-1", "收费", new BigDecimal("0.01"),
+                        BigDecimal.ZERO, null, null),
+                new AlipayTradeBillRow(4, "trade-1", "merchant-1", "退款", new BigDecimal("0.01"),
+                        BigDecimal.ZERO, "unknown-refund", null));
+
+        var result = matcher.match(UUID.randomUUID(), rows, List.of(), FROM, TO);
+
+        assertThat(result).extracting(row -> row.differenceCode())
+                .containsExactly("UNSUPPORTED_BUSINESS_TYPE", "UNMATCHED_PROVIDER_REFUND");
+    }
+}

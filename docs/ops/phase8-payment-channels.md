@@ -3,7 +3,7 @@
 ## 启动前检查
 
 1. 通过开发环境 Secret 注入渠道商户标识、应用标识、签名私钥、平台公钥或证书、API 密钥和回调地址。Secret 值不得写入仓库、命令历史、日志或测试报告。
-2. 只启用已完成产品选择、凭证校验、HTTPS 回调和配额登记的 profile。支付宝、微信支付和银联分别使用独立的 `PaymentChannelProfile`。
+2. 只启用已完成产品选择、凭证校验和 HTTPS 回调配置的 profile。支付宝、微信支付和银联分别使用独立的 `PaymentChannelProfile`。
 3. 回调地址必须是完整公网 HTTPS URL，并且路径必须等于 profile 的 `callbackPath`。隧道地址变化后必须重启适配器，让新的地址进入下一笔支付请求。
 4. 启动后检查 `/actuator/health`、渠道配置校验和日志中的脱敏 `notify_url`。日志不得输出私钥、完整付款码、完整原始回调或完整渠道密钥。
 
@@ -32,11 +32,11 @@
 
 ## 对账和清分
 
-当前 clearing 服务只登记受控账单对象引用、SHA-256 摘要、批次号和行数。它不下载或解析厂商文件，也不执行逐笔匹配和清分。
+clearing 服务可以处理登记的支付宝账单文件，验证不可变 SHA-256、解析 ZIP/GB18030 CSV、匹配支付与退款快照并持久化差异。仅当账单行与平台记录完全匹配时状态为 `MATCHED`，差异进入 `MANUAL_REVIEW`，空模板标记为 `EMPTY_TEMPLATE`。此流程不创建或更改账户分录，也不执行结算提交。
 
 1. 文件进入受控对象存储后，调用清分登记接口保存 `channelId`、`batchId`、对象引用、摘要和行数。
 2. 同一渠道和批次只能绑定同一份对象摘要。批次复用不同摘要必须进入 `IDEMPOTENCY_CONFLICT`。
-3. 在逐笔解析和匹配能力完成前，不得把 `REGISTERED` 当作 `MATCHED`、`SETTLED` 或账户入账依据。
+3. 上传文件到登记的处理接口后检查 `MATCHED`、`MANUAL_REVIEW` 或 `EMPTY_TEMPLATE` 结果。不得把 `REGISTERED`、`EMPTY_TEMPLATE` 或 `MANUAL_REVIEW` 当作 `SETTLED` 或账户入账依据。
 
 ## 故障处置
 

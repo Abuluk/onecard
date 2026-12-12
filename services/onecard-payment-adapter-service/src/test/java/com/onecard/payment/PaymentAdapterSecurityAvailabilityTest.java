@@ -34,4 +34,10 @@ class PaymentAdapterSecurityAvailabilityTest {
         mvc.perform(post("/api/payment-adapter/internal/v1/payments/550e8400-e29b-41d4-a716-446655440010/close"))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void deniesProviderQueryRequestsWhenTheInternalApiIsDisabled() throws Exception {
+        mvc.perform(get("/api/payment-adapter/internal/v1/payments/550e8400-e29b-41d4-a716-446655440010/query"))
+                .andExpect(status().isForbidden());
+    }
 }

@@ -40,7 +40,9 @@ public class PaymentAdapterSecurityConfiguration {
     @Bean
     @Order(0)
     SecurityFilterChain paymentAdapterSecurity(HttpSecurity http, JsonMapper json,
-            @Value("#{'${onecard.payment.api.allowed-clients:}'.split(',')}") List<String> clients) throws Exception {
+            @Value("#{'${onecard.payment.api.allowed-clients:}'.split(',')}") List<String> clients,
+            @Value("#{'${onecard.payment.reconciliation.allowed-clients:}'.split(',')}")
+                    List<String> reconciliationClients) throws Exception {
         var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-payment-adapter-service", json);
         var denied = ServletSecurityErrorHandlers.accessDeniedHandler("onecard-payment-adapter-service", json);
         return http.securityMatcher("/api/payment-adapter/internal/v1/**")
@@ -54,6 +56,9 @@ public class PaymentAdapterSecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/payment-adapter/internal/v1/credits/*")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), clients)))
+                        .requestMatchers(HttpMethod.GET, "/api/payment-adapter/internal/v1/reconciliation/snapshots")
+                        .access((authentication, context) -> new AuthorizationDecision(allowed(authentication.get(),
+                                reconciliationClients, "onecard.payment.reconciliation.read")))
                         .requestMatchers(HttpMethod.POST, "/api/payment-adapter/internal/v1/payments",
                                 "/api/payment-adapter/internal/v1/payments/*/close",
                                 "/api/payment-adapter/internal/v1/payments/*/refunds",
@@ -61,6 +66,7 @@ public class PaymentAdapterSecurityConfiguration {
                         .access((authentication, context) -> new AuthorizationDecision(allowed(authentication.get(),
                                 clients, "onecard.payment.intent.manage")))
                         .requestMatchers(HttpMethod.GET, "/api/payment-adapter/internal/v1/payments/*",
+                                "/api/payment-adapter/internal/v1/payments/*/query",
                                 "/api/payment-adapter/internal/v1/refunds/*")
                         .access((authentication, context) -> new AuthorizationDecision(allowed(authentication.get(),
                                 clients, "onecard.payment.intent.manage")))

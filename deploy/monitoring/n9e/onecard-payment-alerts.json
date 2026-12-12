@@ -1,0 +1,36 @@
+[
+  {
+    "group_id": 1,
+    "name": "Payment reconciliation requires review",
+    "note": "Fires while clearing contains registered, empty-template or manual-review imports. The rule has no notification channels in the local validation profile.",
+    "prod": "metric",
+    "cate": "prometheus",
+    "datasource_ids": [1],
+    "datasource_queries": [{"match_type": 0, "op": "in", "values": [1]}],
+    "severity": 0,
+    "severities": [2],
+    "disabled": 0,
+    "prom_for_duration": 0,
+    "prom_eval_interval": 15,
+    "rule_config": {
+      "queries": [
+        {
+          "prom_ql": "onecard_clearing_reconciliation_pending_imports{application=\"onecard-clearing-service\"} > 0",
+          "severity": 2
+        }
+      ]
+    },
+    "notify_recovered": 1,
+    "notify_channels": [],
+    "notify_repeat_step": 60,
+    "notify_max_number": 0,
+    "recover_duration": 0,
+    "callbacks": [],
+    "append_tags": ["team=onecard", "service=onecard-clearing-service", "channel=alipay-sandbox"],
+    "annotations": {
+      "summary": "A channel bill import is not reconciled.",
+      "description": "Process registered imports and inspect difference codes. Empty sandbox templates require a data-bearing statement before matching can complete.",
+      "runbook": "docs/ops/phase8-payment-channels.md"
+    }
+  }
+]

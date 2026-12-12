@@ -112,6 +112,62 @@ paths:
       x-onecard-idempotency: {mode: not_applicable, description: Read-only lookup does not change payment or account state.}
       x-onecard-error-codes:
         - {code: NOT_FOUND, httpStatus: 404, meaning: Payment intent was not found., trigger: No stored payment matches paymentId., retryable: false}
+  /api/payment-adapter/internal/v1/payments/{paymentId}/query:
+    get:
+      operationId: queryPaymentProviderState
+      summary: Refresh an unresolved payment from the provider
+      description: Calls the provider query API for a pending, submitting, unknown or uncertain-failure payment. Recovery workers use the same provider query operation for unresolved payments.
+      tags: [Payments]
+      security: [{paymentAdapterOAuth: [onecard.payment.intent.manage]}]
+      parameters:
+        - {name: paymentId, in: path, required: true, description: Stable platform payment identifier., schema: {type: string, format: uuid}, example: 550e8400-e29b-41d4-a716-446655440010}
+      responses:
+        '200': {$ref: '#/components/responses/PaymentIntentResult'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: One provider query refreshes one payment intent.}
+      x-onecard-idempotency: {mode: not_applicable, description: The provider query is read-only and uses the existing payment identity.}
+      x-onecard-error-codes:
+        - {code: NOT_FOUND, httpStatus: 400, meaning: Payment intent was not found., trigger: No stored payment matches paymentId., retryable: false}
+  /api/payment-adapter/internal/v1/reconciliation/snapshots:
+    get:
+      operationId: getPaymentReconciliationSnapshots
+      summary: Read payment and refund facts for a channel reconciliation window
+      description: Enabled only for an approved clearing azp with onecard.payment.reconciliation.read. Returns successful payments and refunds whose provider confirmation falls within the requested interval. The interval must be positive and no longer than two days. The response excludes buyer data and secrets.
+      tags: [Payments]
+      security: [{paymentAdapterOAuth: [onecard.payment.reconciliation.read]}]
+      parameters:
+        - {name: channelId, in: query, required: true, description: Channel profile to reconcile., schema: {type: string, minLength: 1, maxLength: 64}, example: ALIPAY_PRECREATE_DEV}
+        - {name: from, in: query, required: true, description: Inclusive UTC start of the provider confirmation window., schema: {type: string, format: date-time}, example: '2026-12-12T00:00:00Z'}
+        - {name: to, in: query, required: true, description: Exclusive UTC end of the provider confirmation window., schema: {type: string, format: date-time}, example: '2026-12-13T00:00:00Z'}
+      responses:
+        '200':
+          description: Payment and refund reconciliation facts were returned.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentReconciliationSnapshotResultVO'}
+              example:
+                code: SUCCESS
+                message: success
+                data:
+                  - paymentId: 550e8400-e29b-41d4-a716-446655440010
+                    merchantOrderNo: onecard-001
+                    channelOrderNo: '202612120001'
+                    amount: '0.01'
+                    platformStatus: SUCCEEDED
+                    accountStatus: POSTED
+                    accountJournalId: 550e8400-e29b-41d4-a716-446655440011
+                    paymentCompletedAt: '2026-12-12T01:00:00Z'
+                    refunds: []
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: The bounded query returns all eligible records for at most two days.}
+      x-onecard-idempotency: {mode: not_applicable, description: Read-only payment snapshot query does not change payment or account state.}
+      x-onecard-error-codes:
+        - {code: RECONCILIATION_RANGE_INVALID, httpStatus: 400, meaning: The requested interval is invalid or longer than two days., trigger: from is not before to or the range exceeds two days., retryable: false}
+        - {code: ACCESS_DENIED, httpStatus: 403, meaning: Caller lacks reconciliation read permission., trigger: The azp or scope is not approved., retryable: false}
   /api/payment-adapter/internal/v1/payments/{paymentId}/refunds:
     post:
       operationId: createPaymentRefund
@@ -272,6 +328,7 @@ components:
           scopes:
             onecard.payment.credit.confirm: Confirm an independently verified payment credit.
             onecard.payment.intent.manage: Manage payment intents, refund requests and controlled reconciliation imports.
+            onecard.payment.reconciliation.read: Read payment and refund facts for clearing reconciliation.
   responses:
     CreditResult:
       description: Durable payment adapter state. Only transactionState COMPLETED confirms the tracked account credit.
@@ -370,6 +427,45 @@ components:
         createdAt: {type: string, format: date-time, description: UTC creation time.}
         updatedAt: {type: string, format: date-time, description: UTC last update time.}
         paymentPayload: {type: [string, 'null'], maxLength: 2048, description: Alipay precreate payment QR URL for the buyer. Null for barcode payments and after the provider does not return a payment payload.}
+    PaymentReconciliationSnapshotResultVO:
+      type: object
+      description: Standard Result envelope containing bounded payment and refund facts for reconciliation.
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: SUCCESS when snapshots were read.}
+        message: {type: string, description: Safe result summary.}
+        data:
+          type: array
+          description: Successful payments and their refunds with provider confirmation in the requested time window.
+          items: {$ref: '#/components/schemas/PaymentReconciliationSnapshotVO'}
+    PaymentReconciliationSnapshotVO:
+      type: object
+      description: Minimal payment and account facts used to compare a provider trade-bill row.
+      required: [paymentId, merchantOrderNo, amount, platformStatus, accountStatus, refunds]
+      properties:
+        paymentId: {type: string, format: uuid, description: Stable platform payment identity.}
+        merchantOrderNo: {type: string, description: Merchant order number used to match the provider bill.}
+        channelOrderNo: {type: [string, 'null'], description: Provider trade number used to cross-check the merchant order.}
+        amount: {type: string, description: Original payment amount in CNY.}
+        paymentCompletedAt: {type: [string, 'null'], format: date-time, description: First successful provider create or query confirmation time.}
+        platformStatus: {type: string, description: Normalized platform payment state.}
+        accountStatus: {type: string, description: Account posting state.}
+        accountJournalId: {type: [string, 'null'], format: uuid, description: Account journal identity when posted.}
+        refunds:
+          type: array
+          description: Refund requests bound to the payment.
+          items: {$ref: '#/components/schemas/PaymentReconciliationRefundVO'}
+    PaymentReconciliationRefundVO:
+      type: object
+      description: Refund and account reversal facts used to reconcile a provider refund entry.
+      required: [refundId, refundRequestNo, amount, refundStatus, accountStatus, updatedAt]
+      properties:
+        refundId: {type: string, format: uuid, description: Stable platform refund identity.}
+        refundRequestNo: {type: string, description: Provider refund request number.}
+        amount: {type: string, description: Refund amount in CNY.}
+        refundStatus: {type: string, description: Normalized provider refund state.}
+        accountStatus: {type: string, description: Account reversal state.}
+        updatedAt: {type: string, format: date-time, description: Last refund state transition time.}
     PaymentRefundDTO:
       type: object
       description: Stable provider refund request bound to one posted payment.

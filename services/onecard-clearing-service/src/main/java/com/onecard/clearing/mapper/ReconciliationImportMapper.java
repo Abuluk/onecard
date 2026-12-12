@@ -11,7 +11,7 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class ReconciliationImportMapper {
-    private static final String COLUMNS = "import_id, channel_id, batch_id, object_ref, object_sha256, row_count, status, create_time";
+    private static final String COLUMNS = "import_id, channel_id, batch_id, object_ref, object_sha256, row_count, status, matched_count, difference_count, create_time";
     private final JdbcTemplate jdbc;
 
     public ReconciliationImportMapper(JdbcTemplate jdbc) { this.jdbc = jdbc; }
@@ -31,11 +31,28 @@ public class ReconciliationImportMapper {
         return find("channel_id = ? AND object_sha256 = ?", channelId, digest.toLowerCase());
     }
 
+    public ReconciliationImport findByIdForUpdate(UUID importId) {
+        return find("import_id = ? FOR UPDATE", importId.toString());
+    }
+
+    public boolean updateProcessingResult(UUID importId, String status, int matchedCount, int differenceCount,
+            Instant now) {
+        return jdbc.update("UPDATE reconciliation_import SET status = ?, matched_count = ?, difference_count = ?, "
+                        + "update_time = ? WHERE import_id = ? AND status = 'REGISTERED'",
+                status, matchedCount, differenceCount, Timestamp.from(now), importId.toString()) == 1;
+    }
+
+    public int countPendingReconciliation() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_import "
+                + "WHERE status IN ('REGISTERED', 'MANUAL_REVIEW', 'EMPTY_TEMPLATE')", Integer.class);
+    }
+
     private ReconciliationImport find(String where, Object... parameters) {
         List<ReconciliationImport> rows = jdbc.query("SELECT " + COLUMNS + " FROM reconciliation_import WHERE " + where,
                 (rs, row) -> new ReconciliationImport(UUID.fromString(rs.getString("import_id")),
                         rs.getString("channel_id"), rs.getString("batch_id"), rs.getString("object_ref"),
                         rs.getString("object_sha256"), rs.getInt("row_count"), rs.getString("status"),
+                        rs.getInt("matched_count"), rs.getInt("difference_count"),
                         rs.getTimestamp("create_time").toInstant()), parameters);
         return rows.isEmpty() ? null : rows.getFirst();
     }

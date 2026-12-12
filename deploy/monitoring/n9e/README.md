@@ -25,3 +25,7 @@ thresholds and notification routing are verified.
 device-consumption DLQ replays. The service overview dashboard includes replay
 outcomes by result. Enable the alert only after the transaction replay metric
 is present in GreptimeDB and the transaction on-call route is confirmed.
+
+`onecard-payment-alerts.json` covers reconciliation imports awaiting processing
+or manual review. The local validation profile has no notification channels.
+The clearing gauge returns to zero after an import reaches `MATCHED`.

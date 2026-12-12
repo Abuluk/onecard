@@ -4,5 +4,5 @@ import java.time.Instant;
 import java.util.UUID;
 
 public record ReconciliationImport(UUID importId, String channelId, String batchId, String objectRef,
-        String objectSha256, Integer rowCount, String status, Instant createdAt) {
+        String objectSha256, Integer rowCount, String status, int matchedCount, int differenceCount, Instant createdAt) {
 }

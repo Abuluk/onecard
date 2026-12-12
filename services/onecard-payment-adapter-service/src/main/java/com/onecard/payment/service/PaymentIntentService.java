@@ -11,6 +11,7 @@ import com.onecard.payment.api.dto.PaymentCreditConfirmationDTO;
 import com.onecard.payment.api.dto.PaymentProviderOutcome;
 import com.onecard.payment.mapper.PaymentChannelAttemptMapper;
 import com.onecard.payment.mapper.PaymentIntentMapper;
+import com.onecard.payment.mapper.PaymentRefundMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -31,20 +32,27 @@ public class PaymentIntentService {
     private final PaymentChannelRegistry channels;
     private final PaymentChannelAttemptMapper attempts;
     private final PaymentCreditService credits;
+    private final PaymentRefundMapper refunds;
     private final Clock clock;
 
     @Autowired
     public PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
-            PaymentChannelAttemptMapper attempts, PaymentCreditService credits) {
-        this(mapper, channels, attempts, credits, Clock.systemUTC());
+            PaymentChannelAttemptMapper attempts, PaymentCreditService credits, PaymentRefundMapper refunds) {
+        this(mapper, channels, attempts, credits, refunds, Clock.systemUTC());
     }
 
     PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
             PaymentChannelAttemptMapper attempts, PaymentCreditService credits, Clock clock) {
+        this(mapper, channels, attempts, credits, null, clock);
+    }
+
+    PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
+            PaymentChannelAttemptMapper attempts, PaymentCreditService credits, PaymentRefundMapper refunds, Clock clock) {
         this.mapper = mapper;
         this.channels = channels;
         this.attempts = attempts;
         this.credits = credits;
+        this.refunds = refunds;
         this.clock = clock;
     }
 
@@ -192,6 +200,28 @@ public class PaymentIntentService {
         PaymentIntent value = mapper.findByOperationId(operationId);
         if (value == null) throw new BizException("NOT_FOUND", "Payment intent was not found");
         return value;
+    }
+
+    public java.util.List<com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO> reconciliationSnapshots(
+            String channelId, Instant from, Instant to) {
+        if (from == null || to == null || !from.isBefore(to)
+                || java.time.Duration.between(from, to).compareTo(java.time.Duration.ofDays(2)) > 0) {
+            throw new BizException("RECONCILIATION_RANGE_INVALID", "Reconciliation range must be positive and at most two days");
+        }
+        java.util.List<PaymentIntent> payments = mapper.findForReconciliation(channelId, from, to);
+        java.util.List<UUID> paymentIds = payments.stream().map(PaymentIntent::paymentId).toList();
+        java.util.Map<UUID, Instant> completedAtByPayment = attempts.firstSuccessfulResponses(paymentIds);
+        java.util.Map<UUID, java.util.List<com.onecard.payment.entity.PaymentRefund>> refundsByPayment =
+                refunds.findByPayments(paymentIds).stream().collect(java.util.stream.Collectors.groupingBy(
+                        com.onecard.payment.entity.PaymentRefund::paymentId));
+        return payments.stream().map(payment -> new com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO(
+                payment.paymentId(), payment.merchantOrderNo(), payment.channelOrderNo(),
+                payment.amount().toPlainString(), completedAtByPayment.get(payment.paymentId()),
+                payment.platformStatus(), payment.accountStatus(),
+                payment.accountJournalId(), refundsByPayment.getOrDefault(payment.paymentId(), java.util.List.of())
+                        .stream().map(refund -> new com.onecard.payment.api.dto.PaymentReconciliationRefundVO(
+                                refund.refundId(), refund.refundRequestNo(), refund.amount().toPlainString(), refund.refundStatus(),
+                                refund.accountStatus(), refund.updatedAt())).toList())).toList();
     }
 
     private static String digest(PaymentIntentDTO request) {

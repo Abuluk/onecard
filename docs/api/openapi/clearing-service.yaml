@@ -67,6 +67,62 @@ paths:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: The caller cannot register reconciliation files., trigger: The scope or approved azp is missing., retryable: false}
         - {code: VALIDATION_ERROR, httpStatus: 400, meaning: The file reference metadata is invalid., trigger: A required field, digest or row count is invalid., retryable: false}
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: The batch identity is bound to different file content., trigger: A batch id or digest is reused with conflicting metadata., retryable: false}
+  /api/clearing/internal/v1/reconciliation/imports/{importId}/alipay-trade-bill:
+    post:
+      operationId: processAlipayTradeBill
+      summary: Parse and reconcile a registered Alipay trade bill
+      description: Enabled only for the authenticated clearing service. Upload the immutable bill bytes whose SHA-256 matches the registered import, then reconcile a positive UTC window of at most two days against payment-adapter snapshots. Results are persisted idempotently. An empty sandbox template is reported as EMPTY_TEMPLATE and is not treated as a successful match.
+      tags: [Reconciliation Imports]
+      security:
+        - clearingOAuth:
+            - onecard.clearing.reconciliation.import
+      parameters:
+        - {name: importId, in: path, required: true, description: Existing registered bill import identity., schema: {type: string, format: uuid}, example: 550e8400-e29b-41d4-a716-446655440001}
+        - {name: from, in: query, required: true, description: Inclusive UTC start of the reconciliation window., schema: {type: string, format: date-time}, example: '2026-12-12T00:00:00Z'}
+        - {name: to, in: query, required: true, description: Exclusive UTC end of the reconciliation window., schema: {type: string, format: date-time}, example: '2026-12-13T00:00:00Z'}
+      requestBody:
+        required: true
+        description: Immutable bill file. Maximum upload size is 10 MiB.
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary, description: Alipay trade-bill ZIP or GB18030 detail CSV matching the registered SHA-256.}
+            example:
+              file: PK-prefixed Alipay trade-bill ZIP bytes
+      responses:
+        '200':
+          description: Parsed rows and reconciliation results were persisted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReconciliationProcessResultVO'}
+              example:
+                code: SUCCESS
+                message: Reconciliation completed
+                data:
+                  importId: 550e8400-e29b-41d4-a716-446655440001
+                  channelId: ALIPAY_PRECREATE_DEV
+                  batchId: batch-20261212-01
+                  status: MATCHED
+                  sourceRowCount: 1
+                  matchedCount: 1
+                  differenceCount: 0
+                  emptyTemplate: false
+                  differences: []
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '403': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {$ref: '#/components/responses/Error'}
+      x-onecard-pagination: {applicable: false, description: Returns counts and bounded difference summaries for one import.}
+      x-onecard-idempotency: {mode: required, description: importId and objectSha256 identify the immutable processed file. Replays return the persisted result.}
+      x-onecard-error-codes:
+        - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Uploaded bytes do not match the registered SHA-256., trigger: The file digest differs from the import registration., retryable: false}
+        - {code: RECONCILIATION_ROW_COUNT_MISMATCH, httpStatus: 409, meaning: Parsed detail row count differs from the registered count., trigger: Parsed provider rows differ from rowCount., retryable: false}
+        - {code: RECONCILIATION_RANGE_INVALID, httpStatus: 400, meaning: The requested interval is invalid or exceeds two days., trigger: from is not before to or the window is too long., retryable: false}
+        - {code: PAYMENT_ADAPTER_UNAVAILABLE, httpStatus: 400, meaning: Payment snapshot lookup failed., trigger: The internal payment adapter call returned failure or fallback., retryable: true}
 components:
   securitySchemes:
     clearingOAuth:
@@ -158,11 +214,48 @@ components:
         status:
           type: string
           enum: [REGISTERED]
-          description: REGISTERED means metadata is stored. It does not mean the file has been parsed or reconciled.
+          description: State of a newly registered bill before parsing and matching.
         createdAt:
           type: string
           format: date-time
           description: UTC timestamp when this import identity was first registered.
+    ReconciliationProcessResultVO:
+      type: object
+      description: Standard Result envelope containing parsed row counts and reconciliation differences.
+      required: [code, message, data]
+      properties:
+        code: {type: string, description: SUCCESS when processing completed or an identical retry was read.}
+        message: {type: string, description: Safe processing summary.}
+        data:
+          $ref: '#/components/schemas/ReconciliationProcessVO'
+          description: Persisted parsing and matching result for the registered bill.
+    ReconciliationProcessVO:
+      type: object
+      description: Persisted Alipay trade bill reconciliation outcome.
+      required: [importId, channelId, batchId, status, sourceRowCount, matchedCount, differenceCount, emptyTemplate, differences]
+      properties:
+        importId: {type: string, format: uuid, description: Registered immutable bill identity.}
+        channelId: {type: string, description: Reconciled channel profile.}
+        batchId: {type: string, description: Provider batch identity.}
+        status: {type: string, enum: [MATCHED, MANUAL_REVIEW, EMPTY_TEMPLATE], description: Reconciliation state.}
+        sourceRowCount: {type: integer, minimum: 0, description: Number of parsed provider detail rows.}
+        matchedCount: {type: integer, minimum: 0, description: Detail rows matched to payment or refund records.}
+        differenceCount: {type: integer, minimum: 0, description: Rows requiring review including missing provider or platform entries.}
+        emptyTemplate: {type: boolean, description: True when no transaction detail rows are available for matching.}
+        differences:
+          type: array
+          description: Difference summaries without buyer identity or raw provider payload.
+          items: {$ref: '#/components/schemas/ReconciliationDifferenceVO'}
+    ReconciliationDifferenceVO:
+      type: object
+      description: One difference requiring manual review.
+      required: [differenceCode]
+      properties:
+        lineNumber: {type: [integer, 'null'], description: Source row number or null for a missing entry.}
+        businessType: {type: [string, 'null'], description: Provider transaction or refund type.}
+        merchantOrderNo: {type: [string, 'null'], description: Merchant order number when supplied by the bill.}
+        providerTradeNo: {type: [string, 'null'], description: Provider trade number when supplied by the bill.}
+        differenceCode: {type: string, description: Stable difference classification.}
     ErrorResultVO:
       type: object
       description: Uniform safe error envelope.

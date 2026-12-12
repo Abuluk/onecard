@@ -5,6 +5,11 @@ spring:
     name: onecard-clearing-service
   profiles:
     default: dev
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
+      file-size-threshold: 0B
   cloud:
     nacos:
       config:

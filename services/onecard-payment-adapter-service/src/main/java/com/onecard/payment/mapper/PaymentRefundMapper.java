@@ -44,6 +44,14 @@ public class PaymentRefundMapper {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    public List<PaymentRefund> findByPayments(List<UUID> paymentIds) {
+        if (paymentIds.isEmpty()) return List.of();
+        String placeholders = String.join(",", java.util.Collections.nCopies(paymentIds.size(), "?"));
+        return jdbc.query("SELECT " + COLUMNS + " FROM payment_refund WHERE payment_id IN (" + placeholders
+                        + ") ORDER BY payment_id, refund_id", PaymentRefundMapper::map,
+                paymentIds.stream().map(UUID::toString).toArray());
+    }
+
     public BigDecimal totalRequested(UUID paymentId) {
         return jdbc.queryForObject("SELECT COALESCE(SUM(amount), 0) FROM payment_refund "
                 + "WHERE payment_id = ? AND refund_status <> 'REFUND_FAILED'", BigDecimal.class, paymentId.toString());

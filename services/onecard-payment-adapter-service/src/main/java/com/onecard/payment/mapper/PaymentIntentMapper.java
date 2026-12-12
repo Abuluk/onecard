@@ -53,6 +53,18 @@ public class PaymentIntentMapper {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    public List<PaymentIntent> findForReconciliation(String channelId, Instant from, Instant to) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM payment_intent p WHERE p.channel_id = ? "
+                        + "AND p.platform_status = 'SUCCEEDED' AND ("
+                        + "EXISTS (SELECT 1 FROM payment_channel_attempt a WHERE a.payment_id = p.payment_id "
+                        + "AND a.request_type IN ('PAYMENT_CREATE', 'PAYMENT_QUERY') AND a.status = 'SUCCEEDED' "
+                        + "AND a.response_time >= ? AND a.response_time < ?) "
+                        + "OR EXISTS (SELECT 1 FROM payment_refund r WHERE r.payment_id = p.payment_id "
+                        + "AND r.update_time >= ? AND r.update_time < ?)) ORDER BY p.payment_id",
+                PaymentIntentMapper::map, channelId, Timestamp.from(from), Timestamp.from(to),
+                Timestamp.from(from), Timestamp.from(to));
+    }
+
     public PaymentIntent findForUpdate(UUID paymentId) {
         List<PaymentIntent> rows = jdbc.query("SELECT " + COLUMNS + " FROM payment_intent WHERE payment_id = ? FOR UPDATE",
                 PaymentIntentMapper::map, paymentId.toString());
