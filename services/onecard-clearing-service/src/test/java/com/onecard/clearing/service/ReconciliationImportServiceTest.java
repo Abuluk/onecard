@@ -33,7 +33,10 @@ class ReconciliationImportServiceTest {
         var retry = service.register(request);
 
         assertThat(retry.importId()).isEqualTo(first.importId());
+        assertThat(retry.ruleVersion()).isEqualTo("alipay-reconciliation-v1");
         assertThat(first.status()).isEqualTo("REGISTERED");
+        assertThat(jdbc.queryForObject("SELECT rule_version FROM reconciliation_import WHERE import_id = ?",
+                String.class, first.importId().toString())).isEqualTo("alipay-reconciliation-v1");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_import", Integer.class))
                 .isEqualTo(initialCount + 1);
         assertThatThrownBy(() -> service.register(new ReconciliationImportDTO("ALIPAY_DEV", batchId,
@@ -59,6 +62,14 @@ class ReconciliationImportServiceTest {
         imports.updateProcessingResult(registration.importId(), "MATCHED", 1, 0, java.time.Instant.now());
 
         assertThat(pending.value()).isEqualTo(previous - 1);
+    }
+
+    @Test
+    void rejectsReconciliationImportsForChannelsOutsideAlipayScope() {
+        assertThatThrownBy(() -> service.register(new ReconciliationImportDTO("WECHATPAY_DEV", "batch-unsupported",
+                "vault://dev/unsupported", "c".repeat(64), 0)))
+                .isInstanceOf(com.onecard.common.exception.BizException.class)
+                .hasMessageContaining("Only Alipay");
     }
 
     private static String sha256(String value) {

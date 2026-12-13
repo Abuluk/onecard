@@ -27,7 +27,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 @Service
 public class AlipayTradeBillReconciliationService {
-    private static final String ALIPAY_CHANNEL = "ALIPAY_PRECREATE_DEV";
     private final ReconciliationImportMapper imports;
     private final ReconciliationMatchMapper matches;
     private final AlipayTradeBillParser parser;
@@ -57,12 +56,16 @@ public class AlipayTradeBillReconciliationService {
     public ReconciliationProcessVO process(UUID importId, MultipartFile upload, Instant from, Instant to) {
         ReconciliationImport registration = imports.findByIdForUpdate(importId);
         if (registration == null) throw new BizException("NOT_FOUND", "Reconciliation import was not found");
-        if (!ALIPAY_CHANNEL.equals(registration.channelId())) {
+        if (!ReconciliationImportService.ALIPAY_CHANNELS.contains(registration.channelId())) {
             throw new BizException("RECONCILIATION_CHANNEL_UNSUPPORTED", "Only Alipay trade bills can be parsed");
         }
-        if (from == null || to == null || !from.isBefore(to)
-                || ChronoUnit.DAYS.between(from, to) > 2) {
-            throw new BizException("RECONCILIATION_RANGE_INVALID", "Reconciliation range must be positive and at most two days");
+        if (!ReconciliationImportService.ALIPAY_RECONCILIATION_RULE_VERSION.equals(registration.ruleVersion())) {
+            throw new BizException("RECONCILIATION_RULE_UNSUPPORTED",
+                    "The registered Alipay reconciliation rule is unsupported");
+        }
+        if (from == null || to == null || !from.isBefore(to) || ChronoUnit.DAYS.between(from, to) > 2) {
+            throw new BizException("RECONCILIATION_RANGE_INVALID",
+                    "Reconciliation range must be positive and at most two days");
         }
         byte[] fileBytes = readFile(upload);
         verifyDigest(registration, fileBytes);
@@ -79,7 +82,7 @@ public class AlipayTradeBillReconciliationService {
             throw new BizException("RECONCILIATION_ROW_COUNT_MISMATCH", "Parsed Alipay bill rows do not match the registered row count");
         }
         com.onecard.common.result.Result<List<PaymentReconciliationSnapshotVO>> snapshotResult =
-                payments.findSnapshots(ALIPAY_CHANNEL, from, to);
+                payments.findSnapshots(registration.channelId(), from, to);
         if (snapshotResult == null || !"SUCCESS".equals(snapshotResult.code()) || snapshotResult.data() == null) {
             throw new BizException(snapshotResult == null || snapshotResult.code() == null
                     ? "PAYMENT_ADAPTER_UNAVAILABLE" : snapshotResult.code(),
@@ -124,8 +127,8 @@ public class AlipayTradeBillReconciliationService {
                 .map(row -> new ReconciliationDifferenceVO(row.sourceRowNumber(), row.businessType(),
                         row.merchantOrderNo(), row.providerTradeNo(), row.differenceCode())).toList();
         return new ReconciliationProcessVO(registration.importId(), registration.channelId(), registration.batchId(),
-                registration.status(), registration.rowCount(), registration.matchedCount(), registration.differenceCount(),
-                emptyTemplate, differences);
+                registration.ruleVersion(), registration.status(), registration.rowCount(),
+                registration.matchedCount(), registration.differenceCount(), emptyTemplate, differences);
     }
 
     private Instant now() {

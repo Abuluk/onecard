@@ -1,6 +1,7 @@
 package com.onecard.payment.controller;
 
 import com.onecard.payment.service.PaymentCallbackService;
+import com.onecard.common.exception.BizException;
 import org.springframework.http.MediaType;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ResponseEntity;
@@ -13,11 +14,14 @@ import org.springframework.web.bind.annotation.RestController;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @RestController
 @RequestMapping("/api/payment-adapter/channel/v1/{channelId}/callbacks")
 @ConditionalOnProperty(name = "onecard.payment.callback.enabled", havingValue = "true")
 public class PaymentChannelCallbackController {
+    private static final Logger LOG = LoggerFactory.getLogger(PaymentChannelCallbackController.class);
     private final PaymentCallbackService callbacks;
 
     public PaymentChannelCallbackController(PaymentCallbackService callbacks) { this.callbacks = callbacks; }
@@ -38,7 +42,12 @@ public class PaymentChannelCallbackController {
             throws IOException {
         String rawBody = org.springframework.util.StreamUtils.copyToString(request.getInputStream(),
                 StandardCharsets.UTF_8);
-        callbacks.acceptAlipay(channelId, "/api/payment-adapter/channel/v1/" + channelId + "/callbacks", rawBody);
+        try {
+            callbacks.acceptAlipay(channelId, "/api/payment-adapter/channel/v1/" + channelId + "/callbacks", rawBody);
+        } catch (BizException rejection) {
+            LOG.warn("payment_callback_rejected channelId={} errorCode={}", channelId, rejection.getCode());
+            throw rejection;
+        }
         return ResponseEntity.ok("success");
     }
 }

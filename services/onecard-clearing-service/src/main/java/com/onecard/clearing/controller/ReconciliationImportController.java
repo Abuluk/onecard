@@ -47,6 +47,6 @@ public class ReconciliationImportController {
 
     private static ReconciliationImportVO toResponse(ReconciliationImport value) {
         return new ReconciliationImportVO(value.importId(), value.channelId(), value.batchId(), value.objectRef(),
-                value.objectSha256(), value.rowCount(), value.status(), value.createdAt());
+                value.objectSha256(), value.rowCount(), value.ruleVersion(), value.status(), value.createdAt());
     }
 }

@@ -1,6 +1,7 @@
 package com.onecard.payment.service;
 
 import com.alipay.api.AlipayClient;
+import com.alipay.api.AlipayApiException;
 import com.alipay.api.domain.AlipayTradePayModel;
 import com.alipay.api.domain.AlipayTradePrecreateModel;
 import com.alipay.api.domain.AlipayTradeQueryModel;
@@ -29,8 +30,10 @@ import com.onecard.payment.api.dto.PaymentProviderOutcome;
 import com.onecard.payment.api.dto.PaymentRefundStatus;
 import com.onecard.payment.config.AlipayClientFactory;
 import com.onecard.payment.config.PaymentChannelProfile;
+import com.onecard.payment.config.PaymentProviderMetrics;
 import com.onecard.payment.entity.PaymentIntent;
 import com.onecard.payment.entity.PaymentRefund;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
@@ -46,7 +49,9 @@ import static org.mockito.Mockito.when;
 
 class AlipayChannelAdapterTest {
     private final AlipayClientFactory clients = mock(AlipayClientFactory.class);
-    private final AlipayChannelAdapter adapter = new AlipayChannelAdapter(clients);
+    private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+    private final AlipayChannelAdapter adapter = new AlipayChannelAdapter(clients,
+            new PaymentProviderMetrics(meterRegistry));
 
     @Test
     void sendsBarcodePaymentWithConfiguredNotifyUrlAndKeepsAuthCodeOutOfTheResult() throws Exception {
@@ -72,6 +77,13 @@ class AlipayChannelAdapterTest {
         assertThat(result.outcome()).isEqualTo(PaymentProviderOutcome.SUCCEEDED);
         assertThat(result.channelOrderNo()).isEqualTo("alipay-trade-1");
         assertThat(result.responseDigest()).hasSize(64);
+        assertThat(meterRegistry.counter("onecard.payment.provider.requests", "channel_id",
+                barcodeProfile().channelId(), "product", barcodeProfile().product(), "operation", "payment_create",
+                "result", "response").count())
+                .isEqualTo(1);
+        assertThat(meterRegistry.counter("onecard.payment.provider.outcomes", "channel_id",
+                barcodeProfile().channelId(), "product", barcodeProfile().product(), "operation", "payment_create",
+                "outcome", "SUCCEEDED").count()).isEqualTo(1);
     }
 
     @Test
@@ -123,6 +135,36 @@ class AlipayChannelAdapterTest {
         assertThat(model.getOutTradeNo()).isNull();
         assertThat(result.platformStatus()).isEqualTo(PaymentPlatformStatus.SUCCEEDED);
         assertThat(result.channelStatus()).isEqualTo(PaymentChannelStatus.SUCCEEDED);
+        assertThat(meterRegistry.counter("onecard.payment.provider.requests", "channel_id",
+                barcodeProfile().channelId(), "product", barcodeProfile().product(), "operation", "payment_query",
+                "result", "response").count())
+                .isEqualTo(1);
+        assertThat(meterRegistry.timer("onecard.payment.provider.request.duration", "channel_id",
+                barcodeProfile().channelId(), "product", barcodeProfile().product(), "operation", "payment_query",
+                "result", "response").count())
+                .isEqualTo(1);
+        assertThat(meterRegistry.counter("onecard.payment.provider.outcomes", "channel_id",
+                barcodeProfile().channelId(), "product", barcodeProfile().product(), "operation", "payment_query",
+                "outcome", "SUCCEEDED").count()).isEqualTo(1);
+    }
+
+    @Test
+    void recordsProviderRequestErrors() throws Exception {
+        AlipayClient client = mock(AlipayClient.class);
+        when(clients.forProfile(barcodeProfile())).thenReturn(client);
+        when(client.execute(any(AlipayTradeQueryRequest.class))).thenThrow(new AlipayApiException("timeout"));
+
+        assertThatThrownBy(() -> adapter.query(barcodeProfile(), payment()))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("trade query failed");
+
+        assertThat(meterRegistry.counter("onecard.payment.provider.requests", "channel_id",
+                barcodeProfile().channelId(), "product", barcodeProfile().product(), "operation", "payment_query",
+                "result", "error").count())
+                .isEqualTo(1);
+        assertThat(meterRegistry.timer("onecard.payment.provider.request.duration", "channel_id",
+                barcodeProfile().channelId(), "product", barcodeProfile().product(), "operation", "payment_query",
+                "result", "error").count())
+                .isEqualTo(1);
     }
 
     @Test
@@ -137,6 +179,22 @@ class AlipayChannelAdapterTest {
         PaymentProviderAdapter.ProviderPaymentResult result = adapter.query(barcodeProfile(), payment());
 
         assertThat(result.outcome()).isEqualTo(PaymentProviderOutcome.UNKNOWN);
+    }
+
+    @Test
+    void treatsAnApplicationRateLimitResponseAsUnknownForProviderReconciliation() throws Exception {
+        AlipayClient client = mock(AlipayClient.class);
+        when(clients.forProfile(barcodeProfile())).thenReturn(client);
+        AlipayTradePayResponse response = new AlipayTradePayResponse();
+        response.setCode("20000");
+        response.setSubCode("accesscontrol.limited-by-app-api-access-count");
+        when(client.execute(any(AlipayTradePayRequest.class))).thenReturn(response);
+
+        PaymentProviderAdapter.ProviderPaymentResult result = adapter.create(barcodeProfile(), payment(),
+                "28600000000000000000000000000001");
+
+        assertThat(result.outcome()).isEqualTo(PaymentProviderOutcome.UNKNOWN);
+        assertThat(result.providerCode()).isEqualTo("accesscontrol.limited-by-app-api-access-count");
     }
 
     @Test

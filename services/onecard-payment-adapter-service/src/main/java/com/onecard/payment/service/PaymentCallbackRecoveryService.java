@@ -18,6 +18,8 @@ import com.onecard.payment.entity.PaymentRefund;
 import com.onecard.payment.mapper.PaymentCallbackMapper;
 import com.onecard.payment.mapper.PaymentIntentMapper;
 import com.onecard.payment.mapper.PaymentRefundMapper;
+import com.onecard.payment.config.PaymentCallbackMetrics;
+import com.onecard.payment.config.PaymentBusinessMetrics;
 import com.onecard.payment.service.PaymentCreditService;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -38,15 +40,13 @@ public class PaymentCallbackRecoveryService {
     private final PaymentIntentService paymentIntents;
     private final AccountServiceClient account;
     private final Clock clock;
-
-    public PaymentCallbackRecoveryService(PaymentCallbackMapper callbacks, PaymentIntentMapper payments,
-            PaymentRefundMapper refunds, PaymentCreditService credits, AccountServiceClient account, Clock clock) {
-        this(callbacks, payments, refunds, credits, null, account, clock);
-    }
+    private final PaymentCallbackMetrics metrics;
+    private final PaymentBusinessMetrics businessMetrics;
 
     public PaymentCallbackRecoveryService(PaymentCallbackMapper callbacks, PaymentIntentMapper payments,
             PaymentRefundMapper refunds, PaymentCreditService credits, PaymentIntentService paymentIntents,
-            AccountServiceClient account, Clock clock) {
+            AccountServiceClient account, Clock clock, PaymentCallbackMetrics metrics,
+            PaymentBusinessMetrics businessMetrics) {
         this.callbacks = callbacks;
         this.payments = payments;
         this.refunds = refunds;
@@ -54,6 +54,8 @@ public class PaymentCallbackRecoveryService {
         this.paymentIntents = paymentIntents;
         this.account = account;
         this.clock = clock;
+        this.metrics = metrics;
+        this.businessMetrics = businessMetrics;
     }
 
     @Scheduled(fixedDelayString = "${onecard.payment.recovery.poll-delay-ms:100}")
@@ -84,12 +86,18 @@ public class PaymentCallbackRecoveryService {
             }
         }
         for (PaymentCallbackEvent callback : callbacks.nextPending(128)) {
+            var processing = metrics.startProcessing();
+            String result = "completed";
             try {
                 if (callback.eventType() == PaymentCallbackEventType.PAYMENT) processPayment(callback);
                 else processRefund(callback);
             } catch (RuntimeException failure) {
+                result = "error";
                 LOG.warn("payment_callback_recovery_failed callbackId={} exceptionType={}", callback.callbackId(),
                         failure.getClass().getName());
+            } finally {
+                metrics.finishProcessing(processing, callback, result,
+                        java.time.Duration.between(callback.receivedAt(), now()));
             }
         }
     }
@@ -119,8 +127,14 @@ public class PaymentCallbackRecoveryService {
                 payment.amount().toPlainString(), payment.currency(), "PAYMENT_CHANNEL", sourceRef));
         PaymentAccountStatus status = result.accountJournalId() != null
                 ? PaymentAccountStatus.POSTED : PaymentAccountStatus.UNKNOWN;
+        Instant completedAt = now();
         payments.updateAccountOutcome(payment.paymentId(), status, result.accountJournalId(),
-                status == PaymentAccountStatus.UNKNOWN ? "ACCOUNT_OUTCOME_UNKNOWN" : null, now());
+                status == PaymentAccountStatus.UNKNOWN ? "ACCOUNT_OUTCOME_UNKNOWN" : null, completedAt);
+        if (businessMetrics != null) {
+            businessMetrics.recordAccountPostingDelay(callback.channelId(),
+                    status == PaymentAccountStatus.POSTED ? "posted" : "unknown",
+                    java.time.Duration.between(payment.createdAt(), completedAt));
+        }
         callbacks.markProcessed(callback.callbackId(), "PROCESSED", now());
     }
 

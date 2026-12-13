@@ -25,12 +25,14 @@ import com.onecard.payment.api.dto.PaymentProvider;
 import com.onecard.payment.api.dto.PaymentProviderOutcome;
 import com.onecard.payment.config.AlipayClientFactory;
 import com.onecard.payment.config.PaymentChannelProfile;
+import com.onecard.payment.config.PaymentProviderMetrics;
 import com.onecard.payment.entity.PaymentIntent;
 import com.onecard.payment.entity.PaymentRefund;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -41,9 +43,11 @@ public class AlipayChannelAdapter implements PaymentProviderAdapter {
     private static final String BARCODE_PRODUCT = "ALIPAY_BARCODE";
     private static final String PRECREATE_PRODUCT = "ALIPAY_PRECREATE";
     private final AlipayClientFactory clients;
+    private final PaymentProviderMetrics metrics;
 
-    public AlipayChannelAdapter(AlipayClientFactory clients) {
+    public AlipayChannelAdapter(AlipayClientFactory clients, PaymentProviderMetrics metrics) {
         this.clients = clients;
+        this.metrics = metrics;
     }
 
     @Override
@@ -55,6 +59,12 @@ public class AlipayChannelAdapter implements PaymentProviderAdapter {
 
     @Override
     public ProviderPaymentResult create(PaymentChannelProfile profile, PaymentIntent payment, String paymentAuthCode) {
+        return measure(profile, "payment_create",
+                () -> createProviderRequest(profile, payment, paymentAuthCode));
+    }
+
+    private ProviderPaymentResult createProviderRequest(PaymentChannelProfile profile, PaymentIntent payment,
+            String paymentAuthCode) {
         if (!supports(profile)) throw new IllegalArgumentException("Unsupported Alipay channel profile");
         if (BARCODE_PRODUCT.equals(profile.product())) return payBarcode(profile, payment, paymentAuthCode);
         if (paymentAuthCode != null && !paymentAuthCode.isBlank()) {
@@ -65,6 +75,10 @@ public class AlipayChannelAdapter implements PaymentProviderAdapter {
 
     @Override
     public ProviderPaymentResult query(PaymentChannelProfile profile, PaymentIntent payment) {
+        return measure(profile, "payment_query", () -> queryProviderRequest(profile, payment));
+    }
+
+    private ProviderPaymentResult queryProviderRequest(PaymentChannelProfile profile, PaymentIntent payment) {
         AlipayTradeQueryModel model = new AlipayTradeQueryModel();
         if (payment.channelOrderNo() == null || payment.channelOrderNo().isBlank()) {
             model.setOutTradeNo(payment.merchantOrderNo());
@@ -92,6 +106,10 @@ public class AlipayChannelAdapter implements PaymentProviderAdapter {
 
     @Override
     public ProviderPaymentResult close(PaymentChannelProfile profile, PaymentIntent payment) {
+        return measure(profile, "payment_close", () -> closeProviderRequest(profile, payment));
+    }
+
+    private ProviderPaymentResult closeProviderRequest(PaymentChannelProfile profile, PaymentIntent payment) {
         AlipayTradeCloseModel model = new AlipayTradeCloseModel();
         if (payment.channelOrderNo() == null || payment.channelOrderNo().isBlank()) {
             model.setOutTradeNo(payment.merchantOrderNo());
@@ -115,6 +133,12 @@ public class AlipayChannelAdapter implements PaymentProviderAdapter {
 
     @Override
     public ProviderPaymentResult refund(PaymentChannelProfile profile, PaymentIntent payment,
+            String refundRequestNo, java.math.BigDecimal amount) {
+        return measure(profile, "refund_submit",
+                () -> submitProviderRefund(profile, payment, refundRequestNo, amount));
+    }
+
+    private ProviderPaymentResult submitProviderRefund(PaymentChannelProfile profile, PaymentIntent payment,
             String refundRequestNo, java.math.BigDecimal amount) {
         if (refundRequestNo == null || refundRequestNo.isBlank() || refundRequestNo.length() > 64) {
             throw new IllegalArgumentException("Alipay refund request number must be 1..64 characters");
@@ -144,6 +168,12 @@ public class AlipayChannelAdapter implements PaymentProviderAdapter {
     @Override
     public ProviderPaymentResult queryRefund(PaymentChannelProfile profile, PaymentIntent payment,
             PaymentRefund refund) {
+        return measure(profile, "refund_query",
+                () -> queryProviderRefund(profile, payment, refund));
+    }
+
+    private ProviderPaymentResult queryProviderRefund(PaymentChannelProfile profile, PaymentIntent payment,
+            PaymentRefund refund) {
         AlipayTradeFastpayRefundQueryModel model = new AlipayTradeFastpayRefundQueryModel();
         if (payment.channelOrderNo() == null || payment.channelOrderNo().isBlank()) {
             model.setOutTradeNo(payment.merchantOrderNo());
@@ -163,6 +193,13 @@ public class AlipayChannelAdapter implements PaymentProviderAdapter {
         PaymentProviderOutcome outcome = refundQueryOutcome(response);
         return result(null, providerCode(response.getErrorCode(), response.getCode()), outcome,
                 response.getCode(), response.getOutRequestNo(), response.getRefundStatus(), response.getRefundAmount());
+    }
+
+    private ProviderPaymentResult measure(PaymentChannelProfile profile, String operation,
+            Supplier<ProviderPaymentResult> providerCall) {
+        ProviderPaymentResult result = metrics.measure(profile.channelId(), profile.product(), operation, providerCall);
+        metrics.recordOutcome(profile.channelId(), profile.product(), operation, result.outcome().name());
+        return result;
     }
 
     private ProviderPaymentResult payBarcode(PaymentChannelProfile profile, PaymentIntent payment,
@@ -261,7 +298,8 @@ public class AlipayChannelAdapter implements PaymentProviderAdapter {
     private static boolean isUncertainCode(String code, String subCode) {
         return "10003".equals(code) || endsWithCode(subCode, "ACQ.SYSTEM_ERROR")
                 || endsWithCode(subCode, "ACQ.TRADE_STATUS_ERROR")
-                || endsWithCode(subCode, "ACQ.TRADE_NOT_EXIST");
+                || endsWithCode(subCode, "ACQ.TRADE_NOT_EXIST")
+                || endsWithCode(subCode, "accesscontrol.limited-by-app-api-access-count");
     }
 
     private static boolean endsWithCode(String value, String code) {

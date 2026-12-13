@@ -7,6 +7,7 @@ public record ReconciliationProcessVO(
         UUID importId,
         String channelId,
         String batchId,
+        String ruleVersion,
         String status,
         int sourceRowCount,
         int matchedCount,

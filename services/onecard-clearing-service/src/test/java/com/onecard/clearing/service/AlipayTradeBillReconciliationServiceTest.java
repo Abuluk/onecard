@@ -19,6 +19,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -38,6 +39,7 @@ class AlipayTradeBillReconciliationServiceTest {
     @Autowired private AlipayTradeBillReconciliationService service;
     @Autowired private ReconciliationImportService imports;
     @Autowired private ReconciliationImportMapper importMapper;
+    @Autowired private JdbcTemplate jdbc;
     @MockitoBean private PaymentAdapterReconciliationClient payments;
 
     @Test
@@ -58,6 +60,7 @@ class AlipayTradeBillReconciliationServiceTest {
         ReconciliationProcessVO retry = service.process(registered.importId(), upload, FROM, TO);
 
         assertThat(first.status()).isEqualTo("MATCHED");
+        assertThat(first.ruleVersion()).isEqualTo("alipay-reconciliation-v1");
         assertThat(first.sourceRowCount()).isEqualTo(1);
         assertThat(first.matchedCount()).isEqualTo(1);
         assertThat(first.differenceCount()).isZero();
@@ -99,6 +102,22 @@ class AlipayTradeBillReconciliationServiceTest {
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("registered row count");
         assertThat(importMapper.findByIdForUpdate(registered.importId()).status()).isEqualTo("REGISTERED");
+    }
+
+    @Test
+    void refusesToProcessAnImportWithAnUnsupportedRuleVersion() throws Exception {
+        byte[] file = detailCsv(UUID.randomUUID().toString());
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
+        String batchId = "unsupported-rule-" + UUID.randomUUID();
+        ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
+                batchId, "vault://dev/alipay/" + batchId, digest, 1));
+        jdbc.update("UPDATE reconciliation_import SET rule_version = ? WHERE import_id = ?",
+                "alipay-reconciliation-v2-unknown", registered.importId().toString());
+
+        assertThatThrownBy(() -> service.process(registered.importId(),
+                new MockMultipartFile("file", "detail.csv", "text/csv", file), FROM, TO))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("rule is unsupported");
     }
 
     private static byte[] detailCsv(String runId) {

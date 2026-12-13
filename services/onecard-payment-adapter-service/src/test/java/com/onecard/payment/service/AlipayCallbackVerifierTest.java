@@ -7,6 +7,8 @@ import com.onecard.payment.api.dto.PaymentEnvironment;
 import com.onecard.payment.api.dto.PaymentProvider;
 import com.onecard.payment.config.PaymentChannelProfile;
 import com.onecard.payment.config.PaymentChannelProperties;
+import com.onecard.payment.config.PaymentCallbackMetrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -21,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AlipayCallbackVerifierTest {
     private final PaymentChannelProperties properties = new PaymentChannelProperties();
+    private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
     private String privateKey;
     private AlipayCallbackVerifier verifier;
 
@@ -33,7 +36,7 @@ class AlipayCallbackVerifierTest {
         properties.getAlipay().setAppId("sandbox-app");
         properties.getAlipay().setSellerId("sandbox-seller");
         properties.getAlipay().setAlipayPublicKey(Base64.getEncoder().encodeToString(keys.getPublic().getEncoded()));
-        verifier = new AlipayCallbackVerifier(properties);
+        verifier = new AlipayCallbackVerifier(properties, new PaymentCallbackMetrics(meterRegistry));
     }
 
     @Test
@@ -48,6 +51,8 @@ class AlipayCallbackVerifierTest {
         assertThat(callback.channelOrderNo()).isEqualTo("alipay-trade-1");
         assertThat(callback.amount()).isEqualTo("0.01");
         assertThat(callback.outcome()).isEqualTo("SUCCESS");
+        assertThat(meterRegistry.counter("onecard.payment.callback.signature.checks", "channel_id",
+                "ALIPAY_PRECREATE_DEV", "result", "verified").count()).isEqualTo(1);
     }
 
     @Test
@@ -56,12 +61,28 @@ class AlipayCallbackVerifierTest {
         tampered.put("total_amount", "1.00");
         assertThatThrownBy(() -> verifier.verifyAndNormalize(profile(), tampered, "form-body"))
                 .isInstanceOf(BizException.class).hasMessageContaining("signature is invalid");
+        assertThat(meterRegistry.counter("onecard.payment.callback.signature.checks", "channel_id",
+                "ALIPAY_PRECREATE_DEV", "result", "rejected").count()).isEqualTo(1);
 
         Map<String, String> wrongMerchant = signedNotification();
         wrongMerchant.put("seller_id", "other-seller");
         resign(wrongMerchant);
         assertThatThrownBy(() -> verifier.verifyAndNormalize(profile(), wrongMerchant, "form-body"))
                 .isInstanceOf(BizException.class).hasMessageContaining("seller_id does not match");
+        assertThat(meterRegistry.counter("onecard.payment.callback.events", "channel_id",
+                "ALIPAY_PRECREATE_DEV", "event_type", "PAYMENT", "result", "rejected").count())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void rejectsNotificationSignedByAnUntrustedKey() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        properties.getAlipay().setAlipayPublicKey(
+                Base64.getEncoder().encodeToString(generator.generateKeyPair().getPublic().getEncoded()));
+
+        assertThatThrownBy(() -> verifier.verifyAndNormalize(profile(), signedNotification(), "form-body"))
+                .isInstanceOf(BizException.class).hasMessageContaining("signature is invalid");
     }
 
     private Map<String, String> signedNotification() throws Exception {

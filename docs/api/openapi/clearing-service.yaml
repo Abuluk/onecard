@@ -14,7 +14,7 @@ paths:
     post:
       operationId: registerReconciliationImport
       summary: Register a channel reconciliation file reference
-      description: Enabled only by onecard.clearing.api.enabled and an explicit allowed-client list. Requires onecard-clearing-service audience, onecard.clearing.reconciliation.import scope and an approved azp. The service stores a controlled object reference and digest only. File parsing, matching, settlement and account posting are separate operations.
+      description: Enabled only by onecard.clearing.api.enabled and an explicit allowed-client list. Requires onecard-clearing-service audience, onecard.clearing.reconciliation.import scope and an approved azp. This deployment accepts ALIPAY_DEV and ALIPAY_PRECREATE_DEV only. The service stores a controlled object reference, digest and immutable alipay-reconciliation-v1 rule version. This rule reconciles Alipay gross payment/refund amounts and platform states, retaining provider service fees as bill evidence. Alipay settles the merchant directly, so this flow does not post OneCard settlement entries.
       tags: [Reconciliation Imports]
       security:
         - clearingOAuth:
@@ -49,6 +49,7 @@ paths:
                   objectRef: vault://clearing/alipay/batch-20261211-01
                   objectSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
                   rowCount: 120
+                  ruleVersion: alipay-reconciliation-v1
                   status: REGISTERED
                   createdAt: '2026-12-11T03:00:00Z'
         '400': {$ref: '#/components/responses/Error'}
@@ -67,11 +68,12 @@ paths:
         - {code: ACCESS_DENIED, httpStatus: 403, meaning: The caller cannot register reconciliation files., trigger: The scope or approved azp is missing., retryable: false}
         - {code: VALIDATION_ERROR, httpStatus: 400, meaning: The file reference metadata is invalid., trigger: A required field, digest or row count is invalid., retryable: false}
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: The batch identity is bound to different file content., trigger: A batch id or digest is reused with conflicting metadata., retryable: false}
+        - {code: RECONCILIATION_CHANNEL_UNSUPPORTED, httpStatus: 400, meaning: Only configured Alipay reconciliation profiles are accepted., trigger: channelId is not ALIPAY_DEV or ALIPAY_PRECREATE_DEV., retryable: false}
   /api/clearing/internal/v1/reconciliation/imports/{importId}/alipay-trade-bill:
     post:
       operationId: processAlipayTradeBill
       summary: Parse and reconcile a registered Alipay trade bill
-      description: Enabled only for the authenticated clearing service. Upload the immutable bill bytes whose SHA-256 matches the registered import, then reconcile a positive UTC window of at most two days against payment-adapter snapshots. Results are persisted idempotently. An empty sandbox template is reported as EMPTY_TEMPLATE and is not treated as a successful match.
+      description: Enabled only for the authenticated clearing service. Upload the immutable bill bytes whose SHA-256 matches the registered import, then apply its stored ruleVersion to reconcile a positive UTC window of at most two days against payment-adapter snapshots. Gross payment/refund amounts and platform states determine matches. Provider service fees remain evidence only. Alipay settles the merchant directly, so this operation creates no OneCard settlement or account entries. Results are persisted idempotently. An empty sandbox template is reported as EMPTY_TEMPLATE and is not treated as a successful match.
       tags: [Reconciliation Imports]
       security:
         - clearingOAuth:
@@ -105,6 +107,7 @@ paths:
                   importId: 550e8400-e29b-41d4-a716-446655440001
                   channelId: ALIPAY_PRECREATE_DEV
                   batchId: batch-20261212-01
+                  ruleVersion: alipay-reconciliation-v1
                   status: MATCHED
                   sourceRowCount: 1
                   matchedCount: 1
@@ -122,6 +125,8 @@ paths:
         - {code: IDEMPOTENCY_CONFLICT, httpStatus: 409, meaning: Uploaded bytes do not match the registered SHA-256., trigger: The file digest differs from the import registration., retryable: false}
         - {code: RECONCILIATION_ROW_COUNT_MISMATCH, httpStatus: 409, meaning: Parsed detail row count differs from the registered count., trigger: Parsed provider rows differ from rowCount., retryable: false}
         - {code: RECONCILIATION_RANGE_INVALID, httpStatus: 400, meaning: The requested interval is invalid or exceeds two days., trigger: from is not before to or the window is too long., retryable: false}
+        - {code: RECONCILIATION_RULE_UNSUPPORTED, httpStatus: 409, meaning: The registered rule version is unavailable in this service build., trigger: An import references an unsupported immutable rule version., retryable: false}
+        - {code: RECONCILIATION_CHANNEL_UNSUPPORTED, httpStatus: 400, meaning: The registered channel is outside the enabled Alipay scope., trigger: The import does not reference ALIPAY_DEV or ALIPAY_PRECREATE_DEV., retryable: false}
         - {code: PAYMENT_ADAPTER_UNAVAILABLE, httpStatus: 400, meaning: Payment snapshot lookup failed., trigger: The internal payment adapter call returned failure or fallback., retryable: true}
 components:
   securitySchemes:
@@ -190,7 +195,7 @@ components:
     ReconciliationImportVO:
       type: object
       description: Controlled reconciliation file registration record.
-      required: [importId, channelId, batchId, objectRef, objectSha256, rowCount, status, createdAt]
+      required: [importId, channelId, batchId, objectRef, objectSha256, rowCount, ruleVersion, status, createdAt]
       properties:
         importId:
           type: string
@@ -211,6 +216,10 @@ components:
         rowCount:
           type: integer
           description: Provider-declared row count.
+        ruleVersion:
+          type: string
+          enum: [alipay-reconciliation-v1]
+          description: Immutable matching rule version bound at registration. It compares gross payment/refund amounts and platform states. Provider fees are retained as evidence only, and no OneCard settlement posting is performed.
         status:
           type: string
           enum: [REGISTERED]
@@ -232,11 +241,12 @@ components:
     ReconciliationProcessVO:
       type: object
       description: Persisted Alipay trade bill reconciliation outcome.
-      required: [importId, channelId, batchId, status, sourceRowCount, matchedCount, differenceCount, emptyTemplate, differences]
+      required: [importId, channelId, batchId, ruleVersion, status, sourceRowCount, matchedCount, differenceCount, emptyTemplate, differences]
       properties:
         importId: {type: string, format: uuid, description: Registered immutable bill identity.}
         channelId: {type: string, description: Reconciled channel profile.}
         batchId: {type: string, description: Provider batch identity.}
+        ruleVersion: {type: string, enum: [alipay-reconciliation-v1], description: Immutable matching rule applied to this persisted result.}
         status: {type: string, enum: [MATCHED, MANUAL_REVIEW, EMPTY_TEMPLATE], description: Reconciliation state.}
         sourceRowCount: {type: integer, minimum: 0, description: Number of parsed provider detail rows.}
         matchedCount: {type: integer, minimum: 0, description: Detail rows matched to payment or refund records.}

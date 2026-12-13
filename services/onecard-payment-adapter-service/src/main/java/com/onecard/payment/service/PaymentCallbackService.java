@@ -6,6 +6,7 @@ import com.onecard.payment.api.dto.PaymentCallbackEventType;
 import com.onecard.payment.config.PaymentChannelProfile;
 import com.onecard.payment.config.PaymentChannelProperties;
 import com.onecard.payment.config.PaymentChannelRegistry;
+import com.onecard.payment.config.PaymentCallbackMetrics;
 import com.onecard.payment.entity.PaymentCallbackEvent;
 import com.onecard.payment.entity.PaymentIntent;
 import com.onecard.payment.entity.PaymentRefund;
@@ -37,17 +38,18 @@ public class PaymentCallbackService {
     private final PaymentIntentMapper payments;
     private final PaymentRefundMapper refunds;
     private final Clock clock;
+    private final PaymentCallbackMetrics metrics;
 
     @Autowired
     public PaymentCallbackService(PaymentChannelProperties properties, PaymentChannelRegistry channels,
             java.util.List<PaymentCallbackVerifier> verifiers, PaymentCallbackMapper callbacks, PaymentIntentMapper payments,
-            PaymentRefundMapper refunds) {
-        this(properties, channels, verifiers, callbacks, payments, refunds, Clock.systemUTC());
+            PaymentRefundMapper refunds, PaymentCallbackMetrics metrics) {
+        this(properties, channels, verifiers, callbacks, payments, refunds, Clock.systemUTC(), metrics);
     }
 
     PaymentCallbackService(PaymentChannelProperties properties, PaymentChannelRegistry channels,
             java.util.List<PaymentCallbackVerifier> verifiers, PaymentCallbackMapper callbacks, PaymentIntentMapper payments,
-            PaymentRefundMapper refunds, Clock clock) {
+            PaymentRefundMapper refunds, Clock clock, PaymentCallbackMetrics metrics) {
         this.properties = properties;
         this.channels = channels;
         this.verifiers = java.util.List.copyOf(verifiers);
@@ -55,6 +57,7 @@ public class PaymentCallbackService {
         this.payments = payments;
         this.refunds = refunds;
         this.clock = clock;
+        this.metrics = metrics;
     }
 
     public PaymentCallbackEvent accept(String channelId, String requestPath, String timestamp, String nonce,
@@ -73,7 +76,7 @@ public class PaymentCallbackService {
         PaymentCallbackVerifier verifier = verifiers.stream().filter(value -> value.supports(profile)).findFirst()
                 .orElseThrow(() -> new BizException("CALLBACK_SIGNATURE_UNSUPPORTED", "Provider callback verifier is not configured"));
         ChannelCallbackDTO request = verifier.verifyAndNormalize(profile, timestamp, nonce, signature, rawBody);
-        return persistVerified(channelId, nonce, rawBody, request);
+        return persistAfterVerification(channelId, nonce, rawBody, request);
     }
 
     public PaymentCallbackEvent acceptAlipay(String channelId, String requestPath, String rawBody) {
@@ -96,7 +99,17 @@ public class PaymentCallbackService {
         PaymentCallbackVerifier verifier = verifiers.stream().filter(value -> value.supports(profile)).findFirst()
                 .orElseThrow(() -> new BizException("CALLBACK_SIGNATURE_UNSUPPORTED", "Provider callback verifier is not configured"));
         ChannelCallbackDTO request = verifier.verifyAndNormalize(profile, parameters, rawBody);
-        return persistVerified(channelId, nonce, rawBody, request);
+        return persistAfterVerification(channelId, nonce, rawBody, request);
+    }
+
+    private PaymentCallbackEvent persistAfterVerification(String channelId, String nonce, String rawBody,
+            ChannelCallbackDTO request) {
+        try {
+            return persistVerified(channelId, nonce, rawBody, request);
+        } catch (BizException rejection) {
+            metrics.recordEvent(channelId, request.eventType(), "rejected");
+            throw rejection;
+        }
     }
 
     private PaymentCallbackEvent persistVerified(String channelId, String nonce, String rawBody,
@@ -111,6 +124,7 @@ public class PaymentCallbackService {
             if (!existing.payloadDigest().equalsIgnoreCase(digest) || !existing.callbackNonce().equals(nonce)) {
                 throw new BizException("CALLBACK_EVENT_CONFLICT", "Callback event identity was reused with different content");
             }
+            metrics.recordEvent(channelId, request.eventType(), "duplicate");
             return existing;
         }
         PaymentCallbackEvent replay = callbacks.findByNonce(channelId, nonce);
@@ -122,10 +136,12 @@ public class PaymentCallbackService {
                 "VERIFIED", "RECEIVED", now, now);
         try {
             callbacks.insert(value);
+            metrics.recordEvent(channelId, request.eventType(), "accepted");
             return value;
         } catch (DuplicateKeyException race) {
             PaymentCallbackEvent raced = callbacks.find(channelId, request.eventId());
             if (raced != null && raced.payloadDigest().equalsIgnoreCase(digest) && raced.callbackNonce().equals(nonce)) {
+                metrics.recordEvent(channelId, request.eventType(), "duplicate");
                 return raced;
             }
             throw new BizException("CALLBACK_REPLAY", "Callback event or nonce was concurrently consumed");

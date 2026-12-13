@@ -32,5 +32,39 @@
       "description": "Process registered imports and inspect difference codes. Empty sandbox templates require a data-bearing statement before matching can complete.",
       "runbook": "docs/ops/phase8-payment-channels.md"
     }
+  },
+  {
+    "group_id": 1,
+    "name": "Payment callback recovery pending",
+    "note": "Fires when verified callbacks remain RECEIVED or ACCOUNT_UNKNOWN for at least 60 seconds. The local rule has no notification channels.",
+    "prod": "metric",
+    "cate": "prometheus",
+    "datasource_ids": [1],
+    "datasource_queries": [{"match_type": 0, "op": "in", "values": [1]}],
+    "severity": 0,
+    "severities": [2],
+    "disabled": 0,
+    "prom_for_duration": 60,
+    "prom_eval_interval": 15,
+    "rule_config": {
+      "queries": [
+        {
+          "prom_ql": "onecard_payment_callback_pending_events{application=\"onecard-payment-adapter-service\"} > 0",
+          "severity": 2
+        }
+      ]
+    },
+    "notify_recovered": 1,
+    "notify_channels": [],
+    "notify_repeat_step": 60,
+    "notify_max_number": 0,
+    "recover_duration": 0,
+    "callbacks": [],
+    "append_tags": ["team=onecard", "service=onecard-payment-adapter-service", "channel=alipay-sandbox"],
+    "annotations": {
+      "summary": "Verified Alipay callback events are not finishing recovery.",
+      "description": "Inspect the pending callback gauge and the RECEIVED or ACCOUNT_UNKNOWN event state. Check payment-adapter and account-service health, then retry by the original idempotency identity.",
+      "runbook": "docs/ops/phase8-payment-channels.md"
+    }
   }
 ]

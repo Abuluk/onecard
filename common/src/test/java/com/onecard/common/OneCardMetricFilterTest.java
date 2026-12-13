@@ -27,7 +27,19 @@ class OneCardMetricFilterTest {
                 "onecard_device_outbox_publish_failures_total",
                 "onecard_device_outbox_publish_successes_total",
                 "onecard_device_outbox_recovery_drain",
-                "onecard_device_outbox_retries_total");
+                "onecard_device_outbox_retries_total",
+                "onecard_transaction_device_consumption_dlq_replays_total",
+                "onecard_clearing_reconciliation_pending_imports",
+                "onecard.payment.callback.signature.checks",
+                "onecard.payment.callback.events",
+                "onecard.payment.callback.processing.duration",
+                "onecard.payment.callback.processing.delay",
+                "onecard.payment.callback.pending.events",
+                "onecard.payment.provider.requests",
+                "onecard.payment.provider.request.duration",
+                "onecard.payment.provider.outcomes",
+                "onecard.payment.refund.convergence.delay",
+                "onecard.payment.account.posting.delay");
 
         for (String name : deviceMetrics) {
             registry.counter(name).increment();

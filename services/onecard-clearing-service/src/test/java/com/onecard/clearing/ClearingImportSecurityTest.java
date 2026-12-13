@@ -19,6 +19,7 @@ import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.any;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {"onecard.clearing.api.enabled=true",
@@ -41,7 +42,8 @@ class ClearingImportSecurityTest {
         when(clearingJwtDecoder.decode("wrong-client"))
                 .thenReturn(token("other-service", "onecard.clearing.reconciliation.import"));
         when(imports.register(any())).thenReturn(new ReconciliationImport(UUID.randomUUID(), "ALIPAY_DEV", "batch-1",
-                "vault://clearing/batch-1", "a".repeat(64), 1, "REGISTERED", 0, 0, Instant.now()));
+                "vault://clearing/batch-1", "a".repeat(64), 1,
+                ReconciliationImportService.ALIPAY_RECONCILIATION_RULE_VERSION, "REGISTERED", 0, 0, Instant.now()));
         String body = "{\"channelId\":\"ALIPAY_DEV\",\"batchId\":\"batch-1\","
                 + "\"objectRef\":\"vault://clearing/batch-1\",\"objectSha256\":\""
                 + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"rowCount\":1}";
@@ -54,7 +56,8 @@ class ClearingImportSecurityTest {
         }
         mvc.perform(post(path).header("Authorization", "Bearer allowed")
                         .contentType("application/json").content(body))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ruleVersion").value("alipay-reconciliation-v1"));
         mvc.perform(get(path).header("Authorization", "Bearer allowed")).andExpect(status().isForbidden());
     }
 

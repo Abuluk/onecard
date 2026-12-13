@@ -11,16 +11,19 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class ReconciliationImportMapper {
-    private static final String COLUMNS = "import_id, channel_id, batch_id, object_ref, object_sha256, row_count, status, matched_count, difference_count, create_time";
+    private static final String COLUMNS = "import_id, channel_id, batch_id, object_ref, object_sha256, row_count, "
+            + "rule_version, status, matched_count, difference_count, create_time";
     private final JdbcTemplate jdbc;
 
     public ReconciliationImportMapper(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
-    public void insert(UUID id, ReconciliationImportDTO request, Instant now) {
+    public void insert(UUID id, ReconciliationImportDTO request, String ruleVersion, Instant now) {
         jdbc.update("INSERT INTO reconciliation_import (import_id, channel_id, batch_id, object_ref, object_sha256, "
-                        + "row_count, status, create_time, update_time) VALUES (?, ?, ?, ?, ?, ?, 'REGISTERED', ?, ?)",
+                        + "row_count, rule_version, status, create_time, update_time) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, 'REGISTERED', ?, ?)",
                 id.toString(), request.channelId(), request.batchId(), request.objectRef(),
-                request.objectSha256().toLowerCase(), request.rowCount(), Timestamp.from(now), Timestamp.from(now));
+                request.objectSha256().toLowerCase(), request.rowCount(), ruleVersion,
+                Timestamp.from(now), Timestamp.from(now));
     }
 
     public ReconciliationImport findByBatch(String channelId, String batchId) {
@@ -51,7 +54,8 @@ public class ReconciliationImportMapper {
         List<ReconciliationImport> rows = jdbc.query("SELECT " + COLUMNS + " FROM reconciliation_import WHERE " + where,
                 (rs, row) -> new ReconciliationImport(UUID.fromString(rs.getString("import_id")),
                         rs.getString("channel_id"), rs.getString("batch_id"), rs.getString("object_ref"),
-                        rs.getString("object_sha256"), rs.getInt("row_count"), rs.getString("status"),
+                        rs.getString("object_sha256"), rs.getInt("row_count"), rs.getString("rule_version"),
+                        rs.getString("status"),
                         rs.getInt("matched_count"), rs.getInt("difference_count"),
                         rs.getTimestamp("create_time").toInstant()), parameters);
         return rows.isEmpty() ? null : rows.getFirst();

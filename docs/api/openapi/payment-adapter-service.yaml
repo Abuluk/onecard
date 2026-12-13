@@ -306,7 +306,7 @@ paths:
           content:
             application/json:
               schema: {$ref: './clearing-service.yaml#/components/schemas/ReconciliationImportResultVO'}
-              example: {code: SUCCESS, message: success, data: {importId: 550e8400-e29b-41d4-a716-446655440001, channelId: ALIPAY_DEV, batchId: batch-20261211-01, objectRef: vault://clearing/alipay/batch-20261211-01, objectSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, rowCount: 120, status: REGISTERED, createdAt: '2026-12-11T03:00:00Z'}}
+              example: {code: SUCCESS, message: success, data: {importId: 550e8400-e29b-41d4-a716-446655440001, channelId: ALIPAY_DEV, batchId: batch-20261211-01, objectRef: vault://clearing/alipay/batch-20261211-01, objectSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, rowCount: 120, ruleVersion: alipay-reconciliation-v1, status: REGISTERED, createdAt: '2026-12-11T03:00:00Z'}}
         '400': {$ref: '#/components/responses/Error'}
         '401': {$ref: '#/components/responses/Error'}
         '403': {$ref: '#/components/responses/Error'}

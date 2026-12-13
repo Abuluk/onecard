@@ -12,9 +12,12 @@ import com.onecard.payment.api.dto.PaymentRefundStatus;
 import com.onecard.payment.entity.PaymentCallbackEvent;
 import com.onecard.payment.entity.PaymentCredit;
 import com.onecard.payment.entity.PaymentIntent;
+import com.onecard.payment.config.PaymentBusinessMetrics;
+import com.onecard.payment.config.PaymentCallbackMetrics;
 import com.onecard.payment.mapper.PaymentCallbackMapper;
 import com.onecard.payment.mapper.PaymentIntentMapper;
 import com.onecard.payment.mapper.PaymentRefundMapper;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
@@ -24,6 +27,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -54,9 +58,12 @@ class PaymentCallbackRecoveryServiceTest {
             processed.set(true);
             return true;
         }).when(callbacks).markProcessed(eq(callback.callbackId()), eq("PROCESSED"), any());
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        PaymentCallbackMetrics metrics = new PaymentCallbackMetrics(meterRegistry);
+        PaymentBusinessMetrics businessMetrics = new PaymentBusinessMetrics(meterRegistry);
         PaymentCallbackRecoveryService recovery = new PaymentCallbackRecoveryService(callbacks, payments,
                 mock(PaymentRefundMapper.class), credits, null, mock(AccountServiceClient.class),
-                Clock.fixed(Instant.parse("2026-12-11T00:00:01Z"), ZoneOffset.UTC));
+                Clock.fixed(Instant.parse("2026-12-11T00:00:01Z"), ZoneOffset.UTC), metrics, businessMetrics);
 
         recovery.recoverNext();
         recovery.recoverNext();
@@ -67,6 +74,12 @@ class PaymentCallbackRecoveryServiceTest {
                 PaymentChannelStatus.SUCCEEDED, null, Instant.parse("2026-12-11T00:00:01Z"));
         verify(payments).updateAccountOutcome(eq(payment.paymentId()), eq(PaymentAccountStatus.POSTED), any(),
                 eq(null), eq(Instant.parse("2026-12-11T00:00:01Z")));
+        assertThat(meterRegistry.timer("onecard.payment.callback.processing.duration", "channel_id",
+                payment.channelId(), "event_type", "PAYMENT", "result", "completed").count()).isEqualTo(1);
+        assertThat(meterRegistry.timer("onecard.payment.callback.processing.delay", "channel_id",
+                payment.channelId(), "event_type", "PAYMENT", "result", "completed").count()).isEqualTo(1);
+        assertThat(meterRegistry.timer("onecard.payment.account.posting.delay", "channel_id",
+                payment.channelId(), "result", "posted").count()).isEqualTo(1);
     }
 
     private static PaymentIntent payment() {

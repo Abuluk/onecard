@@ -5,6 +5,7 @@ import com.onecard.payment.api.dto.PaymentIntentDTO;
 import com.onecard.payment.api.dto.PaymentEnvironment;
 import com.onecard.payment.api.dto.PaymentProvider;
 import com.onecard.payment.config.PaymentChannelRegistry;
+import com.onecard.payment.config.PaymentBusinessMetrics;
 import com.onecard.payment.entity.PaymentIntent;
 import com.onecard.payment.api.dto.PaymentAccountStatus;
 import com.onecard.payment.api.dto.PaymentCreditConfirmationDTO;
@@ -34,11 +35,13 @@ public class PaymentIntentService {
     private final PaymentCreditService credits;
     private final PaymentRefundMapper refunds;
     private final Clock clock;
+    private final PaymentBusinessMetrics businessMetrics;
 
     @Autowired
     public PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
-            PaymentChannelAttemptMapper attempts, PaymentCreditService credits, PaymentRefundMapper refunds) {
-        this(mapper, channels, attempts, credits, refunds, Clock.systemUTC());
+            PaymentChannelAttemptMapper attempts, PaymentCreditService credits, PaymentRefundMapper refunds,
+            PaymentBusinessMetrics businessMetrics) {
+        this(mapper, channels, attempts, credits, refunds, Clock.systemUTC(), businessMetrics);
     }
 
     PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
@@ -48,12 +51,19 @@ public class PaymentIntentService {
 
     PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
             PaymentChannelAttemptMapper attempts, PaymentCreditService credits, PaymentRefundMapper refunds, Clock clock) {
+        this(mapper, channels, attempts, credits, refunds, clock, null);
+    }
+
+    PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
+            PaymentChannelAttemptMapper attempts, PaymentCreditService credits, PaymentRefundMapper refunds, Clock clock,
+            PaymentBusinessMetrics businessMetrics) {
         this.mapper = mapper;
         this.channels = channels;
         this.attempts = attempts;
         this.credits = credits;
         this.refunds = refunds;
         this.clock = clock;
+        this.businessMetrics = businessMetrics;
     }
 
     public PaymentIntent create(PaymentIntentDTO request) {
@@ -175,18 +185,27 @@ public class PaymentIntentService {
     }
 
     private void postAccountCredit(PaymentIntent payment) {
+        PaymentAccountStatus metricStatus = PaymentAccountStatus.UNKNOWN;
+        Instant completedAt;
         try {
             com.onecard.payment.entity.PaymentCredit credit = credits.submit(new PaymentCreditConfirmationDTO(
                     payment.operationId(), payment.accountId(), payment.amount().toPlainString(), payment.currency(),
                     "PAYMENT_CHANNEL", "PAYMENT_INTENT:" + payment.paymentId()));
             PaymentAccountStatus status = credit.accountJournalId() == null
                     ? PaymentAccountStatus.UNKNOWN : PaymentAccountStatus.POSTED;
+            completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
             mapper.updateAccountOutcome(payment.paymentId(), status, credit.accountJournalId(),
-                    status == PaymentAccountStatus.UNKNOWN ? "ACCOUNT_OUTCOME_UNKNOWN" : null,
-                    clock.instant().truncatedTo(ChronoUnit.MICROS));
+                    status == PaymentAccountStatus.UNKNOWN ? "ACCOUNT_OUTCOME_UNKNOWN" : null, completedAt);
+            metricStatus = status;
         } catch (RuntimeException unresolved) {
+            completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
             mapper.updateAccountOutcome(payment.paymentId(), PaymentAccountStatus.UNKNOWN, null,
-                    "ACCOUNT_OUTCOME_UNKNOWN", clock.instant().truncatedTo(ChronoUnit.MICROS));
+                    "ACCOUNT_OUTCOME_UNKNOWN", completedAt);
+        }
+        if (businessMetrics != null) {
+            businessMetrics.recordAccountPostingDelay(payment.channelId(),
+                    metricStatus == PaymentAccountStatus.POSTED ? "posted" : "unknown",
+                    java.time.Duration.between(payment.createdAt(), completedAt));
         }
     }
 

@@ -18,10 +18,11 @@
 
 ## 回调处理
 
-1. 支付宝表单通知由 `/api/payment-adapter/channel/v1/{channelId}/callbacks` 接收，先验证 RSA2 签名、应用和商户标识、订单、金额、币种和时间窗口，再持久化事件摘要。
+1. 支付宝表单通知由 `/api/payment-adapter/channel/v1/{channelId}/callbacks` 接收，先验证 RSA2 签名、应用和商户标识、订单、金额及币种，再持久化事件摘要。
 2. 微信支付和银联启用前必须先补齐各自的请求签名、应答验签、回调验签或解密实现。未完成的 profile 保持关闭。
 3. 重复事件返回已保存的事件结果。相同事件号携带不同摘要，或新的事件复用已消费 nonce，必须进入冲突或重放错误，不得推进支付或账务状态。
 4. 回调入口只负责快速确认和持久化。业务推进由恢复任务完成，恢复任务失败时保留 `UNKNOWN` 或 `MANUAL_REVIEW` 证据。
+5. provider 查单恢复至少间隔 30 秒。渠道不可用或返回限流时保留原支付身份并等待下一次恢复，不创建新支付订单。
 
 ## 退款和冲正
 
@@ -32,11 +33,13 @@
 
 ## 对账和清分
 
-clearing 服务可以处理登记的支付宝账单文件，验证不可变 SHA-256、解析 ZIP/GB18030 CSV、匹配支付与退款快照并持久化差异。仅当账单行与平台记录完全匹配时状态为 `MATCHED`，差异进入 `MANUAL_REVIEW`，空模板标记为 `EMPTY_TEMPLATE`。此流程不创建或更改账户分录，也不执行结算提交。
+本轮清分规则版本固定为 `alipay-reconciliation-v1`，绑定已配置的 `ALIPAY_DEV` 或 `ALIPAY_PRECREATE_DEV` 渠道档案和本次导入的支付宝账单批次。规则以账单交易金额与支付意图毛额、退款请求号与退款金额绝对值、渠道交易号及平台/账户状态进行匹配，处理时间窗采用调用方提供的左闭右开 UTC 区间且最长两天。支付宝服务费保留为账单证据，不与 OneCard 内部费率核算，也不生成账户分录。商户资金由支付宝按其账务规则直接结算，本流程不向 OneCard 账户提交结算。
+
+clearing 服务登记规则版本、受控对象引用、不可变 SHA-256 和行数，解析 ZIP/GB18030 CSV，匹配支付与退款快照并持久化结果。仅当账单行与平台记录完全匹配时状态为 `MATCHED`，差异进入 `MANUAL_REVIEW`，空模板标记为 `EMPTY_TEMPLATE`。清分提交指向 clearing 的幂等账单登记与处理，幂等身份由渠道/批次及文件 SHA-256 固定。规则变更必须发布新版本，既有导入与结果保留原版本。
 
 1. 文件进入受控对象存储后，调用清分登记接口保存 `channelId`、`batchId`、对象引用、摘要和行数。
 2. 同一渠道和批次只能绑定同一份对象摘要。批次复用不同摘要必须进入 `IDEMPOTENCY_CONFLICT`。
-3. 上传文件到登记的处理接口后检查 `MATCHED`、`MANUAL_REVIEW` 或 `EMPTY_TEMPLATE` 结果。不得把 `REGISTERED`、`EMPTY_TEMPLATE` 或 `MANUAL_REVIEW` 当作 `SETTLED` 或账户入账依据。
+3. 登记结果必须返回并持久化 `ruleVersion`。上传文件到登记的处理接口后检查 `MATCHED`、`MANUAL_REVIEW` 或 `EMPTY_TEMPLATE` 结果。不得把 `REGISTERED`、`EMPTY_TEMPLATE` 或 `MANUAL_REVIEW` 当作 `SETTLED` 或账户入账依据。
 
 ## 故障处置
 
@@ -45,6 +48,7 @@ clearing 服务可以处理登记的支付宝账单文件，验证不可变 SHA-
 | 渠道超时或同步响应丢失 | 保留原支付，执行查单，禁止重新支付 |
 | 回调验签失败 | 返回错误并保留审计日志，不写支付或账户状态 |
 | 回调重复或摘要冲突 | 通过事件号和 nonce 检查幂等，冲突转人工复核 |
+| 回调积压指标持续 60 秒大于 0 | 检查 `payment_callback_event` 中的 `RECEIVED` 和 `ACCOUNT_UNKNOWN` 状态及账户服务健康度，使用原幂等身份恢复 |
 | 账户结果未知 | 使用原 `operationId` 查询或重试，核对账户 operation 和 journal |
 | 退款结果未知 | 执行退款查询，确认成功后再执行账户冲正 |
 | 渠道限流 | 遵循渠道配额和退避，不扩大并发，不创建新订单 |

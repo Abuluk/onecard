@@ -72,6 +72,27 @@ class PaymentCreditServiceTest {
     }
 
     @Test
+    void aLateCallbackRetryForACompletedOperationDoesNotPostTheAccountCreditAgain() {
+        UUID journalId = UUID.randomUUID();
+        when(account.getOperation(request.operationId())).thenReturn(Result.failure("NOT_FOUND", "not found"));
+        when(account.credit(any())).thenReturn(Result.success(new AccountOperationVO(request.operationId(),
+                request.accountId(), AccountOperationType.CREDIT, OperationStatus.POSTED, request.amount(),
+                CurrencyCode.CNY, journalId)));
+        when(transaction.recordCreditOutcome(eq(request.operationId()), any())).thenReturn(Result.success(
+                new TransactionCreditVO(request.operationId(), "COMPLETED", journalId, null)));
+
+        PaymentCredit first = service.submit(request);
+        PaymentCredit repeated = service.submit(request);
+
+        assertThat(first.state()).isEqualTo(PaymentCredit.State.COMPLETED);
+        assertThat(repeated.state()).isEqualTo(PaymentCredit.State.COMPLETED);
+        assertThat(repeated.accountJournalId()).isEqualTo(journalId);
+        verify(account).credit(any());
+        verify(transaction).submitCredit(any());
+        verify(transaction).recordCreditOutcome(eq(request.operationId()), any());
+    }
+
+    @Test
     void accountUnknownResultIsRecoveredWithTheSameOperationId() {
         UUID journalId = UUID.randomUUID();
         when(account.getOperation(request.operationId())).thenReturn(

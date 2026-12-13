@@ -14,6 +14,7 @@ import com.onecard.payment.api.dto.PaymentRefundDTO;
 import com.onecard.payment.api.dto.PaymentRefundStatus;
 import com.onecard.payment.config.PaymentChannelProfile;
 import com.onecard.payment.config.PaymentChannelRegistry;
+import com.onecard.payment.config.PaymentBusinessMetrics;
 import com.onecard.payment.entity.PaymentIntent;
 import com.onecard.payment.entity.PaymentRefund;
 import com.onecard.payment.mapper.PaymentChannelAttemptMapper;
@@ -39,17 +40,24 @@ public class PaymentRefundService {
     private final AccountServiceClient account;
     private final TransactionTemplate transactions;
     private final Clock clock;
+    private final PaymentBusinessMetrics businessMetrics;
 
     @Autowired
     public PaymentRefundService(PaymentRefundMapper refunds, PaymentIntentMapper payments,
             PaymentChannelRegistry channels, PaymentChannelAttemptMapper attempts, AccountServiceClient account,
-            PlatformTransactionManager transactionManager) {
-        this(refunds, payments, channels, attempts, account, transactionManager, Clock.systemUTC());
+            PlatformTransactionManager transactionManager, PaymentBusinessMetrics businessMetrics) {
+        this(refunds, payments, channels, attempts, account, transactionManager, Clock.systemUTC(), businessMetrics);
     }
 
     PaymentRefundService(PaymentRefundMapper refunds, PaymentIntentMapper payments, PaymentChannelRegistry channels,
             PaymentChannelAttemptMapper attempts, AccountServiceClient account,
             PlatformTransactionManager transactionManager, Clock clock) {
+        this(refunds, payments, channels, attempts, account, transactionManager, clock, null);
+    }
+
+    PaymentRefundService(PaymentRefundMapper refunds, PaymentIntentMapper payments, PaymentChannelRegistry channels,
+            PaymentChannelAttemptMapper attempts, AccountServiceClient account,
+            PlatformTransactionManager transactionManager, Clock clock, PaymentBusinessMetrics businessMetrics) {
         this.refunds = refunds;
         this.payments = payments;
         this.channels = channels;
@@ -57,6 +65,7 @@ public class PaymentRefundService {
         this.account = account;
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock;
+        this.businessMetrics = businessMetrics;
     }
 
     public PaymentRefund create(PaymentRefundDTO request) {
@@ -155,6 +164,10 @@ public class PaymentRefundService {
                 ? PaymentAccountStatus.UNKNOWN : PaymentAccountStatus.NOT_SUBMITTED;
         refunds.updateOutcome(refund.refundId(), next, accountStatus, result.channelOrderNo(),
                 result.providerCode(), completedAt);
+        if (businessMetrics != null && next == PaymentRefundStatus.REFUND_FAILED) {
+            businessMetrics.recordRefundConvergence(payment.channelId(), "failed",
+                    java.time.Duration.between(refund.createdAt(), completedAt));
+        }
         return get(refund.refundId());
     }
 
@@ -183,8 +196,13 @@ public class PaymentRefundService {
                     result == null || result.code() == null ? "ACCOUNT_OUTCOME_UNKNOWN" : result.code(), now());
             return get(refund.refundId());
         }
+        Instant completedAt = now();
         refunds.updateOutcome(refund.refundId(), PaymentRefundStatus.REVERSED, PaymentAccountStatus.POSTED,
-                providerResult.channelOrderNo(), null, now());
+                providerResult.channelOrderNo(), null, completedAt);
+        if (businessMetrics != null) {
+            businessMetrics.recordRefundConvergence(payment.channelId(), "reversed",
+                    java.time.Duration.between(refund.createdAt(), completedAt));
+        }
         return get(refund.refundId());
     }
 

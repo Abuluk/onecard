@@ -51,6 +51,12 @@ public class PaymentCallbackMapper {
                 PaymentCallbackMapper::map, limit);
     }
 
+    public long countPending() {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM payment_callback_event "
+                + "WHERE processing_status IN ('RECEIVED', 'ACCOUNT_UNKNOWN')", Long.class);
+        return count == null ? 0 : count;
+    }
+
     public boolean markProcessed(UUID callbackId, String status, Instant now) {
         return jdbc.update("UPDATE payment_callback_event SET processing_status = ?, update_time = ? WHERE callback_id = ?",
                 status, Timestamp.from(now), callbackId.toString()) == 1;

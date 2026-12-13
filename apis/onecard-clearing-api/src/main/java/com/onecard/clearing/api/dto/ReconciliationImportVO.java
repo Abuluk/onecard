@@ -10,6 +10,7 @@ public record ReconciliationImportVO(
         String objectRef,
         String objectSha256,
         Integer rowCount,
+        String ruleVersion,
         String status,
         Instant createdAt) {
 }

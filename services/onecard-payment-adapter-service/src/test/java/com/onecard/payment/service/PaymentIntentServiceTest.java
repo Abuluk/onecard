@@ -13,6 +13,7 @@ import com.onecard.payment.api.dto.PaymentProviderOutcome;
 import com.onecard.payment.api.dto.PaymentRefundStatus;
 import com.onecard.payment.config.PaymentChannelProfile;
 import com.onecard.payment.config.PaymentChannelRegistry;
+import com.onecard.payment.config.PaymentBusinessMetrics;
 import com.onecard.payment.entity.PaymentCredit;
 import com.onecard.payment.entity.PaymentIntent;
 import com.onecard.payment.mapper.PaymentChannelAttemptMapper;
@@ -22,6 +23,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -70,8 +72,10 @@ class PaymentIntentServiceTest {
         when(credits.submit(any())).thenReturn(new PaymentCredit(payment.operationId(), payment.accountId(),
                 payment.amount(), payment.currency(), "PAYMENT_CHANNEL", "PAYMENT_INTENT:" + payment.paymentId(),
                 PaymentCredit.State.COMPLETED, UUID.randomUUID(), "COMPLETED"));
-        PaymentIntentService service = new PaymentIntentService(mapper, channels, attempts, credits,
-                Clock.fixed(Instant.parse("2026-12-11T00:00:00Z"), ZoneOffset.UTC));
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        PaymentIntentService service = new PaymentIntentService(mapper, channels, attempts, credits, null,
+                Clock.fixed(Instant.parse("2026-12-11T00:00:00Z"), ZoneOffset.UTC),
+                new PaymentBusinessMetrics(meterRegistry));
 
         service.submitIfCreated(payment);
 
@@ -80,6 +84,88 @@ class PaymentIntentServiceTest {
         verify(credits).submit(any());
         verify(mapper).updateAccountOutcome(eq(payment.paymentId()), eq(PaymentAccountStatus.POSTED), any(),
                 eq(null), eq(Instant.parse("2026-12-11T00:00:00Z")));
+        assertThat(meterRegistry.timer("onecard.payment.account.posting.delay", "channel_id",
+                payment.channelId(), "result", "posted").count()).isEqualTo(1);
+    }
+
+    @Test
+    void convergesATimedOutSubmissionAfterProviderQueryConfirmsSuccess() {
+        PaymentIntentMapper mapper = mock(PaymentIntentMapper.class);
+        PaymentChannelRegistry channels = mock(PaymentChannelRegistry.class);
+        PaymentChannelAttemptMapper attempts = mock(PaymentChannelAttemptMapper.class);
+        PaymentCreditService credits = mock(PaymentCreditService.class);
+        PaymentProviderAdapter adapter = mock(PaymentProviderAdapter.class);
+        PaymentIntent payment = intent();
+        Instant now = Instant.parse("2026-12-11T00:00:00Z");
+        PaymentIntent unknown = new PaymentIntent(payment.paymentId(), payment.operationId(), payment.accountId(),
+                payment.amount(), payment.currency(), payment.channelId(), payment.merchantOrderNo(), null,
+                PaymentPlatformStatus.UNKNOWN, PaymentChannelStatus.UNKNOWN, PaymentAccountStatus.NOT_SUBMITTED,
+                payment.refundStatus(), payment.clearingStatus(), null, "CHANNEL_OUTCOME_UNKNOWN",
+                payment.requestDigest(), payment.expiresAt(), payment.createdAt(), payment.updatedAt());
+        PaymentIntent succeeded = new PaymentIntent(payment.paymentId(), payment.operationId(), payment.accountId(),
+                payment.amount(), payment.currency(), payment.channelId(), payment.merchantOrderNo(),
+                "provider-trade-1", PaymentPlatformStatus.SUCCEEDED, PaymentChannelStatus.SUCCEEDED,
+                PaymentAccountStatus.POSTED, payment.refundStatus(), payment.clearingStatus(), UUID.randomUUID(), null,
+                payment.requestDigest(), payment.expiresAt(), payment.createdAt(), now);
+        PaymentChannelProfile profile = profile();
+        UUID createAttempt = UUID.randomUUID();
+        UUID queryAttempt = UUID.randomUUID();
+        when(mapper.claimSubmission(payment.paymentId(), now)).thenReturn(true);
+        when(mapper.findById(payment.paymentId())).thenReturn(payment, unknown, unknown, succeeded);
+        when(channels.requireEnabled(profile.channelId())).thenReturn(profile);
+        when(channels.requireAdapter(profile)).thenReturn(adapter);
+        when(attempts.begin(eq(payment.paymentId()), eq("PAYMENT_CREATE"), eq(payment.merchantOrderNo()), any()))
+                .thenReturn(createAttempt);
+        when(attempts.begin(eq(payment.paymentId()), eq("PAYMENT_QUERY"), eq(payment.merchantOrderNo()), any()))
+                .thenReturn(queryAttempt);
+        when(adapter.create(profile, payment, null)).thenThrow(new IllegalStateException("socket timeout"));
+        when(adapter.query(profile, unknown)).thenReturn(new PaymentProviderAdapter.ProviderPaymentResult(
+                "provider-trade-1", "10000", PaymentProviderOutcome.SUCCEEDED, "a".repeat(64)));
+        when(credits.submit(any())).thenReturn(new PaymentCredit(payment.operationId(), payment.accountId(),
+                payment.amount(), payment.currency(), "PAYMENT_CHANNEL", "PAYMENT_INTENT:" + payment.paymentId(),
+                PaymentCredit.State.COMPLETED, succeeded.accountJournalId(), "COMPLETED"));
+        PaymentIntentService service = new PaymentIntentService(mapper, channels, attempts, credits,
+                Clock.fixed(now, ZoneOffset.UTC));
+
+        PaymentIntent unresolved = service.submitIfCreated(payment);
+        PaymentIntent recovered = service.queryProviderState(payment.paymentId());
+
+        assertThat(unresolved.platformStatus()).isEqualTo(PaymentPlatformStatus.UNKNOWN);
+        assertThat(recovered.platformStatus()).isEqualTo(PaymentPlatformStatus.SUCCEEDED);
+        assertThat(recovered.accountStatus()).isEqualTo(PaymentAccountStatus.POSTED);
+        verify(adapter).create(profile, payment, null);
+        verify(adapter).query(profile, unknown);
+        verify(credits).submit(any());
+        verify(attempts).complete(createAttempt, "UNKNOWN", null, null, "PROVIDER_RESULT_UNKNOWN", now);
+        verify(attempts).complete(queryAttempt, "SUCCEEDED", "10000", "a".repeat(64), null, now);
+    }
+
+    @Test
+    void keepsPaymentUnknownWhenProviderQueryFailsAndDoesNotPostAccountCredit() {
+        PaymentIntentMapper mapper = mock(PaymentIntentMapper.class);
+        PaymentChannelRegistry channels = mock(PaymentChannelRegistry.class);
+        PaymentChannelAttemptMapper attempts = mock(PaymentChannelAttemptMapper.class);
+        PaymentCreditService credits = mock(PaymentCreditService.class);
+        PaymentProviderAdapter adapter = mock(PaymentProviderAdapter.class);
+        PaymentIntent pending = pendingIntent();
+        Instant now = Instant.parse("2026-12-11T00:00:00Z");
+        UUID attemptId = UUID.randomUUID();
+        PaymentChannelProfile profile = barcodeProfile();
+        when(mapper.findById(pending.paymentId())).thenReturn(pending);
+        when(channels.requireEnabled(profile.channelId())).thenReturn(profile);
+        when(channels.requireAdapter(profile)).thenReturn(adapter);
+        when(attempts.begin(eq(pending.paymentId()), eq("PAYMENT_QUERY"), eq(pending.merchantOrderNo()), any()))
+                .thenReturn(attemptId);
+        when(adapter.query(profile, pending)).thenThrow(new IllegalStateException("provider timeout"));
+        PaymentIntentService service = new PaymentIntentService(mapper, channels, attempts, credits,
+                Clock.fixed(now, ZoneOffset.UTC));
+
+        PaymentIntent result = service.queryProviderState(pending.paymentId());
+
+        assertThat(result.platformStatus()).isEqualTo(PaymentPlatformStatus.PENDING);
+        verify(attempts).complete(attemptId, "UNKNOWN", null, null, "PROVIDER_QUERY_UNKNOWN", now);
+        verify(credits, never()).submit(any());
+        verify(mapper, never()).updateChannelOutcome(any(), any(), any(), any(), any(), any());
     }
 
     @Test

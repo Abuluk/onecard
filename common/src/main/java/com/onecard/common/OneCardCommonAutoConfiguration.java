@@ -20,7 +20,8 @@ import java.util.Set;
 @Import(GlobalExceptionHandler.class)
 public class OneCardCommonAutoConfiguration {
 
-    private static final Set<String> DEVICE_METRIC_NAMES = Set.of(
+    private static final Set<String> APPROVED_CUSTOM_METRIC_NAMES = Set.of(
+            "onecard_clearing_reconciliation_pending_imports",
             "onecard_device_authentication_rejections_total",
             "onecard_device_connection_timeouts_total",
             "onecard_device_connected_devices",
@@ -34,7 +35,18 @@ public class OneCardCommonAutoConfiguration {
             "onecard_device_outbox_publish_failures_total",
             "onecard_device_outbox_publish_successes_total",
             "onecard_device_outbox_recovery_drain",
-            "onecard_device_outbox_retries_total");
+            "onecard_device_outbox_retries_total",
+            "onecard.payment.account.posting.delay",
+            "onecard.payment.callback.events",
+            "onecard.payment.callback.pending.events",
+            "onecard.payment.callback.processing.delay",
+            "onecard.payment.callback.processing.duration",
+            "onecard.payment.callback.signature.checks",
+            "onecard.payment.provider.outcomes",
+            "onecard.payment.provider.request.duration",
+            "onecard.payment.provider.requests",
+            "onecard.payment.refund.convergence.delay",
+            "onecard_transaction_device_consumption_dlq_replays_total");
 
     @Bean
     @Order(Ordered.HIGHEST_PRECEDENCE + 2)
@@ -63,6 +75,6 @@ public class OneCardCommonAutoConfiguration {
                 || name.equals("hikaricp.connections.acquire")
                 || name.equals("hikaricp.connections.usage")
                 || name.startsWith("executor.")
-                || DEVICE_METRIC_NAMES.contains(name);
+                || APPROVED_CUSTOM_METRIC_NAMES.contains(name);
     }
 }

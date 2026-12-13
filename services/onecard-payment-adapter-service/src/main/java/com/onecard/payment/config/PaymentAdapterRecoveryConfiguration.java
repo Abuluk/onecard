@@ -45,9 +45,10 @@ public class PaymentAdapterRecoveryConfiguration {
     @Bean
     PaymentCallbackRecoveryService paymentCallbackRecoveryService(PaymentCallbackMapper callbacks,
             PaymentIntentMapper payments, PaymentRefundMapper refunds, PaymentCreditService credits,
-            PaymentIntentService paymentIntents, AccountServiceClient account) {
+            PaymentIntentService paymentIntents, AccountServiceClient account, PaymentCallbackMetrics metrics,
+            PaymentBusinessMetrics businessMetrics) {
         return new PaymentCallbackRecoveryService(callbacks, payments, refunds, credits, paymentIntents, account,
-                java.time.Clock.systemUTC());
+                java.time.Clock.systemUTC(), metrics, businessMetrics);
     }
 
     @Bean
