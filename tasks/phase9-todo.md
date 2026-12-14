@@ -10,10 +10,10 @@
 
 - [x] 已检查 `docs/项目说明.md`、阶段规划、阶段 0 责任矩阵、阶段 1/8 清单、架构图和当前 Git 工作区。
 - [x] 阶段 1 开发基线已完成，阶段 8 支付开发证据可供支付通知事件设计复用。
-- [x] 已确认通知服务仍为骨架，通知事件 DTO、基础查询 API 契约和业务实现分别按阶段任务落地。
+- [x] 已确认通知服务从骨架开始，通知事件 DTO、基础查询 Feign 契约和首段消费业务实现已分别落地。
 - [x] 已确认并冻结通知 broker/outbox 契约，topic 为 `onecard-notification-events`，通知消费组为 `onecard-notification-service`。
 - [x] 已落地通知事件 DTO、事件类型、渠道和投递状态枚举、结果查询 Feign 契约、超时配置与降级结果。
-- [x] 已运行通知模块及依赖定向 Maven 测试，构建成功。该结果只覆盖现有骨架，不能作为阶段 9 功能通过证据。
+- [x] 已运行通知模块及依赖定向 Maven 测试，构建成功。该结果只覆盖当前已实现切片，不能作为阶段 9 功能通过证据。
 - [x] 当前工作区在计划编写前干净，未发现用户已有未提交改动。
 
 **验证记录（2026-12-14）**  `./mvnw.cmd --batch-mode --no-transfer-progress clean verify` 全仓 20 个模块通过，182 个测试套件共 759 项，失败 0、错误 0、跳过 47。通知服务及依赖的 16 项测试全部通过。跳过项属于仓库现有环境门控集成测试，包含 RocketMQ broker、OceanBase、Keycloak、Valkey、S3 和 phase6 外部链路；因此这些环境的联调仍待执行。
@@ -22,7 +22,7 @@
 
 - [x] 核对阶段 1 开发基线、阶段 8 支付状态、通知服务骨架、Gateway 占位路由、RocketMQ、Nacos、数据库和监控配置。
 - [x] 记录阶段 8 沙箱账单不可导出的用户例外，不把它写成阶段 9 依赖。
-- [x] 记录当前通知模块定向测试结果、无业务测试和无迁移的影响。
+- [x] 记录当前通知模块定向测试结果、首段业务测试和迁移验证的覆盖范围。
 
 **验证**  代码与文档盘点、`git status --short`、通知模块 Maven 定向测试。
 **依赖**  无。 **预计规模**  小。
@@ -223,11 +223,12 @@ git diff --check
 ## 本轮验证记录
 
 - [x] `./mvnw.cmd --batch-mode --no-transfer-progress -pl apis/onecard-notification-api -am test` 通过，common 17 项测试通过、1 项条件跳过，notification-api 3 项测试通过。
-- [x] `./mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-notification-service -am test` 通过，通知服务迁移测试 1 项通过，notification-api 3 项通过。
-- [x] `npm run api:lint --prefix tools/apigen` 通过，8 份 OpenAPI 文档通过 lint。
-- [x] `./mvnw.cmd --batch-mode --no-transfer-progress clean verify` 通过，20 个模块全部成功。transaction-service 118 项测试通过、10 项条件跳过，notification-service 当前无业务测试。
+- [x] `./mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-notification-service -am test` 通过，通知服务 16 项测试通过，notification-api 3 项通过。
+- [x] 已确认接口文档切换为 Springdoc 运行时生成、Knife4j 开发环境聚合，不再新增或维护阶段 9 静态 OpenAPI YAML。
+- [x] `./mvnw.cmd --batch-mode --no-transfer-progress clean verify` 通过，20 个模块全部成功。全仓 759 项测试通过、47 项环境门控跳过，通知服务及依赖的 16 项测试全部通过。
+- [ ] 通知 Controller 完成后，启动开发 profile 核对 Knife4j 展示的路径、参数、响应、鉴权和启用条件。
 - [x] `git diff --check` 通过。
-- [ ] 全量验证期间发现与阶段 9 无关的并发工作区修改和删除，涉及 CI、Gateway、其他服务、既有 OpenAPI 和工具文件。未覆盖或回退这些变更，需在提交前由变更发起方核对。
+- [x] 已确认工作区中既有 OpenAPI YAML 和 apigen 工具删除属于全面切换到代码生成与 Knife4j 的预期变更。本轮未回退这些变更。
 
 真实供应商凭证、手机号、设备 token、支付凭据、原始消息和订单敏感信息不得写入仓库、公开日志或本清单。真实渠道证据只保存脱敏摘要和受控索引。
 
