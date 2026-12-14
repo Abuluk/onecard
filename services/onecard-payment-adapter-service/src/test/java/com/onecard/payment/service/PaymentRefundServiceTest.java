@@ -112,6 +112,49 @@ class PaymentRefundServiceTest {
     }
 
     @Test
+    void rechecksTheSameRefundRequestWhenAProviderQueryPreviouslyMarkedItFailed() {
+        UUID refundId = UUID.randomUUID();
+        UUID journalId = UUID.randomUUID();
+        PaymentIntent payment = payment();
+        PaymentRefundDTO request = new PaymentRefundDTO(refundId, payment.paymentId(), "refund-request-recheck",
+                "0.01", PaymentCreditCurrency.CNY, "Recheck an uncertain sandbox refund");
+        PaymentRefund failed = refund(request, PaymentRefundStatus.REFUND_FAILED,
+                PaymentAccountStatus.NOT_SUBMITTED, null);
+        PaymentRefund reversed = refund(request, PaymentRefundStatus.REVERSED,
+                PaymentAccountStatus.POSTED, null);
+        PaymentRefundMapper refunds = mock(PaymentRefundMapper.class);
+        PaymentIntentMapper payments = mock(PaymentIntentMapper.class);
+        PaymentChannelRegistry channels = mock(PaymentChannelRegistry.class);
+        PaymentChannelAttemptMapper attempts = mock(PaymentChannelAttemptMapper.class);
+        AccountServiceClient account = mock(AccountServiceClient.class);
+        PaymentChannelProfile profile = profile();
+        PaymentProviderAdapter adapter = mock(PaymentProviderAdapter.class);
+        when(refunds.find(refundId)).thenReturn(failed, reversed);
+        when(payments.findById(payment.paymentId())).thenReturn(payment);
+        when(channels.requireEnabled(payment.channelId())).thenReturn(profile);
+        when(channels.requireAdapter(profile)).thenReturn(adapter);
+        when(refunds.claimProviderAttempt(eq(refundId), eq(PaymentRefundStatus.REFUND_FAILED), any(), any()))
+                .thenReturn(true);
+        when(attempts.begin(eq(payment.paymentId()), eq("REFUND_QUERY"), eq(request.refundRequestNo()), any()))
+                .thenReturn(UUID.randomUUID());
+        when(adapter.queryRefund(profile, payment, failed)).thenReturn(new PaymentProviderAdapter.ProviderPaymentResult(
+                null, "10000", PaymentProviderOutcome.SUCCEEDED, "d".repeat(64)));
+        when(account.reverseCredit(any())).thenReturn(Result.success(new AccountOperationVO(
+                PaymentRefundService.accountReversalOperationId(failed), payment.accountId(),
+                AccountOperationType.CREDIT_REVERSAL, OperationStatus.POSTED, "0.01", CurrencyCode.CNY, journalId)));
+
+        PaymentRefundService service = service(refunds, payments, channels, attempts, account, null);
+
+        PaymentRefund result = service.create(request);
+
+        assertThat(result.refundStatus()).isEqualTo(PaymentRefundStatus.REVERSED);
+        assertThat(result.accountStatus()).isEqualTo(PaymentAccountStatus.POSTED);
+        verify(adapter).queryRefund(profile, payment, failed);
+        verify(adapter, never()).refund(any(), any(), any(), any());
+        verify(account).reverseCredit(any());
+    }
+
+    @Test
     void postsTheExactPartialRefundAmountAfterProviderSuccess() {
         UUID refundId = UUID.randomUUID();
         UUID journalId = UUID.randomUUID();

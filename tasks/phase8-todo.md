@@ -1,6 +1,6 @@
 # 阶段 8 任务清单
 
-**状态**：支付宝实现、自动化验证，以及既有沙箱支付、查单、账户入账、全额退款和 `CREDIT_REVERSAL` 冲正已完成。最近已结清订单 `7e39a5a8-a04d-4d79-b410-c799fcdf7364` 最终为 `SUCCEEDED/SUCCEEDED/POSTED/REVERSED`，余额恢复 0.00 CNY；该订单 H2 回调事件数为 0，入账由查单确认触发，不计为真实通知验签通过。公网伪签名 POST 曾到达回调 Controller 并返回 `CALLBACK_SIGNATURE_INVALID`。曾有运行指标显示一次真实签名验签通过后业务拒绝，但未保留关联事件或订单证据，不能作为成功通知验收。用户报告已支付的订单 `02b51741-9204-43d4-bd7f-757e230ca61f` 仍未取得可确认的渠道成功证据：适配器在 2026-12-14 03:17:48 查单仍为 `PENDING/PRECREATE_WAITING_FOR_SCAN`，02:43:55 使用同一商户订单号直查支付宝返回 `40004/ACQ.TRADE_NOT_EXIST`，03:04:32 SDK 直查异常且未返回渠道状态。04:17:05 直接调用支付宝 trade.query 对旧单和通知验收订单查询，均返回 `40004/ACQ.TRADE_NOT_EXIST`。适配器 04:16:36 读取两单仍为 `PENDING/PRECREATE_WAITING_FOR_SCAN`，结果冲突。H2 为 `PENDING/ACCEPTED/NOT_SUBMITTED/NOT_REQUESTED`，无渠道订单号或账户入账记录。用户报告已支付，但支付宝尚未确认交易成功，订单保留待人工核对。03:23 新建通知验收订单 `7287653f-66d3-4b8f-bab9-81032ba5ba04`，金额 0.01 CNY，03:56 关单尝试返回 `UNKNOWN/ACQ.TRADE_NOT_EXIST`，03:56:57 与 04:00:18 查单均返回 `PENDING/PRECREATE_WAITING_FOR_SCAN`。账户仍未入账，平台记录的二维码有效期已过。新建公网 HTTPS 隧道于 02:58:19 健康 GET 返回 Spring Boot Actuator 200，02:59:39 伪签名 POST 返回 HTTP 400 `CALLBACK_SIGNATURE_INVALID`；订单原使用的公网 URL 于 03:08:23 健康 GET 返回 200，03:08:47 伪签名 POST 也返回 `CALLBACK_SIGNATURE_INVALID`。03:23 的 `alipay_payment_request` 日志记录了非空 HTTPS `notifyUrl` 和正确的渠道回调路径，并标记 `asyncNotifyExpected=true`。新旧公网入口的健康检查和伪签名拒绝探针均已通过。适配器指标显示验签拒绝 2 次、待处理事件 0，尚无真实成功通知证据。支付宝 2026-12-13 官方账单 ZIP 于 04:25:58 下载，1017 bytes。清分服务解析为 0 行，importId `f82d6d9f-be8c-4627-8904-98146a8ccc53` 持久化为 `EMPTY_TEMPLATE`，同文件重试返回相同结果，SHA-256 `8fce959d8e4a020ec76b0c7dc656c70dccf07e1fcd14ccd2891c463bc994e6fb`。2026-12-14 04:38:54 账单查询仍返回 `isp.bill_not_exist`，暂无可用于逐笔匹配的非空账单。清分规则 `alipay-reconciliation-v1` 已持久化，用户确认支付宝负责商户结算，OneCard 仅做账单核对。微信支付和银联按用户确认暂缓。
+**状态**：支付宝适配器、故障测试和两笔真实沙箱支付的回调/查单/入账/全额退款冲正已验证。Huawei Cloud DevBridge 公网通知验收订单 `8d7a9fac-28ad-48cd-8fe3-48a17c6e2238` 的 RSA2 验签、事件接受、幂等入账及退款冲正均通过。另一笔已核实的真实支付订单 `6c857b55-20a4-43cd-b8e7-3ddc529ba757` 也已完成查单、入账、全额退款和冲正。阶段 8 尚未整体退出：旧用户报告已付款订单 `02b51741-9204-43d4-bd7f-757e230ca61f` 仍待商户侧证据核对，且还没有可用于真实逐笔匹配的非空官方账单。支付宝 2026-12-13 官方账单已导入为 0 行 `EMPTY_TEMPLATE`；2026-12-14 账单 12:33 查询遇到网关 504，12:39 重试返回 `40004/isp.bill_not_exist`。微信支付、银联、沙箱限额和凭证轮换按用户决定排除。
 **日期**：2026-12-14
 **范围**：用户确认本轮只完成支付宝。微信支付和银联暂不使用，作为明确暂缓项，不阻断支付宝验收。虚拟渠道只用于故障注入，不能替代支付宝真实沙箱支付、查单、回调、退款或冲正证据。
 
@@ -27,14 +27,15 @@
 - [x] 开发测试金额为 0.01 元，既有成功订单已全额退款且余额恢复为 0.00 元；伪签名 POST 曾到达回调入口并被拒绝。
 - [x] 用户确认本轮不设置本地沙箱支付/查单限额，不执行限额压力测试，也不轮换凭证。
 
-当前实际阻断：既有订单 `7e39a5a8-a04d-4d79-b410-c799fcdf7364` 的真实支付、查单、入账、全额退款与冲正已核对完成，H2 回调事件数为 0。伪签名 POST 曾到达 Controller 并由 RSA2 验签逻辑拒绝；localhost.run 曾把厂商 POST 以 303 导向浏览器警告页。用户报告已支付的扫码订单 `02b51741-9204-43d4-bd7f-757e230ca61f` 的 H2 状态为 `PENDING/ACCEPTED/NOT_SUBMITTED/NOT_REQUESTED`，`channel_order_no` 为空，回调事件和 payment credit 均为 0。适配器恢复查单截至 2026-12-14 03:17:48 仍返回 `PRECREATE_WAITING_FOR_SCAN`，02:43:55 以同一商户订单号直查支付宝返回 `40004/ACQ.TRADE_NOT_EXIST`，03:04:32 SDK 直查异常且未返回渠道状态。04:17:05 直接调用支付宝 trade.query 对旧单和通知验收订单查询，均返回 `40004/ACQ.TRADE_NOT_EXIST`。适配器 04:16:36 读取两单仍为 `PENDING/PRECREATE_WAITING_FOR_SCAN`，结果冲突。用户报告已支付，但支付宝尚未确认交易成功，旧订单保留待人工核对，不据此入账或退款。03:23 新建通知验收订单 `7287653f-66d3-4b8f-bab9-81032ba5ba04`，金额 0.01 CNY，03:56 关单尝试返回 `UNKNOWN/ACQ.TRADE_NOT_EXIST`，03:56:57 与 04:00:18 查单均返回 `PENDING/PRECREATE_WAITING_FOR_SCAN`，账户未入账，二维码有效期已过。新建 HTTPS 隧道和订单原使用的公网 URL 均通过 Actuator 200 健康检查，向两条公网入口发送的伪签名 POST 均到达应用并返回 HTTP 400 `CALLBACK_SIGNATURE_INVALID`。适配器当前使用新 `notify_url` 运行。03:23 `alipay_payment_request` 日志记录非空 HTTPS `notifyUrl`、正确回调路径和 `asyncNotifyExpected=true`。新旧公网入口的健康检查与伪签名拒绝探针均通过。验签指标显示拒绝 2 次、待处理事件 0，尚无真实成功通知证据。支付宝 2026-12-13 官方账单 ZIP 1017 bytes，经清分服务解析为 0 行并持久化为 `EMPTY_TEMPLATE`（importId `f82d6d9f-be8c-4627-8904-98146a8ccc53`），同文件重试返回相同结果。2026-12-14 04:38:54 账单查询返回 `isp.bill_not_exist`，无可用非空明细。清分规则和 clearing 幂等导入/匹配已完成，按用户确认不做 OneCard 商户结算。微信支付、银联、沙箱限额及凭证轮换按用户决定排除。
+当前剩余事项：旧订单 `02b51741-9204-43d4-bd7f-757e230ca61f` 仍为 `PENDING/ACCEPTED/NOT_SUBMITTED`，没有渠道单号、回调事件或账户入账记录；支付宝直查曾返回 `ACQ.TRADE_NOT_EXIST`，需取得商户侧证据后人工核对。已完成两笔新的支付宝沙箱支付及退款冲正，账户服务当前余额为 0.00 CNY。12 月 13 日官方账单已导入为 `EMPTY_TEMPLATE`，12 月 14 日 12:39 查询返回 `40004/isp.bill_not_exist`，非空账单解析和逐笔匹配尚未完成。真实通知验收订单通过 Huawei DevBridge 公网 HTTPS 回调，RSA2 验签和回调幂等入账通过。按用户决定微信、银联、限额及凭证轮换暂缓。
 
 ## 任务 0：阶段准入与真实渠道配置
 
 - [x] 核对阶段 2、4 的 API、状态、幂等和账户入账边界。
 - [x] 为支付宝条码与预创建产品创建独立 `PaymentChannelProfile`，记录沙箱端点、商户引用、密钥引用、回调路径、查单/退款策略和 0.01 元测试金额。
 - [x] Git 跟踪文件扫描未发现支付宝私钥、API 密钥、完整商户号或测试支付凭证。
-- [ ] 运行环境渠道凭证的 Secret 注入及测试凭证撤销/审计责任仍需登记。工作区现有沙箱配置文档保持未跟踪，不纳入提交。
+- [x] 运行环境支付宝凭证由本机配置注入进程环境，未加入 Git 提交。工作区沙箱配置文档保持未跟踪。
+- [ ] 沙箱凭证撤销/审计责任仍需登记；用户决定本轮不轮换凭证。
 
 **验证**：配置启动校验、Secret 扫描、渠道健康探针和最小金额支付请求。
 **依赖**：无。  **预计规模**：中。
@@ -62,7 +63,7 @@
 ## 检查点 A：契约和安全边界
 
 - [x] 支付宝配置模型、签名/验签、nonce、回调幂等和 OpenAPI 自动化验证通过，公网伪签名拒绝已验证。
-- [ ] 厂商成功通知到达、验签并完成幂等处理仍未验证。
+- [x] Huawei DevBridge 上支付宝真实成功通知已 RSA2 验签、幂等持久化并完成账户处理。
 - 暂缓：微信支付及银联产品选择和签名/解密实现不在本轮范围。
 
 ## 任务 3：支付宝真实渠道垂直切片
@@ -71,8 +72,8 @@
 - [x] 接入关闭能力边界、退款、退款查询和账单引用登记。
 - [x] 实现支付宝待支付订单关闭 API，并覆盖成功、已支付冲突和未知后查单收敛。
 - [x] 真实支付宝沙箱支付成功、无资金确定拒绝、查单收敛、全额退款成功和重复退款证据已完成。
-- [ ] 真实支付宝成功通知到达公网回调、RSA2 验签并完成幂等处理。
-- [x] 支付宝 RSA2 回调验签、通知归一化、事件幂等和篡改拒绝已由自动化测试覆盖；沙箱成功通知尚无真实投递证据。
+- [x] 新 Huawei DevBridge 订单真实成功通知到达公网回调、RSA2 验签通过并完成幂等处理。
+- [x] 支付宝 RSA2 回调验签、通知归一化、事件幂等和篡改拒绝已由自动化测试覆盖；Huawei DevBridge 联调另取得一笔真实成功通知，签名验签、事件接受和幂等入账均已实测。
 - [x] 订单金额、商户、币种、付款主体引用和回调归属校验已在代码和故障测试中覆盖；公网伪造签名返回 `CALLBACK_SIGNATURE_INVALID`。
 
 **验证**：支付宝官方沙箱或批准测试商户端到端测试，保留厂商订单号和响应摘要。
@@ -115,7 +116,7 @@
 ## 任务 7：支付宝对账数据和清分输入
 
 - [x] 验证支付宝沙箱账单下载接口并把 2026-12-13 官方 ZIP 导入清分服务。解析 0 行后持久化为 `EMPTY_TEMPLATE`，以相同文件重试返回相同 importId `f82d6d9f-be8c-4627-8904-98146a8ccc53`。
-- [ ] 用含真实交易行的支付宝账单完成真实解析与逐笔匹配验收。2026-12-13 ZIP 解析为 0 行，2026-12-14 下载查询返回 `isp.bill_not_exist`，暂无可用的非空官方明细。
+- [ ] 用含真实交易行的支付宝账单完成真实解析与逐笔匹配验收。2026-12-13 ZIP 解析为 0 行，2026-12-14 04:38 和 12:39 查询返回 `isp.bill_not_exist`，暂无可用的非空官方明细。
 - [x] 实现 GB18030 CSV 和 ZIP 明细解析及标准化金额、手续费、订单号、退款请求号和完成时间；空模板、引号换行、ZIP 汇总文件忽略和格式错误已由自动化测试覆盖。
 - [x] 实现逐笔匹配和差异分类；自动化测试覆盖交易/退款匹配、缺失、重复、金额不符、未匹配退款和不支持类型。
 - [ ] 用真实回调与账单数据完成晚到回调、状态不符和退款未达账的渠道端到端验收。
@@ -127,8 +128,9 @@
 
 ## 检查点 B：真实渠道资金闭环
 
-- [ ] 支付宝支付、成功通知、查单、退款/冲正和对账证据齐全。微信支付与银联按用户确认暂缓。
-- [ ] 支付、回调、查单、退款、账户入账和对账可由稳定业务 ID 逐笔关联。
+- [x] 两笔真实支付宝支付的查单、账户入账、全额退款和账户冲正可由 paymentId、operationId、refundId、渠道订单号及 journal 逐笔关联。Huawei DevBridge 订单另有一笔 RSA2 验签成功并接受的真实异步通知。
+- [ ] 真实非空支付宝账单尚未取得，逐笔账单匹配仍未验证。微信支付与银联按用户确认暂缓。
+- [ ] 旧用户报告已付款订单仍需商户侧证据，当前账务和渠道状态不能证明其成功。
 - [ ] 未知、重复、乱序、重放、金额不符和回调验签失败均保持可审计终态。
 
 ## 任务 8：故障、安全和恢复验证
@@ -158,9 +160,9 @@
 
 ## 检查点 C：开发渠道退出候选
 
-- [ ] 支付宝真实沙箱支付、成功通知验签、查单、退款/冲正和账单对账证据齐全。
-- [ ] 全部资金状态都有确定终态或可审计人工复核状态，无重复账户效果。
-- [ ] 安全、迁移、OpenAPI、指标和恢复测试通过。
+- [ ] 阶段退出证据未齐：非空支付宝账单及真实逐笔匹配缺失，旧用户报告已付款订单仍待核。
+- [ ] 两笔新联调订单均已终结且账户余额归零，旧订单仍待商户证据并未形成可审计的人工复核终态。
+- [x] 安全、迁移、OpenAPI、指标和恢复测试通过。
 
 ## 任务 10：OpenAPI、运行手册和退出评审
 
@@ -195,5 +197,10 @@ git diff --check
 - payment-adapter API 契约模块 2 项测试通过，覆盖信用契约和 reconciliation Feign 降级结果。
 - OpenAPI lint 7/7 通过；compatibility diff 相对 `e104069` 通过，新增 `ruleVersion` 为兼容响应字段，无 major 变更。
 - 本轮全仓 `clean verify` 通过，共 737 项，0 失败、0 错误、47 项按环境条件跳过。支付指标经公共 MeterFilter 新增显式允许后，定向 Spring 上下文验收确认 Prometheus 注册表和 scrape 均包含相关指标。
+- 本次修正商户 PID 解析和退款未知/失败后同请求查询恢复逻辑，payment-adapter 依赖模块完整测试 65 项通过，0 失败/错误/跳过。真实华为云公网回调与支付宝 RSA2 通知验签通过，退款成功后幂等冲正与重复请求验证通过。
 - N9E 清分待处理规则已验证触发和恢复，未发送外部通知。用户决定不设置本地沙箱支付或查单限额，已移除限额代码、迁移、配置和规则。
-- 本轮支付宝沙箱支付、查单、账户入账、全额退款和冲正已由既有订单完成。订单 `7e39a5a8-a04d-4d79-b410-c799fcdf7364` 的只读 H2 快照记录 `SUCCEEDED/SUCCEEDED/POSTED/REVERSED`，成功退款冲正后余额 0.00 CNY，但该订单回调事件数为 0。此前另有回调验签计数为 verified 后业务拒绝的运行观测，但未保留关联事件或订单证据，不能作为成功通知验收。用户报告已支付的订单 `02b51741-9204-43d4-bd7f-757e230ca61f` 适配器 2026-12-14 03:17:48 查单为 `PRECREATE_WAITING_FOR_SCAN`，02:43:55 直接调用支付宝查单返回 `40004/ACQ.TRADE_NOT_EXIST`，03:04:32 SDK 直查异常且未返回状态。04:17:05 直接调用支付宝 trade.query 对旧单和通知验收订单查询，均返回 `40004/ACQ.TRADE_NOT_EXIST`。适配器 04:16:36 读取两单仍为 `PENDING/PRECREATE_WAITING_FOR_SCAN`，结果冲突。H2 为 `PENDING/ACCEPTED/NOT_SUBMITTED/NOT_REQUESTED`，没有渠道订单号或 payment credit，不能确认入账或退款。03:23 新建通知验收订单 `7287653f-66d3-4b8f-bab9-81032ba5ba04`，金额 0.01 CNY。关单尝试为 `UNKNOWN/ACQ.TRADE_NOT_EXIST`，随后查单为 `PENDING/PRECREATE_WAITING_FOR_SCAN`，账户未入账，二维码有效期已过。新 HTTPS 隧道与订单原配置 URL 的 Actuator 健康检查均返回 200，伪签名 POST 从两条公网入口到达应用并返回 `CALLBACK_SIGNATURE_INVALID`；适配器当前使用新 `notify_url` 运行。03:23 运行日志确认实际请求携带非空 HTTPS `notifyUrl` 和正确回调路径。验签指标显示拒绝 2 次、待处理事件 0，仍无真实通知事件。支付宝 2026-12-13 官方账单 ZIP 1017 bytes，经清分服务解析为 0 行并持久化为 `EMPTY_TEMPLATE`（importId `f82d6d9f-be8c-4627-8904-98146a8ccc53`），同文件重试返回相同结果；SHA-256 `8fce959d8e4a020ec76b0c7dc656c70dccf07e1fcd14ccd2891c463bc994e6fb`。2026-12-14 04:38:54 查询返回 `isp.bill_not_exist`，真实逐笔匹配仍缺非空账单。支付 Prometheus 指标已在运行实例导出，N9E 告警触发/恢复由测试指标验证且未发送外部通知。用户确认商户由支付宝结算，本轮清分仅核对账单，不执行 OneCard 商户结算。微信支付和银联按用户确认暂缓，不属于本轮目标。
+- 2026-12-14 支付宝真实通知验收订单 `8d7a9fac-28ad-48cd-8fe3-48a17c6e2238`（trade no `2026121422001453980510173831`）经 Huawei DevBridge HTTPS 回调收到真实通知，运行指标为 signature verified=1、callback accepted=1、pending=0。适配器状态 `SUCCEEDED/SUCCEEDED/POSTED`，transaction=`COMPLETED`。账户 credit operationId=`phase8-huawei-callback-b796df70a04247a2bb2afa5761f44e38` 为 `POSTED`，journal=`efdfba87-3c71-411e-bbd7-7c23d7471e40`。退款 `cf47b1b4-a314-4ce4-9c90-88269fe2c8b5` 收敛为 `REVERSED/POSTED`，账户 operationId=`payment-refund-cf47b1b4-a314-4ce4-9c90-88269fe2c8b5`，冲正 journal=`477044b2-3e8a-461f-a57e-bc803963b0d1`。
+- 另一笔真实支付订单 `6c857b55-20a4-43cd-b8e7-3ddc529ba757`（trade no `2026121422001453980510173826`）适配器状态 `SUCCEEDED/SUCCEEDED/POSTED/REVERSED`。账户 credit operationId=`phase8-huawei-notify-3f0fd65c09674b038b02b6d152a11642`，journal=`ffb6875a-0062-40d1-af2b-e28c818a660b`。退款 `d5ccb006-7b62-45df-868e-3744c1f3964f` 状态 `REVERSED/POSTED`，账户冲正 journal=`c00eadae-39f6-4ac8-9410-b0cf069b87f3`。账户服务分别查询两个退款 operationId，确认 journal 不同且均为 `CREDIT_REVERSAL/POSTED`；当前 account balance 为 0.00 CNY。同一退款请求重试后返回原终态，没有重复退款或冲正。
+- 首次 Huawei 联调曾因本机启动脚本将 APPID 数字误解析为 seller PID 导致 `seller_id` 不匹配，已改为只匹配独立 PID 标签。回调失败日志仅记录 channelId 和不匹配字段名，不记录商户值或报文。
+- 用户报告已付款旧订单 `02b51741-9204-43d4-bd7f-757e230ca61f` 的适配器状态仍是 `PENDING/ACCEPTED/NOT_SUBMITTED`，无渠道订单号、回调事件或账户入账；支付宝直接查单曾返回 `40004/ACQ.TRADE_NOT_EXIST`。需取得商户侧证据后人工核对。
+- 2026-12-13 官方账单 ZIP 已由清分服务导入为 `EMPTY_TEMPLATE`，0 行，importId `f82d6d9f-be8c-4627-8904-98146a8ccc53`，SHA-256 `8fce959d8e4a020ec76b0c7dc656c70dccf07e1fcd14ccd2891c463bc994e6fb`。2026-12-14 04:38 和 12:39 查询均返回 `40004/isp.bill_not_exist`，12:33 的重试遇到支付宝沙箱网关 HTTP 504。尚无非空账单可供真实逐笔匹配。支付宝负责商户结算，本阶段只做账单核对，不执行 OneCard 商户结算。微信支付和银联按用户决定暂缓。

@@ -83,7 +83,8 @@ public class PaymentRefundService {
                 || registered.refundStatus() == PaymentRefundStatus.REFUND_PENDING
                 || registered.refundStatus() == PaymentRefundStatus.REFUND_SUBMITTED
                 || registered.refundStatus() == PaymentRefundStatus.REFUND_UNKNOWN
-                || registered.refundStatus() == PaymentRefundStatus.REFUND_SUCCEEDED) {
+                || registered.refundStatus() == PaymentRefundStatus.REFUND_SUCCEEDED
+                || registered.refundStatus() == PaymentRefundStatus.REFUND_FAILED) {
             return recoverProviderRefund(registered);
         }
         refreshAggregateStatus(request.paymentId());
@@ -119,15 +120,15 @@ public class PaymentRefundService {
     }
 
     public PaymentRefund submitProviderRefund(PaymentRefund refund, boolean query) {
-        if (refund.refundStatus() == PaymentRefundStatus.REFUND_FAILED
-                || refund.refundStatus() == PaymentRefundStatus.REVERSED) return refund;
+        if (refund.refundStatus() == PaymentRefundStatus.REVERSED) return refund;
         PaymentIntent payment = payments.findById(refund.paymentId());
         if (payment == null) throw new BizException("NOT_FOUND", "Original payment was not found");
         PaymentChannelProfile profile = channels.requireEnabled(payment.channelId());
         PaymentProviderAdapter adapter = channels.requireAdapter(profile);
         PaymentRefundStatus expected = refund.refundStatus();
         if (expected != PaymentRefundStatus.REFUND_REQUESTED && expected != PaymentRefundStatus.REFUND_SUBMITTED
-                && expected != PaymentRefundStatus.REFUND_PENDING && expected != PaymentRefundStatus.REFUND_UNKNOWN) return refund;
+                && expected != PaymentRefundStatus.REFUND_PENDING && expected != PaymentRefundStatus.REFUND_UNKNOWN
+                && expected != PaymentRefundStatus.REFUND_FAILED) return refund;
 
         Instant startedAt = now();
         if (!refunds.claimProviderAttempt(refund.refundId(), expected, startedAt.minusSeconds(30), startedAt)) {
