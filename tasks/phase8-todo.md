@@ -27,7 +27,7 @@
 - [x] 开发测试金额为 0.01 元，既有成功订单已全额退款且余额恢复为 0.00 元；伪签名 POST 曾到达回调入口并被拒绝。
 - [x] 用户确认本轮不设置本地沙箱支付/查单限额，不执行限额压力测试，也不轮换凭证。
 
-当前剩余事项：旧订单 `02b51741-9204-43d4-bd7f-757e230ca61f` 仍为 `PENDING/ACCEPTED/NOT_SUBMITTED`，没有渠道单号、回调事件或账户入账记录；支付宝直查曾返回 `ACQ.TRADE_NOT_EXIST`，需取得商户侧证据后人工核对。已完成两笔新的支付宝沙箱支付及退款冲正，账户服务当前余额为 0.00 CNY。12 月 13 日官方账单已导入为 `EMPTY_TEMPLATE`，12 月 14 日 12:39 查询返回 `40004/isp.bill_not_exist`，非空账单解析和逐笔匹配尚未完成。真实通知验收订单通过 Huawei DevBridge 公网 HTTPS 回调，RSA2 验签和回调幂等入账通过。按用户决定微信、银联、限额及凭证轮换暂缓。
+当前剩余事项：旧订单 `02b51741-9204-43d4-bd7f-757e230ca61f` 于 13:06 查单后为 `UNKNOWN/UNKNOWN/NOT_SUBMITTED`，渠道返回 `aop.ACQ.SYSTEM_ERROR`，无渠道单号、回调事件或账户入账记录；更早一次支付宝直查返回 `ACQ.TRADE_NOT_EXIST`。用户确认目前没有该订单的交易号或账单行，后续取得商户侧证据后再人工核对。已完成两笔新的支付宝沙箱支付及退款冲正，账户服务当前余额为 0.00 CNY。12 月 13 日官方账单已导入为 `EMPTY_TEMPLATE`，12 月 14 日 12:39 查询返回 `40004/isp.bill_not_exist`，非空账单解析和逐笔匹配尚未完成。真实通知验收订单通过 Huawei DevBridge 公网 HTTPS 回调，RSA2 验签和回调幂等入账通过。按用户决定微信、银联、限额及凭证轮换暂缓。
 
 ## 任务 0：阶段准入与真实渠道配置
 
@@ -202,5 +202,5 @@ git diff --check
 - 2026-12-14 支付宝真实通知验收订单 `8d7a9fac-28ad-48cd-8fe3-48a17c6e2238`（trade no `2026121422001453980510173831`）经 Huawei DevBridge HTTPS 回调收到真实通知，运行指标为 signature verified=1、callback accepted=1、pending=0。适配器状态 `SUCCEEDED/SUCCEEDED/POSTED`，transaction=`COMPLETED`。账户 credit operationId=`phase8-huawei-callback-b796df70a04247a2bb2afa5761f44e38` 为 `POSTED`，journal=`efdfba87-3c71-411e-bbd7-7c23d7471e40`。退款 `cf47b1b4-a314-4ce4-9c90-88269fe2c8b5` 收敛为 `REVERSED/POSTED`，账户 operationId=`payment-refund-cf47b1b4-a314-4ce4-9c90-88269fe2c8b5`，冲正 journal=`477044b2-3e8a-461f-a57e-bc803963b0d1`。
 - 另一笔真实支付订单 `6c857b55-20a4-43cd-b8e7-3ddc529ba757`（trade no `2026121422001453980510173826`）适配器状态 `SUCCEEDED/SUCCEEDED/POSTED/REVERSED`。账户 credit operationId=`phase8-huawei-notify-3f0fd65c09674b038b02b6d152a11642`，journal=`ffb6875a-0062-40d1-af2b-e28c818a660b`。退款 `d5ccb006-7b62-45df-868e-3744c1f3964f` 状态 `REVERSED/POSTED`，账户冲正 journal=`c00eadae-39f6-4ac8-9410-b0cf069b87f3`。账户服务分别查询两个退款 operationId，确认 journal 不同且均为 `CREDIT_REVERSAL/POSTED`；当前 account balance 为 0.00 CNY。同一退款请求重试后返回原终态，没有重复退款或冲正。
 - 首次 Huawei 联调曾因本机启动脚本将 APPID 数字误解析为 seller PID 导致 `seller_id` 不匹配，已改为只匹配独立 PID 标签。回调失败日志仅记录 channelId 和不匹配字段名，不记录商户值或报文。
-- 用户报告已付款旧订单 `02b51741-9204-43d4-bd7f-757e230ca61f` 的适配器状态仍是 `PENDING/ACCEPTED/NOT_SUBMITTED`，无渠道订单号、回调事件或账户入账；支付宝直接查单曾返回 `40004/ACQ.TRADE_NOT_EXIST`。需取得商户侧证据后人工核对。
+- 用户报告已付款旧订单 `02b51741-9204-43d4-bd7f-757e230ca61f` 于 13:06 查询后状态为 `UNKNOWN/UNKNOWN/NOT_SUBMITTED`，渠道返回 `aop.ACQ.SYSTEM_ERROR`，无渠道订单号、回调事件或账户入账。此前直接查单曾返回 `40004/ACQ.TRADE_NOT_EXIST`。用户确认目前没有交易号或账单行可供核实，当前结果不能确认支付成功或失败。
 - 2026-12-13 官方账单 ZIP 已由清分服务导入为 `EMPTY_TEMPLATE`，0 行，importId `f82d6d9f-be8c-4627-8904-98146a8ccc53`，SHA-256 `8fce959d8e4a020ec76b0c7dc656c70dccf07e1fcd14ccd2891c463bc994e6fb`。2026-12-14 04:38 和 12:39 查询均返回 `40004/isp.bill_not_exist`，12:33 的重试遇到支付宝沙箱网关 HTTP 504。尚无非空账单可供真实逐笔匹配。支付宝负责商户结算，本阶段只做账单核对，不执行 OneCard 商户结算。微信支付和银联按用户决定暂缓。
