@@ -1,3 +1,7 @@
+springdoc:
+  api-docs:
+    enabled: false
+    version: OPENAPI_3_0
 server:
   port: ${SERVER_PORT:8089}
 spring:

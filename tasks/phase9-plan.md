@@ -1,9 +1,9 @@
 # 阶段 9：通知服务实施计划
 
-**状态**  准备开始，阶段 9 事件契约尚未冻结，业务实现尚未开始
+**状态**  事件契约、通知 API 初始查询契约、通知 schema 和 inbox 消费首片已落地，发送与管理链路继续分步实现
 **日期**  2026-12-14
 **任务清单**  [tasks/phase9-todo.md](phase9-todo.md)
-**适用范围**  `onecard-notification-api`、`onecard-notification-service` 及其事件生产方、数据库迁移、OpenAPI、监控和测试
+**适用范围**  `onecard-notification-api`、`onecard-notification-service` 及其事件生产方、数据库迁移、Knife4j 运行时文档、监控和测试
 
 ## 1. 目标与准入口径
 
@@ -11,18 +11,19 @@
 
 阶段 1 的开发基线已完成。阶段 8 的支付宝真实支付闭环已有开发证据。支付宝沙箱无法导出非空账单的情况按用户决定不作为阶段 9 的准入阻断。阶段 8 的账单缺口仍需保留在阶段 8 记录中，不能在阶段 9 文档中表述为已完成。
 
-阶段 9 的直接前置条件是冻结消费回执、风险复核和支付通知事件。当前架构文档仍将 `transaction/payment -> notification event` 的 broker/outbox 契约标记为待定，阶段 0 责任矩阵也将事件版本、调用方集成、重试/人工队列和失败观测列为待决事项。因此任务 1 必须先形成可审阅的事件契约和架构决策，再进入服务实现。
+阶段 9 的直接前置条件是冻结消费回执、风险复核和支付通知事件。事件版本、调用方集成、重试/人工队列和失败观测已记录在 ADR-0019。通知生产方和通知服务的业务实现仍需按该契约逐步落地。
 
 ## 2. 当前代码基线
 
-- `apis/onecard-notification-api` 目前只有 Maven 文件和 `.gitkeep`，没有 Feign 接口、事件 DTO、VO 或降级实现。
-- `services/onecard-notification-service` 目前只有启动类、环境配置和监控端点配置，没有 Controller、Service、Mapper、Entity、Flyway 迁移或业务测试。
+- `apis/onecard-notification-api` 已落地通知事件 DTO、事件类型、渠道和投递状态枚举、payloadDigest 规范化计算、通知结果 VO、查询 Feign 接口、超时配置和降级实现。
+- `services/onecard-notification-service` 已落地九张表的 Flyway V1、inbox/聚合版本 mapper、事件校验与幂等 service、RocketMQ consumer、ACL/mTLS、有限重试和无效消息隔离记录。
+- 定向 Maven 测试覆盖 H2 迁移、事件重复和冲突、租户边界、旧版本抑制、聚合版本并发、消息 key 校验和无效 JSON 隔离。真实 RocketMQ、OceanBase 权限、服务重启、租约恢复与供应商调用链仍待验证。
 - 交易服务已经使用 RocketMQ 处理设备消费和账户复核消息，但没有通知事件生产契约或通知服务依赖。
 - 支付适配服务已经保存支付回调、渠道尝试和账户收敛状态，但没有通知事件生产契约或通知服务依赖。
 - Gateway 开发路由矩阵已有 `/api/notifications/**` 的查询和管理占位路由。新增接口仍须按最终授权矩阵重新确认，不能直接把占位路由当作已开放接口。
-- `docs/api/openapi/notification-service.yaml`、`tasks/phase9-plan.md` 和 `tasks/phase9-todo.md` 在本计划创建前均不存在。
+- 通知服务尚无 HTTP Controller。接口实现后由 Springdoc 从 Controller 生成定义，并在开发环境 Knife4j 中展示。
 
-当前通知模块及依赖的定向测试已通过，但通知 API 和通知服务均没有可执行业务测试。该结果只证明现有骨架可以构建，不代表阶段 9 功能完成。
+阶段 9 当前仍未完成。已通过的定向测试只证明已实现的契约、迁移和 inbox 消费切片，不代表模板、偏好、供应商发送、重试、人工重放、生产方 outbox 或全链路验收完成。
 
 ## 3. 目标架构
 
@@ -45,7 +46,7 @@
 | 状态 | 语义 |
 |---|---|
 | `RECEIVED` | 事件已验收并完成通知任务登记 |
-| `SUPPRESSED` | 因退订、偏好或策略不发送 |
+| `SUPPRESSED` | 因过期聚合版本、退订、偏好或策略不发送 |
 | `PENDING` | 等待渠道选择或首次发送 |
 | `SENDING` | 已取得发送租约，正在调用供应商 |
 | `SENT` | 供应商返回可接受的发送结果 |
@@ -59,7 +60,7 @@
 
 ## 4. 阶段 9 事件契约草案
 
-任务 1 冻结最终名称、字段和版本，并在 `onecard-notification-api` 中落地。以下内容是实现前的工作基线，不代表已冻结的公共契约。
+任务 1 已冻结最终名称、字段、版本、topic、消费组和确认语义，并在 `onecard-notification-api` 中落地。以下内容记录当前公共契约。
 
 ### 4.1 通用事件信封
 
@@ -102,11 +103,13 @@
 
 ## 5. 数据模型和服务边界
 
-阶段 9 迁移脚本按 `sql/onecard-notification-service/` 管理，并使用 notification service 独立 schema、运行账号和迁移账号。计划中的最小表集合如下，最终字段在任务 3 冻结。
+阶段 9 迁移脚本按通知服务的 `src/main/resources/db/migration/` 管理，并使用 notification service 独立 schema、运行账号和迁移账号。计划中的最小表集合如下，最终字段在任务 3 冻结。
 
 | 表 | 所有权 | 关键用途 |
 |---|---|---|
 | `notification_event_inbox` | notification-service | 保存事件身份、摘要、版本、接收状态和冲突结果 |
+| `notification_aggregate_checkpoint` | notification-service | 在租户和聚合范围内锁定最新事件版本，阻止旧状态生成新通知 |
+| `notification_event_rejection` | notification-service | 保存无效消息 ID、正文摘要和拒绝原因，不保存原始正文 |
 | `notification_template` | notification-service | 保存模板代码、版本、渠道、语言、状态和审核元数据 |
 | `notification_preference` | notification-service | 保存用户按租户、通知类型和渠道的订阅偏好 |
 | `notification_delivery` | notification-service | 保存每个通知任务的接收人引用、模板版本、状态、过期时间和租约 |
@@ -118,7 +121,7 @@
 
 ## 6. 对外和内部接口范围
 
-最终接口必须同步写入 `docs/api/openapi/notification-service.yaml`。计划中的接口分为以下三组。
+计划中的接口分为以下三组。实现后由开发环境 Knife4j 从 Controller 展示实际接口。
 
 | 接口组 | 计划用途 | 访问边界 |
 |---|---|---|
@@ -138,9 +141,9 @@
 
 冻结通用信封、三类事件、版本兼容、排序、摘要冲突、topic、consumer group、outbox/inbox 和确认语义。新增 `docs/adr/0019-phase9-notification-events.md`，记录异步投递与资金事务隔离的原因、替代方案和后果。任务完成前不实现生产方或通知消费者。
 
-### 任务 2  落地通知 API 契约和 OpenAPI 基线
+### 任务 2  落地通知 API 契约和运行时文档
 
-在 `onecard-notification-api` 中实现事件 DTO、查询 VO、Feign 接口和降级结果。为服务内部请求和外部管理接口确定 DTO/VO 所属包。创建 notification OpenAPI，补齐鉴权、幂等、错误码、启用条件和示例。同步 Gateway 路由矩阵的最终路径和访问角色。
+在 `onecard-notification-api` 中实现事件 DTO、查询 VO、Feign 接口和降级结果。为服务内部请求和外部管理接口确定 DTO/VO 所属包。Controller 实现后通过 Knife4j 检查运行时生成的路径、参数、响应、鉴权和错误语义。同步 Gateway 路由矩阵的最终路径和访问角色。
 
 ### 任务 3  建立通知数据模型和迁移
 
@@ -180,7 +183,7 @@
 
 ### 任务 12  完成运行手册和退出评审
 
-更新阶段 9 任务清单、OpenAPI、ADR、运行手册和证据索引。逐项检查事件到发送结果的可追踪性、隐私与限流、通知故障与资金主链路隔离、迁移恢复、告警和人工队列。所有未运行或受环境限制跳过的测试都要记录影响。
+更新阶段 9 任务清单、Knife4j 运行时文档、ADR、运行手册和证据索引。逐项检查事件到发送结果的可追踪性、隐私与限流、通知故障与资金主链路隔离、迁移恢复、告警和人工队列。所有未运行或受环境限制跳过的测试都要记录影响。
 
 ## 8. 检查点
 
@@ -188,7 +191,7 @@
 
 - 事件信封、三类事件、版本兼容、幂等、排序和敏感字段规则已冻结。
 - broker/outbox/inbox 的责任、topic、消费组、确认和死信语义已记录在 ADR-0019。
-- API 模块、OpenAPI 和调用方依赖方向通过评审。
+- API 模块、Knife4j 运行时文档和调用方依赖方向通过评审。
 
 ### 检查点 B  存储和消费
 
@@ -200,7 +203,7 @@
 
 - 模板版本、字段白名单、偏好、退订和敏感日志检查通过。
 - fake provider 的超时、限流、失败、重试、死信和人工重放通过。
-- 查询接口、鉴权、幂等和 OpenAPI lint/diff 通过。
+- 查询接口、鉴权和幂等测试通过，Knife4j 展示通知服务运行时接口。
 
 ### 检查点 D  运行验证
 
@@ -215,9 +218,6 @@
 ```powershell
 .\mvnw.cmd --batch-mode --no-transfer-progress -pl apis/onecard-notification-api,services/onecard-notification-service -am test
 .\mvnw.cmd --batch-mode --no-transfer-progress -pl apis/onecard-transaction-api,services/onecard-transaction-service,apis/onecard-payment-adapter-api,services/onecard-payment-adapter-service -am test
-npm test --prefix tools/apigen
-npm run api:lint --prefix tools/apigen
-npm run api:diff --prefix tools/apigen -- <BASE_SHA>
 .\mvnw.cmd --batch-mode --no-transfer-progress clean verify
 git diff --check
 ```

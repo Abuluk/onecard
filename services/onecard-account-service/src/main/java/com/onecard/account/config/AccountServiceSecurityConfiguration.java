@@ -90,6 +90,7 @@ public class AccountServiceSecurityConfiguration {
                     authorize.requestMatchers(HttpMethod.GET,
                             "/actuator/health", "/actuator/health/**", "/actuator/info", "/actuator/prometheus")
                             .permitAll();
+                    authorize.requestMatchers(HttpMethod.GET, "/v3/api-docs/**").permitAll();
                     authorize.requestMatchers("/actuator/**").denyAll();
                     if (devConfigProbeEnabled) {
                         authorize.requestMatchers(HttpMethod.GET, "/internal/dev/config-probe").permitAll();

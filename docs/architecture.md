@@ -71,7 +71,7 @@ transaction -> account-api, risk-api, payment-adapter-api
 payment-adapter -> transaction-api (callback contract; HTTP vs durable event TBD)
 clearing -> account-api (settlement through the account contract)
 access -> device-api (snapshot delivery)
-transaction/payment -> notification event (broker/outbox contract TBD)
+transaction/payment -> notification event (versioned outbox event; notification service consumes at least once)
 person directory -> access (master-data contract TBD)
 all services -> common
 ```

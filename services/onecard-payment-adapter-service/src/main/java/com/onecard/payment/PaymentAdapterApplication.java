@@ -9,7 +9,10 @@ import com.onecard.account.api.AccountServiceFallbackFactory;
 import com.onecard.transaction.api.TransactionServiceClientFallbackFactory;
 import com.onecard.clearing.api.ClearingServiceFallbackFactory;
 import com.onecard.payment.config.PaymentChannelProperties;
+import io.swagger.v3.oas.annotations.OpenAPIDefinition;
+import io.swagger.v3.oas.annotations.info.Info;
 
+@OpenAPIDefinition(info = @Info(title = "OneCard Payment Adapter Service", version = "1.0.0"))
 @SpringBootApplication
 @EnableFeignClients(basePackages = {"com.onecard.account.api", "com.onecard.transaction.api", "com.onecard.clearing.api"})
 @EnableConfigurationProperties(PaymentChannelProperties.class)

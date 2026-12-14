@@ -73,6 +73,7 @@ public class RiskServiceSecurityConfiguration {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 .authorizeHttpRequests(authorize -> {
+                    authorize.requestMatchers(HttpMethod.GET, "/v3/api-docs/**").permitAll();
                     if (managementEnabled) {
                         var management = new RiskManagementUserAuthorization(managementClients, managementRole);
                         authorize.requestMatchers(HttpMethod.POST, "/api/risk/internal/v2/rules",

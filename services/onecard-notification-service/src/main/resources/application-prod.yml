@@ -1,3 +1,31 @@
 spring:
   config:
     import: nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
+  datasource:
+    url: ${NOTIFICATION_DB_URL}
+    username: ${NOTIFICATION_DB_USERNAME}
+    password: ${NOTIFICATION_DB_PASSWORD}
+  flyway:
+    enabled: true
+    url: ${NOTIFICATION_DB_MIGRATION_URL:${NOTIFICATION_DB_URL}}
+    user: ${NOTIFICATION_DB_MIGRATION_USERNAME}
+    password: ${NOTIFICATION_DB_MIGRATION_PASSWORD}
+    schemas: ${NOTIFICATION_DB_SCHEMA:onecard_notification}
+    default-schema: ${NOTIFICATION_DB_SCHEMA:onecard_notification}
+    locations: classpath:db/migration
+    create-schemas: false
+    baseline-on-migrate: false
+    clean-disabled: true
+    out-of-order: false
+    validate-on-migrate: true
+onecard:
+  notification:
+    consumer:
+      enabled: true
+      namesrv-addr: ${NOTIFICATION_ROCKETMQ_NAMESRV_ADDR}
+      topic: ${NOTIFICATION_EVENT_TOPIC:onecard-notification-events}
+      consumer-group: ${NOTIFICATION_CONSUMER_GROUP:onecard-notification-service}
+      max-reconsume-times: ${NOTIFICATION_CONSUMER_MAX_RECONSUME_TIMES:16}
+      access-key-file: ${NOTIFICATION_ROCKETMQ_ACCESS_KEY_FILE}
+      secret-key-file: ${NOTIFICATION_ROCKETMQ_SECRET_KEY_FILE}
+      tls-config-file: ${NOTIFICATION_ROCKETMQ_TLS_CONFIG_FILE}

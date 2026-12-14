@@ -92,6 +92,17 @@ class GatewaySecurityIntegrationTest {
     }
 
     @Test
+    void requiresAuthorizationForKnife4jOutsideDevProfile() {
+        client.get().uri("/doc.html")
+                .exchange()
+                .expectStatus().isUnauthorized();
+
+        client.get().uri("/openapi/account/v3/api-docs")
+                .exchange()
+                .expectStatus().isUnauthorized();
+    }
+
+    @Test
     void rejectedRequestReturnsAndAuditsTrustedTraceId(CapturedOutput output) {
         String traceId = "0123456789abcdef0123456789abcdef";
         String traceparent = "00-" + traceId + "-0123456789abcdef-01";

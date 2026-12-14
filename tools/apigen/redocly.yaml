@@ -1,7 +1,0 @@
-extends:
-  - recommended
-  - diff-recommended
-
-rules:
-  no-unused-components: off
-  info-license: off

@@ -62,6 +62,16 @@ services:
       - ${ROCKETMQ_ACCESS_SECRET_DIR:?Set ROCKETMQ_ACCESS_SECRET_DIR}:/run/secrets/rocketmq:ro
       - ./rocketmq-secure/tls-client.properties:/run/onecard/rocketmq/tls-client.properties:ro
 
+  onecard-notification-service:
+    environment:
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:-} -Dio.netty.handler.ssl.defaultEndpointVerificationAlgorithm=NONE"
+      NOTIFICATION_ROCKETMQ_ACCESS_KEY_FILE: /run/secrets/rocketmq/access-key
+      NOTIFICATION_ROCKETMQ_SECRET_KEY_FILE: /run/secrets/rocketmq/secret-key
+      NOTIFICATION_ROCKETMQ_TLS_CONFIG_FILE: /run/onecard/rocketmq/tls-client.properties
+    volumes:
+      - ${ROCKETMQ_NOTIFICATION_SECRET_DIR:?Set ROCKETMQ_NOTIFICATION_SECRET_DIR}:/run/secrets/rocketmq:ro
+      - ./rocketmq-secure/tls-client.properties:/run/onecard/rocketmq/tls-client.properties:ro
+
   onecard-device-service:
     environment:
       JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:-} -Dio.netty.handler.ssl.defaultEndpointVerificationAlgorithm=NONE"

@@ -1,6 +1,6 @@
 # 设备消息契约
 
-此文档约束 `onecard-device-api` 中设备消息类型及 RocketMQ topic。HTTP 设备请求仍以 `docs/api/openapi/device-service.yaml` 为准。
+此文档约束 `onecard-device-api` 中设备消息类型及 RocketMQ topic。开发环境中的 HTTP 设备接口由 Knife4j 从设备服务 Controller 生成并展示。
 
 ## Topic 与消费者
 

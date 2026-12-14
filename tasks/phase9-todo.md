@@ -1,19 +1,22 @@
 # 阶段 9 任务清单
 
-**状态**  已建立计划，阶段 9 事件契约和业务实现尚未完成
+**状态**  事件契约、通知 API 初始查询契约、通知 schema 和首段 inbox 消费实现已落地，发送与管理链路尚未完成
 **日期**  2026-12-14
 **实施计划**  [phase9-plan.md](phase9-plan.md)
 
 本清单只跟踪阶段 9 通知服务。每项只有在代码、契约、测试和证据完整后才能勾选。阶段 8 沙箱非空账单缺口按用户决定不作为阶段 9 阻断，但不得在本清单或阶段 8 记录中写成已完成。
 
-## 当前基线
+## 阶段 9 启动时基线
 
 - [x] 已检查 `docs/项目说明.md`、阶段规划、阶段 0 责任矩阵、阶段 1/8 清单、架构图和当前 Git 工作区。
 - [x] 阶段 1 开发基线已完成，阶段 8 支付开发证据可供支付通知事件设计复用。
-- [x] 已确认 `onecard-notification-api` 和 `onecard-notification-service` 当前为骨架，尚无通知事件、业务 API、数据库迁移和业务测试。
-- [x] 已确认架构文档中的通知 broker/outbox 契约仍待定，阶段 9 必须先完成契约冻结。
+- [x] 已确认通知服务仍为骨架，通知事件 DTO、基础查询 API 契约和业务实现分别按阶段任务落地。
+- [x] 已确认并冻结通知 broker/outbox 契约，topic 为 `onecard-notification-events`，通知消费组为 `onecard-notification-service`。
+- [x] 已落地通知事件 DTO、事件类型、渠道和投递状态枚举、结果查询 Feign 契约、超时配置与降级结果。
 - [x] 已运行通知模块及依赖定向 Maven 测试，构建成功。该结果只覆盖现有骨架，不能作为阶段 9 功能通过证据。
 - [x] 当前工作区在计划编写前干净，未发现用户已有未提交改动。
+
+**验证记录（2026-12-14）**  `./mvnw.cmd --batch-mode --no-transfer-progress clean verify` 全仓 20 个模块通过，182 个测试套件共 759 项，失败 0、错误 0、跳过 47。通知服务及依赖的 16 项测试全部通过。跳过项属于仓库现有环境门控集成测试，包含 RocketMQ broker、OceanBase、Keycloak、Valkey、S3 和 phase6 外部链路；因此这些环境的联调仍待执行。
 
 ## 任务 0  阶段准入和基线盘点
 
@@ -26,42 +29,46 @@
 
 ## 任务 1  冻结通知事件契约和架构决策
 
-- [ ] 冻结通用事件信封、三类事件、字段白名单、敏感级别和 `schemaVersion` 规则。
-- [ ] 冻结 `eventId`、`payloadDigest`、`aggregateVersion`、租户边界和冲突处理规则。
-- [ ] 冻结 RocketMQ topic、producer group、consumer group、消息 key、确认时机和死信语义。
-- [ ] 冻结交易服务、支付适配服务和通知服务各自的 outbox/inbox 责任，不跨服务共享数据库。
-- [ ] 新增 ADR-0019，记录异步通知与资金事务隔离、至少一次投递和状态独立保存的决策。
+- [x] 冻结通用事件信封、三类事件、字段白名单、敏感级别和 `schemaVersion` 规则。
+- [x] 冻结 `eventId`、`payloadDigest`、`aggregateVersion`、租户边界和冲突处理规则。
+- [x] 冻结 RocketMQ topic、producer group、consumer group、消息 key、确认时机和死信语义。
+- [x] 冻结交易服务、支付适配服务和通知服务各自的 outbox/inbox 责任，不跨服务共享数据库。
+- [x] 新增 ADR-0019，记录异步通知与资金事务隔离、至少一次投递和状态独立保存的决策。
 
-**验证**  事件契约样例测试、同键同摘要幂等、同键不同摘要冲突、旧版本拒绝、乱序状态向量测试。
+**验证**  事件 DTO 契约测试和 Feign 降级测试。inbox 幂等、冲突、旧版本和乱序状态测试在任务 4 实现后执行。
 **依赖**  任务 0。 **预计规模**  中。
+
+**完成记录**  ADR-0019、通知事件 DTO、事件枚举和基础通知查询契约已提交。RocketMQ topic 和消费组已冻结。
 
 ## 检查点 A  事件和边界
 
-- [ ] 事件契约、版本兼容、排序、幂等、重放和敏感字段规则已评审并落盘。
-- [ ] ADR-0019 已完成，通知事件生产和消费责任清晰。
-- [ ] API 模块、OpenAPI 计划和依赖方向通过检查。
+- [x] 事件契约、版本兼容、排序、幂等、重放和敏感字段规则已评审并落盘。
+- [x] ADR-0019 已完成，通知事件生产和消费责任清晰。
+- [x] 初始 API 模块和依赖方向通过检查。偏好、模板、人工操作和发送接口仍属于后续任务。
 
-## 任务 2  通知 API 契约和 OpenAPI
+## 任务 2  通知 API 契约和运行时文档
 
-- [ ] 在 `apis/onecard-notification-api` 增加事件 DTO、通知结果 VO、查询 DTO 和必要的 Feign 接口。
-- [ ] 增加 fallback 或 fallbackFactory，明确超时、失败结构和调用方可重试语义。
-- [ ] 创建 `docs/api/openapi/notification-service.yaml`，覆盖查询、偏好、模板和人工操作接口。
-- [ ] 为每个接口补齐鉴权、幂等键、错误码、字段描述、状态枚举和示例。
+- [x] 在 `apis/onecard-notification-api` 增加事件 DTO、通知结果 VO 和必要的 Feign 接口。按单条 UUID 路径查询，不另造查询 DTO。
+- [x] 增加 fallbackFactory，配置调用超时、统一失败结构和调用方可重试语义。
+- [ ] 实现 Controller 后，核对 Knife4j 生成的查询、偏好、模板和人工操作接口。
+- [ ] 为接口补齐鉴权、幂等键、错误码、字段业务说明、状态枚举和示例。
 - [ ] 同步 Gateway `/api/notifications/**` 路由矩阵的路径、角色、scope 和启用条件。
 
-**验证**  API 契约单测、Feign/WireMock 降级测试、OpenAPI lint 和 compatibility diff。
+**验证**  API 契约单测、Feign/WireMock 降级测试和 Knife4j 开发环境接口展示测试。
 **依赖**  任务 1。 **预计规模**  中。
 
 ## 任务 3  通知数据库和迁移
 
-- [ ] 在 `sql/onecard-notification-service/` 增加事件 inbox、模板、偏好、投递、供应商尝试、死信和人工重放迁移。
-- [ ] 为每张表设置主键、`create_time`、`update_time`、唯一键、状态索引和租户边界索引。
-- [ ] 配置 notification service 独立 schema、运行账号、迁移账号和 Flyway fail-closed 行为。
+- [x] 在 `services/onecard-notification-service/src/main/resources/db/migration/` 增加事件 inbox、模板、偏好、投递、供应商尝试、死信和人工重放迁移。
+- [x] 为每张表设置主键、`create_time`、`update_time`、唯一键、状态索引和租户边界索引。
+- [ ] 在目标 Nacos/部署配置中登记 notification service 独立 schema、运行账号、迁移账号和 Flyway fail-closed 行为。
 - [ ] 明确应用账号不得访问账户、交易、支付或风险 schema。
-- [ ] 为状态更新、租约、重试时间和人工操作保留可审计字段。
+- [x] 为状态更新、租约、重试时间和人工操作保留可审计字段。
 
 **验证**  H2 迁移测试、空库安装、重复迁移、checksum 篡改拒绝、应用账号权限拒绝、失败迁移恢复。
 **依赖**  任务 1、2。 **预计规模**  大。
+
+**当前完成记录**  V1 迁移已覆盖九张通知表，H2 空库迁移、重复迁移和事件身份唯一约束测试通过。目标 OceanBase schema/账号和权限隔离仍待部署配置与环境验证。
 
 ## 检查点 B  存储和 API 基础
 
@@ -71,15 +78,19 @@
 
 ## 任务 4  事件消费、inbox 去重和任务登记
 
-- [ ] 实现 RocketMQ consumer、ACL/mTLS 配置和独立消费组。
-- [ ] 验证事件信封、租户、版本、字段白名单和正文摘要。
-- [ ] 以 `eventId` 和摘要建立 inbox 幂等，重复事件返回原处理结果。
-- [ ] 同一身份不同摘要、租户、聚合或事件类型进入冲突状态，不覆盖原事件。
-- [ ] 事件任务落库成功后才确认消息，消费租约过期后可安全恢复。
-- [ ] 未知版本、非法字段和失败消费进入可查询人工状态，不静默丢弃。
+- [x] 实现 RocketMQ consumer、ACL/mTLS 配置和独立消费组。
+- [x] 验证事件信封、租户、版本、字段白名单和正文摘要。
+- [x] 以 `eventId` 和摘要建立 inbox 幂等，重复事件返回原处理结果。
+- [x] 同一身份不同摘要、租户、聚合或事件类型进入冲突状态，不覆盖原事件。
+- [x] inbox 与投递任务在同一事务落库，consumer 在事务方法成功返回后确认消息。
+- [ ] 消费租约过期后可安全恢复，支持服务重启和失败节点接管。
+- [x] 未知版本、非法字段和无效 JSON 写入可查询人工审查隔离记录，不保存原始正文。
+- [ ] 临时消费失败在有限重试后可从 RocketMQ 死信队列查询和恢复。
 
 **验证**  RocketMQ 测试、重复/乱序/冲突/未知版本、服务重启、租约恢复和积压恢复测试。
 **依赖**  任务 1、3。 **预计规模**  大。
+
+**阶段进度（2026-12-14）**  已实现受 Flyway 与消费开关共同控制的 RocketMQ consumer、ACL/mTLS 配置、有限重试、消息 key 与 `eventId` 比对、payloadDigest 校验、事件字段白名单、inbox 幂等和冲突标记。JSON 无效、消息 key 不符及契约校验失败会写入隔离表，只保存 RocketMQ 消息 ID、正文摘要和原因码，写入成功后确认消息。租户与聚合版本检查点在同一事务内加锁，迟到版本不生成通知任务，新版本会抑制仍待发送的旧任务，同版本冲突进入人工审查。通知模块及依赖测试通过，共 16 项服务测试，其中 H2 并发测试验证版本检查点。真实 RocketMQ、OceanBase 权限、租约恢复、服务重启恢复和供应商调用前版本复核尚未验证，本任务保持未完成。
 
 ## 任务 5  模板版本和安全渲染
 
@@ -116,6 +127,7 @@
 - [ ] 为短信、Push、模板消息保留独立渠道配置和 provider profile，未登记的真实 profile 默认关闭。
 - [ ] 为每个渠道配置连接超时、读取超时、并发上限、速率上限和供应商配额处理。
 - [ ] 使用独立线程池、连接池和消费组，不占用交易关键线程池。
+- [ ] 每次供应商调用前重新核验通知聚合版本，已过期任务不得开始发送。
 - [ ] 供应商结果只能更新通知状态，不调用账户或交易写接口。
 
 **验证**  fake provider、WireMock/MockWebServer、超时/限流/未知结果、连接隔离和账户状态不变测试。
@@ -177,14 +189,14 @@
 
 ## 任务 12  运行手册、文档和退出评审
 
-- [ ] 更新阶段 9 OpenAPI、ADR、运行手册、部署配置和证据索引。
+- [ ] 更新阶段 9 Knife4j 运行时文档、ADR、运行手册、部署配置和证据索引。
 - [ ] 记录供应商 profile、凭证引用、配额、退订处理、重试/死信/人工重放操作和紧急关闭方式。
-- [ ] 完成 `npm test --prefix tools/apigen`、OpenAPI lint/diff、受影响 Maven 测试和全仓验证。
+- [ ] 完成受影响 Maven 测试和全仓验证，核对 Knife4j 展示与接口实现一致。
 - [ ] 完成 `git diff --check`，确认未修改 `target/`、未提交凭据和未提交运行数据。
 - [ ] 检查事件到发送结果可追踪，隐私与限流策略通过，通知故障与资金主链路隔离。
 - [ ] 所有未运行、跳过或受外部环境限制的测试均有原因、影响和后续条件。
 
-**验证**  阶段退出评审记录、全仓测试、OpenAPI 工具链、工作区检查和证据索引复核。
+**验证**  阶段退出评审记录、全仓测试、Knife4j 运行时文档、工作区检查和证据索引复核。
 **依赖**  任务 0–11。 **预计规模**  中。
 
 ## 阶段 9 开发退出条件
@@ -195,7 +207,7 @@
 - [ ] 供应商慢响应、限流、停机、重试、死信、人工重放和恢复测试通过。
 - [ ] 通知消费与交易关键线程池、连接池和资金状态隔离。
 - [ ] 通知失败不会回滚或反向改变已完成资金交易。
-- [ ] OpenAPI、迁移、单元测试、契约测试、集成测试、故障测试和性能报告进入 CI 或有明确环境门控。
+- [ ] Knife4j 运行时文档、迁移、单元测试、契约测试、集成测试、故障测试和性能报告进入 CI 或有明确环境门控。
 - [ ] 监控采集、积压/死信/失败告警和恢复排空证据已落盘。
 - [ ] 阶段 9 运行手册、证据索引和未决风险已完成评审。
 
@@ -204,12 +216,18 @@
 ```powershell
 .\mvnw.cmd --batch-mode --no-transfer-progress -pl apis/onecard-notification-api,services/onecard-notification-service -am test
 .\mvnw.cmd --batch-mode --no-transfer-progress -pl apis/onecard-transaction-api,services/onecard-transaction-service,apis/onecard-payment-adapter-api,services/onecard-payment-adapter-service -am test
-npm test --prefix tools/apigen
-npm run api:lint --prefix tools/apigen
-npm run api:diff --prefix tools/apigen -- <BASE_SHA>
 .\mvnw.cmd --batch-mode --no-transfer-progress clean verify
 git diff --check
 ```
+
+## 本轮验证记录
+
+- [x] `./mvnw.cmd --batch-mode --no-transfer-progress -pl apis/onecard-notification-api -am test` 通过，common 17 项测试通过、1 项条件跳过，notification-api 3 项测试通过。
+- [x] `./mvnw.cmd --batch-mode --no-transfer-progress -pl services/onecard-notification-service -am test` 通过，通知服务迁移测试 1 项通过，notification-api 3 项通过。
+- [x] `npm run api:lint --prefix tools/apigen` 通过，8 份 OpenAPI 文档通过 lint。
+- [x] `./mvnw.cmd --batch-mode --no-transfer-progress clean verify` 通过，20 个模块全部成功。transaction-service 118 项测试通过、10 项条件跳过，notification-service 当前无业务测试。
+- [x] `git diff --check` 通过。
+- [ ] 全量验证期间发现与阶段 9 无关的并发工作区修改和删除，涉及 CI、Gateway、其他服务、既有 OpenAPI 和工具文件。未覆盖或回退这些变更，需在提交前由变更发起方核对。
 
 真实供应商凭证、手机号、设备 token、支付凭据、原始消息和订单敏感信息不得写入仓库、公开日志或本清单。真实渠道证据只保存脱敏摘要和受控索引。
 

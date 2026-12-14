@@ -12,6 +12,9 @@ spring:
       discovery:
         server-addr: ${NACOS_SERVER_ADDR:127.0.0.1:8848}
 management:
+  health:
+    db:
+      enabled: ${NOTIFICATION_DB_ENABLED:false}
   tracing:
     propagation:
       type: W3C

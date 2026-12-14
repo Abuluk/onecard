@@ -280,6 +280,19 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: "8086"
       NACOS_SERVER_ADDR: nacos:8848
+      NOTIFICATION_DB_ENABLED: ${NOTIFICATION_DB_ENABLED:-false}
+      NOTIFICATION_DB_URL: ${NOTIFICATION_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_notification}
+      NOTIFICATION_DB_USERNAME: ${NOTIFICATION_DB_USERNAME:-onecard_notification_app@onecard}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-}
+      NOTIFICATION_DB_MIGRATION_URL: ${NOTIFICATION_DB_MIGRATION_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_notification}
+      NOTIFICATION_DB_MIGRATION_USERNAME: ${NOTIFICATION_DB_MIGRATION_USERNAME:-onecard_notification_migrator@onecard}
+      NOTIFICATION_DB_MIGRATION_PASSWORD: ${NOTIFICATION_DB_MIGRATION_PASSWORD:-}
+      NOTIFICATION_DB_SCHEMA: ${NOTIFICATION_DB_SCHEMA:-onecard_notification}
+      NOTIFICATION_CONSUMER_ENABLED: ${NOTIFICATION_CONSUMER_ENABLED:-false}
+      NOTIFICATION_ROCKETMQ_NAMESRV_ADDR: ${NOTIFICATION_ROCKETMQ_NAMESRV_ADDR:-onecard-rocketmq-namesrv:9876}
+      NOTIFICATION_EVENT_TOPIC: ${NOTIFICATION_EVENT_TOPIC:-onecard-notification-events}
+      NOTIFICATION_CONSUMER_GROUP: ${NOTIFICATION_CONSUMER_GROUP:-onecard-notification-service}
+        NOTIFICATION_CONSUMER_MAX_RECONSUME_TIMES: ${NOTIFICATION_CONSUMER_MAX_RECONSUME_TIMES:-16}
     depends_on:
       nacos:
         condition: service_healthy
@@ -415,15 +428,18 @@ services:
 
   onecard-api-docs:
     profiles: [api-docs]
-    image: onecard-dev/api-docs:openapi
+    image: onecard-dev/api-docs:knife4j
     build:
       context: ../api-docs
       dockerfile: Dockerfile
-    networks: [onecard-docs]
+    networks: [onecard-ingress]
     ports:
       - "${API_DOCS_BIND_IP:-127.0.0.1}:8180:8080"
+    depends_on:
+      onecard-gateway:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/"]
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/doc.html"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -473,4 +489,3 @@ networks:
   onecard-private:
     internal: true
   onecard-ingress: {}
-  onecard-docs: {}

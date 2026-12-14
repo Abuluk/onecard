@@ -103,17 +103,14 @@ Local application ports:
 These container ports are reachable from the Compose network. Direct host
 access requires the explicit debug override above. The modules currently expose
 their Actuator health and metrics endpoints. The account service's internal
-routes are documented in [the account OpenAPI contract](../../docs/api/openapi/account-service.yaml)
-and remain private to the Compose network.
+routes remain private to the Compose network.
 
 ## API 文档站点
 
-Generate the read-only Redoc pages and start the application stack plus the
-documentation site on the shared development server:
+Start the application stack and the Knife4j documentation proxy on the shared
+development server:
 
 ```powershell
-npm ci --prefix tools/apigen
-.\deploy\api-docs\build.ps1
 $env:DOCKER_HOST = 'ssh://admin1@192.168.0.41'
 $env:COMPOSE_PROJECT_NAME = 'onecard-dev'
 $env:API_DOCS_BIND_IP = '192.168.0.41'
@@ -121,10 +118,11 @@ docker compose --env-file .env --profile api-docs -f deploy/monitoring/docker-co
 ```
 
 The docs site is available at `http://192.168.0.41:8180/`. Only the docs
-container binds to the server LAN address. The API Gateway remains loopback
-only, business services remain private, and the generated documentation UI
-does not send requests to APIs. Initialize the ignored root `.env` once using
-the setup command above and reuse its Nacos token for later Compose commands.
+container binds to the server LAN address. It proxies Knife4j and generated
+service definitions through the Gateway, which remains loopback-only on the
+host. Business services remain private, and API debugging still passes through
+the Gateway and service authorization. Initialize the ignored root `.env` once
+using the setup command above and reuse its Nacos token for later Compose commands.
 Do not regenerate the token for each deployment because Compose would restart
 Nacos. The API bind address is supplied for each deployment command and is not
 stored in `.env`.

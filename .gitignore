@@ -39,7 +39,6 @@ build/
 node_modules/
 /artifacts/
 /data/
-/deploy/api-docs/site/
 
 ### Monitoring runtime data ###
 /deploy/monitoring/categraf/data/

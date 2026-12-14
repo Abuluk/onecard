@@ -74,7 +74,9 @@ public class ClearingSecurityConfiguration {
     @Order(2)
     SecurityFilterChain denyUnmatchedClearingRequests(HttpSecurity http) throws Exception {
         return http.securityMatcher("/**").csrf(AbstractHttpConfigurer::disable)
-                .authorizeHttpRequests(requests -> requests.anyRequest().denyAll()).build();
+                .authorizeHttpRequests(requests -> requests
+                        .requestMatchers(HttpMethod.GET, "/v3/api-docs/**").permitAll()
+                        .anyRequest().denyAll()).build();
     }
 
     private static boolean allowed(org.springframework.security.core.Authentication authentication, List<String> clients) {

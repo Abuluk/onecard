@@ -1,3 +1,6 @@
+springdoc:
+  api-docs:
+    enabled: true
 spring:
   datasource:
     url: ${CLEARING_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_clearing}

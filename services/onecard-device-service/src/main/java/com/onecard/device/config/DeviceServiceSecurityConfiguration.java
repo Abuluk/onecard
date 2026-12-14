@@ -80,6 +80,7 @@ public class DeviceServiceSecurityConfiguration {
                                     "/actuator/health", "/actuator/health/**", "/actuator/info",
                                     "/actuator/prometheus")
                             .permitAll();
+                    authorize.requestMatchers(HttpMethod.GET, "/v3/api-docs/**").permitAll();
                     authorize.requestMatchers("/actuator/**").denyAll();
                     if (registryEnabled && capabilityManagementEnabled) {
                         authorize.requestMatchers(HttpMethod.PUT,

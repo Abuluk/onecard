@@ -1,10 +1,5 @@
 # API 文档站点
 
-`build.ps1` 使用仓库锁定的 Redocly CLI 从 `docs/api/openapi/` 生成可离线浏览的 HTML 页面，并复制原始 YAML 契约。生成文件位于忽略目录 `site/`，不提交到仓库。
+文档站点通过 Nginx 反向代理到开发环境 Gateway 的 `/doc.html`。Springdoc 从各业务服务的 Controller 生成运行时接口定义，Knife4j 在 Gateway 汇总展示。
 
-```powershell
-npm ci --prefix tools/apigen
-.\deploy\api-docs\build.ps1
-```
-
-Compose 的 `api-docs` profile 提供静态文档服务。默认绑定 loopback；在开发服务器部署时将 `API_DOCS_BIND_IP` 设置为服务器内网地址。文档 UI 不执行接口请求。
+Compose 的 `api-docs` profile 提供对外文档入口，默认绑定 loopback；在开发服务器部署时将 `API_DOCS_BIND_IP` 设置为服务器内网地址。Gateway 仅在 `dev` profile 启用文档聚合。开发配置默认拒绝业务 API，Knife4j 页面可浏览接口，调试请求仍受 Gateway 和业务服务现有鉴权控制。

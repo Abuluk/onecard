@@ -143,6 +143,17 @@ public class GatewaySecurityConfiguration {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 .authorizeExchange(authorize -> {
+                    if (environment.acceptsProfiles(Profiles.of("dev"))) {
+                        authorize.pathMatchers(HttpMethod.GET,
+                                "/doc.html", "/webjars/**", "/v3/api-docs/swagger-config",
+                                "/openapi/account/v3/api-docs",
+                                "/openapi/transaction/v3/api-docs",
+                                "/openapi/payment-adapter/v3/api-docs",
+                                "/openapi/clearing/v3/api-docs",
+                                "/openapi/risk/v3/api-docs",
+                                "/openapi/access/v3/api-docs",
+                                "/openapi/device/v3/api-docs").permitAll();
+                    }
                     if (reviewEnabled) {
                         authorize.pathMatchers(HttpMethod.POST, "/api/account/reviews", "/api/account/reviews/compensations")
                                 .hasRole("ONECARD_ADMIN");

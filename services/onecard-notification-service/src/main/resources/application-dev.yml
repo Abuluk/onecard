@@ -1,3 +1,33 @@
 spring:
+  datasource:
+    url: ${NOTIFICATION_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_notification}
+    username: ${NOTIFICATION_DB_USERNAME:onecard_notification_app@onecard}
+    password: ${NOTIFICATION_DB_PASSWORD:}
+    hikari:
+      initialization-fail-timeout: -1
+  flyway:
+    enabled: ${NOTIFICATION_DB_ENABLED:false}
+    url: ${NOTIFICATION_DB_MIGRATION_URL:${NOTIFICATION_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_notification}}
+    user: ${NOTIFICATION_DB_MIGRATION_USERNAME:onecard_notification_migrator@onecard}
+    password: ${NOTIFICATION_DB_MIGRATION_PASSWORD:}
+    schemas: ${NOTIFICATION_DB_SCHEMA:onecard_notification}
+    default-schema: ${NOTIFICATION_DB_SCHEMA:onecard_notification}
+    locations: classpath:db/migration
+    create-schemas: false
+    baseline-on-migrate: false
+    clean-disabled: true
+    out-of-order: false
+    validate-on-migrate: true
   config:
     import: optional:nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
+onecard:
+  notification:
+    consumer:
+      enabled: ${NOTIFICATION_CONSUMER_ENABLED:false}
+      namesrv-addr: ${NOTIFICATION_ROCKETMQ_NAMESRV_ADDR:onecard-rocketmq-namesrv:9876}
+      topic: ${NOTIFICATION_EVENT_TOPIC:onecard-notification-events}
+      consumer-group: ${NOTIFICATION_CONSUMER_GROUP:onecard-notification-service}
+      max-reconsume-times: ${NOTIFICATION_CONSUMER_MAX_RECONSUME_TIMES:16}
+      access-key-file: ${NOTIFICATION_ROCKETMQ_ACCESS_KEY_FILE:/run/secrets/rocketmq/access-key}
+      secret-key-file: ${NOTIFICATION_ROCKETMQ_SECRET_KEY_FILE:/run/secrets/rocketmq/secret-key}
+      tls-config-file: ${NOTIFICATION_ROCKETMQ_TLS_CONFIG_FILE:/run/onecard/rocketmq/client-tls.properties}

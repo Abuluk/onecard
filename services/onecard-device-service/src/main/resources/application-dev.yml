@@ -1,3 +1,6 @@
+springdoc:
+  api-docs:
+    enabled: true
 spring:
   config:
     import: optional:nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
