@@ -54,6 +54,16 @@ spring:
             token-uri: ${SERVICE_OIDC_TOKEN_URI}
 onecard:
   transaction:
+    notification:
+      outbox:
+        enabled: true
+        namesrv-addr: ${TRANSACTION_ROCKETMQ_NAMESRV_ADDR}
+        topic: ${NOTIFICATION_EVENT_TOPIC:onecard-notification-events}
+        tenant-id: ${NOTIFICATION_EVENT_TENANT_ID}
+        access-key-file: ${TRANSACTION_NOTIFICATION_OUTBOX_ACCESS_KEY_FILE}
+        secret-key-file: ${TRANSACTION_NOTIFICATION_OUTBOX_SECRET_KEY_FILE}
+        tls-config-file: ${TRANSACTION_NOTIFICATION_OUTBOX_TLS_CONFIG_FILE}
+  transaction:
     api:
       enabled: ${TRANSACTION_API_ENABLED}
       allowed-clients: ${TRANSACTION_API_ALLOWED_CLIENTS}

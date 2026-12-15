@@ -4,6 +4,7 @@ $projectName = "onecard-local-ci-$PID"
 $composeArgs = @(
     "-p", $projectName,
     "-f", "deploy/monitoring/docker-compose.yml",
+    "-f", "deploy/monitoring/docker-compose.stateless.yml",
     "-f", "deploy/monitoring/docker-compose.debug.yml"
 )
 $environmentNames = @("NACOS_AUTH_TOKEN", "ACCOUNT_DB_ENABLED", "TRANSACTION_DB_ENABLED")

@@ -24,6 +24,7 @@ import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PaymentIntentService {
@@ -36,27 +37,40 @@ public class PaymentIntentService {
     private final PaymentRefundMapper refunds;
     private final Clock clock;
     private final PaymentBusinessMetrics businessMetrics;
+    private final PaymentNotificationOutboxService notificationOutbox;
 
     @Autowired
     public PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
             PaymentChannelAttemptMapper attempts, PaymentCreditService credits, PaymentRefundMapper refunds,
+            PaymentBusinessMetrics businessMetrics, PaymentNotificationOutboxService notificationOutbox) {
+        this(mapper, channels, attempts, credits, refunds, Clock.systemUTC(), businessMetrics, notificationOutbox);
+    }
+
+    public PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
+            PaymentChannelAttemptMapper attempts, PaymentCreditService credits, PaymentRefundMapper refunds,
             PaymentBusinessMetrics businessMetrics) {
-        this(mapper, channels, attempts, credits, refunds, Clock.systemUTC(), businessMetrics);
+        this(mapper, channels, attempts, credits, refunds, Clock.systemUTC(), businessMetrics, null);
     }
 
     PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
             PaymentChannelAttemptMapper attempts, PaymentCreditService credits, Clock clock) {
-        this(mapper, channels, attempts, credits, null, clock);
+        this(mapper, channels, attempts, credits, null, clock, null, null);
     }
 
     PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
             PaymentChannelAttemptMapper attempts, PaymentCreditService credits, PaymentRefundMapper refunds, Clock clock) {
-        this(mapper, channels, attempts, credits, refunds, clock, null);
+        this(mapper, channels, attempts, credits, refunds, clock, null, null);
     }
 
     PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
             PaymentChannelAttemptMapper attempts, PaymentCreditService credits, PaymentRefundMapper refunds, Clock clock,
             PaymentBusinessMetrics businessMetrics) {
+        this(mapper, channels, attempts, credits, refunds, clock, businessMetrics, null);
+    }
+
+    PaymentIntentService(PaymentIntentMapper mapper, PaymentChannelRegistry channels,
+            PaymentChannelAttemptMapper attempts, PaymentCreditService credits, PaymentRefundMapper refunds, Clock clock,
+            PaymentBusinessMetrics businessMetrics, PaymentNotificationOutboxService notificationOutbox) {
         this.mapper = mapper;
         this.channels = channels;
         this.attempts = attempts;
@@ -64,8 +78,10 @@ public class PaymentIntentService {
         this.refunds = refunds;
         this.clock = clock;
         this.businessMetrics = businessMetrics;
+        this.notificationOutbox = notificationOutbox;
     }
 
+    @Transactional
     public PaymentIntent create(PaymentIntentDTO request) {
         var profile = channels.requireEnabled(request.channelId());
         channels.requireAdapter(profile);
@@ -113,6 +129,7 @@ public class PaymentIntentService {
         Instant completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
         mapper.updateChannelOutcome(submitting.paymentId(), result.channelOrderNo(), result.platformStatus(),
                 result.channelStatus(), result.providerCode(), completedAt);
+        recordNotification(submitting.paymentId());
         if (result.paymentPayload() != null) {
             mapper.updatePaymentPayload(submitting.paymentId(), result.paymentPayload(), completedAt);
         }
@@ -122,6 +139,7 @@ public class PaymentIntentService {
         return mapper.findById(submitting.paymentId());
     }
 
+    @Transactional
     public PaymentIntent queryProviderState(UUID paymentId) {
         PaymentIntent payment = get(paymentId);
         if (payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.UNKNOWN
@@ -138,6 +156,7 @@ public class PaymentIntentService {
             Instant completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
             mapper.updateChannelOutcome(payment.paymentId(), result.channelOrderNo(), result.platformStatus(),
                     result.channelStatus(), result.providerCode(), completedAt);
+            recordNotification(payment.paymentId());
             attempts.complete(attemptId, result.outcome().name(), result.providerCode(), result.responseDigest(), null,
                     completedAt);
             if (result.outcome() == PaymentProviderOutcome.SUCCEEDED
@@ -149,6 +168,7 @@ public class PaymentIntentService {
         return mapper.findById(paymentId);
     }
 
+    @Transactional
     public PaymentIntent close(UUID paymentId) {
         PaymentIntent payment = get(paymentId);
         if (payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.PENDING
@@ -168,6 +188,7 @@ public class PaymentIntentService {
             mapper.updateChannelOutcome(payment.paymentId(), null,
                     com.onecard.payment.api.dto.PaymentPlatformStatus.UNKNOWN,
                     com.onecard.payment.api.dto.PaymentChannelStatus.UNKNOWN, "CHANNEL_CLOSE_OUTCOME_UNKNOWN", completedAt);
+            recordNotification(payment.paymentId());
             attempts.complete(attemptId, "UNKNOWN", null, null, "PROVIDER_CLOSE_OUTCOME_UNKNOWN", completedAt);
             return mapper.findById(paymentId);
         }
@@ -177,6 +198,7 @@ public class PaymentIntentService {
         if (result.outcome() == PaymentProviderOutcome.CLOSED || result.outcome() == PaymentProviderOutcome.UNKNOWN) {
             mapper.updateChannelOutcome(payment.paymentId(), result.channelOrderNo(), result.platformStatus(),
                     result.channelStatus(), result.providerCode(), completedAt);
+            recordNotification(payment.paymentId());
         }
         if (result.outcome() == PaymentProviderOutcome.FAILED) {
             throw new BizException("PAYMENT_CLOSE_REJECTED", "The provider did not close the payment");
@@ -196,17 +218,24 @@ public class PaymentIntentService {
             completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
             mapper.updateAccountOutcome(payment.paymentId(), status, credit.accountJournalId(),
                     status == PaymentAccountStatus.UNKNOWN ? "ACCOUNT_OUTCOME_UNKNOWN" : null, completedAt);
+            recordNotification(payment.paymentId());
             metricStatus = status;
         } catch (RuntimeException unresolved) {
             completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
             mapper.updateAccountOutcome(payment.paymentId(), PaymentAccountStatus.UNKNOWN, null,
                     "ACCOUNT_OUTCOME_UNKNOWN", completedAt);
+            recordNotification(payment.paymentId());
         }
         if (businessMetrics != null) {
             businessMetrics.recordAccountPostingDelay(payment.channelId(),
                     metricStatus == PaymentAccountStatus.POSTED ? "posted" : "unknown",
                     java.time.Duration.between(payment.createdAt(), completedAt));
         }
+    }
+
+    private void recordNotification(UUID paymentId) {
+        if (notificationOutbox == null) return;
+        notificationOutbox.record(mapper.findById(paymentId));
     }
 
     public PaymentIntent get(UUID paymentId) {

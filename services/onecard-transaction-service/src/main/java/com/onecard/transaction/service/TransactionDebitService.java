@@ -29,6 +29,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @Validated
@@ -36,17 +37,29 @@ public class TransactionDebitService {
     private final TransactionDebitMapper mapper;
     private final TransactionRiskGate risk;
     private final AccountServiceClient account;
+    private final TransactionNotificationOutboxService notificationOutbox;
     private final Clock clock;
 
     @Autowired
+    public TransactionDebitService(TransactionDebitMapper mapper, TransactionRiskGate risk, AccountServiceClient account,
+            TransactionNotificationOutboxService notificationOutbox) {
+        this(mapper, risk, account, notificationOutbox, Clock.systemUTC());
+    }
+
     public TransactionDebitService(TransactionDebitMapper mapper, TransactionRiskGate risk, AccountServiceClient account) {
-        this(mapper, risk, account, Clock.systemUTC());
+        this(mapper, risk, account, null, Clock.systemUTC());
     }
 
     TransactionDebitService(TransactionDebitMapper mapper, TransactionRiskGate risk, AccountServiceClient account, Clock clock) {
+        this(mapper, risk, account, null, clock);
+    }
+
+    TransactionDebitService(TransactionDebitMapper mapper, TransactionRiskGate risk, AccountServiceClient account,
+            TransactionNotificationOutboxService notificationOutbox, Clock clock) {
         this.mapper = mapper;
         this.risk = risk;
         this.account = account;
+        this.notificationOutbox = notificationOutbox;
         this.clock = clock;
     }
 
@@ -62,6 +75,7 @@ public class TransactionDebitService {
         return require(request.operationId());
     }
 
+    @Transactional
     public TransactionDebit submit(@Valid DebitFundsDTO request) {
         register(request);
         advance(request.operationId());
@@ -69,12 +83,14 @@ public class TransactionDebitService {
         return advance(request.operationId());
     }
 
+    @Transactional
     public TransactionDebit reject(@Valid DebitFundsDTO request, String reason) {
         register(request);
         TransactionDebit current = require(request.operationId());
         if (current.state() == State.RISK_PENDING) {
-            mapper.transition(current.operationId(), State.RISK_PENDING, State.REJECTED, null, null, reason,
+            boolean moved = mapper.transition(current.operationId(), State.RISK_PENDING, State.REJECTED, null, null, reason,
                     clock.instant().truncatedTo(ChronoUnit.MICROS));
+            if (moved && notificationOutbox != null) notificationOutbox.record(current, State.REJECTED, reason);
         }
         return require(request.operationId());
     }
@@ -87,6 +103,7 @@ public class TransactionDebitService {
         return mapper.find(operationId);
     }
 
+    @Transactional
     public TransactionDebit advance(String operationId) {
         TransactionDebit current = require(operationId);
         switch (current.state()) {
@@ -160,8 +177,11 @@ public class TransactionDebitService {
             move(current, State.POSTED_PENDING_CONFIRMATION, operation.journalId());
         } else if (operation.status() == DebitCommandStatus.REJECTED && operation.journalId() == null
                 && operation.reason() != null && !operation.reason().isBlank() && operation.reason().length() <= 128) {
-            mapper.transition(current.operationId(), current.state(), State.REJECTED_PENDING_CONFIRMATION, null, null,
-                    operation.reason(), clock.instant());
+            boolean moved = mapper.transition(current.operationId(), current.state(), State.REJECTED_PENDING_CONFIRMATION,
+                    null, null, operation.reason(), clock.instant());
+            if (moved && notificationOutbox != null) {
+                notificationOutbox.record(current, State.REJECTED_PENDING_CONFIRMATION, operation.reason());
+            }
         }
     }
 
@@ -184,7 +204,12 @@ public class TransactionDebitService {
     }
 
     private boolean move(TransactionDebit current, State next, java.util.UUID journalId, String riskReason) {
-        return mapper.transition(current.operationId(), current.state(), next, journalId, riskReason, null, clock.instant());
+        boolean moved = mapper.transition(current.operationId(), current.state(), next, journalId, riskReason, null,
+                clock.instant());
+        if (moved && notificationOutbox != null) {
+            notificationOutbox.record(current, next, riskReason);
+        }
+        return moved;
     }
 
     private TransactionDebit require(String operationId) {

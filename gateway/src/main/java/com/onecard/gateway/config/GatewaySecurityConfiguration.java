@@ -45,6 +45,7 @@ import org.springframework.security.web.server.ServerAuthenticationEntryPoint;
 import org.springframework.security.web.server.authorization.ServerAccessDeniedHandler;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatcher;
 import org.springframework.web.server.WebFilter;
+import org.springframework.web.server.ServerWebExchange;
 import tools.jackson.databind.json.JsonMapper;
 import reactor.core.publisher.Mono;
 
@@ -53,6 +54,33 @@ import reactor.core.publisher.Mono;
 public class GatewaySecurityConfiguration {
 
     private static final Logger SECURITY_AUDIT = LoggerFactory.getLogger("com.onecard.security.audit");
+
+    @Bean
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    SecurityWebFilterChain publicDocumentationSecurityFilterChain(
+            ServerHttpSecurity http,
+            @Value("${onecard.gateway.docs.public:false}") boolean publicDocsEnabled,
+            Environment environment) {
+        ServerWebExchangeMatcher documentationMatcher = exchange -> {
+            String path = exchange.getRequest().getPath().pathWithinApplication().value();
+            if (!publicDocsEnabled || !environment.acceptsProfiles(Profiles.of("dev"))
+                    || !HttpMethod.GET.equals(exchange.getRequest().getMethod())) {
+                return ServerWebExchangeMatcher.MatchResult.notMatch();
+            }
+            boolean documentationPath = path.equals("/doc.html")
+                    || path.equals("/favicon.ico")
+                    || path.startsWith("/webjars/")
+                    || path.equals("/v3/api-docs/swagger-config")
+                    || path.startsWith("/openapi/");
+            return documentationPath
+                    ? ServerWebExchangeMatcher.MatchResult.match()
+                    : ServerWebExchangeMatcher.MatchResult.notMatch();
+        };
+        return http.securityMatcher(documentationMatcher)
+                .csrf(ServerHttpSecurity.CsrfSpec::disable)
+                .authorizeExchange(authorize -> authorize.anyExchange().permitAll())
+                .build();
+    }
 
     @Bean
     @Order(Ordered.HIGHEST_PRECEDENCE + 2)
@@ -143,17 +171,6 @@ public class GatewaySecurityConfiguration {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 .authorizeExchange(authorize -> {
-                    if (environment.acceptsProfiles(Profiles.of("dev"))) {
-                        authorize.pathMatchers(HttpMethod.GET,
-                                "/doc.html", "/webjars/**", "/v3/api-docs/swagger-config",
-                                "/openapi/account/v3/api-docs",
-                                "/openapi/transaction/v3/api-docs",
-                                "/openapi/payment-adapter/v3/api-docs",
-                                "/openapi/clearing/v3/api-docs",
-                                "/openapi/risk/v3/api-docs",
-                                "/openapi/access/v3/api-docs",
-                                "/openapi/device/v3/api-docs").permitAll();
-                    }
                     if (reviewEnabled) {
                         authorize.pathMatchers(HttpMethod.POST, "/api/account/reviews", "/api/account/reviews/compensations")
                                 .hasRole("ONECARD_ADMIN");

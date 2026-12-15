@@ -35,8 +35,6 @@ onecard:
       personnel-sync-write: ${ACCESS_PERSONNEL_SYNC_CLIENTS:}
       signing-key-rotation-manage: ${ACCESS_SIGNING_KEY_ROTATION_MANAGE_CLIENTS:}
   access:
-    personnel-sync:
-      enabled: ${ACCESS_PERSONNEL_SYNC_ENABLED:false}
     signing-key-rotation:
       enabled: ${ACCESS_SIGNING_KEY_ROTATION_ENABLED:false}
     door-policy:

@@ -1,0 +1,56 @@
+services:
+  onecard-account-service:
+    environment:
+      ACCOUNT_DB_ENABLED: "false"
+    depends_on: !override
+      nacos:
+        condition: service_healthy
+
+  onecard-transaction-service:
+    environment:
+      TRANSACTION_DB_ENABLED: "false"
+    depends_on: !override
+      nacos:
+        condition: service_healthy
+
+  onecard-payment-adapter-service:
+    environment:
+      PAYMENT_ADAPTER_DB_ENABLED: "false"
+    depends_on: !override
+      nacos:
+        condition: service_healthy
+
+  onecard-clearing-service:
+    environment:
+      CLEARING_DB_ENABLED: "false"
+    depends_on: !override
+      nacos:
+        condition: service_healthy
+
+  onecard-notification-service:
+    environment:
+      NOTIFICATION_DB_ENABLED: "false"
+    depends_on: !override
+      nacos:
+        condition: service_healthy
+
+  onecard-risk-service:
+    environment:
+      RISK_DB_ENABLED: "false"
+    depends_on: !override
+      nacos:
+        condition: service_healthy
+
+  onecard-access-service:
+    environment:
+      ACCESS_DB_ENABLED: "false"
+    depends_on: !override
+      nacos:
+        condition: service_healthy
+
+  onecard-device-service:
+    environment:
+      DEVICE_DB_ENABLED: "false"
+    depends_on: !override
+      nacos:
+        condition: service_healthy

@@ -67,7 +67,6 @@ services:
 
   onecard-oceanbase:
     image: oceanbase/oceanbase-ce:4.4.2-lts@sha256:eaa2c3b3513fa21e4a658f197c1deb93c9d6b6eb742cfa5ef0f085f82b9cec54
-    profiles: [business-data]
     entrypoint: ["bash", "-lc"]
     command: ["/usr/sbin/sshd && sed -i 's/--min-cpu=/--max-cpu=2 --min-cpu=/' /root/boot/start.sh && /root/boot/start.sh"]
     networks: [onecard-private]
@@ -102,9 +101,36 @@ services:
       start_period: 90s
     restart: unless-stopped
 
+  onecard-business-db-init:
+    image: oceanbase/oceanbase-ce:4.4.2-lts@sha256:eaa2c3b3513fa21e4a658f197c1deb93c9d6b6eb742cfa5ef0f085f82b9cec54
+    entrypoint: ["bash", "/onecard/init-business-schemas.sh"]
+    networks: [onecard-private]
+    environment:
+      ACCOUNT_DB_PASSWORD: ${ACCOUNT_DB_PASSWORD:-}
+      ACCOUNT_DB_MIGRATION_PASSWORD: ${ACCOUNT_DB_MIGRATION_PASSWORD:-}
+      TRANSACTION_DB_PASSWORD: ${TRANSACTION_DB_PASSWORD:-}
+      TRANSACTION_DB_MIGRATION_PASSWORD: ${TRANSACTION_DB_MIGRATION_PASSWORD:-}
+      PAYMENT_ADAPTER_DB_PASSWORD: ${PAYMENT_ADAPTER_DB_PASSWORD:-}
+      PAYMENT_ADAPTER_DB_MIGRATION_PASSWORD: ${PAYMENT_ADAPTER_DB_MIGRATION_PASSWORD:-}
+      CLEARING_DB_PASSWORD: ${CLEARING_DB_PASSWORD:-}
+      CLEARING_DB_MIGRATION_PASSWORD: ${CLEARING_DB_MIGRATION_PASSWORD:-}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-}
+      NOTIFICATION_DB_MIGRATION_PASSWORD: ${NOTIFICATION_DB_MIGRATION_PASSWORD:-}
+      RISK_DB_PASSWORD: ${RISK_DB_PASSWORD:-}
+      RISK_DB_MIGRATION_PASSWORD: ${RISK_DB_MIGRATION_PASSWORD:-}
+      ACCESS_DB_PASSWORD: ${ACCESS_DB_PASSWORD:-}
+      ACCESS_DB_MIGRATION_PASSWORD: ${ACCESS_DB_MIGRATION_PASSWORD:-}
+      DEVICE_DB_PASSWORD: ${DEVICE_DB_PASSWORD:-}
+      DEVICE_DB_MIGRATION_PASSWORD: ${DEVICE_DB_MIGRATION_PASSWORD:-}
+    volumes:
+      - ./oceanbase/init-business-schemas.sh:/onecard/init-business-schemas.sh:ro
+    depends_on:
+      onecard-oceanbase:
+        condition: service_healthy
+    restart: "no"
+
   onecard-rocketmq-namesrv:
     image: docker.1panel.live/apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16
-    profiles: [business-messaging]
     command: ["sh", "mqnamesrv"]
     networks: [onecard-private]
     environment:
@@ -120,7 +146,6 @@ services:
 
   onecard-rocketmq-store-init:
     image: docker.1panel.live/apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16
-    profiles: [business-messaging]
     user: "0:0"
     entrypoint: ["sh", "-c"]
     command: ["chown -R 3000:3000 /store"]
@@ -130,7 +155,6 @@ services:
 
   onecard-rocketmq-broker:
     image: docker.1panel.live/apache/rocketmq:5.3.1@sha256:d2b231c1b9204129e4f4dd65ec1521c81b8d6826e5f1fe8daa521dab0db5bf16
-    profiles: [business-messaging]
     command: ["sh", "mqbroker", "-n", "onecard-rocketmq-namesrv:9876"]
     networks: [onecard-private]
     environment:
@@ -197,7 +221,7 @@ services:
       SERVER_PORT: "8082"
       NACOS_SERVER_ADDR: nacos:8848
       ONECARD_DEV_CONFIG_PROBE_ENABLED: ${ONECARD_DEV_CONFIG_PROBE_ENABLED:-false}
-      ACCOUNT_DB_ENABLED: ${ACCOUNT_DB_ENABLED:-false}
+      ACCOUNT_DB_ENABLED: ${ACCOUNT_DB_ENABLED:-true}
       ACCOUNT_DB_URL: ${ACCOUNT_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_account}
       ACCOUNT_DB_USERNAME: ${ACCOUNT_DB_USERNAME:-onecard_account_app@onecard}
       ACCOUNT_DB_PASSWORD: ${ACCOUNT_DB_PASSWORD:-}
@@ -214,6 +238,8 @@ services:
     depends_on:
       nacos:
         condition: service_healthy
+      onecard-business-db-init:
+        condition: service_completed_successfully
 
   onecard-transaction-service:
     <<: *spring-service
@@ -223,7 +249,7 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: "8083"
       NACOS_SERVER_ADDR: nacos:8848
-      TRANSACTION_DB_ENABLED: ${TRANSACTION_DB_ENABLED:-false}
+      TRANSACTION_DB_ENABLED: ${TRANSACTION_DB_ENABLED:-true}
       TRANSACTION_DB_URL: ${TRANSACTION_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_transaction}
       TRANSACTION_DB_USERNAME: ${TRANSACTION_DB_USERNAME:-onecard_transaction_app@onecard}
       TRANSACTION_DB_PASSWORD: ${TRANSACTION_DB_PASSWORD:-}
@@ -231,6 +257,11 @@ services:
       TRANSACTION_DB_MIGRATION_USERNAME: ${TRANSACTION_DB_MIGRATION_USERNAME:-onecard_transaction_migrator@onecard}
       TRANSACTION_DB_MIGRATION_PASSWORD: ${TRANSACTION_DB_MIGRATION_PASSWORD:-}
       TRANSACTION_DB_SCHEMA: ${TRANSACTION_DB_SCHEMA:-onecard_transaction}
+      TRANSACTION_NOTIFICATION_OUTBOX_ENABLED: ${TRANSACTION_NOTIFICATION_OUTBOX_ENABLED:-false}
+      TRANSACTION_NOTIFICATION_OUTBOX_ACCESS_KEY_FILE: ${TRANSACTION_NOTIFICATION_OUTBOX_ACCESS_KEY_FILE:-/run/secrets/rocketmq/access-key}
+      TRANSACTION_NOTIFICATION_OUTBOX_SECRET_KEY_FILE: ${TRANSACTION_NOTIFICATION_OUTBOX_SECRET_KEY_FILE:-/run/secrets/rocketmq/secret-key}
+      TRANSACTION_NOTIFICATION_OUTBOX_TLS_CONFIG_FILE: ${TRANSACTION_NOTIFICATION_OUTBOX_TLS_CONFIG_FILE:-/run/onecard/rocketmq/client-tls.properties}
+      NOTIFICATION_EVENT_TENANT_ID: ${NOTIFICATION_EVENT_TENANT_ID:-default}
       TRANSACTION_RECOVERY_ENABLED: ${TRANSACTION_RECOVERY_ENABLED:-true}
       TRANSACTION_DEVICE_CONSUMER_ENABLED: ${TRANSACTION_DEVICE_CONSUMER_ENABLED:-false}
       TRANSACTION_ROCKETMQ_NAMESRV_ADDR: ${TRANSACTION_ROCKETMQ_NAMESRV_ADDR:-onecard-rocketmq-namesrv:9876}
@@ -247,6 +278,8 @@ services:
     depends_on:
       nacos:
         condition: service_healthy
+      onecard-business-db-init:
+        condition: service_completed_successfully
 
   onecard-payment-adapter-service:
     <<: *spring-service
@@ -256,9 +289,25 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: "8084"
       NACOS_SERVER_ADDR: nacos:8848
+      PAYMENT_ADAPTER_DB_ENABLED: ${PAYMENT_ADAPTER_DB_ENABLED:-true}
+      PAYMENT_ADAPTER_DB_URL: ${PAYMENT_ADAPTER_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_payment_adapter}
+      PAYMENT_ADAPTER_DB_USERNAME: ${PAYMENT_ADAPTER_DB_USERNAME:-onecard_payment_adapter_app@onecard}
+      PAYMENT_ADAPTER_DB_PASSWORD: ${PAYMENT_ADAPTER_DB_PASSWORD:-}
+      PAYMENT_ADAPTER_DB_MIGRATION_URL: ${PAYMENT_ADAPTER_DB_MIGRATION_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_payment_adapter}
+      PAYMENT_ADAPTER_DB_MIGRATION_USERNAME: ${PAYMENT_ADAPTER_DB_MIGRATION_USERNAME:-onecard_payment_adapter_migrator@onecard}
+      PAYMENT_ADAPTER_DB_MIGRATION_PASSWORD: ${PAYMENT_ADAPTER_DB_MIGRATION_PASSWORD:-}
+      PAYMENT_ADAPTER_DB_SCHEMA: ${PAYMENT_ADAPTER_DB_SCHEMA:-onecard_payment_adapter}
+      PAYMENT_ADAPTER_RECOVERY_ENABLED: ${PAYMENT_ADAPTER_RECOVERY_ENABLED:-true}
+      PAYMENT_NOTIFICATION_OUTBOX_ENABLED: ${PAYMENT_NOTIFICATION_OUTBOX_ENABLED:-false}
+      PAYMENT_ROCKETMQ_NAMESRV_ADDR: ${PAYMENT_ROCKETMQ_NAMESRV_ADDR:-onecard-rocketmq-namesrv:9876}
+      PAYMENT_NOTIFICATION_OUTBOX_ACCESS_KEY_FILE: ${PAYMENT_NOTIFICATION_OUTBOX_ACCESS_KEY_FILE:-/run/secrets/rocketmq/access-key}
+      PAYMENT_NOTIFICATION_OUTBOX_SECRET_KEY_FILE: ${PAYMENT_NOTIFICATION_OUTBOX_SECRET_KEY_FILE:-/run/secrets/rocketmq/secret-key}
+      PAYMENT_NOTIFICATION_OUTBOX_TLS_CONFIG_FILE: ${PAYMENT_NOTIFICATION_OUTBOX_TLS_CONFIG_FILE:-/run/onecard/rocketmq/client-tls.properties}
     depends_on:
       nacos:
         condition: service_healthy
+      onecard-business-db-init:
+        condition: service_completed_successfully
 
   onecard-clearing-service:
     <<: *spring-service
@@ -268,9 +317,19 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: "8085"
       NACOS_SERVER_ADDR: nacos:8848
+      CLEARING_DB_ENABLED: ${CLEARING_DB_ENABLED:-true}
+      CLEARING_DB_URL: ${CLEARING_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_clearing}
+      CLEARING_DB_USERNAME: ${CLEARING_DB_USERNAME:-onecard_clearing_app@onecard}
+      CLEARING_DB_PASSWORD: ${CLEARING_DB_PASSWORD:-}
+      CLEARING_DB_MIGRATION_URL: ${CLEARING_DB_MIGRATION_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_clearing}
+      CLEARING_DB_MIGRATION_USERNAME: ${CLEARING_DB_MIGRATION_USERNAME:-onecard_clearing_migrator@onecard}
+      CLEARING_DB_MIGRATION_PASSWORD: ${CLEARING_DB_MIGRATION_PASSWORD:-}
+      CLEARING_DB_SCHEMA: ${CLEARING_DB_SCHEMA:-onecard_clearing}
     depends_on:
       nacos:
         condition: service_healthy
+      onecard-business-db-init:
+        condition: service_completed_successfully
 
   onecard-notification-service:
     <<: *spring-service
@@ -280,7 +339,7 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: "8086"
       NACOS_SERVER_ADDR: nacos:8848
-      NOTIFICATION_DB_ENABLED: ${NOTIFICATION_DB_ENABLED:-false}
+      NOTIFICATION_DB_ENABLED: ${NOTIFICATION_DB_ENABLED:-true}
       NOTIFICATION_DB_URL: ${NOTIFICATION_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_notification}
       NOTIFICATION_DB_USERNAME: ${NOTIFICATION_DB_USERNAME:-onecard_notification_app@onecard}
       NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-}
@@ -293,9 +352,15 @@ services:
       NOTIFICATION_EVENT_TOPIC: ${NOTIFICATION_EVENT_TOPIC:-onecard-notification-events}
       NOTIFICATION_CONSUMER_GROUP: ${NOTIFICATION_CONSUMER_GROUP:-onecard-notification-service}
       NOTIFICATION_CONSUMER_MAX_RECONSUME_TIMES: ${NOTIFICATION_CONSUMER_MAX_RECONSUME_TIMES:-16}
+      NOTIFICATION_API_ENABLED: ${NOTIFICATION_API_ENABLED:-true}
+      NOTIFICATION_FAKE_PROVIDER_ENABLED: ${NOTIFICATION_FAKE_PROVIDER_ENABLED:-true}
+      NOTIFICATION_FAKE_PROVIDER_OUTCOME: ${NOTIFICATION_FAKE_PROVIDER_OUTCOME:-SUCCESS}
+      NOTIFICATION_WORKER_ENABLED: ${NOTIFICATION_WORKER_ENABLED:-false}
     depends_on:
       nacos:
         condition: service_healthy
+      onecard-business-db-init:
+        condition: service_completed_successfully
 
   onecard-risk-service:
     <<: *spring-service
@@ -305,7 +370,7 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: "8087"
       NACOS_SERVER_ADDR: nacos:8848
-      RISK_DB_ENABLED: ${RISK_DB_ENABLED:-false}
+      RISK_DB_ENABLED: ${RISK_DB_ENABLED:-true}
       RISK_DB_URL: ${RISK_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_risk}
       RISK_DB_USERNAME: ${RISK_DB_USERNAME:-onecard_risk_app@onecard}
       RISK_DB_PASSWORD: ${RISK_DB_PASSWORD:-}
@@ -316,6 +381,8 @@ services:
     depends_on:
       nacos:
         condition: service_healthy
+      onecard-business-db-init:
+        condition: service_completed_successfully
 
   onecard-access-service:
     <<: *spring-service
@@ -325,7 +392,7 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: "8088"
       NACOS_SERVER_ADDR: nacos:8848
-      ACCESS_DB_ENABLED: ${ACCESS_DB_ENABLED:-false}
+      ACCESS_DB_ENABLED: ${ACCESS_DB_ENABLED:-true}
       ACCESS_DB_URL: ${ACCESS_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_access}
       ACCESS_DB_USERNAME: ${ACCESS_DB_USERNAME:-onecard_access_app@onecard}
       ACCESS_DB_PASSWORD: ${ACCESS_DB_PASSWORD:-}
@@ -343,6 +410,8 @@ services:
     depends_on:
       nacos:
         condition: service_healthy
+      onecard-business-db-init:
+        condition: service_completed_successfully
 
   onecard-device-service:
     <<: *spring-service
@@ -352,7 +421,7 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: "8089"
       NACOS_SERVER_ADDR: nacos:8848
-      DEVICE_DB_ENABLED: ${DEVICE_DB_ENABLED:-false}
+      DEVICE_DB_ENABLED: ${DEVICE_DB_ENABLED:-true}
       DEVICE_DB_URL: ${DEVICE_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_device}
       DEVICE_DB_USERNAME: ${DEVICE_DB_USERNAME:-onecard_device_app@onecard}
       DEVICE_DB_PASSWORD: ${DEVICE_DB_PASSWORD:-}
@@ -386,6 +455,8 @@ services:
     depends_on:
       nacos:
         condition: service_healthy
+      onecard-business-db-init:
+        condition: service_completed_successfully
 
   onecard-gateway:
     <<: *spring-service

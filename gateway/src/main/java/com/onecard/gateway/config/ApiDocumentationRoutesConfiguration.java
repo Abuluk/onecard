@@ -18,7 +18,8 @@ class ApiDocumentationRoutesConfiguration {
             "clearing", "onecard-clearing-service",
             "risk", "onecard-risk-service",
             "access", "onecard-access-service",
-            "device", "onecard-device-service");
+            "device", "onecard-device-service",
+            "notification", "onecard-notification-service");
 
     @Bean
     RouteLocator apiDocumentationRoutes(RouteLocatorBuilder builder) {

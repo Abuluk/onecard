@@ -18,8 +18,25 @@ spring:
     clean-disabled: true
     out-of-order: false
     validate-on-migrate: true
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
 onecard:
+  security:
+    issuer-uri: ${OIDC_ISSUER_URI}
+    audience: ${OIDC_AUDIENCE:onecard-notification-service}
   notification:
+    fake-provider:
+      enabled: false
+    api:
+      enabled: true
+      allowed-clients: ${NOTIFICATION_API_ALLOWED_CLIENTS}
+      query-scope: ${NOTIFICATION_QUERY_SCOPE:onecard.notification.query}
+      manage-scope: ${NOTIFICATION_MANAGE_SCOPE:onecard.notification.manage}
+      replay-scope: ${NOTIFICATION_REPLAY_SCOPE:onecard.notification.replay}
+      admin-clients: ${NOTIFICATION_ADMIN_CLIENTS}
     consumer:
       enabled: true
       namesrv-addr: ${NOTIFICATION_ROCKETMQ_NAMESRV_ADDR}

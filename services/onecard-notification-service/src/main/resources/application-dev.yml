@@ -1,4 +1,9 @@
 spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${OIDC_JWK_SET_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
   datasource:
     url: ${NOTIFICATION_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_notification}
     username: ${NOTIFICATION_DB_USERNAME:onecard_notification_app@onecard}
@@ -20,8 +25,27 @@ spring:
     validate-on-migrate: true
   config:
     import: optional:nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
+springdoc:
+  api-docs:
+    enabled: true
+    version: OPENAPI_3_0
+  swagger-ui:
+    enabled: true
 onecard:
+  security:
+    issuer-uri: ${OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
+    audience: ${OIDC_AUDIENCE:onecard-notification-service}
   notification:
+    fake-provider:
+      enabled: ${NOTIFICATION_FAKE_PROVIDER_ENABLED:true}
+      outcome: ${NOTIFICATION_FAKE_PROVIDER_OUTCOME:SUCCESS}
+    api:
+      enabled: ${NOTIFICATION_API_ENABLED:true}
+      allowed-clients: ${NOTIFICATION_API_ALLOWED_CLIENTS:onecard-gateway,onecard-notification-admin}
+      query-scope: ${NOTIFICATION_QUERY_SCOPE:onecard.notification.query}
+      manage-scope: ${NOTIFICATION_MANAGE_SCOPE:onecard.notification.manage}
+      replay-scope: ${NOTIFICATION_REPLAY_SCOPE:onecard.notification.replay}
+      admin-clients: ${NOTIFICATION_ADMIN_CLIENTS:onecard-notification-admin}
     consumer:
       enabled: ${NOTIFICATION_CONSUMER_ENABLED:false}
       namesrv-addr: ${NOTIFICATION_ROCKETMQ_NAMESRV_ADDR:onecard-rocketmq-namesrv:9876}
@@ -31,3 +55,9 @@ onecard:
       access-key-file: ${NOTIFICATION_ROCKETMQ_ACCESS_KEY_FILE:/run/secrets/rocketmq/access-key}
       secret-key-file: ${NOTIFICATION_ROCKETMQ_SECRET_KEY_FILE:/run/secrets/rocketmq/secret-key}
       tls-config-file: ${NOTIFICATION_ROCKETMQ_TLS_CONFIG_FILE:/run/onecard/rocketmq/client-tls.properties}
+    worker:
+      enabled: ${NOTIFICATION_WORKER_ENABLED:false}
+      batch-size: ${NOTIFICATION_WORKER_BATCH_SIZE:16}
+      fixed-delay-ms: ${NOTIFICATION_WORKER_FIXED_DELAY_MS:1000}
+      max-attempts: ${NOTIFICATION_WORKER_MAX_ATTEMPTS:5}
+      lease-seconds: ${NOTIFICATION_WORKER_LEASE_SECONDS:60}

@@ -49,7 +49,7 @@ try {
         $selectedContainer = Find-HealthyOceanBaseContainer
     }
     if (-not $selectedContainer) {
-        & docker compose --file $composeFile --profile business-data up --detach onecard-oceanbase
+        & docker compose --file $composeFile up --detach onecard-oceanbase
         if ($LASTEXITCODE -ne 0) { throw 'Could not start the local OceanBase development container.' }
         $startedContainer = $true
         $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -164,6 +164,6 @@ Server(('0.0.0.0', 2881), Handler).serve_forever()
         if ($LASTEXITCODE -ne 0) { Write-Warning 'OceanBase temporary schema/account cleanup did not complete.' }
     }
     if ($startedContainer -and $selectedContainer) {
-        & docker compose --file $composeFile --profile business-data stop onecard-oceanbase | Out-Null
+        & docker compose --file $composeFile stop onecard-oceanbase | Out-Null
     }
 }

@@ -3,6 +3,7 @@ package com.onecard.notification.config;
 import com.onecard.common.messaging.RocketMqClientSecurity;
 import com.onecard.notification.service.NotificationEventInboxService;
 import com.onecard.notification.service.NotificationEventMessageListener;
+import com.onecard.notification.config.NotificationMetrics;
 import java.nio.file.Path;
 import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
 import org.apache.rocketmq.client.exception.MQClientException;
@@ -19,6 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class NotificationEventConsumerConfiguration {
     @Bean(initMethod = "start", destroyMethod = "shutdown")
     DefaultMQPushConsumer notificationEventConsumer(NotificationEventInboxService inbox, JsonMapper json,
+            NotificationMetrics metrics,
             @Value("${onecard.notification.consumer.namesrv-addr}") String namesrv,
             @Value("${onecard.notification.consumer.consumer-group}") String group,
             @Value("${onecard.notification.consumer.topic:onecard-notification-events}") String topic,
@@ -35,7 +37,7 @@ public class NotificationEventConsumerConfiguration {
         consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
         consumer.setMaxReconsumeTimes(maxReconsumeTimes);
         consumer.subscribe(topic, "*");
-        consumer.registerMessageListener(new NotificationEventMessageListener(json, inbox));
+        consumer.registerMessageListener(new NotificationEventMessageListener(json, inbox, metrics));
         return consumer;
     }
 }

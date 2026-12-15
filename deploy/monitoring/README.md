@@ -1,169 +1,84 @@
-# Monitoring
+# Local Docker stack
 
-Start the local application and monitoring stack with:
-
-```powershell
-cd ../..
-./mvnw.cmd clean package
-if (Test-Path .env) { throw 'Keep the existing .env and update its Nacos token manually.' }
-$token = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-@(
-  "NACOS_AUTH_TOKEN=$token"
-  "NACOS_AUTH_IDENTITY_KEY=serverIdentity"
-  "NACOS_AUTH_IDENTITY_VALUE=onecard-local"
-) | Set-Content .env -Encoding ascii
-docker compose --env-file .env -f deploy/monitoring/docker-compose.yml up --build
-```
-
-The default stack publishes only the API Gateway and monitoring endpoints to
-the host, all bound to loopback. To connect to business services directly for
-local debugging, explicitly add the debug override:
+Run from the repository root in PowerShell:
 
 ```powershell
-docker compose --env-file .env -f deploy/monitoring/docker-compose.yml -f deploy/monitoring/docker-compose.debug.yml up --build
+.\scripts\start-docker.ps1
 ```
 
-The Compose file includes Nacos 3.1.1, all eight business services, the API
-Gateway, private Valkey rate-limit storage, and monitoring. Applications,
-discovery, cache, database, and message containers use an `internal: true`
-`onecard-private` network. The Gateway also joins a separate bridge network so
-its host port can be published on loopback; no other application joins that
-network. Monitoring databases remain on the default network; Categraf joins
-both the default and private networks to scrape private management endpoints
-and send metrics to N9E. Nacos client and Console ports are not published to
-the host. Nacos authentication is disabled only for this isolated development
-network; do not attach untrusted containers or expose the Nacos service.
-Applications use the `dev` profile, register in Nacos, and
-Gateway routes use Nacos service discovery. The `test` profile remains isolated
-from Nacos for unit and integration tests that do not need service discovery.
-No remote DataId is required for the service skeletons. Optional development
-overrides use `<spring.application.name>.yaml` in `DEFAULT_GROUP`; do not store
-credentials, OIDC client secrets, or other secrets in Nacos development config.
-The generated `.env` is local-only and ignored by Git; `.env.example` contains
-placeholders and must not be used as a real token.
-MySQL and Redis remain private to N9E. Valkey is separate, volatile counter
-storage with no persistent volume and does not represent a production HA setup.
-The Gateway, N9E UI, and GreptimeDB HTTP
-API bind to localhost; business service ports are not published by default.
+The script creates `.env.docker` once with local Nacos and database credentials,
+runs `mvnw clean package`, builds the application images, and starts all
+application, RocketMQ, and monitoring containers. The default profile disables
+business database connections so it can run without OceanBase. The ignored
+environment file is separate from the root
+`.env`, which may contain settings for another Docker host. Keep `.env.docker`
+while preserving the Compose volumes.
 
-OceanBase and RocketMQ are available as optional, digest-pinned business
-profiles. They are excluded from the default smoke because OceanBase requires
-up to 10 GiB of container memory and the services are only needed for database
-or messaging development. The OceanBase service name matches the JDBC URLs in
-`.env.example`; the RocketMQ broker and nameserver stay on the private Compose
-network and publish no host ports. Their named data volumes are preserved by
-the stop command.
+To enable OceanBase, the eight business schemas, and Flyway migrations, run
+`.\scripts\start-docker.ps1 -IncludeOceanBase` with at least 16 GiB allocated
+to Docker. OceanBase startup is followed by an idempotent initializer that
+creates an isolated schema and application/migration users for each business
+service. Each service applies its bundled Flyway migrations before becoming
+healthy. MySQL and Redis remain private dependencies for N9E only.
 
-The RocketMQ broker sets `HEAP_OPTS` below its container memory limit. A
-one-shot profile service initializes the named store volume for the image's
-non-root UID before the broker starts. `docker compose stop` preserves these
-volumes; `docker compose down --volumes` removes them.
+Use the same script to inspect or stop the stack:
 
 ```powershell
-docker compose --env-file .env --profile business-data --profile business-messaging `
-  -f deploy/monitoring/docker-compose.yml up -d onecard-oceanbase onecard-rocketmq-broker
-
-docker compose --env-file .env --profile business-data --profile business-messaging `
-  -f deploy/monitoring/docker-compose.yml stop onecard-oceanbase onecard-rocketmq-broker
+.\scripts\start-docker.ps1 status
+.\scripts\start-docker.ps1 down
 ```
 
-The shared development host uses Docker over SSH and the persistent Compose
-project name `onecard-dev`. OceanBase and RocketMQ remain running with the
-`onecard-dev_oceanbase-data` and `onecard-dev_rocketmq-data` volumes. Re-run
-`up` to check or recover these services; `stop` preserves their data. Do not
-run `down --volumes` against this project during routine tests.
+If the stack was started with `-IncludeOceanBase`, pass the same switch to
+`status` and `down` so Compose uses the matching configuration.
+
+`down` preserves named data volumes. `docker compose down --volumes` deletes
+the local database, broker, registry, and monitoring data.
+
+The OceanBase mode requires at least 16 GiB for the database, JVM services, and
+monitoring. OceanBase itself has a 10 GiB container limit and requires 9 GiB
+for its configured observer memory. The default database-disabled stack uses a
+single development instance of each component. It publishes Gateway on
+`127.0.0.1:8081`, N9E on `127.0.0.1:17000`, and GreptimeDB on
+`127.0.0.1:4000`. Nacos, business databases, RocketMQ, and Valkey have no host
+ports. Business service ports are reachable only from the Compose network.
+
+To publish business service ports to loopback for local debugging, use:
 
 ```powershell
-$env:DOCKER_HOST = 'ssh://admin1@192.168.0.41'
-$env:COMPOSE_PROJECT_NAME = 'onecard-dev'
-docker compose --env-file .env --profile business-data --profile business-messaging `
-  -f deploy/monitoring/docker-compose.yml up -d --wait onecard-oceanbase onecard-rocketmq-broker
+docker compose --project-name onecard-local --env-file .env.docker `
+  -f deploy/monitoring/docker-compose.yml `
+  -f deploy/monitoring/docker-compose.stateless.yml `
+  -f deploy/monitoring/docker-compose.debug.yml up --build -d
 ```
 
-The Nacos token from the ignored root `.env` only satisfies Compose
-interpolation when the unselected Nacos service is present in the file; it is
-not passed to the selected business services. SSH uses the workstation's
-configured key authentication. These services have no published host ports and
-remain on the private Docker network.
+## RocketMQ-backed features
 
-Local application ports:
+The broker starts by default on the private Compose network. Application
+producers and consumers remain disabled until their per-service ACL secrets,
+client certificates, and broker ACL are configured. This follows the
+RocketMQ security setup in [`docs/ops/phase5-device.md`](../../docs/ops/phase5-device.md).
+Do not set the outbox or consumer flags to `true` against the default
+development broker.
 
-| Module | Port |
-| --- | ---: |
-| API Gateway | 8081 |
-| Account | 8082 |
-| Transaction | 8083 |
-| Payment adapter | 8084 |
-| Clearing | 8085 |
-| Notification | 8086 |
-| Risk | 8087 |
-| Access | 8088 |
-| Device | 8089 |
+## API documentation
 
-These container ports are reachable from the Compose network. Direct host
-access requires the explicit debug override above. The modules currently expose
-their Actuator health and metrics endpoints. The account service's internal
-routes remain private to the Compose network.
-
-## API 文档站点
-
-Start the application stack and the Knife4j documentation proxy on the shared
-development server:
+The optional Knife4j proxy listens on loopback port 8180:
 
 ```powershell
-$env:DOCKER_HOST = 'ssh://admin1@192.168.0.41'
-$env:COMPOSE_PROJECT_NAME = 'onecard-dev'
-$env:API_DOCS_BIND_IP = '192.168.0.41'
-docker compose --env-file .env --profile api-docs -f deploy/monitoring/docker-compose.yml up -d --build --wait onecard-gateway onecard-api-docs
+docker compose --project-name onecard-local --env-file .env.docker `
+  -f deploy/monitoring/docker-compose.yml `
+  -f deploy/monitoring/docker-compose.stateless.yml `
+  --profile api-docs `
+  up --build -d onecard-gateway onecard-api-docs
 ```
 
-The docs site is available at `http://192.168.0.41:8180/`. Only the docs
-container binds to the server LAN address. It proxies Knife4j and generated
-service definitions through the Gateway, which remains loopback-only on the
-host. Business services remain private, and API debugging still passes through
-the Gateway and service authorization. Initialize the ignored root `.env` once
-using the setup command above and reuse its Nacos token for later Compose commands.
-Do not regenerate the token for each deployment because Compose would restart
-Nacos. The API bind address is supplied for each deployment command and is not
-stored in `.env`.
+The API Gateway and services use the `dev` Spring profile. The Compose file
+does not include an OIDC identity provider or frontend application. Configure
+the identity provider and service credentials through the development Nacos
+DataIds before exercising authenticated business requests. POS and access
+terminal applications are built and deployed separately.
 
-The account outbox publisher is disabled by default in the development Compose
-profile. To exercise it, enable `business-data` and `business-messaging`, set
-`ACCOUNT_DB_ENABLED=true` and `ACCOUNT_OUTBOX_ENABLED=true`, and configure the
-account database credentials. The service publishes to
-`onecard-account-events` by default. Delivery is at least once; consumers must
-deduplicate by `eventId`. Monitor `MANUAL_REVIEW` entries and alert on
-`AccountOutboxRelay` error logs. These queries report state without selecting
-event payloads:
-
-```sql
-SELECT delivery_status, COUNT(*) FROM account_outbox GROUP BY delivery_status;
-
-SELECT event_id, operation_id, event_type, attempts, last_error, next_attempt_at
-FROM account_outbox
-WHERE delivery_status = 'MANUAL_REVIEW';
-```
-
-For standalone application tests without Nacos, set
-`SPRING_PROFILES_ACTIVE=test`.
-
-Run `./ci-local.ps1` for Maven verification, isolated Nacos/account startup,
-registration and Nacos restart recovery checks, and the k6 health smoke. Stop the regular local
-stack while preserving its data with:
-
-```powershell
-docker compose --env-file .env -f deploy/monitoring/docker-compose.yml down
-```
-
-Use `down --volumes` only when intentionally deleting local Nacos, MySQL, and
-GreptimeDB data. The local CI script uses its own Compose project and removes
-only that project's temporary containers and volume.
-
-GreptimeDB write endpoint: `http://greptimedb:4000/v1/prometheus/write`.
-N9E's Prometheus-like query endpoint: `http://greptimedb:4000/v1/prometheus`.
-
-N9E data source, service dashboard, and disabled alert templates are stored as
-JSON under `n9e/`; keep UI-only changes out of the source of truth.
-GreptimeDB and Categraf runtime data must stay out of version control. This
-local stack uses an empty MySQL root password on a private Compose network; do
-not expose it outside a development machine.
+N9E's Prometheus-like query endpoint is `http://greptimedb:4000/v1/prometheus`.
+Its write endpoint is `http://greptimedb:4000/v1/prometheus/write`. Keep
+N9E data sources, dashboards, and alert templates under `n9e/`. Runtime data
+for GreptimeDB and Categraf stays out of version control.

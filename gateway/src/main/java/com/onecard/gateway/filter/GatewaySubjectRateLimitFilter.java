@@ -8,10 +8,13 @@ import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.HttpHeaders;
@@ -40,14 +43,20 @@ final class GatewaySubjectRateLimitFilter implements GlobalFilter, Ordered {
     private final ReactiveStringRedisTemplate redisTemplate;
     private final RedisScript<Long> rateLimitScript;
     private final JsonMapper jsonMapper;
+    private final boolean publicDocsEnabled;
+    private final Environment environment;
 
     GatewaySubjectRateLimitFilter(
             ReactiveStringRedisTemplate redisTemplate,
             RedisScript<Long> rateLimitScript,
-            JsonMapper jsonMapper) {
+            JsonMapper jsonMapper,
+            @Value("${onecard.gateway.docs.public:false}") boolean publicDocsEnabled,
+            Environment environment) {
         this.redisTemplate = redisTemplate;
         this.rateLimitScript = rateLimitScript;
         this.jsonMapper = jsonMapper;
+        this.publicDocsEnabled = publicDocsEnabled;
+        this.environment = environment;
     }
 
     @Override
@@ -57,6 +66,9 @@ final class GatewaySubjectRateLimitFilter implements GlobalFilter, Ordered {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
+        if (isPublicDocumentationRequest(exchange)) {
+            return chain.filter(exchange);
+        }
         HttpMethod method = exchange.getRequest().getMethod();
         String operation;
         int limit;
@@ -90,6 +102,19 @@ final class GatewaySubjectRateLimitFilter implements GlobalFilter, Ordered {
             case UNAUTHENTICATED -> writeError(exchange, HttpStatus.UNAUTHORIZED,
                     "AUTHENTICATION_REQUIRED", "Authentication is required");
         });
+    }
+
+    private boolean isPublicDocumentationRequest(ServerWebExchange exchange) {
+        if (!publicDocsEnabled || !environment.acceptsProfiles(Profiles.of("dev"))
+                || !HttpMethod.GET.equals(exchange.getRequest().getMethod())) {
+            return false;
+        }
+        String path = exchange.getRequest().getPath().pathWithinApplication().value();
+        return path.equals("/doc.html")
+                || path.equals("/favicon.ico")
+                || path.startsWith("/webjars/")
+                || path.equals("/v3/api-docs/swagger-config")
+                || path.startsWith("/openapi/");
     }
 
     private Mono<Decision> consume(String operation, String subject, int limit) {

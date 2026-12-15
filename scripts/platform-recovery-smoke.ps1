@@ -9,6 +9,7 @@ $suffix = [guid]::NewGuid().ToString("N").Substring(0, 10)
 $project = "onecard-recovery-$suffix"
 $contextName = "$project-context"
 $composeFile = "deploy/monitoring/docker-compose.yml"
+$statelessComposeFile = "deploy/monitoring/docker-compose.stateless.yml"
 $servicePorts = @(
     @{ Name = "onecard-gateway"; Port = 8081 },
     @{ Name = "onecard-account-service"; Port = 8082 },
@@ -35,7 +36,7 @@ function Invoke-Compose([string[]] $Arguments, [int] $Parallel = -1) {
     if ($Parallel -gt 0) {
         $parallelOptions = @("--parallel", "$Parallel")
     }
-    & docker compose --project-name $project --file $composeFile @parallelOptions @Arguments
+    & docker compose --project-name $project --file $composeFile --file $statelessComposeFile @parallelOptions @Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "docker compose $($Arguments -join ' ') failed."
     }
@@ -43,7 +44,7 @@ function Invoke-Compose([string[]] $Arguments, [int] $Parallel = -1) {
 
 function Test-NacosRegistration([string] $ServiceName, [int] $Port) {
     $url = "http://127.0.0.1:8848/nacos/v3/client/ns/instance/list?serviceName=$ServiceName&groupName=DEFAULT_GROUP"
-    $response = & docker compose --project-name $project --file $composeFile exec -T nacos `
+    $response = & docker compose --project-name $project --file $composeFile --file $statelessComposeFile exec -T nacos `
         curl --fail --silent --show-error $url 2>$null
     if ($LASTEXITCODE -ne 0) {
         return $false
@@ -69,7 +70,7 @@ function Wait-NacosRegistration([string] $ServiceName, [int] $Port) {
 }
 
 function Assert-GatewayPortBinding {
-    $containerId = & docker compose --project-name $project --file $composeFile ps --quiet onecard-gateway
+    $containerId = & docker compose --project-name $project --file $composeFile --file $statelessComposeFile ps --quiet onecard-gateway
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($containerId)) {
         throw "Unable to find the Gateway container for its published-port check."
     }
@@ -198,15 +199,15 @@ try {
     Write-Host "Phase 1 full platform recovery smoke passed. Evidence: $outputDirectory"
 } catch {
     if ($stackAttempted) {
-        $logs = & docker compose --project-name $project --file $composeFile logs --no-color 2>&1 | Out-String
+        $logs = & docker compose --project-name $project --file $composeFile --file $statelessComposeFile logs --no-color 2>&1 | Out-String
         if ($env:NACOS_AUTH_TOKEN) {
             $logs = $logs.Replace($env:NACOS_AUTH_TOKEN, "[REDACTED]")
         }
         $logs | Set-Content -LiteralPath (Join-Path $outputDirectory "platform-failure.log")
 
-        $status = & docker compose --project-name $project --file $composeFile ps --all 2>&1 | Out-String
+        $status = & docker compose --project-name $project --file $composeFile --file $statelessComposeFile ps --all 2>&1 | Out-String
         $status | Set-Content -LiteralPath (Join-Path $outputDirectory "platform-failure-status.txt")
-        $containerIds = @(& docker compose --project-name $project --file $composeFile ps --all --quiet)
+        $containerIds = @(& docker compose --project-name $project --file $composeFile --file $statelessComposeFile ps --all --quiet)
         if ($containerIds.Count -gt 0) {
             & docker inspect --format '{{json .State}}' @containerIds |
                 Set-Content -LiteralPath (Join-Path $outputDirectory "platform-failure-container-state.jsonl")
@@ -219,7 +220,7 @@ try {
         Stop-Process -Id $sshTunnel.Id -Force
     }
     if ($stackAttempted) {
-        & docker compose --project-name $project --file $composeFile down --volumes --remove-orphans 2>$null | Out-Null
+        & docker compose --project-name $project --file $composeFile --file $statelessComposeFile down --volumes --remove-orphans 2>$null | Out-Null
         foreach ($service in $applicationServices) {
             & docker image rm --force "${project}-${service}:latest" 2>$null | Out-Null
         }

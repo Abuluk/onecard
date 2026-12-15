@@ -38,8 +38,9 @@ class Knife4jDocumentationIntegrationTest {
                 .exchange()
                 .expectStatus().isOk()
                 .expectBody()
-                .jsonPath("$.urls.length()").isEqualTo(7)
+                .jsonPath("$.urls.length()").isEqualTo(8)
                 .jsonPath("$.urls[?(@.name == '账户服务')].url").exists()
-                .jsonPath("$.urls[?(@.name == '设备服务')].url").exists();
+                .jsonPath("$.urls[?(@.name == '设备服务')].url").exists()
+                .jsonPath("$.urls[?(@.name == '通知服务')].url").exists();
     }
 }

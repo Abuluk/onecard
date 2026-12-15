@@ -16,14 +16,15 @@
 ## 2. 当前代码基线
 
 - `apis/onecard-notification-api` 已落地通知事件 DTO、事件类型、渠道和投递状态枚举、payloadDigest 规范化计算、通知结果 VO、查询 Feign 接口、超时配置和降级实现。
-- `services/onecard-notification-service` 已落地九张表的 Flyway V1、inbox/聚合版本 mapper、事件校验与幂等 service、RocketMQ consumer、ACL/mTLS、有限重试和无效消息隔离记录。
-- 定向 Maven 测试覆盖 H2 迁移、事件重复和冲突、租户边界、旧版本抑制、聚合版本并发、消息 key 校验和无效 JSON 隔离。真实 RocketMQ、OceanBase 权限、服务重启、租约恢复与供应商调用链仍待验证。
-- 交易服务已经使用 RocketMQ 处理设备消费和账户复核消息，但没有通知事件生产契约或通知服务依赖。
-- 支付适配服务已经保存支付回调、渠道尝试和账户收敛状态，但没有通知事件生产契约或通知服务依赖。
+- `services/onecard-notification-service` 已落地九张表的 Flyway V1/V2、inbox/聚合版本 mapper、事件校验与幂等 service、RocketMQ consumer、ACL/mTLS、模板、偏好、fake provider、发送 worker、有限重试、死信、人工重放和运行时查询接口。
+- transaction-service 与 payment-adapter-service 已各自建立本地通知 outbox、稳定消息 key 和 RocketMQ relay，通知服务不访问生产方数据库。定向 Maven 测试覆盖模板、退订、fake provider、投递失败、生产方编译和通知消费。
+- 真实 RocketMQ、OceanBase 权限、服务重启、租约恢复、开发环境 Knife4j 聚合、供应商联调和性能报告仍待验证。
+- 交易服务已经使用 RocketMQ 处理设备消费和账户复核消息，并已增加通知 outbox 生产契约与通知服务依赖。
+- 支付适配服务已经保存支付回调、渠道尝试和账户收敛状态，并已增加支付状态通知 outbox 与通知服务依赖。
 - Gateway 开发路由矩阵已有 `/api/notifications/**` 的查询和管理占位路由。新增接口仍须按最终授权矩阵重新确认，不能直接把占位路由当作已开放接口。
-- 通知服务尚无 HTTP Controller。接口实现后由 Springdoc 从 Controller 生成定义，并在开发环境 Knife4j 中展示。
+- 通知服务已提供查询、偏好、模板和重放 Controller。Springdoc 从 Controller 生成定义，并由开发环境 Knife4j 聚合展示。
 
-阶段 9 当前仍未完成。已通过的定向测试只证明已实现的契约、迁移和 inbox 消费切片，不代表模板、偏好、供应商发送、重试、人工重放、生产方 outbox 或全链路验收完成。
+阶段 9 当前仍未完成。已通过的定向测试证明通知核心链路和生产方 outbox 代码可构建，但真实 broker、数据库权限、供应商、性能、告警恢复和全链路验收仍未完成。
 
 ## 3. 目标架构
 

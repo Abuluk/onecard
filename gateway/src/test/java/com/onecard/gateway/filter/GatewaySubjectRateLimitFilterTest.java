@@ -11,11 +11,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.http.HttpMethod;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
-import org.springframework.http.HttpMethod;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -41,11 +42,14 @@ class GatewaySubjectRateLimitFilterTest {
 
     private DefaultRedisScript<Long> script;
     private GatewaySubjectRateLimitFilter filter;
+    private MockEnvironment environment;
 
     @BeforeEach
     void setUp() {
         script = new DefaultRedisScript<>("return 1", Long.class);
-        filter = new GatewaySubjectRateLimitFilter(redisTemplate, script, JsonMapper.builder().build());
+        environment = new MockEnvironment();
+        filter = new GatewaySubjectRateLimitFilter(
+                redisTemplate, script, JsonMapper.builder().build(), false, environment);
         lenient().when(chain.filter(any())).thenReturn(Mono.empty());
     }
 
@@ -101,6 +105,35 @@ class GatewaySubjectRateLimitFilterTest {
         filter.filter(exchange, chain).block();
 
         assertThat(exchange.getResponse().getStatusCode().value()).isEqualTo(401);
+        verify(redisTemplate, never()).execute(any(), anyList(), any(Object[].class));
+    }
+
+    @Test
+    void bypassesRateLimitingForPublicOpenApiRequestsInDevelopment() {
+        environment.setActiveProfiles("dev");
+        filter = new GatewaySubjectRateLimitFilter(
+                redisTemplate, script, JsonMapper.builder().build(), true, environment);
+        var exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/openapi/access/v3/api-docs").build());
+
+        filter.filter(exchange, chain).block();
+
+        assertThat(exchange.getResponse().getStatusCode()).isNull();
+        verify(chain).filter(any());
+        verify(redisTemplate, never()).execute(any(), anyList(), any(Object[].class));
+    }
+
+    @Test
+    void doesNotBypassOpenApiRateLimitingOutsideDevelopment() {
+        filter = new GatewaySubjectRateLimitFilter(
+                redisTemplate, script, JsonMapper.builder().build(), true, environment);
+        var exchange = MockServerWebExchange.from(
+                MockServerHttpRequest.get("/openapi/access/v3/api-docs").build());
+
+        filter.filter(exchange, chain).block();
+
+        assertThat(exchange.getResponse().getStatusCode().value()).isEqualTo(401);
+        verify(chain, never()).filter(any());
         verify(redisTemplate, never()).execute(any(), anyList(), any(Object[].class));
     }
 

@@ -51,6 +51,15 @@ server:
   port: ${SERVER_PORT:8084}
 onecard:
   payment:
+    notification:
+      outbox:
+        enabled: true
+        namesrv-addr: ${PAYMENT_ROCKETMQ_NAMESRV_ADDR}
+        topic: ${NOTIFICATION_EVENT_TOPIC:onecard-notification-events}
+        tenant-id: ${NOTIFICATION_EVENT_TENANT_ID}
+        access-key-file: ${PAYMENT_NOTIFICATION_OUTBOX_ACCESS_KEY_FILE}
+        secret-key-file: ${PAYMENT_NOTIFICATION_OUTBOX_SECRET_KEY_FILE}
+        tls-config-file: ${PAYMENT_NOTIFICATION_OUTBOX_TLS_CONFIG_FILE}
     api:
       enabled: ${PAYMENT_ADAPTER_API_ENABLED:false}
       allowed-clients: ${PAYMENT_ADAPTER_API_ALLOWED_CLIENTS:}

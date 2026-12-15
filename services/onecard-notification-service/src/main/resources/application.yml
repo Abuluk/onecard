@@ -1,5 +1,9 @@
 server:
   port: ${SERVER_PORT:8086}
+springdoc:
+  api-docs:
+    enabled: false
+    version: OPENAPI_3_0
 spring:
   application:
     name: onecard-notification-service

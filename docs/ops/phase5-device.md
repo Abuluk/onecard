@@ -177,9 +177,9 @@ audit, migration, inbox, or outbox history during recovery or rollback.
 
 ## RocketMQ ACL and Mutual TLS
 
-The regular `business-messaging` profile is an isolated development broker
-without ACL or TLS. Message producers and consumers remain disabled by default.
-Use `docker-compose.rocketmq-secure.yml` and the
+The default local Compose stack includes an isolated development RocketMQ
+broker without ACL or TLS. Message producers and consumers remain disabled by
+default. Use `docker-compose.rocketmq-secure.yml` and the
 `business-messaging-secure` profile when enabling any RocketMQ-backed service.
 The secure profile requires external secret directories and fails Compose
 configuration when their paths are missing.
@@ -343,7 +343,7 @@ backlog-to-empty intervals. HTTP rejection counters are available independently
 of the database-backed gauges.
 
 ```powershell
-docker compose --env-file .env --profile business-data --profile business-messaging -f deploy/monitoring/docker-compose.yml ps
+docker compose --project-name onecard-local --env-file .env.docker -f deploy/monitoring/docker-compose.yml ps
 docker inspect onecard-dev-onecard-device-service-1 --format '{{json .NetworkSettings.Ports}}'
 docker exec onecard-dev-onecard-device-service-1 wget -q -O - http://127.0.0.1:8089/actuator/health
 docker exec onecard-dev-onecard-access-service-1 wget -q -O - http://127.0.0.1:8088/actuator/health
@@ -378,7 +378,7 @@ $releaseId = '<short-commit-sha>'
 docker image tag "onecard-dev-onecard-device-service:rollback-device-$releaseId" onecard-dev-onecard-device-service:latest
 docker image tag "onecard-dev-onecard-transaction-service:rollback-transaction-$releaseId" onecard-dev-onecard-transaction-service:latest
 docker image tag "onecard-dev-onecard-access-service:rollback-access-$releaseId" onecard-dev-onecard-access-service:latest
-docker compose --env-file .env --profile business-messaging -f deploy/monitoring/docker-compose.yml up -d --no-deps --force-recreate onecard-device-service onecard-transaction-service onecard-access-service
+docker compose --env-file .env.docker -f deploy/monitoring/docker-compose.yml up -d --no-deps --force-recreate onecard-device-service onecard-transaction-service onecard-access-service
 ```
 
 If event delivery is unsafe, set `DEVICE_OUTBOX_ENABLED=false`,

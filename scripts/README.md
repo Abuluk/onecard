@@ -129,8 +129,8 @@ pwsh -File scripts/platform-recovery-smoke.ps1 `
   -SshTarget "admin1@192.168.0.41"
 ```
 
-`business-profiles-smoke.ps1` starts the optional OceanBase and RocketMQ
-profiles in an isolated project, waits for their health checks, verifies that
+`business-profiles-smoke.ps1` starts OceanBase and/or RocketMQ in an isolated
+project, waits for their health checks, verifies that
 the RocketMQ broker returns to healthy after a stop/start within 180 seconds,
 and runs `SELECT 1` against OceanBase with a bounded retry for tenant
 initialization. RocketMQ recovery currently covers the broker process only;
@@ -139,8 +139,9 @@ or business degradation.
 If a pinned image is missing on the target, it
 exports the matching digest from the local Docker context and loads it on the
 target before startup. It removes the temporary volumes and Docker context after
-the run. Select one profile with `-Profiles business-data` or
-`-Profiles business-messaging` when testing them separately.
+the run. Select one service group with `-Profiles business-data` or
+`-Profiles business-messaging` when testing them separately. The regular
+local stack starts both services by default.
 
 ```powershell
 pwsh -File scripts/business-profiles-smoke.ps1 `

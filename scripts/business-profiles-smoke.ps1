@@ -138,11 +138,7 @@ try {
         $env:NACOS_AUTH_TOKEN = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
     }
 
-    $configArguments = @()
-    foreach ($profile in $Profiles) {
-        $configArguments += @("--profile", $profile)
-    }
-    $configArguments += @("config", "--format", "json")
+    $configArguments = @("config", "--format", "json")
     $composeConfigJson = & docker compose --project-name $project --file $composeFile @configArguments
     if ($LASTEXITCODE -ne 0) {
         throw "docker compose config failed."
@@ -173,11 +169,7 @@ try {
     $hostEvidence | Set-Content -LiteralPath (Join-Path $outputDirectory "environment.txt")
 
     $stackAttempted = $true
-    $upArguments = @()
-    foreach ($profile in $Profiles) {
-        $upArguments += @("--profile", $profile)
-    }
-    $upArguments += @("up", "--detach", "--wait", "--wait-timeout", "900") + $services
+    $upArguments = @("up", "--detach", "--wait", "--wait-timeout", "900") + $services
     Invoke-Compose $upArguments
 
     $evidence = @(
@@ -255,11 +247,7 @@ try {
     throw
 } finally {
     if ($stackAttempted) {
-        $downArguments = @()
-        foreach ($profile in $Profiles) {
-            $downArguments += @("--profile", $profile)
-        }
-        $downArguments += @("down", "--volumes", "--remove-orphans")
+        $downArguments = @("down", "--volumes", "--remove-orphans")
         try {
             $cleanupOutput = & docker compose --project-name $project --file $composeFile @downArguments 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0) {

@@ -1,6 +1,7 @@
 package com.onecard.notification.service;
 
 import com.onecard.notification.api.dto.NotificationEventDTO;
+import com.onecard.notification.config.NotificationMetrics;
 import java.util.List;
 import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyContext;
 import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
@@ -14,10 +15,17 @@ public class NotificationEventMessageListener implements MessageListenerConcurre
     private static final Logger LOG = LoggerFactory.getLogger(NotificationEventMessageListener.class);
     private final JsonMapper json;
     private final NotificationEventInboxService inbox;
+    private final NotificationMetrics metrics;
 
     public NotificationEventMessageListener(JsonMapper json, NotificationEventInboxService inbox) {
+        this(json, inbox, null);
+    }
+
+    public NotificationEventMessageListener(JsonMapper json, NotificationEventInboxService inbox,
+            NotificationMetrics metrics) {
         this.json = json;
         this.inbox = inbox;
+        this.metrics = metrics;
     }
 
     @Override
@@ -36,6 +44,7 @@ public class NotificationEventMessageListener implements MessageListenerConcurre
         }
         try {
             inbox.accept(event);
+            if (metrics != null) metrics.eventReceived(event.eventType().name(), "accepted");
             return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
         } catch (IllegalArgumentException exception) {
             return rejectOrRetry(message, "INVALID_EVENT");

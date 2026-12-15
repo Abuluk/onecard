@@ -63,6 +63,15 @@ management:
       enabled: ${TRANSACTION_DB_ENABLED:false}
 onecard:
   transaction:
+    notification:
+      outbox:
+        enabled: ${TRANSACTION_NOTIFICATION_OUTBOX_ENABLED:false}
+        namesrv-addr: ${TRANSACTION_ROCKETMQ_NAMESRV_ADDR:onecard-rocketmq-namesrv:9876}
+        topic: ${NOTIFICATION_EVENT_TOPIC:onecard-notification-events}
+        tenant-id: ${NOTIFICATION_EVENT_TENANT_ID:default}
+        access-key-file: ${TRANSACTION_NOTIFICATION_OUTBOX_ACCESS_KEY_FILE:/run/secrets/rocketmq/access-key}
+        secret-key-file: ${TRANSACTION_NOTIFICATION_OUTBOX_SECRET_KEY_FILE:/run/secrets/rocketmq/secret-key}
+        tls-config-file: ${TRANSACTION_NOTIFICATION_OUTBOX_TLS_CONFIG_FILE:/run/secrets/rocketmq/client-tls.properties}
     api:
       enabled: ${TRANSACTION_API_ENABLED:false}
       allowed-clients: ${TRANSACTION_API_ALLOWED_CLIENTS:onecard-device-to-transaction}

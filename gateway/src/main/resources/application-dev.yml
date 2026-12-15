@@ -11,6 +11,9 @@ spring:
         jwt:
           jwk-set-uri: ${OIDC_JWK_SET_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
 onecard:
+  gateway:
+    docs:
+      public: true
   security:
     issuer-uri: ${OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
     audience: ${OIDC_AUDIENCE:onecard-api}
@@ -44,3 +47,6 @@ knife4j:
       - name: 设备服务
         url: /openapi/device/v3/api-docs
         context-path: /api/device
+      - name: 通知服务
+        url: /openapi/notification/v3/api-docs
+        context-path: /api/notifications

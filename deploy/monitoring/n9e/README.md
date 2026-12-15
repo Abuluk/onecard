@@ -36,3 +36,8 @@ events, provider operation rates and latency, account posting delay, and refund
 convergence delay. Provider outcome rates distinguish the configured Alipay
 product, operation and normalized outcome while keeping raw provider error codes
 out of metric labels.
+
+`onecard-notification-alerts.json` contains disabled templates for provider
+temporary failures, rate limits, unknown results and delivery failures. Enable
+them only after notification metrics, dead-letter routing and recovery actions
+are verified in the target environment.

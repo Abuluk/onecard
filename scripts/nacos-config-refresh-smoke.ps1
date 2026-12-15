@@ -17,11 +17,12 @@ $stackAttempted = $false
 $imageBuilt = $false
 $configPublished = $false
 $composeFile = "deploy/monitoring/docker-compose.yml"
+$statelessComposeFile = "deploy/monitoring/docker-compose.stateless.yml"
 $composeImage = "${project}-onecard-account-service:latest"
 
 function Publish-TestConfig([string] $value) {
     $content = "onecard:`n  dev:`n    config-probe:`n      value: $value`n"
-    $response = docker compose -p $project -f $composeFile exec -T nacos `
+    $response = docker compose -p $project -f $composeFile -f $statelessComposeFile exec -T nacos `
         curl --fail --silent --show-error -X POST "http://127.0.0.1:8848/nacos/v1/cs/configs" `
         --data-urlencode "dataId=$dataId" `
         --data-urlencode "group=$group" `
@@ -32,7 +33,7 @@ function Publish-TestConfig([string] $value) {
 }
 
 function Get-ProbeValue {
-    $response = docker compose -p $project -f $composeFile exec -T onecard-account-service `
+    $response = docker compose -p $project -f $composeFile -f $statelessComposeFile exec -T onecard-account-service `
         wget -q -O - "http://127.0.0.1:8082/internal/dev/config-probe" 2>$null
     if ($LASTEXITCODE -ne 0) {
         return $null
@@ -70,14 +71,14 @@ try {
         throw "Unable to build the account service image artifact."
     }
 
-    docker compose -p $project -f $composeFile build --pull=false onecard-account-service
+    docker compose -p $project -f $composeFile -f $statelessComposeFile build --pull=false onecard-account-service
     if ($LASTEXITCODE -ne 0) {
         throw "Unable to build the account service container image."
     }
     $imageBuilt = $true
 
     $stackAttempted = $true
-    docker compose -p $project -f $composeFile up --no-build --detach --wait --wait-timeout 180 nacos
+    docker compose -p $project -f $composeFile -f $statelessComposeFile up --no-build --detach --wait --wait-timeout 180 nacos
     if ($LASTEXITCODE -ne 0) {
         throw "Nacos did not become healthy."
     }
@@ -87,7 +88,7 @@ try {
     $configPublished = $true
     Publish-TestConfig $alpha
 
-    docker compose -p $project -f $composeFile up --no-build --detach --wait --wait-timeout 180 onecard-account-service
+    docker compose -p $project -f $composeFile -f $statelessComposeFile up --no-build --detach --wait --wait-timeout 180 onecard-account-service
     if ($LASTEXITCODE -ne 0) {
         throw "The account service did not become healthy."
     }
@@ -111,13 +112,13 @@ try {
     Write-Host "Nacos refresh applied without restart after $attempt second(s): $beta"
 } finally {
     if ($configPublished) {
-        docker compose -p $project -f $composeFile exec -T nacos `
+        docker compose -p $project -f $composeFile -f $statelessComposeFile exec -T nacos `
             curl --silent --show-error -X DELETE "http://127.0.0.1:8848/nacos/v1/cs/configs" `
             --data-urlencode "dataId=$dataId" `
             --data-urlencode "group=$group" | Out-Null
     }
     if ($stackAttempted) {
-        docker compose -p $project -f $composeFile down --volumes --remove-orphans
+        docker compose -p $project -f $composeFile -f $statelessComposeFile down --volumes --remove-orphans
     }
     if ($imageBuilt) {
         docker image rm $composeImage 2>$null | Out-Null
