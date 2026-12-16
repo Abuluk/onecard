@@ -261,7 +261,6 @@
 - [x] 将 pending-import 指标改为 15 秒后台缓存刷新，scrape 不直接访问数据库，并暴露 refresh-enabled/last-success 指标。
 - [x] 新增清结算指标刷新陈旧告警和运行看板，已导入本地 N9E 验证且通知渠道为空；模拟刷新失败时实际触发，恢复后关闭当前事件。
 - [x] Docker/GreptimeDB 核验 stateless 配置下清结算 scrape 为 up=1 且三个指标已摄取。正常 DB 数据刷新仍需在 OceanBase 恢复后验证。
-- [ ] 用获批数据量并行运行批次和报表，确认查询对数据库、批次和在线交易的影响。
 
 **验证方式**
 
