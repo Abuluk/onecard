@@ -39,6 +39,35 @@ onecard:
     fake-provider:
       enabled: ${NOTIFICATION_FAKE_PROVIDER_ENABLED:true}
       outcome: ${NOTIFICATION_FAKE_PROVIDER_OUTCOME:SUCCESS}
+    providers:
+      channels:
+        sms:
+          profile: ${NOTIFICATION_SMS_PROVIDER_PROFILE:fake-sms}
+          provider: ${NOTIFICATION_SMS_PROVIDER:fake}
+          enabled: ${NOTIFICATION_SMS_PROVIDER_ENABLED:true}
+          max-concurrent-requests: ${NOTIFICATION_SMS_MAX_CONCURRENT:8}
+          max-requests-per-second: ${NOTIFICATION_SMS_MAX_REQUESTS_PER_SECOND:0}
+          connect-timeout-ms: ${NOTIFICATION_SMS_CONNECT_TIMEOUT_MS:1000}
+          read-timeout-ms: ${NOTIFICATION_SMS_READ_TIMEOUT_MS:5000}
+          fake-outcome: ${NOTIFICATION_SMS_FAKE_PROVIDER_OUTCOME:}
+        push:
+          profile: ${NOTIFICATION_PUSH_PROVIDER_PROFILE:fake-push}
+          provider: ${NOTIFICATION_PUSH_PROVIDER:fake}
+          enabled: ${NOTIFICATION_PUSH_PROVIDER_ENABLED:true}
+          max-concurrent-requests: ${NOTIFICATION_PUSH_MAX_CONCURRENT:8}
+          max-requests-per-second: ${NOTIFICATION_PUSH_MAX_REQUESTS_PER_SECOND:0}
+          connect-timeout-ms: ${NOTIFICATION_PUSH_CONNECT_TIMEOUT_MS:1000}
+          read-timeout-ms: ${NOTIFICATION_PUSH_READ_TIMEOUT_MS:5000}
+          fake-outcome: ${NOTIFICATION_PUSH_FAKE_PROVIDER_OUTCOME:}
+        template:
+          profile: ${NOTIFICATION_TEMPLATE_PROVIDER_PROFILE:fake-template}
+          provider: ${NOTIFICATION_TEMPLATE_PROVIDER:fake}
+          enabled: ${NOTIFICATION_TEMPLATE_PROVIDER_ENABLED:true}
+          max-concurrent-requests: ${NOTIFICATION_TEMPLATE_MAX_CONCURRENT:8}
+          max-requests-per-second: ${NOTIFICATION_TEMPLATE_MAX_REQUESTS_PER_SECOND:0}
+          connect-timeout-ms: ${NOTIFICATION_TEMPLATE_CONNECT_TIMEOUT_MS:1000}
+          read-timeout-ms: ${NOTIFICATION_TEMPLATE_READ_TIMEOUT_MS:5000}
+          fake-outcome: ${NOTIFICATION_TEMPLATE_FAKE_PROVIDER_OUTCOME:}
     api:
       enabled: ${NOTIFICATION_API_ENABLED:true}
       allowed-clients: ${NOTIFICATION_API_ALLOWED_CLIENTS:onecard-gateway,onecard-notification-admin}
@@ -58,6 +87,8 @@ onecard:
     worker:
       enabled: ${NOTIFICATION_WORKER_ENABLED:false}
       batch-size: ${NOTIFICATION_WORKER_BATCH_SIZE:16}
+      max-concurrency: ${NOTIFICATION_WORKER_MAX_CONCURRENCY:16}
+      queue-capacity: ${NOTIFICATION_WORKER_QUEUE_CAPACITY:64}
       fixed-delay-ms: ${NOTIFICATION_WORKER_FIXED_DELAY_MS:1000}
       max-attempts: ${NOTIFICATION_WORKER_MAX_ATTEMPTS:5}
       lease-seconds: ${NOTIFICATION_WORKER_LEASE_SECONDS:60}

@@ -10,10 +10,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 class OneCardMetricFilterTest {
 
     @Test
-    void permitsApprovedDeviceMetricsAndContinuesRejectingUnknownMetrics() {
+    void permitsApprovedMetricsAndContinuesRejectingUnknownMetrics() {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         registry.config().meterFilter(new OneCardCommonAutoConfiguration().approvedMetricFilter());
-        List<String> deviceMetrics = List.of(
+        List<String> approvedMetrics = List.of(
                 "onecard_device_authentication_rejections_total",
                 "onecard_device_connection_timeouts_total",
                 "onecard_device_connected_devices",
@@ -30,6 +30,12 @@ class OneCardMetricFilterTest {
                 "onecard_device_outbox_retries_total",
                 "onecard_transaction_device_consumption_dlq_replays_total",
                 "onecard_clearing_reconciliation_pending_imports",
+                "onecard.notification.delivery.backlog",
+                "onecard.notification.delivery.results",
+                "onecard.notification.delivery.oldest.pending.age.seconds",
+                "onecard.notification.events.received",
+                "onecard.notification.dead.letters.open",
+                "onecard.notification.provider.results",
                 "onecard.payment.callback.signature.checks",
                 "onecard.payment.callback.events",
                 "onecard.payment.callback.processing.duration",
@@ -41,7 +47,7 @@ class OneCardMetricFilterTest {
                 "onecard.payment.refund.convergence.delay",
                 "onecard.payment.account.posting.delay");
 
-        for (String name : deviceMetrics) {
+        for (String name : approvedMetrics) {
             registry.counter(name).increment();
             assertThat(registry.find(name).counter()).as(name).isNotNull();
         }

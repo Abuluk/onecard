@@ -6,6 +6,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.onecard.notification.config.NotificationMetrics;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
@@ -16,7 +19,9 @@ import tools.jackson.databind.json.JsonMapper;
 class NotificationEventMessageListenerTest {
     private final NotificationEventInboxService inbox = mock(NotificationEventInboxService.class);
     private final JsonMapper json = JsonMapper.builder().findAndAddModules().build();
-    private final NotificationEventMessageListener listener = new NotificationEventMessageListener(json, inbox);
+    private final PrometheusMeterRegistry registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+    private final NotificationEventMessageListener listener = new NotificationEventMessageListener(json, inbox,
+            new NotificationMetrics(registry));
 
     @Test
     void acknowledgesEventWhenBrokerKeyMatchesEventId() {
@@ -26,6 +31,8 @@ class NotificationEventMessageListenerTest {
 
         assertThat(status).isEqualTo(ConsumeConcurrentlyStatus.CONSUME_SUCCESS);
         verify(inbox).accept(org.mockito.ArgumentMatchers.argThat(event -> "event-1".equals(event.eventId())));
+        assertThat(registry.scrape()).contains(
+                "onecard_notification_events_received_total{event_type=\"CONSUMPTION_RECEIPT\",result=\"ACCEPTED\"} 1.0");
     }
 
     @Test

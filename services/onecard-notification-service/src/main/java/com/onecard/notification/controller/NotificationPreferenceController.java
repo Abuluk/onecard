@@ -7,6 +7,7 @@ import com.onecard.notification.dto.NotificationPreferenceQuery;
 import com.onecard.notification.service.NotificationPreferenceService;
 import com.onecard.notification.vo.NotificationPreferenceVO;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @Validated
 @Tag(name = "Notification preferences")
+@SecurityRequirement(name = "bearerAuth")
 @RequestMapping("/api/notifications/v1/preferences")
 @ConditionalOnProperty(name = "onecard.notification.api.enabled", havingValue = "true")
 public class NotificationPreferenceController {
@@ -31,13 +33,15 @@ public class NotificationPreferenceController {
     }
 
     @GetMapping
-    @Operation(summary = "Query notification preferences")
+    @Operation(summary = "Query notification preferences",
+            description = "Requires the onecard.notification.query scope.")
     public Result<List<NotificationPreferenceVO>> list(@Valid NotificationPreferenceQuery request) {
         return Result.success(service.list(request.tenantId(), request.recipientRef(), request.eventType()));
     }
 
     @PutMapping
-    @Operation(summary = "Update one notification preference")
+    @Operation(summary = "Update one notification preference",
+            description = "Requires the onecard.notification.manage scope.")
     public Result<NotificationPreferenceVO> update(@Valid @RequestBody NotificationPreferenceDTO request) {
         return Result.success(service.update(request));
     }

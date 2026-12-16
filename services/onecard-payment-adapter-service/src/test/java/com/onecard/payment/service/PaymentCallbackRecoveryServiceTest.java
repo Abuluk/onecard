@@ -61,8 +61,10 @@ class PaymentCallbackRecoveryServiceTest {
         SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
         PaymentCallbackMetrics metrics = new PaymentCallbackMetrics(meterRegistry);
         PaymentBusinessMetrics businessMetrics = new PaymentBusinessMetrics(meterRegistry);
+        PaymentNotificationOutboxService notificationOutbox = mock(PaymentNotificationOutboxService.class);
         PaymentCallbackRecoveryService recovery = new PaymentCallbackRecoveryService(callbacks, payments,
-                mock(PaymentRefundMapper.class), credits, null, mock(AccountServiceClient.class),
+                mock(PaymentRefundMapper.class), credits, null, notificationOutbox,
+                mock(AccountServiceClient.class),
                 Clock.fixed(Instant.parse("2026-12-11T00:00:01Z"), ZoneOffset.UTC), metrics, businessMetrics);
 
         recovery.recoverNext();
@@ -74,6 +76,7 @@ class PaymentCallbackRecoveryServiceTest {
                 PaymentChannelStatus.SUCCEEDED, null, Instant.parse("2026-12-11T00:00:01Z"));
         verify(payments).updateAccountOutcome(eq(payment.paymentId()), eq(PaymentAccountStatus.POSTED), any(),
                 eq(null), eq(Instant.parse("2026-12-11T00:00:01Z")));
+        verify(notificationOutbox, times(2)).record(payment);
         assertThat(meterRegistry.timer("onecard.payment.callback.processing.duration", "channel_id",
                 payment.channelId(), "event_type", "PAYMENT", "result", "completed").count()).isEqualTo(1);
         assertThat(meterRegistry.timer("onecard.payment.callback.processing.delay", "channel_id",

@@ -24,6 +24,10 @@
 | `NOTIFICATION_WORKER_MAX_ATTEMPTS` | 单个通知供应商尝试上限 |
 | `NOTIFICATION_FAKE_PROVIDER_ENABLED` | 开发 fake provider 开关 |
 | `NOTIFICATION_FAKE_PROVIDER_OUTCOME` | 开发故障注入结果 |
+| `NOTIFICATION_SMS_PROVIDER_PROFILE` / `NOTIFICATION_PUSH_PROVIDER_PROFILE` / `NOTIFICATION_TEMPLATE_PROVIDER_PROFILE` | 分渠道 provider profile |
+| `NOTIFICATION_SMS_CONNECT_TIMEOUT_MS` / `NOTIFICATION_SMS_READ_TIMEOUT_MS` | 短信供应商连接和读取超时，Push 与模板渠道有对应配置 |
+| `NOTIFICATION_SMS_MAX_CONCURRENT` / `NOTIFICATION_SMS_MAX_REQUESTS_PER_SECOND` | 短信供应商并发和速率上限，Push 与模板渠道有对应配置 |
+| `NOTIFICATION_SMS_FAKE_PROVIDER_OUTCOME` | 短信开发故障注入结果，Push 与模板渠道有对应配置 |
 | `TRANSACTION_NOTIFICATION_OUTBOX_ENABLED` | 交易通知 outbox relay 开关 |
 | `PAYMENT_NOTIFICATION_OUTBOX_ENABLED` | 支付通知 outbox relay 开关 |
 
@@ -37,9 +41,23 @@
 
 ## 观测与告警
 
-通知服务暴露 `onecard_notification_events_received_total`、`onecard_notification_delivery_results_total` 和 `onecard_notification_provider_results_total`。标签仅使用事件类型、渠道、状态和 provider outcome。Categraf 使用 `application=onecard-notification-service` 抓取 `/actuator/prometheus`。
+通知服务暴露事件接收、provider 结果、delivery 结果、分状态队列积压、开放死信和最老积压年龄指标。标签仅使用事件类型、渠道、状态和 provider profile。Categraf 使用 `application=onecard-notification-service` 抓取 `/actuator/prometheus`。
 
-N9E 的通知 provider 失败和 delivery 失败规则默认停用。完成指标入库、人工队列路由和恢复演练后再启用 [onecard-notification-alerts.json](../../deploy/monitoring/n9e/onecard-notification-alerts.json)。
+N9E 的 provider 失败、delivery 失败、队列积压、最老积压年龄、开放死信和供应商限流规则默认停用。核定阈值、人工队列路由和恢复演练后再逐项启用 [onecard-notification-alerts.json](../../deploy/monitoring/n9e/onecard-notification-alerts.json)。
+
+2026-12-16 Docker 验证已导入六条通知规则，规则初始状态均为禁用。临时启用供应商限流规则并注入分渠道 `RATE_LIMITED` 后，Categraf/GreptimeDB 已采集 provider counter，N9E 生成一条活动告警。恢复 fake provider 成功后，活动告警归零并进入已恢复历史，规则原查询、30 秒评估周期、300 秒持续时间及禁用状态均已恢复。指标低基数白名单、队列 gauges 和真实运行 scrape 已核对。
+
+2026-12-16 将短信 fake profile 临时设置为 `RATE_LIMITED`，最终通知在 5 次尝试后进入 `FAILED` 并生成一个开放死信。使用授权通知重放 API 后，通知到达 `SENT`，尝试数为 6，死信标记为 `REPLAYED`。限流 profile 后来重建为默认成功值。
+
+N9E 的 provider rate-limit、provider temporary failure、delivery failure、backlog 和 open dead-letter 规则均在本地 fake provider 故障演练中触发并恢复。所有规则随后还原为默认 PromQL、30 秒评估、300 秒持续时间和禁用状态。RocketMQ broker 与 notification container 停机恢复、OceanBase 租约接管均已单独验证，证据见 [阶段 9 退出评审](../../tasks/phase9-exit-review.md)。
+
+通知 worker 关闭时通过交易 outbox、RocketMQ 写入一条持久 `PENDING` 通知。重新创建通知容器并恢复 worker 后，该任务达到 `SENT`，provider attempt 为 1。另在 OceanBase 设置一个合成通知的 `SENDING` 租约过期时间，重建 worker 后通知达到 `SENT`、attempt 为 2。H2 并发 fake-provider 队列基线见 [阶段 9 通知队列本地基线](phase9-notification-performance.md)。
+
+Secure broker 的 opt-in 集成测试将消费失败消息重试至 `%DLQ%secure-it-access-consumer`，使用独立授权组读取死信正文，再将原消息 key/body 发布到恢复 topic 并确认接收。运行测试需要为测试 consumer ACL 临时授予 `%RETRY%secure-it-access-consumer` 和 `%DLQ%secure-it-access-consumer` 订阅权限，测试结束后恢复开发 ACL。默认 `clean verify` 将此场景作为 RocketMQ 环境门控跳过。
+
+2026-12-16 运行故障演练中停止 RocketMQ broker 时，交易 API 仍确认资金交易并保留 outbox `PENDING`；broker 恢复后 outbox 重试发布、通知服务发送成功。另停止通知服务容器期间，交易通知事件保存在 broker；容器重建后 consumer 和 worker 恢复并完成发送。两项演练均未对真实支付执行重复写入。
+
+2026-12-15 真实支付与交易各自的 outbox 事件均已在 RocketMQ 发布，通知服务收到最终事件并由 fake provider 标记为 `SENT`。支付宝沙箱异步回调经 Huawei Cloud DevBridge 到达 payment adapter，平台/渠道支付成功且账户入账为 `POSTED`。运行验收与剩余环境门禁见 [阶段 9 任务清单](../../tasks/phase9-todo.md)。
 
 ## 验证命令
 

@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
@@ -23,6 +24,7 @@ public class NotificationReplayService {
     private final NotificationDeliveryMapper mapper;
     private final Clock clock;
 
+    @Autowired
     public NotificationReplayService(NotificationDeliveryMapper mapper) {
         this(mapper, Clock.systemUTC());
     }

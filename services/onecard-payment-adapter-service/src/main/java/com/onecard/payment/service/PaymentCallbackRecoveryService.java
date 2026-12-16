@@ -38,6 +38,7 @@ public class PaymentCallbackRecoveryService {
     private final PaymentRefundMapper refunds;
     private final PaymentCreditService credits;
     private final PaymentIntentService paymentIntents;
+    private final PaymentNotificationOutboxService notificationOutbox;
     private final AccountServiceClient account;
     private final Clock clock;
     private final PaymentCallbackMetrics metrics;
@@ -45,13 +46,15 @@ public class PaymentCallbackRecoveryService {
 
     public PaymentCallbackRecoveryService(PaymentCallbackMapper callbacks, PaymentIntentMapper payments,
             PaymentRefundMapper refunds, PaymentCreditService credits, PaymentIntentService paymentIntents,
-            AccountServiceClient account, Clock clock, PaymentCallbackMetrics metrics,
+            PaymentNotificationOutboxService notificationOutbox, AccountServiceClient account, Clock clock,
+            PaymentCallbackMetrics metrics,
             PaymentBusinessMetrics businessMetrics) {
         this.callbacks = callbacks;
         this.payments = payments;
         this.refunds = refunds;
         this.credits = credits;
         this.paymentIntents = paymentIntents;
+        this.notificationOutbox = notificationOutbox;
         this.account = account;
         this.clock = clock;
         this.metrics = metrics;
@@ -79,6 +82,7 @@ public class PaymentCallbackRecoveryService {
                         || credit.state() == com.onecard.payment.entity.PaymentCredit.State.COMPLETED) {
                     payments.updateAccountOutcome(payment.paymentId(), com.onecard.payment.api.dto.PaymentAccountStatus.POSTED,
                             credit.accountJournalId(), null, now());
+                    recordNotification(payment.paymentId());
                 }
             } catch (RuntimeException failure) {
                 LOG.warn("payment_account_outcome_recovery_failed paymentId={} exceptionType={}", paymentId,
@@ -111,17 +115,20 @@ public class PaymentCallbackRecoveryService {
         if ("FAILED".equals(callback.outcome())) {
             payments.updateChannelOutcome(payment.paymentId(), callback.channelOrderNo(), PaymentPlatformStatus.FAILED,
                     PaymentChannelStatus.FAILED, "CHANNEL_PAYMENT_FAILED", now);
+            recordNotification(payment.paymentId());
             callbacks.markProcessed(callback.callbackId(), "PROCESSED", now);
             return;
         }
         if ("PENDING".equals(callback.outcome())) {
             payments.updateChannelOutcome(payment.paymentId(), callback.channelOrderNo(), PaymentPlatformStatus.PENDING,
                     PaymentChannelStatus.ACCEPTED, null, now);
+            recordNotification(payment.paymentId());
             callbacks.markProcessed(callback.callbackId(), "PROCESSED", now);
             return;
         }
         payments.updateChannelOutcome(payment.paymentId(), callback.channelOrderNo(), PaymentPlatformStatus.SUCCEEDED,
                 PaymentChannelStatus.SUCCEEDED, null, now);
+        recordNotification(payment.paymentId());
         String sourceRef = "PAYMENT_INTENT:" + payment.paymentId();
         var result = credits.submit(new PaymentCreditConfirmationDTO(payment.operationId(), payment.accountId(),
                 payment.amount().toPlainString(), payment.currency(), "PAYMENT_CHANNEL", sourceRef));
@@ -130,12 +137,18 @@ public class PaymentCallbackRecoveryService {
         Instant completedAt = now();
         payments.updateAccountOutcome(payment.paymentId(), status, result.accountJournalId(),
                 status == PaymentAccountStatus.UNKNOWN ? "ACCOUNT_OUTCOME_UNKNOWN" : null, completedAt);
+        recordNotification(payment.paymentId());
         if (businessMetrics != null) {
             businessMetrics.recordAccountPostingDelay(callback.channelId(),
                     status == PaymentAccountStatus.POSTED ? "posted" : "unknown",
                     java.time.Duration.between(payment.createdAt(), completedAt));
         }
         callbacks.markProcessed(callback.callbackId(), "PROCESSED", now());
+    }
+
+    private void recordNotification(java.util.UUID paymentId) {
+        if (notificationOutbox == null) return;
+        notificationOutbox.record(payments.findById(paymentId));
     }
 
     private void processRefund(PaymentCallbackEvent callback) {

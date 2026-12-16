@@ -9,6 +9,7 @@ import com.onecard.notification.vo.NotificationPreferenceVO;
 import jakarta.validation.Valid;
 import java.time.Clock;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
 
@@ -18,6 +19,7 @@ public class NotificationPreferenceService {
     private final NotificationPreferenceMapper mapper;
     private final Clock clock;
 
+    @Autowired
     public NotificationPreferenceService(NotificationPreferenceMapper mapper) {
         this(mapper, Clock.systemUTC());
     }

@@ -11,6 +11,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.HexFormat;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -23,6 +24,7 @@ public class NotificationDeliveryProcessor {
     private final Clock clock;
     private final NotificationMetrics metrics;
 
+    @Autowired
     public NotificationDeliveryProcessor(NotificationDeliveryMapper mapper, NotificationPreferenceService preferences,
             NotificationTemplateService templates, NotificationProviderRegistry providers,
             tools.jackson.databind.json.JsonMapper json, NotificationMetrics metrics) {
@@ -90,7 +92,8 @@ public class NotificationDeliveryProcessor {
             String requestDigest, Instant now) {
         NotificationDeliveryStatus status;
         Instant nextAttempt = null;
-        if (metrics != null) metrics.providerResult(work.channel().name(), result.outcome().name());
+        String providerProfile = providers.profileName(work.channel());
+        if (metrics != null) metrics.providerResult(work.channel().name(), providerProfile, result.outcome().name());
         switch (result.outcome()) {
             case SUCCESS -> status = NotificationDeliveryStatus.SENT;
             case TEMPORARY_FAILURE -> {
@@ -124,10 +127,10 @@ public class NotificationDeliveryProcessor {
 
     private void finishWithAttempt(NotificationDeliveryWork work, NotificationDeliveryStatus status, String outcome,
             String failureCode, Instant nextAttempt, String requestDigest, Instant now) {
-        mapper.recordAttempt(work, "fake-" + work.channel().name().toLowerCase(), requestDigest, outcome, failureCode,
+        mapper.recordAttempt(work, providers.profileName(work.channel()), requestDigest, outcome, failureCode,
                 null, now, now);
         mapper.finish(work, status, outcome, failureCode, nextAttempt, now);
-        if (metrics != null) metrics.deliveryResult(work.channel().name(), status.name());
+        if (metrics != null) metrics.deliveryResult(work.channel().name(), providers.profileName(work.channel()), status.name());
     }
 
     private static String digest(String value) {

@@ -1,6 +1,8 @@
 package com.onecard.notification.config;
 
 import com.onecard.common.security.ServletSecurityErrorHandlers;
+import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
+import io.swagger.v3.oas.annotations.security.SecurityScheme;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -24,6 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "onecard.notification.api.enabled", havingValue = "true")
+@SecurityScheme(name = "bearerAuth", type = SecuritySchemeType.HTTP, scheme = "bearer", bearerFormat = "JWT")
 public class NotificationApiSecurityConfiguration {
     @Bean
     JwtDecoder notificationJwtDecoder(@Value("${onecard.security.issuer-uri}") String issuer,

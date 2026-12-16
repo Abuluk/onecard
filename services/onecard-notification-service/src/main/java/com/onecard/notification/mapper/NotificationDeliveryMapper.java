@@ -17,6 +17,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Repository
 public class NotificationDeliveryMapper {
+    public record BacklogStatus(String status, long count, Instant oldestCreateTime) {
+    }
+
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
 
@@ -53,7 +56,7 @@ public class NotificationDeliveryMapper {
 
     public NotificationDeliveryWork claimNext(Instant now, Instant leaseUntil) {
         List<String> candidates = jdbc.query("SELECT notification_id FROM notification_delivery "
-                        + "WHERE delivery_status IN ('PENDING', 'RETRY_WAITING', 'RATE_LIMITED') "
+                        + "WHERE delivery_status IN ('PENDING', 'RETRY_WAITING', 'RATE_LIMITED', 'SENDING') "
                         + "AND (next_attempt_at IS NULL OR next_attempt_at <= ?) "
                         + "AND (lease_until IS NULL OR lease_until <= ?) ORDER BY update_time ASC, notification_id ASC LIMIT 1",
                 (rs, row) -> rs.getString("notification_id"), Timestamp.from(now), Timestamp.from(now));
@@ -61,7 +64,7 @@ public class NotificationDeliveryMapper {
         String id = candidates.getFirst();
         int claimed = jdbc.update("UPDATE notification_delivery SET delivery_status = 'SENDING', attempt_count = "
                         + "attempt_count + 1, lease_until = ?, last_attempt_at = ?, update_time = ? "
-                        + "WHERE notification_id = ? AND delivery_status IN ('PENDING', 'RETRY_WAITING', 'RATE_LIMITED') "
+                        + "WHERE notification_id = ? AND delivery_status IN ('PENDING', 'RETRY_WAITING', 'RATE_LIMITED', 'SENDING') "
                         + "AND (lease_until IS NULL OR lease_until <= ?)", Timestamp.from(leaseUntil), Timestamp.from(now),
                 Timestamp.from(now), id, Timestamp.from(now));
         if (claimed != 1) return null;
@@ -88,6 +91,20 @@ public class NotificationDeliveryMapper {
         return jdbc.queryForObject("SELECT latest_version FROM notification_aggregate_checkpoint "
                         + "WHERE tenant_id = ? AND aggregate_type = ? AND aggregate_id = ?", Long.class, tenantId,
                 aggregateType, aggregateId);
+    }
+
+    public List<BacklogStatus> backlogStatusCounts() {
+        return jdbc.query("SELECT delivery_status, COUNT(*) AS delivery_count, MIN(create_time) AS oldest_create_time "
+                        + "FROM notification_delivery WHERE delivery_status IN ('PENDING', 'RETRY_WAITING', "
+                        + "'RATE_LIMITED', 'SENDING') GROUP BY delivery_status",
+                (rs, row) -> new BacklogStatus(rs.getString("delivery_status"), rs.getLong("delivery_count"),
+                        rs.getTimestamp("oldest_create_time").toInstant()));
+    }
+
+    public long countOpenDeadLetters() {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM notification_dead_letter WHERE review_status = 'OPEN'",
+                Long.class);
+        return count == null ? 0 : count;
     }
 
     public void recordAttempt(NotificationDeliveryWork work, String providerProfile, String requestDigest,

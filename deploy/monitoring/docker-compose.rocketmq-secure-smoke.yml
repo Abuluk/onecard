@@ -1,9 +1,11 @@
 services:
   onecard-rocketmq-namesrv:
+    networks: [onecard-private, onecard-ingress]
     ports:
       - "127.0.0.1:9876:9876"
 
   onecard-rocketmq-broker:
+    networks: [onecard-private, onecard-ingress]
     ports:
       - "127.0.0.1:10911:10911"
     volumes:

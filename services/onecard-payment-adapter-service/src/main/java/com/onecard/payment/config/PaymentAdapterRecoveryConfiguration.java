@@ -7,6 +7,7 @@ import com.onecard.payment.service.PaymentIntentService;
 import com.onecard.payment.service.PaymentRefundService;
 import com.onecard.payment.service.PaymentRefundRecoveryService;
 import com.onecard.payment.service.PaymentCallbackRecoveryService;
+import com.onecard.payment.service.PaymentNotificationOutboxService;
 import com.onecard.payment.mapper.PaymentCallbackMapper;
 import com.onecard.payment.mapper.PaymentIntentMapper;
 import com.onecard.payment.mapper.PaymentRefundMapper;
@@ -45,10 +46,11 @@ public class PaymentAdapterRecoveryConfiguration {
     @Bean
     PaymentCallbackRecoveryService paymentCallbackRecoveryService(PaymentCallbackMapper callbacks,
             PaymentIntentMapper payments, PaymentRefundMapper refunds, PaymentCreditService credits,
-            PaymentIntentService paymentIntents, AccountServiceClient account, PaymentCallbackMetrics metrics,
+            PaymentIntentService paymentIntents, PaymentNotificationOutboxService notificationOutbox,
+            AccountServiceClient account, PaymentCallbackMetrics metrics,
             PaymentBusinessMetrics businessMetrics) {
-        return new PaymentCallbackRecoveryService(callbacks, payments, refunds, credits, paymentIntents, account,
-                java.time.Clock.systemUTC(), metrics, businessMetrics);
+        return new PaymentCallbackRecoveryService(callbacks, payments, refunds, credits, paymentIntents,
+                notificationOutbox, account, java.time.Clock.systemUTC(), metrics, businessMetrics);
     }
 
     @Bean

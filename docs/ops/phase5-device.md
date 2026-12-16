@@ -185,7 +185,7 @@ The secure profile requires external secret directories and fails Compose
 configuration when their paths are missing.
 
 Create separate server-side secret material and one client directory for each
-of `account`, `transaction`, `access`, and `device`. Do not reuse client ACL
+of `account`, `transaction`, `payment`, `notification`, `access`, and `device`. Do not reuse client ACL
 credentials or client certificates between services. Mount paths and filenames
 are fixed by the Compose overlay and the committed TLS property templates.
 
@@ -214,7 +214,8 @@ JVM-wide for Netty TLS in these four services, so review it before adding any
 other Netty TLS client to them.
 
 Set `ROCKETMQ_SERVER_SECRET_DIR`, `ROCKETMQ_ACCOUNT_SECRET_DIR`,
-`ROCKETMQ_TRANSACTION_SECRET_DIR`, `ROCKETMQ_ACCESS_SECRET_DIR`, and
+`ROCKETMQ_TRANSACTION_SECRET_DIR`, `ROCKETMQ_PAYMENT_SECRET_DIR`,
+`ROCKETMQ_NOTIFICATION_SECRET_DIR`, `ROCKETMQ_ACCESS_SECRET_DIR`, and
 `ROCKETMQ_DEVICE_SECRET_DIR` to absolute paths on the Docker host. Before
 starting any producer or consumer, validate secure Compose configuration and
 start the broker profile:

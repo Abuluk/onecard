@@ -11,7 +11,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = "onecard.notification.outbox.enabled", havingValue = "true")
+@ConditionalOnProperty(name = "onecard.transaction.notification.outbox.enabled", havingValue = "true")
 public class TransactionNotificationOutboxConfiguration {
     @Bean(initMethod = "start", destroyMethod = "shutdown")
     DefaultMQProducer transactionNotificationProducer(

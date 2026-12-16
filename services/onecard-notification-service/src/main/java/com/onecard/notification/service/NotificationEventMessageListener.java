@@ -17,10 +17,6 @@ public class NotificationEventMessageListener implements MessageListenerConcurre
     private final NotificationEventInboxService inbox;
     private final NotificationMetrics metrics;
 
-    public NotificationEventMessageListener(JsonMapper json, NotificationEventInboxService inbox) {
-        this(json, inbox, null);
-    }
-
     public NotificationEventMessageListener(JsonMapper json, NotificationEventInboxService inbox,
             NotificationMetrics metrics) {
         this.json = json;
@@ -43,13 +39,13 @@ public class NotificationEventMessageListener implements MessageListenerConcurre
             return rejectOrRetry(message, "MESSAGE_KEY_MISMATCH");
         }
         try {
-            inbox.accept(event);
-            if (metrics != null) metrics.eventReceived(event.eventType().name(), "accepted");
+            NotificationEventInboxService.ProcessingResult result = inbox.accept(event);
+            metrics.eventReceived(event.eventType().name(), result.name());
             return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
         } catch (IllegalArgumentException exception) {
             return rejectOrRetry(message, "INVALID_EVENT");
         } catch (RuntimeException exception) {
-            logFailure(exception);
+            logFailure(exception, event.eventId(), event.aggregateId(), event.traceId());
             return ConsumeConcurrentlyStatus.RECONSUME_LATER;
         }
     }
@@ -59,14 +55,15 @@ public class NotificationEventMessageListener implements MessageListenerConcurre
             inbox.recordRejectedMessage(message.getMsgId(), message.getBody(), reasonCode);
             return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
         } catch (RuntimeException exception) {
-            logFailure(exception);
+            logFailure(exception, message.getKeys(), null, null);
             return ConsumeConcurrentlyStatus.RECONSUME_LATER;
         }
     }
 
-    private static void logFailure(RuntimeException exception) {
+    private static void logFailure(RuntimeException exception, String eventId, String aggregateId, String traceId) {
         RuntimeException sanitized = new RuntimeException("Notification event processing failed");
         sanitized.setStackTrace(exception.getStackTrace());
-        LOG.warn("Notification event processing failed exceptionType={}", exception.getClass().getName(), sanitized);
+        LOG.warn("Notification event processing failed eventId={} aggregateId={} traceId={} exceptionType={}",
+                eventId, aggregateId, traceId, exception.getClass().getName(), sanitized);
     }
 }

@@ -34,6 +34,9 @@ spring:
             read-timeout: 3000
   security:
     oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${OIDC_JWK_SET_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
       client:
         registration:
           onecard-account-service:
@@ -62,6 +65,8 @@ management:
     db:
       enabled: ${TRANSACTION_DB_ENABLED:false}
 onecard:
+  security:
+    issuer-uri: ${OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
   transaction:
     notification:
       outbox:

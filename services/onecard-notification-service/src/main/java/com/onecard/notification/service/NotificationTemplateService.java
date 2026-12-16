@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.validation.annotation.Validated;
@@ -30,6 +31,7 @@ public class NotificationTemplateService {
     private final JsonMapper json;
     private final Clock clock;
 
+    @Autowired
     public NotificationTemplateService(NotificationTemplateMapper mapper, JsonMapper json) {
         this(mapper, json, Clock.systemUTC());
     }
