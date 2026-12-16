@@ -4,14 +4,17 @@ import com.onecard.clearing.mapper.ReconciliationSourceDifferenceMapper;
 import com.onecard.clearing.mapper.ReconciliationSourceSnapshotMapper;
 import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotVO;
 import com.onecard.transaction.api.dto.TransactionReconciliationType;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -22,7 +25,7 @@ class TransactionAccountReconciliationServiceTest {
     private static final Instant TO = Instant.parse("2026-12-13T00:00:00Z");
 
     @Test
-    void readsBothOwnedSourcesAndPersistsStableDifferences() {
+    void readsBothOwnedSourcesAndPersistsStableDifferences() throws Exception {
         ReconciliationSourceSnapshotReader reader = mock(ReconciliationSourceSnapshotReader.class);
         TransactionAccountReconciliationMatcher matcher = new TransactionAccountReconciliationMatcher();
         ReconciliationSourceDifferenceMapper differences = mock(ReconciliationSourceDifferenceMapper.class);
@@ -44,17 +47,18 @@ class TransactionAccountReconciliationServiceTest {
                         transaction.accountId(), null, null, new java.math.BigDecimal("1.00"), null,
                         "CNY", "ACCOUNT_JOURNAL_MISSING", null, null, null, null)));
 
-        var result = new TransactionAccountReconciliationService(reader, matcher, differences, snapshots,
-                tools.jackson.databind.json.JsonMapper.builder().build(),
-                java.time.Clock.fixed(TO, java.time.ZoneOffset.UTC)).reconcile(importId, FROM, TO, java.util.List.of());
+        JsonMapper json = JsonMapper.builder().build();
+        var result = new TransactionAccountReconciliationService(reader, matcher, differences, snapshots, json,
+                java.time.Clock.fixed(TO, java.time.ZoneOffset.UTC))
+                .reconcile(importId, FROM, TO, List.of());
 
         assertThat(result).extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
                 .containsExactly("ACCOUNT_JOURNAL_MISSING");
         verify(differences).insertAll(any(), any(), any());
         verify(snapshots).insert(eq(importId), eq("TRANSACTION"), eq(TO), eq(TO), eq(true), eq(1),
-                anyString(), any(Instant.class));
+                eq(digest(json, List.of(transaction))), eq(TO));
         verify(snapshots).insert(eq(importId), eq("ACCOUNT"), eq(TO), eq(TO), eq(true), eq(0),
-                anyString(), any(Instant.class));
+                eq(digest(json, List.of())), eq(TO));
     }
 
     @Test
@@ -73,5 +77,10 @@ class TransactionAccountReconciliationServiceTest {
         assertThat(result).isEmpty();
         org.mockito.Mockito.verifyNoInteractions(reader);
         org.mockito.Mockito.verify(differences).findByImport(importId);
+    }
+
+    private static String digest(JsonMapper json, Object value) throws Exception {
+        byte[] content = json.writeValueAsString(value).getBytes(StandardCharsets.UTF_8);
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
     }
 }

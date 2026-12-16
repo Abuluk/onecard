@@ -145,6 +145,18 @@ class TransactionAccountReconciliationMatcherTest {
     }
 
     @Test
+    void leavesUnknownOnlineDebitPendingAndDoesNotRequireAJournalForRejection() {
+        var unknown = transaction("online-timeout", TransactionReconciliationType.DEBIT, "DEBIT_UNKNOWN", null,
+                "2.00", null, null, null);
+        var rejected = transaction("online-rejected", TransactionReconciliationType.DEBIT, "REJECTED", null,
+                "2.00", null, null, null);
+
+        assertThat(matcher.reconcile(List.of(unknown, rejected), List.of(), List.of()).differences())
+                .extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
+                .containsExactly("TRANSACTION_STATE_NOT_FINAL");
+    }
+
+    @Test
     void doesNotClassifyPaymentOperationsOutsideTheSealedRangeAsMissing() {
         var payment = new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence(
                 "payment-outside-range", null, "PAYMENT", ACCOUNT_ID, UUID.randomUUID(),
@@ -185,6 +197,31 @@ class TransactionAccountReconciliationMatcherTest {
         assertThat(matcher.reconcile(List.of(), List.of(release), List.of()).differences())
                 .extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
                 .containsExactly("OFFLINE_RESERVATION_RELEASE_WITHOUT_TRANSACTION");
+    }
+
+    @Test
+    void matchesOfflineSettlementAndReleaseAcrossRecordedDatesByStableIdentity() {
+        UUID settlementJournalId = UUID.randomUUID();
+        var postedOffline = transaction("offline-settled", TransactionReconciliationType.OFFLINE_CONSUMPTION,
+                "POSTED", settlementJournalId, "2.00", "tenant-a", "terminal-a", UUID.randomUUID());
+        AccountJournalSnapshotVO settlement = withCreatedAt(journal("settlement-review", settlementJournalId,
+                AccountOperationType.RESERVATION_SETTLEMENT, "DEVICE_CONSUMPTION"),
+                Instant.parse("2026-12-13T08:00:00Z"));
+
+        var rejectedOffline = transaction("offline-rejected-later", TransactionReconciliationType.OFFLINE_CONSUMPTION,
+                "REJECTED_RECONCILED", null, "2.00", "tenant-a", "terminal-b", UUID.randomUUID());
+        AccountJournalSnapshotVO release = withCreatedAt(journal(rejectedOffline.reservationReleaseOperationId(),
+                UUID.randomUUID(), AccountOperationType.RESERVATION_RELEASE, "RESERVATION"),
+                Instant.parse("2026-12-14T08:00:00Z"));
+
+        assertThat(matcher.reconcile(List.of(postedOffline, rejectedOffline), List.of(settlement, release), List.of())
+                .differences()).isEmpty();
+    }
+
+    private static AccountJournalSnapshotVO withCreatedAt(AccountJournalSnapshotVO journal, Instant createdAt) {
+        return new AccountJournalSnapshotVO(journal.operationId(), journal.accountId(), journal.operationType(),
+                journal.status(), journal.originalOperationId(), journal.sourceType(), journal.sourceRef(),
+                journal.journalId(), journal.amount(), journal.currency(), createdAt, journal.lines());
     }
 
     private static TransactionReconciliationSnapshotVO transaction(String operationId,
