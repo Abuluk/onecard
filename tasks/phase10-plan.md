@@ -123,6 +123,8 @@
 
 **支付/退款账户关联回归（2026-12-17）**  补充 payment 已回报入账、交易仍为 `CREDIT_UNKNOWN` 且账户 journal 缺失的组合，交易非终态和支付账本缺失均保留来源差异；并核对退款冲正 journal 的 `originalOperationId` 与原 payment operation。清结算 clean test 39 项通过，matcher 8 项通过。重建后的清结算容器健康，payment API 开启、clearing API 关闭，OceanBase 仍 unhealthy。
 
+**终端预留释放来源与全仓验证（2026-12-17）**  交易分页快照新增 `reservationReleaseOperationId`，清结算逐笔匹配离线交易与预留释放 journal，并识别同命名空间孤立释放、金额/币种/账户/类型差异。交易来源集成测试核对 deterministic ID 与离线恢复流程一致。全仓 `clean verify` 20 个模块通过，833 项测试失败/错误为 0、跳过 48。Docker Gateway/Knife4j 聚合文档包含交易 `reservationReleaseOperationId`，交易、支付、清结算运行容器健康，API 开关恢复原运行配置。OceanBase unhealthy，V7 迁移尚未实测于目标数据库。
+
 ### 工作项 3 | 清结算批次和差异持久化模型
 
 基于已评审规则扩展清结算 schema，保存业务日/范围、来源快照水位、输入摘要、规则版本、执行状态、差异、人工操作、审批及账户提交结果。为批次重试、重复输入、差异记录和资金操作身份建立唯一约束与必要索引。

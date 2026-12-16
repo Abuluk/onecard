@@ -70,8 +70,11 @@ public class TransactionReconciliationMapper {
         }
         parameters.add(fetchSize);
 
-        List<TransactionReconciliationSnapshotVO> snapshots = jdbc.query(sql, (rs, row) -> new TransactionReconciliationSnapshotVO(
-                TransactionReconciliationType.valueOf(rs.getString("record_type")), rs.getString("operation_id"),
+        List<TransactionReconciliationSnapshotVO> snapshots = jdbc.query(sql, (rs, row) -> {
+            TransactionReconciliationType recordType = TransactionReconciliationType.valueOf(rs.getString("record_type"));
+            String operationId = rs.getString("operation_id");
+            return new TransactionReconciliationSnapshotVO(
+                recordType, operationId,
                 UUID.fromString(rs.getString("account_id")), uuid(rs.getString("card_id")),
                 rs.getBigDecimal("amount"), com.onecard.transaction.api.dto.TransactionCurrencyCode.valueOf(rs.getString("currency")),
                 rs.getString("source_type"), rs.getString("source_ref"), rs.getString("state"),
@@ -79,8 +82,16 @@ public class TransactionReconciliationMapper {
                         rs.getString("occurred_at_text")),
                 rs.getTimestamp("created_at").toInstant(), rs.getString("tenant_id"), rs.getString("terminal_id"),
                 number(rs.getObject("local_sequence")), uuid(rs.getString("reservation_id")),
-                uuid(rs.getString("message_id"))), parameters.toArray());
+                uuid(rs.getString("message_id")), reservationReleaseOperationId(recordType, operationId));
+        }, parameters.toArray());
         return new TransactionSnapshotRead(snapshotAt, snapshots);
+    }
+
+    private static String reservationReleaseOperationId(TransactionReconciliationType recordType, String operationId) {
+        if (recordType != TransactionReconciliationType.OFFLINE_CONSUMPTION) return null;
+        String identity = java.util.UUID.nameUUIDFromBytes(operationId.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                .toString();
+        return "offline-reconcile:" + identity;
     }
 
     private static UUID uuid(String value) {

@@ -32,7 +32,7 @@ class TransactionAccountReconciliationServiceTest {
                 "missing-operation", UUID.randomUUID(), UUID.randomUUID(), new java.math.BigDecimal("1.00"),
                 com.onecard.transaction.api.dto.TransactionCurrencyCode.CNY, "TEST", "ref", "COMPLETED", null,
                 Instant.parse("2026-12-12T08:00:00Z"), Instant.parse("2026-12-12T08:01:00Z"),
-                null, null, null, null, null);
+                null, null, null, null, null, null);
         when(snapshots.countByImportAndSource(importId, "TRANSACTION")).thenReturn(0);
         when(snapshots.countByImportAndSource(importId, "ACCOUNT")).thenReturn(0);
         when(reader.transactions(FROM, TO)).thenReturn(new ReconciliationSourceSnapshotReader.SourceRead<>(

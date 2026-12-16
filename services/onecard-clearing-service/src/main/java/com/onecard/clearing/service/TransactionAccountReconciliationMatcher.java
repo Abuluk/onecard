@@ -30,6 +30,7 @@ public class TransactionAccountReconciliationMatcher {
         List<Difference> differences = new ArrayList<>();
         Set<String> transactionOperationIds = new HashSet<>();
         Set<UUID> transactionJournalIds = new HashSet<>();
+        Set<String> reservationReleaseOperationIds = new HashSet<>();
         Map<String, TransactionReconciliationSnapshotVO> transactionsByOperation = new HashMap<>();
         Set<String> terminalSequences = new HashSet<>();
         Set<UUID> messageIds = new HashSet<>();
@@ -37,6 +38,27 @@ public class TransactionAccountReconciliationMatcher {
             transactionOperationIds.add(transaction.operationId());
             transactionsByOperation.put(transaction.operationId(), transaction);
             if (transaction.journalId() != null) transactionJournalIds.add(transaction.journalId());
+            if (transaction.reservationReleaseOperationId() != null) {
+                reservationReleaseOperationIds.add(transaction.reservationReleaseOperationId());
+                AccountJournalSnapshotVO release = journalsByOperation.get(transaction.reservationReleaseOperationId());
+                if (release != null) {
+                    if (release.operationType() != AccountOperationType.RESERVATION_RELEASE) {
+                        differences.add(difference(transaction, release, "OFFLINE_RESERVATION_RELEASE_TYPE_MISMATCH"));
+                    }
+                    if (!transaction.accountId().equals(release.accountId())) {
+                        differences.add(difference(transaction, release, "OFFLINE_RESERVATION_RELEASE_ACCOUNT_MISMATCH"));
+                    }
+                    if (transaction.amount().compareTo(release.amount()) != 0) {
+                        differences.add(difference(transaction, release, "OFFLINE_RESERVATION_RELEASE_AMOUNT_MISMATCH"));
+                    }
+                    if (!transaction.currency().name().equals(release.currency().name())) {
+                        differences.add(difference(transaction, release, "OFFLINE_RESERVATION_RELEASE_CURRENCY_MISMATCH"));
+                    }
+                    if (!isBalanced(release)) {
+                        differences.add(difference(transaction, release, "ACCOUNT_JOURNAL_UNBALANCED"));
+                    }
+                }
+            }
             String terminalKey = terminalKey(transaction);
             if (terminalKey != null && !terminalSequences.add(terminalKey)) {
                 differences.add(difference(transaction, null, "DUPLICATE_TERMINAL_SEQUENCE"));
@@ -159,7 +181,8 @@ public class TransactionAccountReconciliationMatcher {
         for (AccountJournalSnapshotVO journal : journals) {
             if (transactionOperationIds.contains(journal.operationId())
                     || transactionJournalIds.contains(journal.journalId())
-                    || paymentOperationIds.contains(journal.operationId())) continue;
+                    || paymentOperationIds.contains(journal.operationId())
+                    || reservationReleaseOperationIds.contains(journal.operationId())) continue;
             if (!isBalanced(journal)) differences.add(difference(journal, "ACCOUNT_JOURNAL_UNBALANCED"));
             String code = orphanCode(journal);
             if (code != null) differences.add(difference(journal, code));
@@ -182,6 +205,10 @@ public class TransactionAccountReconciliationMatcher {
         if (journal.operationType() == AccountOperationType.CREDIT_REVERSAL
                 && "PAYMENT_REFUND".equals(journal.sourceType())) {
             return "PAYMENT_REVERSAL_JOURNAL_WITHOUT_REFUND";
+        }
+        if (journal.operationType() == AccountOperationType.RESERVATION_RELEASE
+                && journal.operationId().startsWith("offline-reconcile:")) {
+            return "OFFLINE_RESERVATION_RELEASE_WITHOUT_TRANSACTION";
         }
         return null;
     }
@@ -254,8 +281,11 @@ public class TransactionAccountReconciliationMatcher {
         }
     }
 
-    public record PaymentAccountOperationEvidence(String operationId, String originalOperationId,
-            String recordType, UUID accountId,
+    public record PaymentAccountOperationEvidence(
+            String operationId,
+            String originalOperationId,
+            String recordType,
+            UUID accountId,
             UUID sourceJournalId, BigDecimal sourceAmount, String currency, boolean inRange, boolean accountPosted) {
     }
 

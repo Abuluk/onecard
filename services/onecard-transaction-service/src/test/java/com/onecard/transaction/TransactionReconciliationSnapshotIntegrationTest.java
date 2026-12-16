@@ -159,6 +159,8 @@ class TransactionReconciliationSnapshotIntegrationTest {
         assertThat(offline.localSequence()).isEqualTo(42L);
         assertThat(offline.reservationId()).isEqualTo(reservationId);
         assertThat(offline.messageId()).isEqualTo(messageId);
+        assertThat(offline.reservationReleaseOperationId()).isEqualTo("offline-reconcile:" + UUID.nameUUIDFromBytes(
+                operationId.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         assertThat(offline.sourceRef()).isNull();
     }
 

@@ -139,7 +139,7 @@ class TransactionDebitApiTest {
                 "reconciliation-operation", accountId, UUID.randomUUID(), new BigDecimal("1.00"),
                 TransactionCurrencyCode.CNY, "SALE", "source-1", "COMPLETED", journalId,
                 Instant.parse("2026-12-16T10:00:00Z"), Instant.parse("2026-12-16T10:01:00Z"),
-                null, null, null, null, null);
+                null, null, null, null, null, null);
         when(reconciliationService.findSnapshots(any())).thenReturn(
                 new TransactionReconciliationSnapshotPageVO(List.of(item), null, null, null, false,
                         Instant.now(), Instant.now(), true));
@@ -167,6 +167,7 @@ class TransactionDebitApiTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("/api/transactions/internal/v1/reconciliation/snapshots")))
                 .andExpect(content().string(containsString("afterOperationId")))
+                .andExpect(content().string(containsString("reservationReleaseOperationId")))
                 .andExpect(content().string(containsString("serviceBearer")))
                 .andExpect(content().string(containsString("onecard.transaction.reconciliation.read")));
     }

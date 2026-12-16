@@ -44,6 +44,10 @@
 
 **支付/退款账户关联补测（2026-12-17）**  清结算再运行 `clean test`，39 项通过、0 失败/错误/跳过；8 项 matcher 覆盖未知充值状态、支付入账缺少账户 journal、退款冲正缺失/金额/原支付 operation 不符、范围外 payment 和旧 V6 差异升级。更新容器健康，payment API=true、clearing API=false，OceanBase 保持 unhealthy。
 
+**终端预留释放关联（2026-12-17）**  交易来源 DTO 增加确定性预留释放 `operationId`。清结算按释放 operation 核对已出现的预留释放 journal 金额/币种/账户/平衡，并分类无交易关联的 `offline-reconcile:` journal。Matcher 覆盖拒绝重放后的正常释放、错金额和孤立释放。交易来源集成测试验证 `reservationReleaseOperationId` 与服务恢复流程生成规则一致。全仓 API 变更验证待执行。
+
+**终端预留释放全仓验证（2026-12-17）**  全仓 `clean verify` 20 个模块、833 项测试通过，失败/错误为 0，跳过 48。交易快照集成测试 4 项全通过，清结算 matcher 9 项全通过。Gateway/Knife4j 运行时文档确认交易快照包含 `reservationReleaseOperationId`。transaction API=true、payment API=true、clearing API=false，三个服务健康。
+
 ## 工作项 0 | 阶段准入和工作区基线
 
 - [x] 阅读阶段规划和项目说明中与清结算有关的规则。
@@ -163,6 +167,7 @@
 - [x] 将交易/账户来源摘要与差异纳入非空账单导入事务，重试返回已持久化差异；来源差异独立计数并触发人工复核。
 - [x] 识别交易缺失的账户扣款/预留结清，以及支付快照缺失的支付入账/退款冲正；通过支付操作 ID 和交易 journal ID 关联已有证据。
 - [x] 支付成功入账与退款冲正按 payment/refund operationId 核对账户 journal，覆盖缺少来源、缺少交易、缺少冲正 journal 及金额/币种/账户/journal ID 不符。
+- [x] 通过交易来源契约公开离线预留释放 operationId，清结算校验释放流水及孤立释放。
 - [ ] 覆盖在线超时转离线、拒绝/释放/结清、跨日迟到和来源汇总一致性。
 - [x] 来源不完整时不生成交易到账本差异。
 

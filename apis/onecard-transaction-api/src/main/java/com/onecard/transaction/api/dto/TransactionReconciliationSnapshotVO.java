@@ -21,5 +21,6 @@ public record TransactionReconciliationSnapshotVO(
         String terminalId,
         Long localSequence,
         UUID reservationId,
-        UUID messageId) {
+        UUID messageId,
+        String reservationReleaseOperationId) {
 }

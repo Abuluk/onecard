@@ -166,13 +166,41 @@ class TransactionAccountReconciliationMatcherTest {
         assertThat(matcher.reconcile(List.of(offline), List.of(settlement), List.of()).differences()).isEmpty();
     }
 
+    @Test
+    void linksOfflineReservationReleaseAndClassifiesAnOrphanedRelease() {
+        var rejectedOffline = transaction("offline-rejected", TransactionReconciliationType.OFFLINE_CONSUMPTION,
+                "REJECTED_RECONCILED", null, "2.00", "tenant-a", "terminal-a", UUID.randomUUID());
+        String releaseOperationId = rejectedOffline.reservationReleaseOperationId();
+        var release = journal(releaseOperationId, UUID.randomUUID(), AccountOperationType.RESERVATION_RELEASE,
+                "RESERVATION");
+
+        assertThat(matcher.reconcile(List.of(rejectedOffline), List.of(release), List.of()).differences()).isEmpty();
+
+        var wrongRelease = journal(releaseOperationId, UUID.randomUUID(), "1.00", "1.00",
+                AccountOperationType.RESERVATION_RELEASE, "RESERVATION");
+        assertThat(matcher.reconcile(List.of(rejectedOffline), List.of(wrongRelease), List.of()).differences())
+                .extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
+                .containsExactly("OFFLINE_RESERVATION_RELEASE_AMOUNT_MISMATCH");
+
+        assertThat(matcher.reconcile(List.of(), List.of(release), List.of()).differences())
+                .extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
+                .containsExactly("OFFLINE_RESERVATION_RELEASE_WITHOUT_TRANSACTION");
+    }
+
     private static TransactionReconciliationSnapshotVO transaction(String operationId,
             TransactionReconciliationType type, String state, UUID journalId, String amount,
             String tenantId, String terminalId, UUID messageId) {
         return new TransactionReconciliationSnapshotVO(type, operationId, ACCOUNT_ID, UUID.randomUUID(),
                 new BigDecimal(amount), TransactionCurrencyCode.CNY, "TEST", operationId, state, journalId,
                 Instant.parse("2026-12-12T08:00:00Z"), Instant.parse("2026-12-12T08:01:00Z"), tenantId,
-                terminalId, tenantId == null ? null : 1L, tenantId == null ? null : UUID.randomUUID(), messageId);
+                terminalId, tenantId == null ? null : 1L, tenantId == null ? null : UUID.randomUUID(), messageId,
+                type == TransactionReconciliationType.OFFLINE_CONSUMPTION
+                        ? reservationReleaseOperationId(operationId) : null);
+    }
+
+    private static String reservationReleaseOperationId(String operationId) {
+        return "offline-reconcile:" + UUID.nameUUIDFromBytes(
+                operationId.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     private static AccountJournalSnapshotVO journal(String operationId, UUID journalId, String amount,

@@ -26,6 +26,7 @@
 - 非空支付宝导入使用封存范围读取支付、交易和账户快照。支付明细匹配写入 `reconciliation_match`，交易到账本差异写入 `reconciliation_source_difference`，各来源水位/数量/内容摘要写入 `reconciliation_source_snapshot`。重放读取已保存差异，避免来源快照变化覆盖原结果。
 - 交易到账本 matcher 同时检查账户单边记录。扣款/预留结清按交易 operationId 或交易持有的 journalId 关联；支付入账/退款冲正按 payment/refund account operationId 关联。仅对账户契约明确的 `DEBIT`、`RESERVATION_SETTLEMENT`、`CREDIT/PAYMENT_CHANNEL` 和 `CREDIT_REVERSAL/PAYMENT_REFUND` 类型生成孤立来源差异，并校验未匹配 journal 借贷平衡。预留创建/释放不被误作消费扣款。
 - 支付分页 DTO 现在提供 `accountId` 和 `PaymentCreditCurrency`，便于核对 payment credit 与账户 journal。清结算读取已发布时间范围内的成功 payment 与已冲正 refund，核对账户 operation ID、refund 的原支付 operation ID、journal ID、金额、币种、账户和分录平衡；V7 将来源差异列统一为 `source_journal_id/source_amount`，升级保留 V6 已写入差异。
+- 离线交易快照提供 `reservationReleaseOperationId`，与交易服务确定性 `offline-reconcile:<UUID.nameUUIDFromBytes(operationId)>` 身份统一。清结算可将被拒绝在线重放释放和离线交易证据相连，并识别无对应离线交易的同命名空间释放流水。
 
 ## 待决规则
 
