@@ -289,8 +289,9 @@ public class PaymentIntentService {
                 refunds.findForReconciliation(paymentIds, query.from(), query.to(), snapshotAt).stream()
                         .collect(java.util.stream.Collectors.groupingBy(com.onecard.payment.entity.PaymentRefund::paymentId));
         List<PaymentReconciliationSnapshotVO> snapshots = payments.stream().map(payment -> new PaymentReconciliationSnapshotVO(
-                payment.paymentId(), payment.operationId(), payment.merchantOrderNo(), payment.channelOrderNo(),
-                payment.amount().toPlainString(), completedAtByPayment.get(payment.paymentId()),
+                payment.paymentId(), payment.operationId(), payment.accountId(), payment.merchantOrderNo(),
+                payment.channelOrderNo(), payment.amount().toPlainString(), payment.currency(),
+                completedAtByPayment.get(payment.paymentId()),
                 payment.platformStatus(), payment.accountStatus(),
                 payment.accountJournalId(), refundsByPayment.getOrDefault(payment.paymentId(), List.of())
                         .stream().map(refund -> new com.onecard.payment.api.dto.PaymentReconciliationRefundVO(

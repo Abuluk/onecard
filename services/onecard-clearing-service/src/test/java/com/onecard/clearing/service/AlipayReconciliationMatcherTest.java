@@ -2,6 +2,7 @@ package com.onecard.clearing.service;
 
 import com.onecard.clearing.entity.AlipayTradeBillRow;
 import com.onecard.payment.api.dto.PaymentAccountStatus;
+import com.onecard.payment.api.dto.PaymentCreditCurrency;
 import com.onecard.payment.api.dto.PaymentPlatformStatus;
 import com.onecard.payment.api.dto.PaymentReconciliationRefundVO;
 import com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO;
@@ -23,8 +24,9 @@ class AlipayReconciliationMatcherTest {
     void matchesPaidAndRefundRowsAndIsStableAcrossRuns() {
         UUID paymentId = UUID.randomUUID();
         UUID refundId = UUID.randomUUID();
-        PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId, "payment-operation-1", "merchant-1",
-                "trade-1", "0.01", Instant.parse("2026-12-12T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
+        PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId, "payment-operation-1",
+                UUID.randomUUID(), "merchant-1", "trade-1", "0.01", PaymentCreditCurrency.CNY,
+                Instant.parse("2026-12-12T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
                 PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of(new PaymentReconciliationRefundVO(refundId,
                         "refund-1", "payment-refund-" + refundId, "0.01", PaymentRefundStatus.REVERSED, PaymentAccountStatus.POSTED,
                         Instant.parse("2026-12-12T08:10:00Z"))));
@@ -48,8 +50,9 @@ class AlipayReconciliationMatcherTest {
     @Test
     void classifiesAmountMismatchDuplicateAndMissingProviderRows() {
         UUID paymentId = UUID.randomUUID();
-        PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId, "payment-operation-1", "merchant-1",
-                "trade-1", "0.01", Instant.parse("2026-12-12T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
+        PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId, "payment-operation-1",
+                UUID.randomUUID(), "merchant-1", "trade-1", "0.01", PaymentCreditCurrency.CNY,
+                Instant.parse("2026-12-12T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
                 PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of());
         List<AlipayTradeBillRow> rows = List.of(
                 new AlipayTradeBillRow(3, "trade-1", "merchant-1", "交易", new BigDecimal("0.02"),
@@ -84,7 +87,7 @@ class AlipayReconciliationMatcherTest {
         UUID paymentId = UUID.randomUUID();
         UUID refundId = UUID.randomUUID();
         PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId,
-                "payment-operation-1", "merchant-1", "trade-1", "0.01",
+                "payment-operation-1", UUID.randomUUID(), "merchant-1", "trade-1", "0.01", PaymentCreditCurrency.CNY,
                 Instant.parse("2026-12-12T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
                 PaymentAccountStatus.UNKNOWN, UUID.randomUUID(), List.of(new PaymentReconciliationRefundVO(refundId,
                         "refund-1", "payment-refund-" + refundId, "0.01", PaymentRefundStatus.REVERSED,

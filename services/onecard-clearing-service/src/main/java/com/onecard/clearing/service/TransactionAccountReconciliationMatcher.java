@@ -19,7 +19,7 @@ import org.springframework.stereotype.Service;
 public class TransactionAccountReconciliationMatcher {
 
     public ReconciliationResult reconcile(List<TransactionReconciliationSnapshotVO> transactions,
-            List<AccountJournalSnapshotVO> journals, Set<String> paymentOperationIds) {
+            List<AccountJournalSnapshotVO> journals, List<PaymentAccountOperationEvidence> paymentOperations) {
         Map<String, AccountJournalSnapshotVO> journalsByOperation = new HashMap<>();
         Map<UUID, AccountJournalSnapshotVO> journalsById = new HashMap<>();
         for (AccountJournalSnapshotVO journal : journals) {
@@ -30,10 +30,12 @@ public class TransactionAccountReconciliationMatcher {
         List<Difference> differences = new ArrayList<>();
         Set<String> transactionOperationIds = new HashSet<>();
         Set<UUID> transactionJournalIds = new HashSet<>();
+        Map<String, TransactionReconciliationSnapshotVO> transactionsByOperation = new HashMap<>();
         Set<String> terminalSequences = new HashSet<>();
         Set<UUID> messageIds = new HashSet<>();
         for (TransactionReconciliationSnapshotVO transaction : transactions) {
             transactionOperationIds.add(transaction.operationId());
+            transactionsByOperation.put(transaction.operationId(), transaction);
             if (transaction.journalId() != null) transactionJournalIds.add(transaction.journalId());
             String terminalKey = terminalKey(transaction);
             if (terminalKey != null && !terminalSequences.add(terminalKey)) {
@@ -59,6 +61,12 @@ public class TransactionAccountReconciliationMatcher {
             if (transaction.journalId() != null && !transaction.journalId().equals(journal.journalId())) {
                 differences.add(difference(transaction, journal, "JOURNAL_ID_MISMATCH"));
             }
+            if (!transaction.accountId().equals(journal.accountId())) {
+                differences.add(difference(transaction, journal, "TRANSACTION_ACCOUNT_ID_MISMATCH"));
+            }
+            if (!operationTypeMatches(transaction, journal)) {
+                differences.add(difference(transaction, journal, "TRANSACTION_ACCOUNT_OPERATION_TYPE_MISMATCH"));
+            }
             if (transaction.amount().compareTo(journal.amount()) != 0) {
                 differences.add(difference(transaction, journal, "TRANSACTION_ACCOUNT_AMOUNT_MISMATCH"));
             }
@@ -67,11 +75,92 @@ public class TransactionAccountReconciliationMatcher {
             }
             if (!isBalanced(journal)) differences.add(difference(transaction, journal, "ACCOUNT_JOURNAL_UNBALANCED"));
         }
+        Set<String> paymentOperationIds = new HashSet<>();
+        for (PaymentAccountOperationEvidence payment : paymentOperations) {
+            paymentOperationIds.add(payment.operationId());
+            if (!payment.inRange()) continue;
+            TransactionReconciliationSnapshotVO transaction = transactionsByOperation.get(payment.operationId());
+            AccountJournalSnapshotVO journal = journalsByOperation.get(payment.operationId());
+            if (journal == null && payment.sourceJournalId() != null) {
+                journal = journalsById.get(payment.sourceJournalId());
+            }
+
+            if ("PAYMENT".equals(payment.recordType()) && transaction != null) {
+                if (!payment.accountId().equals(transaction.accountId())) {
+                    differences.add(difference(payment, journal, "PAYMENT_TRANSACTION_ACCOUNT_ID_MISMATCH"));
+                }
+                if (transaction.recordType() != TransactionReconciliationType.CREDIT) {
+                    differences.add(difference(payment, journal, "PAYMENT_TRANSACTION_TYPE_MISMATCH"));
+                }
+                UUID transactionJournalId = transaction.journalId() != null
+                        ? transaction.journalId() : journal == null ? null : journal.journalId();
+                if (payment.sourceJournalId() != null && transactionJournalId != null
+                        && !payment.sourceJournalId().equals(transactionJournalId)) {
+                    differences.add(difference(payment, journal, "PAYMENT_TRANSACTION_JOURNAL_ID_MISMATCH"));
+                }
+                if (payment.accountPosted() && payment.sourceJournalId() == null) {
+                    differences.add(difference(payment, journal, "PAYMENT_ACCOUNT_JOURNAL_ID_MISSING"));
+                }
+                if (payment.accountPosted() && journal == null) {
+                    differences.add(difference(payment, null, "PAYMENT_ACCOUNT_JOURNAL_MISSING"));
+                }
+                if (payment.sourceAmount().compareTo(transaction.amount()) != 0) {
+                    differences.add(difference(payment, journal, "PAYMENT_TRANSACTION_AMOUNT_MISMATCH"));
+                }
+                if (!payment.currency().equals(transaction.currency().name())) {
+                    differences.add(difference(payment, journal, "PAYMENT_TRANSACTION_CURRENCY_MISMATCH"));
+                }
+                if (!payment.accountPosted() && isTerminalState(transaction.state())) {
+                    differences.add(difference(payment, journal, "PAYMENT_TRANSACTION_STATUS_MISMATCH"));
+                }
+                continue;
+            }
+
+            if (transaction == null && "PAYMENT".equals(payment.recordType()) && payment.accountPosted()) {
+                differences.add(difference(payment, journal, "PAYMENT_TRANSACTION_MISSING"));
+            }
+            if (journal == null) {
+                if (payment.accountPosted()) {
+                    differences.add(difference(payment, null, payment.recordType().equals("PAYMENT")
+                            ? "PAYMENT_ACCOUNT_JOURNAL_MISSING" : "PAYMENT_REFUND_JOURNAL_MISSING"));
+                }
+                continue;
+            }
+            if ("PAYMENT_REFUND".equals(payment.recordType())
+                    && !java.util.Objects.equals(payment.originalOperationId(), journal.originalOperationId())) {
+                differences.add(difference(payment, journal, "PAYMENT_REFUND_ORIGINAL_OPERATION_MISMATCH"));
+            }
+            if (!payment.accountPosted()) {
+                differences.add(difference(payment, journal, payment.recordType().equals("PAYMENT")
+                        ? "PAYMENT_ACCOUNT_JOURNAL_STATUS_MISMATCH" : "PAYMENT_REFUND_JOURNAL_STATUS_MISMATCH"));
+            }
+            if (!payment.operationId().equals(journal.operationId())) {
+                differences.add(difference(payment, journal, "PAYMENT_ACCOUNT_OPERATION_ID_MISMATCH"));
+            }
+            if (!payment.accountId().equals(journal.accountId())) {
+                differences.add(difference(payment, journal, "PAYMENT_ACCOUNT_ID_MISMATCH"));
+            }
+            AccountOperationType expectedOperationType = "PAYMENT".equals(payment.recordType())
+                    ? AccountOperationType.CREDIT : AccountOperationType.CREDIT_REVERSAL;
+            if (journal.operationType() != expectedOperationType) {
+                differences.add(difference(payment, journal, "PAYMENT_ACCOUNT_OPERATION_TYPE_MISMATCH"));
+            }
+            if (payment.sourceJournalId() != null && !payment.sourceJournalId().equals(journal.journalId())) {
+                differences.add(difference(payment, journal, "PAYMENT_ACCOUNT_JOURNAL_ID_MISMATCH"));
+            }
+            if (payment.sourceAmount().compareTo(journal.amount()) != 0) {
+                differences.add(difference(payment, journal, "PAYMENT_ACCOUNT_AMOUNT_MISMATCH"));
+            }
+            if (!payment.currency().equals(journal.currency().name())) {
+                differences.add(difference(payment, journal, "PAYMENT_ACCOUNT_CURRENCY_MISMATCH"));
+            }
+            if (!isBalanced(journal)) differences.add(difference(payment, journal, "ACCOUNT_JOURNAL_UNBALANCED"));
+        }
         for (AccountJournalSnapshotVO journal : journals) {
             if (transactionOperationIds.contains(journal.operationId())
-                    || transactionJournalIds.contains(journal.journalId())) continue;
+                    || transactionJournalIds.contains(journal.journalId())
+                    || paymentOperationIds.contains(journal.operationId())) continue;
             if (!isBalanced(journal)) differences.add(difference(journal, "ACCOUNT_JOURNAL_UNBALANCED"));
-            if (paymentOperationIds.contains(journal.operationId())) continue;
             String code = orphanCode(journal);
             if (code != null) differences.add(difference(journal, code));
         }
@@ -95,6 +184,18 @@ public class TransactionAccountReconciliationMatcher {
             return "PAYMENT_REVERSAL_JOURNAL_WITHOUT_REFUND";
         }
         return null;
+    }
+
+    private static boolean operationTypeMatches(TransactionReconciliationSnapshotVO transaction,
+            AccountJournalSnapshotVO journal) {
+        return switch (transaction.recordType()) {
+            case DEBIT -> journal.operationType() == AccountOperationType.DEBIT;
+            case CREDIT -> journal.operationType() == AccountOperationType.CREDIT;
+            case OFFLINE_CONSUMPTION -> journal.operationType() == AccountOperationType.DEBIT
+                    || journal.operationType() == AccountOperationType.RESERVATION_SETTLEMENT
+                    || "COMPENSATED".equals(transaction.state())
+                            && journal.operationType() == AccountOperationType.RESERVATION_RELEASE;
+        };
     }
 
     private static boolean requiresJournal(TransactionReconciliationSnapshotVO transaction) {
@@ -140,14 +241,26 @@ public class TransactionAccountReconciliationMatcher {
                 null, null, null, null);
     }
 
+    private static Difference difference(PaymentAccountOperationEvidence payment,
+            AccountJournalSnapshotVO journal, String code) {
+        return new Difference(payment.operationId(), payment.recordType(), payment.accountId(),
+                payment.sourceJournalId(), journal == null ? null : journal.journalId(), payment.sourceAmount(),
+                journal == null ? null : journal.amount(), payment.currency(), code, null, null, null, null);
+    }
+
     public record ReconciliationResult(List<Difference> differences) {
         public ReconciliationResult {
             differences = List.copyOf(differences);
         }
     }
 
+    public record PaymentAccountOperationEvidence(String operationId, String originalOperationId,
+            String recordType, UUID accountId,
+            UUID sourceJournalId, BigDecimal sourceAmount, String currency, boolean inRange, boolean accountPosted) {
+    }
+
     public record Difference(String operationId, String recordType, UUID accountId,
-            UUID transactionJournalId, UUID accountJournalId, BigDecimal transactionAmount,
+            UUID sourceJournalId, UUID accountJournalId, BigDecimal sourceAmount,
             BigDecimal accountAmount, String currency, String differenceCode, String tenantId,
             String terminalId, Long localSequence, UUID messageId) {
     }

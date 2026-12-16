@@ -39,6 +39,7 @@ class PaymentReconciliationSnapshotIntegrationTest {
     private static final Instant FROM = Instant.parse("2026-12-12T00:00:00Z");
     private static final Instant TO = Instant.parse("2026-12-13T00:00:00Z");
     private static final Instant SNAPSHOT_AT = TO.minusSeconds(30 * 60);
+    private static final UUID ACCOUNT_ID = UUID.fromString("30000000-0000-4000-8000-000000000001");
     private static final UUID FIRST_PAYMENT = UUID.fromString("10000000-0000-4000-8000-000000000001");
     private static final UUID AFTER_WATERMARK_PAYMENT = UUID.fromString("10000000-0000-4000-8000-000000000002");
     private static final UUID REFUND_PAYMENT = UUID.fromString("10000000-0000-4000-8000-000000000003");
@@ -82,6 +83,9 @@ class PaymentReconciliationSnapshotIntegrationTest {
         assertThat(firstPage.items()).hasSize(1);
         assertThat(firstPage.items().getFirst().paymentId()).isEqualTo(FIRST_PAYMENT);
         assertThat(firstPage.items().getFirst().operationId()).isEqualTo("payment-operation-1");
+        assertThat(firstPage.items().getFirst().accountId()).isEqualTo(ACCOUNT_ID);
+        assertThat(firstPage.items().getFirst().currency())
+                .isEqualTo(com.onecard.payment.api.dto.PaymentCreditCurrency.CNY);
         assertThat(firstPage.items().getFirst().refunds()).isEmpty();
         assertThat(firstPage.nextPaymentId()).isEqualTo(FIRST_PAYMENT);
         assertThat(firstPage.hasMore()).isTrue();
@@ -137,6 +141,10 @@ class PaymentReconciliationSnapshotIntegrationTest {
                         .value("date-time"))
                 .andExpect(jsonPath("$.components.schemas.ReconciliationImportDTO.properties.to.format")
                         .value("date-time"))
+                .andExpect(jsonPath("$.components.schemas.PaymentReconciliationSnapshotVO.properties.accountId.format")
+                        .value("uuid"))
+                .andExpect(jsonPath("$.components.schemas.PaymentReconciliationSnapshotVO.properties.currency.enum[0]")
+                        .value("CNY"))
                 .andExpect(jsonPath("$.paths['/api/payment-adapter/internal/v1/reconciliation/imports']"
                         + ".post.security[0].serviceBearer").isArray());
     }
@@ -151,7 +159,7 @@ class PaymentReconciliationSnapshotIntegrationTest {
                         + "clearing_status, request_digest, expires_at, create_time, update_time) "
                         + "VALUES (?, ?, ?, ?, 'CNY', ?, ?, 'SUCCEEDED', 'SUCCEEDED', 'POSTED', 'NOT_REQUESTED', "
                         + "'UNMATCHED', ?, ?, ?, ?)",
-                paymentId.toString(), operationId, UUID.randomUUID().toString(), new BigDecimal("0.01"), CHANNEL,
+                paymentId.toString(), operationId, ACCOUNT_ID.toString(), new BigDecimal("0.01"), CHANNEL,
                 "merchant-" + operationId, "a".repeat(64), Timestamp.from(TO), Timestamp.from(FROM), Timestamp.from(FROM));
     }
 

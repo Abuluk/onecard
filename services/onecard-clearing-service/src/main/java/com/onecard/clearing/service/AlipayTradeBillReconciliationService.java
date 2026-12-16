@@ -13,9 +13,11 @@ import com.onecard.clearing.mapper.ReconciliationSourceSnapshotMapper;
 import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
 import com.onecard.payment.api.PaymentAdapterReconciliationClient;
+import com.onecard.payment.api.dto.PaymentAccountStatus;
 import com.onecard.payment.api.dto.PaymentReconciliationSnapshotPageVO;
 import com.onecard.payment.api.dto.PaymentReconciliationSnapshotQuery;
 import com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO;
+import com.onecard.payment.api.dto.PaymentRefundStatus;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -26,9 +28,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -110,10 +110,10 @@ public class AlipayTradeBillReconciliationService {
         }
         PaymentSnapshotRead paymentRead = paymentSnapshots(registration.channelId(), from, to);
         List<ReconciliationMatch> rowsWithMatches = matcher.match(importId, rows, paymentRead.items(), from, to);
-        Set<String> paymentOperationIds = rowsWithMatches.stream().map(ReconciliationMatch::accountOperationId)
-                .filter(operationId -> operationId != null).collect(Collectors.toUnmodifiableSet());
+        List<TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence> paymentOperations =
+                paymentAccountOperations(paymentRead.items(), from, to);
         List<TransactionAccountReconciliationMatcher.Difference> sourceDifferences =
-                transactionAccounts.reconcile(importId, from, to, paymentOperationIds);
+                transactionAccounts.reconcile(importId, from, to, paymentOperations);
         long billDifferenceCount = rowsWithMatches.stream()
                 .filter(row -> !"MATCHED".equals(row.matchStatus())).count();
         int differenceCount = Math.toIntExact(billDifferenceCount);
@@ -187,6 +187,33 @@ public class AlipayTradeBillReconciliationService {
         }
     }
 
+    private static List<TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence> paymentAccountOperations(
+            List<PaymentReconciliationSnapshotVO> payments, Instant from, Instant to) {
+        List<TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence> operations = new ArrayList<>();
+        for (PaymentReconciliationSnapshotVO payment : payments) {
+            boolean paymentInRange = inside(payment.paymentCompletedAt(), from, to);
+            operations.add(new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence(
+                    payment.operationId(), null, "PAYMENT", payment.accountId(), payment.accountJournalId(),
+                    new java.math.BigDecimal(payment.amount()), payment.currency().name(), paymentInRange,
+                    payment.platformStatus() == com.onecard.payment.api.dto.PaymentPlatformStatus.SUCCEEDED
+                            && payment.accountStatus() == PaymentAccountStatus.POSTED));
+            for (var refund : payment.refunds()) {
+                operations.add(new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence(
+                        refund.accountReversalOperationId(), payment.operationId(), "PAYMENT_REFUND",
+                        payment.accountId(), null,
+                        new java.math.BigDecimal(refund.amount()), payment.currency().name(),
+                        inside(refund.updatedAt(), from, to),
+                        refund.refundStatus() == PaymentRefundStatus.REVERSED
+                                && refund.accountStatus() == PaymentAccountStatus.POSTED));
+            }
+        }
+        return List.copyOf(operations);
+    }
+
+    private static boolean inside(Instant value, Instant from, Instant to) {
+        return value != null && !value.isBefore(from) && value.isBefore(to);
+    }
+
     private record PaymentSnapshotRead(List<PaymentReconciliationSnapshotVO> items, Instant snapshotAt,
             Instant completeThrough, boolean complete, String contentSha256) {
     }
@@ -230,8 +257,8 @@ public class AlipayTradeBillReconciliationService {
     private static ReconciliationSourceDifferenceVO toSourceDifference(
             TransactionAccountReconciliationMatcher.Difference difference) {
         return new ReconciliationSourceDifferenceVO(difference.operationId(), difference.recordType(),
-                difference.accountId(), difference.transactionJournalId(), difference.accountJournalId(),
-                difference.transactionAmount(), difference.accountAmount(), difference.currency(),
+                difference.accountId(), difference.sourceJournalId(), difference.accountJournalId(),
+                difference.sourceAmount(), difference.accountAmount(), difference.currency(),
                 difference.differenceCode(), difference.tenantId(), difference.terminalId(),
                 difference.localSequence(), difference.messageId());
     }

@@ -38,6 +38,12 @@
 
 **账户单边流水分类（2026-12-17）**  matcher 按服务契约所有权检测无交易的扣款/预留结清流水，以及无支付/退款来源的支付入账/冲正流水。支付 operationId 和交易已记录的 journalId 优先消歧，未匹配 journal 也会校验借贷平衡，预留创建/释放不按消费缺失处理。4 个 matcher 测试和 35 项 clearing clean test 通过，失败/错误/跳过为 0。Docker 清结算镜像重建后服务健康，dev 文档开关仍为关闭。未覆盖退款 journal 缺失的反向检查、超时转离线完整状态矩阵、迟到和跨日重读规则。
 
+**支付/退款与账户三方核对（2026-12-17）**  支付来源 DTO 增加账户 ID 和币种，matcher 按支付操作身份核对 payment credit、交易 credit 和账户 journal，并按退款冲正操作身份核对账户 reversal journal；缺 journal、缺交易、金额/币种/账户/journal 不符进入来源差异。V7 统一来源金额与 journal 列名，V3→V6→V7 H2 迁移测试验证旧证据保留。支付 adapter 运行时文档核验新 DTO 字段，清结算全量受影响模块测试通过。当前全仓验证和 Docker Gateway 重新聚合字段仍待执行。
+
+**支付退款与账户 journal 增量验证（2026-12-17）**  全仓 `clean verify` 20 个模块通过，831 项测试失败/错误为 0、跳过 48。Gateway 聚合 payment `PaymentReconciliationSnapshotVO` 新增 `accountId`（uuid）和 `currency`（CNY）；clearing `ReconciliationSourceDifferenceVO` 使用统一的 `sourceJournalId/sourceAmount`，处理响应包含来源差异列表和计数。Gateway 与 Knife4j HTTP 200，payment/clearing 容器健康。payment API 恢复为开启，clearing dev API 恢复为关闭。V7 OceanBase 迁移未验证，因为本地 OceanBase unhealthy。
+
+**支付/退款账户关联补测（2026-12-17）**  清结算再运行 `clean test`，39 项通过、0 失败/错误/跳过；8 项 matcher 覆盖未知充值状态、支付入账缺少账户 journal、退款冲正缺失/金额/原支付 operation 不符、范围外 payment 和旧 V6 差异升级。更新容器健康，payment API=true、clearing API=false，OceanBase 保持 unhealthy。
+
 ## 工作项 0 | 阶段准入和工作区基线
 
 - [x] 阅读阶段规划和项目说明中与清结算有关的规则。
@@ -83,6 +89,7 @@
 - [x] 账户/交易分页增加固定 `snapshotAt` 创建时间上界、`completeThrough` 和独立 `complete` 标记；后续游标页沿用水位，集成测试验证晚于水位写入的数据不会混入当前分页。
 - [x] 文档明确 `complete` 只描述创建时间水位覆盖区间终点，不能证明较早创建时间的事务已经提交；批次关账仍须确定迟到重读窗口或来源提交安全水位。
 - [x] 支付/退款快照替换为与账户、交易一致的分页水位契约，清结算按固定水位读取所有页面。支付状态未保留历史版本，关账迟到规则仍待定义。
+- [x] payment 快照返回 `accountId`/currency，服务运行时文档包含三方匹配需要的来源字段。
 - [x] 在 Docker/OceanBase 验证账户 V5 和交易 V14 迁移、应用账号授权与重启行为。
 - [x] 使用本机临时 OIDC mock 验证两个 read-only client scope/audience/caller，执行 clearing 到账户/交易的真实分页和游标续读。正式 Keycloak 仍待配置验证。
 - [x] 通过 Gateway 聚合 OpenAPI 核验 account/transaction 新增路径和 bearer scheme，Knife4j 分组配置包含 8 个服务。
@@ -155,7 +162,8 @@
 - [x] 差异重跑使用导入和差异唯一约束，已有差异不重复读取来源或插入。
 - [x] 将交易/账户来源摘要与差异纳入非空账单导入事务，重试返回已持久化差异；来源差异独立计数并触发人工复核。
 - [x] 识别交易缺失的账户扣款/预留结清，以及支付快照缺失的支付入账/退款冲正；通过支付操作 ID 和交易 journal ID 关联已有证据。
-- [ ] 覆盖退款/冲正适用路径、在线超时转离线、拒绝/释放/结清、跨日迟到和来源汇总一致性。
+- [x] 支付成功入账与退款冲正按 payment/refund operationId 核对账户 journal，覆盖缺少来源、缺少交易、缺少冲正 journal 及金额/币种/账户/journal ID 不符。
+- [ ] 覆盖在线超时转离线、拒绝/释放/结清、跨日迟到和来源汇总一致性。
 - [x] 来源不完整时不生成交易到账本差异。
 
 **验证方式**

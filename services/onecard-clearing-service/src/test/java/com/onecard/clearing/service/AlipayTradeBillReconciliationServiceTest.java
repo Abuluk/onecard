@@ -9,6 +9,7 @@ import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
 import com.onecard.payment.api.PaymentAdapterReconciliationClient;
 import com.onecard.payment.api.dto.PaymentAccountStatus;
+import com.onecard.payment.api.dto.PaymentCreditCurrency;
 import com.onecard.payment.api.dto.PaymentPlatformStatus;
 import com.onecard.payment.api.dto.PaymentReconciliationSnapshotPageVO;
 import com.onecard.payment.api.dto.PaymentReconciliationSnapshotQuery;
@@ -55,9 +56,12 @@ class AlipayTradeBillReconciliationServiceTest {
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
                 batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
         UUID paymentId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID accountJournalId = UUID.randomUUID();
         PaymentReconciliationSnapshotVO snapshot = new PaymentReconciliationSnapshotVO(paymentId, "payment-operation-1",
-                "merchant-1", "trade-1", "0.01", Instant.parse("2026-12-12T08:00:00Z"),
-                PaymentPlatformStatus.SUCCEEDED, PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of());
+                accountId, "merchant-1", "trade-1", "0.01", PaymentCreditCurrency.CNY,
+                Instant.parse("2026-12-12T08:00:00Z"),
+                PaymentPlatformStatus.SUCCEEDED, PaymentAccountStatus.POSTED, accountJournalId, List.of());
         Instant snapshotAt = Instant.parse("2026-12-16T00:00:00Z");
         when(payments.findSnapshots(new PaymentReconciliationSnapshotQuery("ALIPAY_PRECREATE_DEV", FROM, TO,
                 null, 500, null))).thenReturn(Result.success(new PaymentReconciliationSnapshotPageVO(
@@ -88,8 +92,10 @@ class AlipayTradeBillReconciliationServiceTest {
                 .containsExactly("payment-operation-1");
         verify(payments).findSnapshots(new PaymentReconciliationSnapshotQuery("ALIPAY_PRECREATE_DEV", FROM, TO,
                 null, 500, null));
-        org.mockito.Mockito.verify(transactionAccounts).reconcile(registered.importId(), FROM, TO,
-                java.util.Set.of("payment-operation-1"));
+        org.mockito.Mockito.verify(transactionAccounts).reconcile(registered.importId(), FROM, TO, List.of(
+                new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence("payment-operation-1",
+                        null, "PAYMENT", accountId, accountJournalId, new java.math.BigDecimal("0.01"),
+                        "CNY", true, true)));
     }
 
     @Test
@@ -101,12 +107,16 @@ class AlipayTradeBillReconciliationServiceTest {
                 batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
         UUID firstPaymentId = UUID.fromString("10000000-0000-4000-8000-000000000001");
         UUID secondPaymentId = UUID.fromString("10000000-0000-4000-8000-000000000002");
+        UUID firstAccountId = UUID.randomUUID();
+        UUID firstAccountJournalId = UUID.randomUUID();
         PaymentReconciliationSnapshotVO first = new PaymentReconciliationSnapshotVO(firstPaymentId,
-                "payment-operation-1", "merchant-1", "trade-1", "0.01",
+                "payment-operation-1", firstAccountId, "merchant-1", "trade-1", "0.01",
+                PaymentCreditCurrency.CNY,
                 Instant.parse("2026-12-12T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
-                PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of());
+                PaymentAccountStatus.POSTED, firstAccountJournalId, List.of());
         PaymentReconciliationSnapshotVO second = new PaymentReconciliationSnapshotVO(secondPaymentId,
-                "payment-operation-2", "merchant-2", "trade-2", "0.02",
+                "payment-operation-2", UUID.randomUUID(), "merchant-2", "trade-2", "0.02",
+                PaymentCreditCurrency.CNY,
                 Instant.parse("2026-12-11T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
                 PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of());
         Instant snapshotAt = Instant.parse("2026-12-16T00:00:00Z");
@@ -118,8 +128,13 @@ class AlipayTradeBillReconciliationServiceTest {
                 List.of(first), firstPaymentId, true, snapshotAt, TO, true)));
         when(payments.findSnapshots(secondQuery)).thenReturn(Result.success(new PaymentReconciliationSnapshotPageVO(
                 List.of(second), null, false, snapshotAt, TO, true)));
-        when(transactionAccounts.reconcile(registered.importId(), FROM, TO,
-                java.util.Set.of("payment-operation-1"))).thenReturn(List.of(
+        when(transactionAccounts.reconcile(registered.importId(), FROM, TO, List.of(
+                new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence("payment-operation-1",
+                        null, "PAYMENT", firstAccountId, firstAccountJournalId, new java.math.BigDecimal("0.01"),
+                        "CNY", true, true),
+                new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence("payment-operation-2",
+                        null, "PAYMENT", second.accountId(), second.accountJournalId(), new java.math.BigDecimal("0.02"),
+                        "CNY", false, true)))).thenReturn(List.of(
                 new TransactionAccountReconciliationMatcher.Difference("offline-1",
                         com.onecard.transaction.api.dto.TransactionReconciliationType.OFFLINE_CONSUMPTION.name(),
                         UUID.randomUUID(), null, null, new java.math.BigDecimal("1.00"), null, "CNY",

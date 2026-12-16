@@ -19,8 +19,8 @@ public class ReconciliationSourceDifferenceMapper {
 
     public void insertAll(UUID importId, List<Difference> differences, Instant createdAt) {
         jdbc.batchUpdate("INSERT INTO reconciliation_source_difference (difference_id, import_id, difference_code, "
-                        + "operation_id, record_type, account_id, transaction_journal_id, account_journal_id, "
-                        + "transaction_amount, account_amount, currency, tenant_id, terminal_id, local_sequence, "
+                        + "operation_id, record_type, account_id, source_journal_id, account_journal_id, "
+                        + "source_amount, account_amount, currency, tenant_id, terminal_id, local_sequence, "
                         + "message_id, create_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 differences, 250, (PreparedStatement statement, Difference difference) -> {
                     statement.setString(1, UUID.randomUUID().toString());
@@ -29,9 +29,9 @@ public class ReconciliationSourceDifferenceMapper {
                     statement.setString(4, difference.operationId());
                     statement.setString(5, difference.recordType());
                     statement.setString(6, difference.accountId().toString());
-                    setUuid(statement, 7, difference.transactionJournalId());
+                    setUuid(statement, 7, difference.sourceJournalId());
                     setUuid(statement, 8, difference.accountJournalId());
-                    statement.setBigDecimal(9, difference.transactionAmount());
+                    statement.setBigDecimal(9, difference.sourceAmount());
                     statement.setBigDecimal(10, difference.accountAmount());
                     statement.setString(11, difference.currency());
                     statement.setString(12, difference.tenantId());
@@ -44,14 +44,14 @@ public class ReconciliationSourceDifferenceMapper {
     }
 
     public List<Difference> findByImport(UUID importId) {
-        return jdbc.query("SELECT operation_id, record_type, account_id, transaction_journal_id, account_journal_id, "
-                        + "transaction_amount, account_amount, currency, difference_code, tenant_id, terminal_id, "
+        return jdbc.query("SELECT operation_id, record_type, account_id, source_journal_id, account_journal_id, "
+                        + "source_amount, account_amount, currency, difference_code, tenant_id, terminal_id, "
                         + "local_sequence, message_id FROM reconciliation_source_difference "
                         + "WHERE import_id = ? ORDER BY operation_id, record_type, difference_code",
                 (rs, row) -> new Difference(rs.getString("operation_id"),
                         rs.getString("record_type"),
-                        UUID.fromString(rs.getString("account_id")), uuid(rs.getString("transaction_journal_id")),
-                        uuid(rs.getString("account_journal_id")), rs.getBigDecimal("transaction_amount"),
+                        UUID.fromString(rs.getString("account_id")), uuid(rs.getString("source_journal_id")),
+                        uuid(rs.getString("account_journal_id")), rs.getBigDecimal("source_amount"),
                         rs.getBigDecimal("account_amount"), rs.getString("currency"),
                         rs.getString("difference_code"), rs.getString("tenant_id"), rs.getString("terminal_id"),
                         number(rs.getObject("local_sequence")), uuid(rs.getString("message_id"))), importId.toString());

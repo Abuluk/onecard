@@ -42,6 +42,18 @@ class ReconciliationImportRangeMigrationTest {
                 UUID.randomUUID().toString(), importId, Timestamp.from(createdAt));
 
         Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
+                .schemas("PUBLIC").defaultSchema("PUBLIC").target(MigrationVersion.fromVersion("6")).load().migrate();
+
+        UUID legacyJournalId = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_source_difference (difference_id, import_id, difference_code, "
+                        + "operation_id, record_type, account_id, transaction_journal_id, account_journal_id, "
+                        + "transaction_amount, account_amount, currency, create_time) "
+                        + "VALUES (?, ?, 'ACCOUNT_JOURNAL_WITHOUT_TRANSACTION', 'legacy-operation', 'DEBIT', ?, ?, ?, "
+                        + "1.00, 1.00, 'CNY', ?)",
+                UUID.randomUUID().toString(), importId, UUID.randomUUID().toString(), legacyJournalId.toString(),
+                legacyJournalId.toString(), Timestamp.from(createdAt));
+
+        Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
                 .schemas("PUBLIC").defaultSchema("PUBLIC").load().migrate();
 
         assertThat(jdbc.queryForObject("SELECT status FROM reconciliation_import WHERE import_id = ?",
@@ -58,11 +70,16 @@ class ReconciliationImportRangeMigrationTest {
                 String.class, importId)).isNull();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot WHERE import_id = ?",
                 Integer.class, importId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT source_journal_id FROM reconciliation_source_difference "
+                        + "WHERE import_id = ? AND operation_id = 'legacy-operation'", String.class, importId))
+                .isEqualTo(legacyJournalId.toString());
+        assertThat(jdbc.queryForObject("SELECT source_amount FROM reconciliation_source_difference "
+                        + "WHERE import_id = ? AND operation_id = 'legacy-operation'", BigDecimal.class, importId))
+                .isEqualByComparingTo("1.00");
 
         UUID reconciliationId = UUID.fromString(importId);
         UUID accountId = UUID.randomUUID();
         UUID journalId = UUID.randomUUID();
-        UUID messageId = UUID.randomUUID();
         ReconciliationSourceSnapshotMapper snapshots = new ReconciliationSourceSnapshotMapper(jdbc);
         snapshots.insert(reconciliationId, "TRANSACTION", createdAt, createdAt, true, 1, "b".repeat(64), createdAt);
         assertThat(snapshots.countByImportAndSource(reconciliationId, "TRANSACTION")).isEqualTo(1);
@@ -72,8 +89,9 @@ class ReconciliationImportRangeMigrationTest {
                 "ACCOUNT_JOURNAL", accountId, null, journalId, null, new BigDecimal("1.00"), "CNY",
                 "ACCOUNT_JOURNAL_WITHOUT_TRANSACTION", null, null, null, null)), createdAt);
 
-        assertThat(differences.findByImport(reconciliationId)).containsExactly(new Difference("operation-1",
-                "ACCOUNT_JOURNAL", accountId, null, journalId, null, new BigDecimal("1.00"), "CNY",
-                "ACCOUNT_JOURNAL_WITHOUT_TRANSACTION", null, null, null, null));
+        assertThat(differences.findByImport(reconciliationId)).filteredOn(row -> "ACCOUNT_JOURNAL".equals(row.recordType()))
+                .containsExactly(new Difference("operation-1", "ACCOUNT_JOURNAL", accountId, null, journalId, null,
+                        new BigDecimal("1.00"), "CNY", "ACCOUNT_JOURNAL_WITHOUT_TRANSACTION",
+                        null, null, null, null));
     }
 }

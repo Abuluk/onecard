@@ -11,7 +11,6 @@ import com.onecard.transaction.api.dto.TransactionReconciliationType;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -28,11 +27,11 @@ class TransactionAccountReconciliationMatcherTest {
                 "3.25", null, null, null);
         var journal = journal("operation-1", JOURNAL_ID, "3.25", "3.25");
 
-        assertThat(matcher.reconcile(List.of(transaction), List.of(journal), Set.of()).differences()).isEmpty();
+        assertThat(matcher.reconcile(List.of(transaction), List.of(journal), List.of()).differences()).isEmpty();
 
         var mismatch = transaction("operation-1", TransactionReconciliationType.DEBIT, "COMPLETED", JOURNAL_ID,
                 "4.25", null, null, null);
-        assertThat(matcher.reconcile(List.of(mismatch), List.of(journal), Set.of()).differences())
+        assertThat(matcher.reconcile(List.of(mismatch), List.of(journal), List.of()).differences())
                 .extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
                 .containsExactly("TRANSACTION_ACCOUNT_AMOUNT_MISMATCH");
     }
@@ -47,14 +46,14 @@ class TransactionAccountReconciliationMatcherTest {
         var pending = transaction("pending-1", TransactionReconciliationType.DEBIT, "DEBIT_UNKNOWN", null,
                 "2.00", null, null, null);
 
-        assertThat(matcher.reconcile(List.of(first, duplicate, pending), List.of(), Set.of()).differences())
+        assertThat(matcher.reconcile(List.of(first, duplicate, pending), List.of(), List.of()).differences())
                 .extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
                 .containsExactlyInAnyOrder("OFFLINE_ACCOUNT_JOURNAL_MISSING", "DUPLICATE_TERMINAL_SEQUENCE",
                         "DUPLICATE_DEVICE_MESSAGE", "OFFLINE_ACCOUNT_JOURNAL_MISSING", "TRANSACTION_STATE_NOT_FINAL");
     }
 
     @Test
-    void classifiesUnmatchedOwnedJournalOperationsAndSkipsKnownPaymentAndReservationEntries() {
+    void classifiesUnmatchedOwnedJournalOperationsAndLinksKnownPaymentAndReservationEntries() {
         var debit = journal("orphan-debit", UUID.randomUUID(), AccountOperationType.DEBIT, "DEVICE_CONSUMPTION");
         var settlement = journal("orphan-settlement", UUID.randomUUID(),
                 AccountOperationType.RESERVATION_SETTLEMENT, "DEVICE_CONSUMPTION");
@@ -72,12 +71,88 @@ class TransactionAccountReconciliationMatcherTest {
 
         assertThat(matcher.reconcile(List.of(), List.of(debit, settlement, unbalancedDebit, paymentCredit, paymentReversal,
                 unmatchedPaymentCredit, unmatchedPaymentReversal, reservation, release),
-                Set.of(paymentCredit.operationId(), paymentReversal.operationId())).differences())
+                List.of(new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence(
+                                paymentCredit.operationId(), null, "PAYMENT", ACCOUNT_ID, paymentCredit.journalId(),
+                                new BigDecimal("2.00"), "CNY", true, true),
+                        new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence(
+                                paymentReversal.operationId(), null, "PAYMENT_REFUND", ACCOUNT_ID, null,
+                                new BigDecimal("2.00"), "CNY", true, true))).differences())
                 .extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
                 .containsExactlyInAnyOrder("ACCOUNT_JOURNAL_WITHOUT_TRANSACTION",
                         "ACCOUNT_JOURNAL_WITHOUT_TRANSACTION", "ACCOUNT_JOURNAL_WITHOUT_TRANSACTION",
                         "ACCOUNT_JOURNAL_UNBALANCED", "PAYMENT_ACCOUNT_JOURNAL_WITHOUT_PAYMENT",
-                        "PAYMENT_REVERSAL_JOURNAL_WITHOUT_REFUND");
+                        "PAYMENT_REVERSAL_JOURNAL_WITHOUT_REFUND", "PAYMENT_TRANSACTION_MISSING");
+    }
+
+    @Test
+    void reportsMissingPostedRefundJournalAndAmountMismatch() {
+        UUID missingAccountId = UUID.randomUUID();
+        var missingRefund = new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence(
+                "missing-refund-operation", "parent-operation", "PAYMENT_REFUND", missingAccountId, null,
+                new BigDecimal("1.00"), "CNY", true, true);
+        assertThat(matcher.reconcile(List.of(), List.of(), List.of(missingRefund)).differences())
+                .extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
+                .containsExactly("PAYMENT_REFUND_JOURNAL_MISSING");
+
+        var paymentRefund = new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence(
+                "refund-operation", "original-payment-operation", "PAYMENT_REFUND", ACCOUNT_ID, null,
+                new BigDecimal("3.00"), "CNY", true, true);
+        var matchedReversal = journal("refund-operation", UUID.randomUUID(), "3.00", "3.00",
+                AccountOperationType.CREDIT_REVERSAL, "PAYMENT_REFUND", "original-payment-operation");
+        assertThat(matcher.reconcile(List.of(), List.of(matchedReversal), List.of(paymentRefund)).differences()).isEmpty();
+
+        var accountReversal = journal("refund-operation", UUID.randomUUID(), "2.00", "2.00",
+                AccountOperationType.CREDIT_REVERSAL, "PAYMENT_REFUND", "original-payment-operation");
+        assertThat(matcher.reconcile(List.of(), List.of(accountReversal), List.of(paymentRefund)).differences())
+                .extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
+                .containsExactly("PAYMENT_ACCOUNT_AMOUNT_MISMATCH");
+
+        var wrongOriginalOperation = journal("refund-operation", UUID.randomUUID(), "3.00", "3.00",
+                AccountOperationType.CREDIT_REVERSAL, "PAYMENT_REFUND", "other-payment-operation");
+        assertThat(matcher.reconcile(List.of(), List.of(wrongOriginalOperation), List.of(paymentRefund)).differences())
+                .extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
+                .containsExactly("PAYMENT_REFUND_ORIGINAL_OPERATION_MISMATCH");
+    }
+
+    @Test
+    void comparesPaymentSnapshotWithTransactionCreditBeforeCheckingItsAccountJournal() {
+        UUID transactionJournalId = UUID.randomUUID();
+        var transaction = transaction("payment-credit", TransactionReconciliationType.CREDIT, "COMPLETED",
+                transactionJournalId, "2.00", null, null, null);
+        var accountJournal = journal("payment-credit", transactionJournalId, "2.00", "2.00",
+                AccountOperationType.CREDIT, "PAYMENT_CHANNEL");
+        var payment = new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence(
+                "payment-credit", null, "PAYMENT", ACCOUNT_ID, UUID.randomUUID(), new BigDecimal("3.00"), "CNY",
+                true, true);
+
+        assertThat(matcher.reconcile(List.of(transaction), List.of(accountJournal), List.of(payment)).differences())
+                .extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
+                .containsExactlyInAnyOrder("PAYMENT_TRANSACTION_JOURNAL_ID_MISMATCH",
+                        "PAYMENT_TRANSACTION_AMOUNT_MISMATCH");
+    }
+
+    @Test
+    void reportsPostedPaymentWithoutAccountJournalEvenWhenTransactionIsNotFinal() {
+        var transaction = transaction("payment-credit", TransactionReconciliationType.CREDIT, "CREDIT_UNKNOWN",
+                null, "2.00", null, null, null);
+        var payment = new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence(
+                "payment-credit", null, "PAYMENT", ACCOUNT_ID, UUID.randomUUID(), new BigDecimal("2.00"),
+                "CNY", true, true);
+
+        assertThat(matcher.reconcile(List.of(transaction), List.of(), List.of(payment)).differences())
+                .extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
+                .containsExactlyInAnyOrder("TRANSACTION_STATE_NOT_FINAL", "PAYMENT_ACCOUNT_JOURNAL_MISSING");
+    }
+
+    @Test
+    void doesNotClassifyPaymentOperationsOutsideTheSealedRangeAsMissing() {
+        var payment = new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence(
+                "payment-outside-range", null, "PAYMENT", ACCOUNT_ID, UUID.randomUUID(),
+                new BigDecimal("2.00"), "CNY", false, true);
+        var accountJournal = journal("payment-outside-range", UUID.randomUUID(),
+                AccountOperationType.CREDIT, "PAYMENT_CHANNEL");
+
+        assertThat(matcher.reconcile(List.of(), List.of(accountJournal), List.of(payment)).differences()).isEmpty();
     }
 
     @Test
@@ -88,7 +163,7 @@ class TransactionAccountReconciliationMatcherTest {
         var settlement = journal("review-settlement", settlementJournalId, AccountOperationType.RESERVATION_SETTLEMENT,
                 "DEVICE_CONSUMPTION");
 
-        assertThat(matcher.reconcile(List.of(offline), List.of(settlement), Set.of()).differences()).isEmpty();
+        assertThat(matcher.reconcile(List.of(offline), List.of(settlement), List.of()).differences()).isEmpty();
     }
 
     private static TransactionReconciliationSnapshotVO transaction(String operationId,
@@ -112,8 +187,14 @@ class TransactionAccountReconciliationMatcherTest {
 
     private static AccountJournalSnapshotVO journal(String operationId, UUID journalId, String amount,
             String lineAmount, AccountOperationType operationType, String sourceType) {
+        return journal(operationId, journalId, amount, lineAmount, operationType, sourceType, null);
+    }
+
+    private static AccountJournalSnapshotVO journal(String operationId, UUID journalId, String amount,
+            String lineAmount, AccountOperationType operationType, String sourceType, String originalOperationId) {
         return new AccountJournalSnapshotVO(operationId, ACCOUNT_ID, operationType,
-                OperationStatus.POSTED, null, sourceType, operationId, journalId, new BigDecimal(amount), CurrencyCode.CNY,
+                OperationStatus.POSTED, originalOperationId, sourceType, operationId, journalId,
+                new BigDecimal(amount), CurrencyCode.CNY,
                 Instant.parse("2026-12-12T08:01:00Z"), List.of(
                         new AccountJournalLineVO((short) 1, "CUSTOMER_AVAILABLE", "test", CurrencyCode.CNY,
                                 new BigDecimal(lineAmount), BigDecimal.ZERO),
