@@ -12,6 +12,13 @@ public record ReconciliationProcessVO(
         int sourceRowCount,
         int matchedCount,
         int differenceCount,
+        int sourceDifferenceCount,
         boolean emptyTemplate,
-        List<ReconciliationDifferenceVO> differences) {
+        List<ReconciliationDifferenceVO> differences,
+        List<ReconciliationSourceDifferenceVO> sourceDifferences) {
+
+    public ReconciliationProcessVO {
+        differences = List.copyOf(differences);
+        sourceDifferences = List.copyOf(sourceDifferences);
+    }
 }

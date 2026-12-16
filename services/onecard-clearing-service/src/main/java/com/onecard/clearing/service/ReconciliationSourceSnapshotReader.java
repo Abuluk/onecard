@@ -31,7 +31,7 @@ public class ReconciliationSourceSnapshotReader {
             AccountJournalSnapshotPageVO page = sources.accountJournals(new AccountJournalSnapshotQuery(
                     from, to, afterCreatedAt, afterJournalId, 500, snapshotAt));
             validatePage(page.snapshotAt(), page.completeThrough(), page.complete(), snapshotAt, completeThrough,
-                    "ACCOUNT_RECONCILIATION_INCONSISTENT", "ACCOUNT_RECONCILIATION_INCOMPLETE");
+                    to, "ACCOUNT_RECONCILIATION_INCONSISTENT", "ACCOUNT_RECONCILIATION_INCOMPLETE");
             snapshotAt = page.snapshotAt();
             completeThrough = page.completeThrough();
             items.addAll(page.items());
@@ -45,7 +45,7 @@ public class ReconciliationSourceSnapshotReader {
             if (page.items().isEmpty() || page.nextCreatedAt() == null || page.nextJournalId() == null
                     || (afterCreatedAt != null && (page.nextCreatedAt().isBefore(afterCreatedAt)
                             || page.nextCreatedAt().equals(afterCreatedAt)
-                                    && page.nextJournalId().compareTo(afterJournalId) <= 0))) {
+                                    && page.nextJournalId().toString().compareTo(afterJournalId.toString()) <= 0))) {
                 throw new BizException("ACCOUNT_RECONCILIATION_CURSOR_INVALID",
                         "Account snapshot returned an invalid cursor");
             }
@@ -66,7 +66,7 @@ public class ReconciliationSourceSnapshotReader {
                     new TransactionReconciliationQuery(from, to, afterCreatedAt, afterOperationId,
                             afterRecordType, 500, snapshotAt));
             validatePage(page.snapshotAt(), page.completeThrough(), page.complete(), snapshotAt, completeThrough,
-                    "TRANSACTION_RECONCILIATION_INCONSISTENT", "TRANSACTION_RECONCILIATION_INCOMPLETE");
+                    to, "TRANSACTION_RECONCILIATION_INCONSISTENT", "TRANSACTION_RECONCILIATION_INCOMPLETE");
             snapshotAt = page.snapshotAt();
             completeThrough = page.completeThrough();
             items.addAll(page.items());
@@ -98,17 +98,19 @@ public class ReconciliationSourceSnapshotReader {
         if (created != 0) return created;
         int operation = operationId.compareTo(otherOperationId);
         if (operation != 0) return operation;
-        return recordType.compareTo(otherRecordType);
+        return recordType.name().compareTo(otherRecordType.name());
     }
 
     private static void validatePage(Instant snapshotAt, Instant completeThrough, boolean complete,
-            Instant expectedSnapshotAt, Instant expectedCompleteThrough, String inconsistentCode,
+            Instant expectedSnapshotAt, Instant expectedCompleteThrough, Instant requestedTo, String inconsistentCode,
             String incompleteCode) {
         if (snapshotAt == null || completeThrough == null || (expectedSnapshotAt != null
                 && (!snapshotAt.equals(expectedSnapshotAt) || !completeThrough.equals(expectedCompleteThrough)))) {
             throw new BizException(inconsistentCode, "Reconciliation source watermark changed during pagination");
         }
-        if (!complete) throw new BizException(incompleteCode, "Reconciliation source snapshot is incomplete");
+        if (!complete || completeThrough.isBefore(requestedTo)) {
+            throw new BizException(incompleteCode, "Reconciliation source snapshot is incomplete");
+        }
     }
 
     public record SourceRead<T>(List<T> items, Instant snapshotAt, Instant completeThrough, boolean complete) {

@@ -3,6 +3,7 @@ package com.onecard.clearing.service;
 import com.onecard.clearing.api.dto.ReconciliationDifferenceVO;
 import com.onecard.clearing.api.dto.ReconciliationImportDTO;
 import com.onecard.clearing.api.dto.ReconciliationProcessVO;
+import com.onecard.clearing.api.dto.ReconciliationSourceDifferenceVO;
 import com.onecard.clearing.entity.AlipayTradeBillRow;
 import com.onecard.clearing.entity.ReconciliationImport;
 import com.onecard.clearing.entity.ReconciliationMatch;
@@ -42,6 +43,7 @@ public class AlipayTradeBillReconciliationService {
     private final AlipayReconciliationMatcher matcher;
     private final PaymentAdapterReconciliationClient payments;
     private final ReconciliationSourceSnapshotMapper sourceSnapshots;
+    private final TransactionAccountReconciliationService transactionAccounts;
     private final JsonMapper json;
     private final Clock clock;
 
@@ -49,20 +51,21 @@ public class AlipayTradeBillReconciliationService {
     public AlipayTradeBillReconciliationService(ReconciliationImportMapper imports, ReconciliationMatchMapper matches,
             AlipayTradeBillParser parser, AlipayReconciliationMatcher matcher,
             PaymentAdapterReconciliationClient payments, ReconciliationSourceSnapshotMapper sourceSnapshots,
-            JsonMapper json) {
-        this(imports, matches, parser, matcher, payments, sourceSnapshots, json, Clock.systemUTC());
+            TransactionAccountReconciliationService transactionAccounts, JsonMapper json) {
+        this(imports, matches, parser, matcher, payments, sourceSnapshots, transactionAccounts, json, Clock.systemUTC());
     }
 
     AlipayTradeBillReconciliationService(ReconciliationImportMapper imports, ReconciliationMatchMapper matches,
             AlipayTradeBillParser parser, AlipayReconciliationMatcher matcher,
             PaymentAdapterReconciliationClient payments, ReconciliationSourceSnapshotMapper sourceSnapshots,
-            JsonMapper json, Clock clock) {
+            TransactionAccountReconciliationService transactionAccounts, JsonMapper json, Clock clock) {
         this.imports = imports;
         this.matches = matches;
         this.parser = parser;
         this.matcher = matcher;
         this.payments = payments;
         this.sourceSnapshots = sourceSnapshots;
+        this.transactionAccounts = transactionAccounts;
         this.json = json;
         this.clock = clock;
     }
@@ -81,7 +84,8 @@ public class AlipayTradeBillReconciliationService {
         byte[] fileBytes = readFile(upload);
         verifyDigest(registration, fileBytes);
         if (!"REGISTERED".equals(registration.status())) {
-            return toResponse(registration, matches.findByImport(importId), registration.status().equals("EMPTY_TEMPLATE"));
+            return toResponse(registration, matches.findByImport(importId), registration.status().equals("EMPTY_TEMPLATE"),
+                    transactionAccounts.differences(importId));
         }
         Instant from = registration.from();
         Instant to = registration.to();
@@ -97,22 +101,27 @@ public class AlipayTradeBillReconciliationService {
         List<AlipayTradeBillRow> rows = parser.parse(fileBytes);
         if (rows.isEmpty()) {
             imports.updateProcessingResult(importId, "EMPTY_TEMPLATE", 0, 0, now());
-            return toResponse(imports.findByIdForUpdate(importId), List.of(), true);
+            return toResponse(imports.findByIdForUpdate(importId), List.of(), true, List.of());
         }
         if (registration.rowCount() != rows.size()) {
             throw new BizException("RECONCILIATION_ROW_COUNT_MISMATCH", "Parsed Alipay bill rows do not match the registered row count");
         }
         PaymentSnapshotRead paymentRead = paymentSnapshots(registration.channelId(), from, to);
         List<ReconciliationMatch> rowsWithMatches = matcher.match(importId, rows, paymentRead.items(), from, to);
-        long differenceCount = rowsWithMatches.stream().filter(row -> !"MATCHED".equals(row.matchStatus())).count();
+        List<TransactionAccountReconciliationMatcher.Difference> sourceDifferences =
+                transactionAccounts.reconcile(importId, from, to);
+        long billDifferenceCount = rowsWithMatches.stream()
+                .filter(row -> !"MATCHED".equals(row.matchStatus())).count();
+        int differenceCount = Math.toIntExact(billDifferenceCount);
+        boolean requiresReview = differenceCount > 0 || !sourceDifferences.isEmpty();
         sourceSnapshots.insert(importId, "PAYMENT_ADAPTER", paymentRead.snapshotAt(),
                 paymentRead.completeThrough(), paymentRead.complete(), paymentRead.items().size(),
                 paymentRead.contentSha256(), now());
         matches.insertAll(importId, rowsWithMatches, now());
-        String status = differenceCount == 0 ? "MATCHED" : "MANUAL_REVIEW";
-        imports.updateProcessingResult(importId, status, rowsWithMatches.size() - (int) differenceCount,
-                (int) differenceCount, now());
-        return toResponse(imports.findByIdForUpdate(importId), rowsWithMatches, false);
+        String status = requiresReview ? "MANUAL_REVIEW" : "MATCHED";
+        imports.updateProcessingResult(importId, status, rowsWithMatches.size() - (int) billDifferenceCount,
+                differenceCount, now());
+        return toResponse(imports.findByIdForUpdate(importId), rowsWithMatches, false, sourceDifferences);
     }
 
     private PaymentSnapshotRead paymentSnapshots(String channelId, Instant from, Instant to) {
@@ -201,14 +210,26 @@ public class AlipayTradeBillReconciliationService {
     }
 
     private static ReconciliationProcessVO toResponse(ReconciliationImport registration,
-            List<ReconciliationMatch> rows, boolean emptyTemplate) {
+            List<ReconciliationMatch> rows, boolean emptyTemplate,
+            List<TransactionAccountReconciliationMatcher.Difference> sourceDifferences) {
         List<ReconciliationDifferenceVO> differences = rows.stream()
                 .filter(row -> !"MATCHED".equals(row.matchStatus()))
                 .map(row -> new ReconciliationDifferenceVO(row.sourceRowNumber(), row.businessType(),
                         row.merchantOrderNo(), row.providerTradeNo(), row.differenceCode())).toList();
         return new ReconciliationProcessVO(registration.importId(), registration.channelId(), registration.batchId(),
                 registration.ruleVersion(), registration.status(), registration.rowCount(),
-                registration.matchedCount(), registration.differenceCount(), emptyTemplate, differences);
+                registration.matchedCount(), registration.differenceCount(), sourceDifferences.size(),
+                emptyTemplate, differences,
+                sourceDifferences.stream().map(AlipayTradeBillReconciliationService::toSourceDifference).toList());
+    }
+
+    private static ReconciliationSourceDifferenceVO toSourceDifference(
+            TransactionAccountReconciliationMatcher.Difference difference) {
+        return new ReconciliationSourceDifferenceVO(difference.operationId(), difference.recordType().name(),
+                difference.accountId(), difference.transactionJournalId(), difference.accountJournalId(),
+                difference.transactionAmount(), difference.accountAmount(), difference.currency(),
+                difference.differenceCode(), difference.tenantId(), difference.terminalId(),
+                difference.localSequence(), difference.messageId());
     }
 
     private Instant now() {

@@ -44,13 +44,30 @@ public class ReconciliationSourceDifferenceMapper {
                 });
     }
 
-    public int countByImport(UUID importId) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_difference WHERE import_id = ?",
-                Integer.class, importId.toString());
+    public List<Difference> findByImport(UUID importId) {
+        return jdbc.query("SELECT operation_id, record_type, account_id, transaction_journal_id, account_journal_id, "
+                        + "transaction_amount, account_amount, currency, difference_code, tenant_id, terminal_id, "
+                        + "local_sequence, message_id FROM reconciliation_source_difference "
+                        + "WHERE import_id = ? ORDER BY operation_id, record_type, difference_code",
+                (rs, row) -> new Difference(rs.getString("operation_id"),
+                        TransactionReconciliationType.valueOf(rs.getString("record_type")),
+                        UUID.fromString(rs.getString("account_id")), uuid(rs.getString("transaction_journal_id")),
+                        uuid(rs.getString("account_journal_id")), rs.getBigDecimal("transaction_amount"),
+                        rs.getBigDecimal("account_amount"), rs.getString("currency"),
+                        rs.getString("difference_code"), rs.getString("tenant_id"), rs.getString("terminal_id"),
+                        number(rs.getObject("local_sequence")), uuid(rs.getString("message_id"))), importId.toString());
     }
 
     private static void setUuid(PreparedStatement statement, int index, UUID value) throws java.sql.SQLException {
         if (value == null) statement.setNull(index, java.sql.Types.CHAR);
         else statement.setString(index, value.toString());
+    }
+
+    private static UUID uuid(String value) {
+        return value == null ? null : UUID.fromString(value);
+    }
+
+    private static Long number(Object value) {
+        return value == null ? null : ((Number) value).longValue();
     }
 }

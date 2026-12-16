@@ -15,6 +15,7 @@
 4. 清结算 V6 将差异保存到自有 `reconciliation_source_difference` 表，并用 `(importId, differenceCode, operationId, recordType)` 唯一约束防止相同导入重复插入。差异只保存证据引用和比较值，不触发账户更正或资金提交。
 5. 对已存在差异的导入，清结算返回空增量并不再次读取来源。没有差异的运行仍需后续批次运行模型保存完成标记，当前切片不把空差异作为可恢复批次状态。
 6. 被拒绝、未完成或未知状态的交易在没有账户 journal 时保留状态差异，避免仅凭当前余额推断历史资金正确。账户 journal 的借贷行必须分别等于 journal 金额。
+7. 非空支付宝账单导入会在同一处理事务中读取固定账单范围内的交易与账户快照，并保存来源摘要和证据差异。处理响应分别返回账单行 `differenceCount` 与交易/账本 `sourceDifferenceCount`，任一来源差异都会使导入进入 `MANUAL_REVIEW`。
 
 ## 后果
 

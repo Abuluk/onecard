@@ -23,4 +23,9 @@ public class ReconciliationSourceSnapshotMapper {
                 Timestamp.from(completeThrough), complete, recordCount, contentSha256, Timestamp.from(createdAt));
     }
 
+    public int countByImportAndSource(UUID importId, String sourceName) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot "
+                + "WHERE import_id = ? AND source_name = ?", Integer.class, importId.toString(), sourceName);
+    }
+
 }

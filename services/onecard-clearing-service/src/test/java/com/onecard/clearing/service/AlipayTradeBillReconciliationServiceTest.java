@@ -2,6 +2,7 @@ package com.onecard.clearing.service;
 
 import com.onecard.clearing.api.dto.ReconciliationImportDTO;
 import com.onecard.clearing.api.dto.ReconciliationProcessVO;
+import com.onecard.clearing.api.dto.ReconciliationSourceDifferenceVO;
 import com.onecard.clearing.entity.ReconciliationImport;
 import com.onecard.clearing.mapper.ReconciliationImportMapper;
 import com.onecard.common.exception.BizException;
@@ -43,6 +44,7 @@ class AlipayTradeBillReconciliationServiceTest {
     @Autowired private ReconciliationImportMapper importMapper;
     @Autowired private JdbcTemplate jdbc;
     @MockitoBean private PaymentAdapterReconciliationClient payments;
+    @MockitoBean private TransactionAccountReconciliationService transactionAccounts;
 
     @Test
     void matchesAndPersistsARegisteredDetailAndReturnsTheSameOutcomeOnRetry() throws Exception {
@@ -70,6 +72,8 @@ class AlipayTradeBillReconciliationServiceTest {
         assertThat(first.sourceRowCount()).isEqualTo(1);
         assertThat(first.matchedCount()).isEqualTo(1);
         assertThat(first.differenceCount()).isZero();
+        assertThat(first.sourceDifferenceCount()).isZero();
+        assertThat(first.sourceDifferences()).isEmpty();
         assertThat(retry).isEqualTo(first);
         var sourceSnapshot = jdbc.queryForMap("SELECT source_name AS SOURCE_NAME, snapshot_at AS SNAPSHOT_AT, "
                 + "complete_through AS COMPLETE_THROUGH, is_complete AS IS_COMPLETE, record_count AS RECORD_COUNT, "
@@ -84,6 +88,7 @@ class AlipayTradeBillReconciliationServiceTest {
                 .containsExactly("payment-operation-1");
         verify(payments).findSnapshots(new PaymentReconciliationSnapshotQuery("ALIPAY_PRECREATE_DEV", FROM, TO,
                 null, 500, null));
+        org.mockito.Mockito.verify(transactionAccounts).reconcile(registered.importId(), FROM, TO);
     }
 
     @Test
@@ -112,13 +117,22 @@ class AlipayTradeBillReconciliationServiceTest {
                 List.of(first), firstPaymentId, true, snapshotAt, TO, true)));
         when(payments.findSnapshots(secondQuery)).thenReturn(Result.success(new PaymentReconciliationSnapshotPageVO(
                 List.of(second), null, false, snapshotAt, TO, true)));
+        when(transactionAccounts.reconcile(registered.importId(), FROM, TO)).thenReturn(List.of(
+                new TransactionAccountReconciliationMatcher.Difference("offline-1",
+                        com.onecard.transaction.api.dto.TransactionReconciliationType.OFFLINE_CONSUMPTION,
+                        UUID.randomUUID(), null, null, new java.math.BigDecimal("1.00"), null, "CNY",
+                        "OFFLINE_ACCOUNT_JOURNAL_MISSING", "tenant-a", "terminal-a", 1L, UUID.randomUUID())));
 
         ReconciliationProcessVO result = service.process(registered.importId(),
                 new MockMultipartFile("file", "alipay-trade.csv", "text/csv", file));
 
-        assertThat(result.status()).isEqualTo("MATCHED");
+        assertThat(result.status()).isEqualTo("MANUAL_REVIEW");
         assertThat(result.matchedCount()).isEqualTo(1);
         assertThat(result.differenceCount()).isZero();
+        assertThat(result.sourceDifferenceCount()).isEqualTo(1);
+        assertThat(result.sourceDifferences()).hasSize(1)
+                .extracting(ReconciliationSourceDifferenceVO::differenceCode)
+                .containsExactly("OFFLINE_ACCOUNT_JOURNAL_MISSING");
         verify(payments).findSnapshots(firstQuery);
         verify(payments).findSnapshots(secondQuery);
     }

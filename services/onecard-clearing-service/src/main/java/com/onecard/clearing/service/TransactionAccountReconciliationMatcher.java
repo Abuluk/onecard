@@ -44,9 +44,12 @@ public class TransactionAccountReconciliationMatcher {
                 if (requiresJournal(transaction)) differences.add(difference(transaction, null,
                         transaction.recordType() == TransactionReconciliationType.OFFLINE_CONSUMPTION
                                 ? "OFFLINE_ACCOUNT_JOURNAL_MISSING" : "ACCOUNT_JOURNAL_MISSING"));
-                else if (!isTerminalState(transaction.state())) differences.add(difference(transaction, null,
+                if (!isTerminalState(transaction.state())) differences.add(difference(transaction, null,
                         "TRANSACTION_STATE_NOT_FINAL"));
                 continue;
+            }
+            if (!isTerminalState(transaction.state())) {
+                differences.add(difference(transaction, journal, "TRANSACTION_STATE_NOT_FINAL"));
             }
             if (transaction.journalId() != null && !transaction.journalId().equals(journal.journalId())) {
                 differences.add(difference(transaction, journal, "JOURNAL_ID_MISMATCH"));

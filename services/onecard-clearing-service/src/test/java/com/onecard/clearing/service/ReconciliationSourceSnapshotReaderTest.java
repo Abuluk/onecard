@@ -6,6 +6,7 @@ import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotPageVO;
 import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotVO;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,5 +46,37 @@ class ReconciliationSourceSnapshotReaderTest {
         assertThatThrownBy(() -> new ReconciliationSourceSnapshotReader(sources).transactions(FROM, TO))
                 .isInstanceOf(com.onecard.common.exception.BizException.class)
                 .hasMessageContaining("incomplete");
+    }
+
+    @Test
+    void rejectsAnAccountCursorThatMovesBackwardInDatabaseSortOrder() {
+        ReconciliationSourceSnapshotService sources = mock(ReconciliationSourceSnapshotService.class);
+        Instant createdAt = Instant.parse("2026-12-12T08:00:00Z");
+        when(sources.accountJournals(any())).thenReturn(
+                new AccountJournalSnapshotPageVO(List.of(mock(AccountJournalSnapshotVO.class)), createdAt,
+                        UUID.fromString("f0000000-0000-4000-8000-000000000001"), true, SNAPSHOT, TO, true),
+                new AccountJournalSnapshotPageVO(List.of(mock(AccountJournalSnapshotVO.class)), createdAt,
+                        UUID.fromString("10000000-0000-4000-8000-000000000001"), true, SNAPSHOT, TO, true));
+
+        assertThatThrownBy(() -> new ReconciliationSourceSnapshotReader(sources).accountJournals(FROM, TO))
+                .isInstanceOf(com.onecard.common.exception.BizException.class)
+                .hasMessageContaining("invalid cursor");
+    }
+
+    @Test
+    void rejectsTransactionRecordTypeCursorThatMovesBackwardInSqlSortOrder() {
+        ReconciliationSourceSnapshotService sources = mock(ReconciliationSourceSnapshotService.class);
+        Instant createdAt = Instant.parse("2026-12-12T08:00:00Z");
+        when(sources.transactions(any())).thenReturn(
+                new TransactionReconciliationSnapshotPageVO(List.of(mock(TransactionReconciliationSnapshotVO.class)),
+                        createdAt, "operation", com.onecard.transaction.api.dto.TransactionReconciliationType.DEBIT,
+                        true, SNAPSHOT, TO, true),
+                new TransactionReconciliationSnapshotPageVO(List.of(mock(TransactionReconciliationSnapshotVO.class)),
+                        createdAt, "operation", com.onecard.transaction.api.dto.TransactionReconciliationType.CREDIT,
+                        true, SNAPSHOT, TO, true));
+
+        assertThatThrownBy(() -> new ReconciliationSourceSnapshotReader(sources).transactions(FROM, TO))
+                .isInstanceOf(com.onecard.common.exception.BizException.class)
+                .hasMessageContaining("invalid cursor");
     }
 }

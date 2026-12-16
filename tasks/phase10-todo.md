@@ -1,6 +1,6 @@
 # 阶段 10 任务清单
 
-- **状态** 阶段 10 开发进行中，账户/交易/支付分页水位已实现，支付宝导入范围及支付来源摘要已持久化
+- **状态** 阶段 10 开发进行中，支付宝导入已编排支付、交易与账户账本核对，并持久化来源摘要及来源差异
 - **日期** 2026-12-16
 - **实施计划** [phase10-plan.md](phase10-plan.md)
 - **阶段定义** [开发阶段规划](../docs/开发阶段规划.md)
@@ -33,6 +33,8 @@
 **Docker 实际验证（2026-12-16）**  复用既有 OceanBase 数据卷启动集群，未执行清理、强制覆盖或删除卷。账户 V5、交易 V14 和清结算 V3 Flyway 记录成功，app 账号可读自有 schema，跨服务 schema 读取被拒绝。临时 OIDC mock 为 `onecard-clearing-to-account` 和 `onecard-clearing-to-transaction` 签发目标 audience，清结算容器实际分页读取账户和交易数据并完成两次游标续读。Gateway `/openapi/account/v3/api-docs`、`/openapi/transaction/v3/api-docs` 均包含新增路径和 bearer scheme，Knife4j 8 个服务分组配置正常。正式 Keycloak、正式凭据和生产环境高水位仍待验证。
 
 **Docker 运行时文档核验（2026-12-16）**  在 stateless Compose 中启用 payment/clearing 开发 API 后，Gateway 聚合文档展示 payment `snapshotAt`、固定水位分页字段、导入注册 `from/to` 和两个接口的 serviceBearer；clearing 上传处理只有 `importId` 路径参数，时间范围不再重复传入。Gateway 与 Knife4j `/doc.html` 均 HTTP 200。清结算 V4/V5 和支付 V5 数据迁移未通过 OceanBase 复验，因为该容器仍报告 `Server is initializing`，本轮业务容器使用 stateless 数据库配置。
+
+**交易与账户账本接入（2026-12-17）**  非空支付宝导入在处理事务中续读完整交易和账户分页快照，持久化 TRANSACTION/ACCOUNT 来源摘要及稳定身份差异；重试时从清结算自有表读取已保存结果，不再次调用来源服务。渠道账单差异数与交易/账本来源差异数分开返回，任一来源差异使状态进入 `MANUAL_REVIEW`。游标按数据库字符序校验，并拒绝 `completeThrough` 未覆盖范围终点的来源。清结算 `clean test` 33 项通过，失败/错误/跳过均为 0；V3→最新版本 H2 迁移测试验证保留历史证据并对新来源摘要/差异 mapper 执行写入和重读。全仓 `clean verify` 20 个模块通过，826 项测试失败/错误为 0、跳过 48。Docker 中临时启用 clearing dev API 后，Gateway 聚合文档包含 2 个清结算路径，`ReconciliationProcessVO` 展示 `sourceDifferenceCount` 和 `sourceDifferences`；Gateway 与 Knife4j 均 HTTP 200。随后恢复原有 dev 文档关闭配置，清结算容器健康。OceanBase 仍 unhealthy，本次没有声称 V6 已在 OceanBase 验证。
 
 ## 工作项 0 | 阶段准入和工作区基线
 
@@ -149,6 +151,7 @@
 - [x] 按 operationId、journalId、终端 `(tenantId,terminalId,localSequence)`、messageId 关联交易、终端补传与账户 journal，离线证据支持 journalId 关联。
 - [x] V6 保存稳定差异身份，分类缺失 journal、离线缺失、金额/币种不符、journal ID 不符、终端/消息重复、账本不平和非终态。
 - [x] 差异重跑使用导入和差异唯一约束，已有差异不重复读取来源或插入。
+- [x] 将交易/账户来源摘要与差异纳入非空账单导入事务，重试返回已持久化差异；来源差异独立计数并触发人工复核。
 - [ ] 覆盖退款/冲正适用路径、在线超时转离线、拒绝/释放/结清、跨日迟到和来源汇总一致性。
 - [x] 来源不完整时不生成交易到账本差异。
 

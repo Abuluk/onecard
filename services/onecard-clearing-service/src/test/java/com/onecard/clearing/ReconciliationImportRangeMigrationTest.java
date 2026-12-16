@@ -1,5 +1,10 @@
 package com.onecard.clearing;
 
+import com.onecard.clearing.mapper.ReconciliationSourceDifferenceMapper;
+import com.onecard.clearing.mapper.ReconciliationSourceSnapshotMapper;
+import com.onecard.clearing.service.TransactionAccountReconciliationMatcher.Difference;
+import com.onecard.transaction.api.dto.TransactionReconciliationType;
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.UUID;
@@ -54,5 +59,24 @@ class ReconciliationImportRangeMigrationTest {
                 String.class, importId)).isNull();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot WHERE import_id = ?",
                 Integer.class, importId)).isZero();
+
+        UUID reconciliationId = UUID.fromString(importId);
+        UUID accountId = UUID.randomUUID();
+        UUID journalId = UUID.randomUUID();
+        UUID messageId = UUID.randomUUID();
+        ReconciliationSourceSnapshotMapper snapshots = new ReconciliationSourceSnapshotMapper(jdbc);
+        snapshots.insert(reconciliationId, "TRANSACTION", createdAt, createdAt, true, 1, "b".repeat(64), createdAt);
+        assertThat(snapshots.countByImportAndSource(reconciliationId, "TRANSACTION")).isEqualTo(1);
+
+        ReconciliationSourceDifferenceMapper differences = new ReconciliationSourceDifferenceMapper(jdbc);
+        differences.insertAll(reconciliationId, java.util.List.of(new Difference("operation-1",
+                TransactionReconciliationType.DEBIT, accountId, journalId, journalId, new BigDecimal("1.00"),
+                new BigDecimal("1.00"), "CNY", "DUPLICATE_DEVICE_MESSAGE", "tenant-1", "terminal-1", 7L,
+                messageId)), createdAt);
+
+        assertThat(differences.findByImport(reconciliationId)).containsExactly(new Difference("operation-1",
+                TransactionReconciliationType.DEBIT, accountId, journalId, journalId, new BigDecimal("1.00"),
+                new BigDecimal("1.00"), "CNY", "DUPLICATE_DEVICE_MESSAGE", "tenant-1", "terminal-1", 7L,
+                messageId));
     }
 }

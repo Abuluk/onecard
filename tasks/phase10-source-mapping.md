@@ -23,6 +23,7 @@
 - 终端补传快照和线上交易可能有相同 `operationId`。它们是交易服务与设备接入流程的不同证据记录，清结算应按记录类型保留来源并单独核对。
 - 交易到账本证据差异写入清结算自有 `reconciliation_source_difference`，不写入交易或账户 schema。差异规则和引用字段见 [ADR-0024](../docs/adr/0024-phase10-transaction-account-evidence-differences.md)。
 - 支付平台账单通过商户订单号和渠道交易号与本地支付关联，退款通过退款请求号关联。清结算当前不自动修正账户账本。
+- 非空支付宝导入使用封存范围读取支付、交易和账户快照。支付明细匹配写入 `reconciliation_match`，交易到账本差异写入 `reconciliation_source_difference`，各来源水位/数量/内容摘要写入 `reconciliation_source_snapshot`。重放读取已保存差异，避免来源快照变化覆盖原结果。
 
 ## 待决规则
 
