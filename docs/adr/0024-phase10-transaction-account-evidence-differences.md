@@ -16,6 +16,7 @@
 5. 对已存在差异的导入，清结算返回空增量并不再次读取来源。没有差异的运行仍需后续批次运行模型保存完成标记，当前切片不把空差异作为可恢复批次状态。
 6. 被拒绝、未完成或未知状态的交易在没有账户 journal 时保留状态差异，避免仅凭当前余额推断历史资金正确。账户 journal 的借贷行必须分别等于 journal 金额。
 7. 非空支付宝账单导入会在同一处理事务中读取固定账单范围内的交易与账户快照，并保存来源摘要和证据差异。处理响应分别返回账单行 `differenceCount` 与交易/账本 `sourceDifferenceCount`，任一来源差异都会使导入进入 `MANUAL_REVIEW`。
+8. 账户账本侧按明确的来源类型识别孤立证据。无匹配交易 operation/journal 的 `DEBIT` 和 `RESERVATION_SETTLEMENT` 记为 `ACCOUNT_JOURNAL_WITHOUT_TRANSACTION`；未与导入支付快照中操作身份关联的 `CREDIT/PAYMENT_CHANNEL` 和 `CREDIT_REVERSAL/PAYMENT_REFUND` 分别记为 `PAYMENT_ACCOUNT_JOURNAL_WITHOUT_PAYMENT` 和 `PAYMENT_REVERSAL_JOURNAL_WITHOUT_REFUND`。交易来源 journal ID 和支付快照操作身份优先关联后再分类。未匹配交易记录的账户 journal 同样校验借贷平衡。预留创建与释放不是消费扣款，不按孤立消费流水分类。
 
 ## 后果
 

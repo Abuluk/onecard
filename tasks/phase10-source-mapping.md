@@ -24,6 +24,7 @@
 - 交易到账本证据差异写入清结算自有 `reconciliation_source_difference`，不写入交易或账户 schema。差异规则和引用字段见 [ADR-0024](../docs/adr/0024-phase10-transaction-account-evidence-differences.md)。
 - 支付平台账单通过商户订单号和渠道交易号与本地支付关联，退款通过退款请求号关联。清结算当前不自动修正账户账本。
 - 非空支付宝导入使用封存范围读取支付、交易和账户快照。支付明细匹配写入 `reconciliation_match`，交易到账本差异写入 `reconciliation_source_difference`，各来源水位/数量/内容摘要写入 `reconciliation_source_snapshot`。重放读取已保存差异，避免来源快照变化覆盖原结果。
+- 交易到账本 matcher 同时检查账户单边记录。扣款/预留结清按交易 operationId 或交易持有的 journalId 关联；支付入账/退款冲正按 payment/refund account operationId 关联。仅对账户契约明确的 `DEBIT`、`RESERVATION_SETTLEMENT`、`CREDIT/PAYMENT_CHANNEL` 和 `CREDIT_REVERSAL/PAYMENT_REFUND` 类型生成孤立来源差异，并校验未匹配 journal 借贷平衡。预留创建/释放不被误作消费扣款。
 
 ## 待决规则
 

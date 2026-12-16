@@ -42,7 +42,7 @@ class TransactionAccountReconciliationServiceTest {
 
         var result = new TransactionAccountReconciliationService(reader, matcher, differences, snapshots,
                 tools.jackson.databind.json.JsonMapper.builder().build(),
-                java.time.Clock.fixed(TO, java.time.ZoneOffset.UTC)).reconcile(importId, FROM, TO);
+                java.time.Clock.fixed(TO, java.time.ZoneOffset.UTC)).reconcile(importId, FROM, TO, java.util.Set.of());
 
         assertThat(result).extracting(TransactionAccountReconciliationMatcher.Difference::differenceCode)
                 .containsExactly("ACCOUNT_JOURNAL_MISSING");
@@ -64,7 +64,7 @@ class TransactionAccountReconciliationServiceTest {
 
         var result = new TransactionAccountReconciliationService(reader,
                 new TransactionAccountReconciliationMatcher(), differences, snapshots,
-                tools.jackson.databind.json.JsonMapper.builder().build()).reconcile(importId, FROM, TO);
+                tools.jackson.databind.json.JsonMapper.builder().build()).reconcile(importId, FROM, TO, java.util.Set.of());
 
         assertThat(result).isEmpty();
         org.mockito.Mockito.verifyNoInteractions(reader);

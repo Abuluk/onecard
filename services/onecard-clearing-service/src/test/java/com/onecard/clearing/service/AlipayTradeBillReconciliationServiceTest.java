@@ -88,7 +88,8 @@ class AlipayTradeBillReconciliationServiceTest {
                 .containsExactly("payment-operation-1");
         verify(payments).findSnapshots(new PaymentReconciliationSnapshotQuery("ALIPAY_PRECREATE_DEV", FROM, TO,
                 null, 500, null));
-        org.mockito.Mockito.verify(transactionAccounts).reconcile(registered.importId(), FROM, TO);
+        org.mockito.Mockito.verify(transactionAccounts).reconcile(registered.importId(), FROM, TO,
+                java.util.Set.of("payment-operation-1"));
     }
 
     @Test
@@ -117,9 +118,10 @@ class AlipayTradeBillReconciliationServiceTest {
                 List.of(first), firstPaymentId, true, snapshotAt, TO, true)));
         when(payments.findSnapshots(secondQuery)).thenReturn(Result.success(new PaymentReconciliationSnapshotPageVO(
                 List.of(second), null, false, snapshotAt, TO, true)));
-        when(transactionAccounts.reconcile(registered.importId(), FROM, TO)).thenReturn(List.of(
+        when(transactionAccounts.reconcile(registered.importId(), FROM, TO,
+                java.util.Set.of("payment-operation-1"))).thenReturn(List.of(
                 new TransactionAccountReconciliationMatcher.Difference("offline-1",
-                        com.onecard.transaction.api.dto.TransactionReconciliationType.OFFLINE_CONSUMPTION,
+                        com.onecard.transaction.api.dto.TransactionReconciliationType.OFFLINE_CONSUMPTION.name(),
                         UUID.randomUUID(), null, null, new java.math.BigDecimal("1.00"), null, "CNY",
                         "OFFLINE_ACCOUNT_JOURNAL_MISSING", "tenant-a", "terminal-a", 1L, UUID.randomUUID())));
 

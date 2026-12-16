@@ -1,7 +1,6 @@
 package com.onecard.clearing.mapper;
 
 import com.onecard.clearing.service.TransactionAccountReconciliationMatcher.Difference;
-import com.onecard.transaction.api.dto.TransactionReconciliationType;
 import java.sql.PreparedStatement;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -28,7 +27,7 @@ public class ReconciliationSourceDifferenceMapper {
                     statement.setString(2, importId.toString());
                     statement.setString(3, difference.differenceCode());
                     statement.setString(4, difference.operationId());
-                    statement.setString(5, difference.recordType().name());
+                    statement.setString(5, difference.recordType());
                     statement.setString(6, difference.accountId().toString());
                     setUuid(statement, 7, difference.transactionJournalId());
                     setUuid(statement, 8, difference.accountJournalId());
@@ -50,7 +49,7 @@ public class ReconciliationSourceDifferenceMapper {
                         + "local_sequence, message_id FROM reconciliation_source_difference "
                         + "WHERE import_id = ? ORDER BY operation_id, record_type, difference_code",
                 (rs, row) -> new Difference(rs.getString("operation_id"),
-                        TransactionReconciliationType.valueOf(rs.getString("record_type")),
+                        rs.getString("record_type"),
                         UUID.fromString(rs.getString("account_id")), uuid(rs.getString("transaction_journal_id")),
                         uuid(rs.getString("account_journal_id")), rs.getBigDecimal("transaction_amount"),
                         rs.getBigDecimal("account_amount"), rs.getString("currency"),

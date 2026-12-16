@@ -1,6 +1,7 @@
 package com.onecard.clearing.service;
 
 import com.onecard.account.api.dto.AccountJournalSnapshotVO;
+import com.onecard.account.api.dto.AccountOperationType;
 import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotVO;
 import com.onecard.transaction.api.dto.TransactionReconciliationType;
 import java.math.BigDecimal;
@@ -18,7 +19,7 @@ import org.springframework.stereotype.Service;
 public class TransactionAccountReconciliationMatcher {
 
     public ReconciliationResult reconcile(List<TransactionReconciliationSnapshotVO> transactions,
-            List<AccountJournalSnapshotVO> journals) {
+            List<AccountJournalSnapshotVO> journals, Set<String> paymentOperationIds) {
         Map<String, AccountJournalSnapshotVO> journalsByOperation = new HashMap<>();
         Map<UUID, AccountJournalSnapshotVO> journalsById = new HashMap<>();
         for (AccountJournalSnapshotVO journal : journals) {
@@ -27,9 +28,13 @@ public class TransactionAccountReconciliationMatcher {
         }
 
         List<Difference> differences = new ArrayList<>();
+        Set<String> transactionOperationIds = new HashSet<>();
+        Set<UUID> transactionJournalIds = new HashSet<>();
         Set<String> terminalSequences = new HashSet<>();
         Set<UUID> messageIds = new HashSet<>();
         for (TransactionReconciliationSnapshotVO transaction : transactions) {
+            transactionOperationIds.add(transaction.operationId());
+            if (transaction.journalId() != null) transactionJournalIds.add(transaction.journalId());
             String terminalKey = terminalKey(transaction);
             if (terminalKey != null && !terminalSequences.add(terminalKey)) {
                 differences.add(difference(transaction, null, "DUPLICATE_TERMINAL_SEQUENCE"));
@@ -62,10 +67,34 @@ public class TransactionAccountReconciliationMatcher {
             }
             if (!isBalanced(journal)) differences.add(difference(transaction, journal, "ACCOUNT_JOURNAL_UNBALANCED"));
         }
+        for (AccountJournalSnapshotVO journal : journals) {
+            if (transactionOperationIds.contains(journal.operationId())
+                    || transactionJournalIds.contains(journal.journalId())) continue;
+            if (!isBalanced(journal)) differences.add(difference(journal, "ACCOUNT_JOURNAL_UNBALANCED"));
+            if (paymentOperationIds.contains(journal.operationId())) continue;
+            String code = orphanCode(journal);
+            if (code != null) differences.add(difference(journal, code));
+        }
         differences.sort(Comparator.comparing(Difference::operationId)
-                .thenComparing(difference -> difference.recordType().name())
+                .thenComparing(Difference::recordType)
                 .thenComparing(Difference::differenceCode));
         return new ReconciliationResult(differences);
+    }
+
+    private static String orphanCode(AccountJournalSnapshotVO journal) {
+        if (journal.operationType() == AccountOperationType.DEBIT
+                || journal.operationType() == AccountOperationType.RESERVATION_SETTLEMENT) {
+            return "ACCOUNT_JOURNAL_WITHOUT_TRANSACTION";
+        }
+        if (journal.operationType() == AccountOperationType.CREDIT
+                && "PAYMENT_CHANNEL".equals(journal.sourceType())) {
+            return "PAYMENT_ACCOUNT_JOURNAL_WITHOUT_PAYMENT";
+        }
+        if (journal.operationType() == AccountOperationType.CREDIT_REVERSAL
+                && "PAYMENT_REFUND".equals(journal.sourceType())) {
+            return "PAYMENT_REVERSAL_JOURNAL_WITHOUT_REFUND";
+        }
+        return null;
     }
 
     private static boolean requiresJournal(TransactionReconciliationSnapshotVO transaction) {
@@ -99,10 +128,16 @@ public class TransactionAccountReconciliationMatcher {
 
     private static Difference difference(TransactionReconciliationSnapshotVO transaction,
             AccountJournalSnapshotVO journal, String code) {
-        return new Difference(transaction.operationId(), transaction.recordType(), transaction.accountId(),
+        return new Difference(transaction.operationId(), transaction.recordType().name(), transaction.accountId(),
                 transaction.journalId(), journal == null ? null : journal.journalId(), transaction.amount(),
                 journal == null ? null : journal.amount(), transaction.currency().name(), code,
                 transaction.tenantId(), transaction.terminalId(), transaction.localSequence(), transaction.messageId());
+    }
+
+    private static Difference difference(AccountJournalSnapshotVO journal, String code) {
+        return new Difference(journal.operationId(), "ACCOUNT_JOURNAL", journal.accountId(), null,
+                journal.journalId(), null, journal.amount(), journal.currency().name(), code,
+                null, null, null, null);
     }
 
     public record ReconciliationResult(List<Difference> differences) {
@@ -111,7 +146,7 @@ public class TransactionAccountReconciliationMatcher {
         }
     }
 
-    public record Difference(String operationId, TransactionReconciliationType recordType, UUID accountId,
+    public record Difference(String operationId, String recordType, UUID accountId,
             UUID transactionJournalId, UUID accountJournalId, BigDecimal transactionAmount,
             BigDecimal accountAmount, String currency, String differenceCode, String tenantId,
             String terminalId, Long localSequence, UUID messageId) {

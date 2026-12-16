@@ -26,7 +26,9 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -108,8 +110,10 @@ public class AlipayTradeBillReconciliationService {
         }
         PaymentSnapshotRead paymentRead = paymentSnapshots(registration.channelId(), from, to);
         List<ReconciliationMatch> rowsWithMatches = matcher.match(importId, rows, paymentRead.items(), from, to);
+        Set<String> paymentOperationIds = rowsWithMatches.stream().map(ReconciliationMatch::accountOperationId)
+                .filter(operationId -> operationId != null).collect(Collectors.toUnmodifiableSet());
         List<TransactionAccountReconciliationMatcher.Difference> sourceDifferences =
-                transactionAccounts.reconcile(importId, from, to);
+                transactionAccounts.reconcile(importId, from, to, paymentOperationIds);
         long billDifferenceCount = rowsWithMatches.stream()
                 .filter(row -> !"MATCHED".equals(row.matchStatus())).count();
         int differenceCount = Math.toIntExact(billDifferenceCount);
@@ -225,7 +229,7 @@ public class AlipayTradeBillReconciliationService {
 
     private static ReconciliationSourceDifferenceVO toSourceDifference(
             TransactionAccountReconciliationMatcher.Difference difference) {
-        return new ReconciliationSourceDifferenceVO(difference.operationId(), difference.recordType().name(),
+        return new ReconciliationSourceDifferenceVO(difference.operationId(), difference.recordType(),
                 difference.accountId(), difference.transactionJournalId(), difference.accountJournalId(),
                 difference.transactionAmount(), difference.accountAmount(), difference.currency(),
                 difference.differenceCode(), difference.tenantId(), difference.terminalId(),

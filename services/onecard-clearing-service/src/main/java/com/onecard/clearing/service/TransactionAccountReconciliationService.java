@@ -9,6 +9,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.HexFormat;
 import tools.jackson.databind.json.JsonMapper;
@@ -45,7 +46,7 @@ public class TransactionAccountReconciliationService {
 
     @Transactional
     public List<TransactionAccountReconciliationMatcher.Difference> reconcile(UUID importId,
-            Instant from, Instant to) {
+            Instant from, Instant to, Set<String> paymentOperationIds) {
         if (sourceSnapshots.countByImportAndSource(importId, "TRANSACTION") > 0
                 && sourceSnapshots.countByImportAndSource(importId, "ACCOUNT") > 0) {
             return differences.findByImport(importId);
@@ -53,7 +54,7 @@ public class TransactionAccountReconciliationService {
         var transactions = reader.transactions(from, to);
         var journals = reader.accountJournals(from, to);
         List<TransactionAccountReconciliationMatcher.Difference> result = matcher.reconcile(
-                transactions.items(), journals.items()).differences();
+                transactions.items(), journals.items(), paymentOperationIds).differences();
         Instant recordedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
         sourceSnapshots.insert(importId, "TRANSACTION", transactions.snapshotAt(), transactions.completeThrough(),
                 transactions.complete(), transactions.items().size(), digest(transactions.items()), recordedAt);

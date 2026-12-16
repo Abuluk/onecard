@@ -3,7 +3,6 @@ package com.onecard.clearing;
 import com.onecard.clearing.mapper.ReconciliationSourceDifferenceMapper;
 import com.onecard.clearing.mapper.ReconciliationSourceSnapshotMapper;
 import com.onecard.clearing.service.TransactionAccountReconciliationMatcher.Difference;
-import com.onecard.transaction.api.dto.TransactionReconciliationType;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -70,13 +69,11 @@ class ReconciliationImportRangeMigrationTest {
 
         ReconciliationSourceDifferenceMapper differences = new ReconciliationSourceDifferenceMapper(jdbc);
         differences.insertAll(reconciliationId, java.util.List.of(new Difference("operation-1",
-                TransactionReconciliationType.DEBIT, accountId, journalId, journalId, new BigDecimal("1.00"),
-                new BigDecimal("1.00"), "CNY", "DUPLICATE_DEVICE_MESSAGE", "tenant-1", "terminal-1", 7L,
-                messageId)), createdAt);
+                "ACCOUNT_JOURNAL", accountId, null, journalId, null, new BigDecimal("1.00"), "CNY",
+                "ACCOUNT_JOURNAL_WITHOUT_TRANSACTION", null, null, null, null)), createdAt);
 
         assertThat(differences.findByImport(reconciliationId)).containsExactly(new Difference("operation-1",
-                TransactionReconciliationType.DEBIT, accountId, journalId, journalId, new BigDecimal("1.00"),
-                new BigDecimal("1.00"), "CNY", "DUPLICATE_DEVICE_MESSAGE", "tenant-1", "terminal-1", 7L,
-                messageId));
+                "ACCOUNT_JOURNAL", accountId, null, journalId, null, new BigDecimal("1.00"), "CNY",
+                "ACCOUNT_JOURNAL_WITHOUT_TRANSACTION", null, null, null, null));
     }
 }
