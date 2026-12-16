@@ -9,24 +9,26 @@ import com.onecard.payment.api.dto.PaymentIntentDTO;
 import com.onecard.payment.api.dto.PaymentIntentVO;
 import com.onecard.payment.api.dto.PaymentRefundDTO;
 import com.onecard.payment.api.dto.PaymentRefundVO;
-import com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO;
+import com.onecard.payment.api.dto.PaymentReconciliationSnapshotPageVO;
+import com.onecard.payment.api.dto.PaymentReconciliationSnapshotQuery;
 import com.onecard.payment.entity.PaymentIntent;
 import com.onecard.payment.entity.PaymentRefund;
 import com.onecard.payment.service.PaymentIntentService;
 import com.onecard.payment.service.PaymentRefundService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
 import java.util.UUID;
-import java.time.Instant;
-import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.validation.annotation.Validated;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.bind.annotation.RequestParam;
 
 @RestController
 @Validated
@@ -60,9 +62,12 @@ public class PaymentIntentController {
     }
 
     @GetMapping("/reconciliation/snapshots")
-    public Result<List<PaymentReconciliationSnapshotVO>> reconciliationSnapshots(@RequestParam String channelId,
-            @RequestParam Instant from, @RequestParam Instant to) {
-        return Result.success(payments.reconciliationSnapshots(channelId, from, to));
+    @Operation(summary = "查询支付和退款对账快照",
+            description = "按渠道响应和退款更新时间分页读取只读支付来源。需要 onecard.payment.reconciliation.read scope 和允许的服务身份。")
+    @SecurityRequirement(name = "serviceBearer")
+    public Result<PaymentReconciliationSnapshotPageVO> reconciliationSnapshots(
+            @Valid @ParameterObject @ModelAttribute PaymentReconciliationSnapshotQuery query) {
+        return Result.success(payments.reconciliationSnapshots(query));
     }
 
     @PostMapping("/payments/{paymentId}/close")
@@ -82,6 +87,9 @@ public class PaymentIntentController {
     }
 
     @PostMapping("/reconciliation/imports")
+    @Operation(summary = "注册支付渠道账单导入",
+            description = "以固定账单来源范围和文件摘要注册清结算导入。需要 onecard.payment.intent.manage scope。")
+    @SecurityRequirement(name = "serviceBearer")
     public Result<ReconciliationImportVO> registerImport(@Valid @RequestBody ReconciliationImportDTO request) {
         Result<ReconciliationImportVO> result = clearing.registerImport(request);
         if (result == null || !"SUCCESS".equals(result.code()) || result.data() == null) {

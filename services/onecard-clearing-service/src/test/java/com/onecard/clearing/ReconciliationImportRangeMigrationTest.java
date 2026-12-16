@@ -1,0 +1,58 @@
+package com.onecard.clearing;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.UUID;
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationVersion;
+import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class ReconciliationImportRangeMigrationTest {
+
+    @Test
+    void addsRangeAndSourceSnapshotStorageWithoutChangingExistingImportEvidence() {
+        JdbcDataSource dataSource = new JdbcDataSource();
+        dataSource.setURL("jdbc:h2:mem:clearing_range_migration_" + UUID.randomUUID()
+                + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
+        dataSource.setUser("sa");
+        dataSource.setPassword("");
+
+        Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
+                .schemas("PUBLIC").defaultSchema("PUBLIC").target(MigrationVersion.fromVersion("3"))
+                .load().migrate();
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        String importId = UUID.randomUUID().toString();
+        Instant createdAt = Instant.parse("2026-12-10T12:00:00Z");
+        jdbc.update("INSERT INTO reconciliation_import (import_id, channel_id, batch_id, object_ref, object_sha256, "
+                        + "row_count, status, create_time, update_time, matched_count, difference_count, rule_version) "
+                        + "VALUES (?, 'ALIPAY_DEV', 'existing-batch', 'vault://existing', ?, 2, 'MATCHED', ?, ?, "
+                        + "1, 1, 'alipay-reconciliation-v1')",
+                importId, "a".repeat(64), Timestamp.from(createdAt), Timestamp.from(createdAt));
+        jdbc.update("INSERT INTO reconciliation_match (match_id, import_id, record_index, business_type, "
+                        + "merchant_order_no, provider_amount, match_status, difference_code, create_time) "
+                        + "VALUES (?, ?, 1, '交易', 'existing-order', 1.00, 'DIFFERENCE', 'AMOUNT_MISMATCH', ?)",
+                UUID.randomUUID().toString(), importId, Timestamp.from(createdAt));
+
+        Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
+                .schemas("PUBLIC").defaultSchema("PUBLIC").load().migrate();
+
+        assertThat(jdbc.queryForObject("SELECT status FROM reconciliation_import WHERE import_id = ?",
+                String.class, importId)).isEqualTo("MATCHED");
+        assertThat(jdbc.queryForObject("SELECT object_sha256 FROM reconciliation_import WHERE import_id = ?",
+                String.class, importId)).isEqualTo("a".repeat(64));
+        assertThat(jdbc.queryForObject("SELECT rule_version FROM reconciliation_import WHERE import_id = ?",
+                String.class, importId)).isEqualTo("alipay-reconciliation-v1");
+        assertThat(jdbc.queryForObject("SELECT range_from FROM reconciliation_import WHERE import_id = ?",
+                Timestamp.class, importId)).isNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_match WHERE import_id = ?",
+                Integer.class, importId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT account_operation_id FROM reconciliation_match WHERE import_id = ?",
+                String.class, importId)).isNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot WHERE import_id = ?",
+                Integer.class, importId)).isZero();
+    }
+}

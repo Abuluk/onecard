@@ -64,6 +64,8 @@ spring:
   config:
     import: optional:nacos:${spring.application.name}.yaml?group=DEFAULT_GROUP
 onecard:
+  security:
+    issuer-uri: ${OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
   clearing:
     api:
       enabled: ${CLEARING_API_ENABLED:false}

@@ -6,6 +6,7 @@ import java.util.UUID;
 public record PaymentReconciliationRefundVO(
         UUID refundId,
         String refundRequestNo,
+        String accountReversalOperationId,
         String amount,
         PaymentRefundStatus refundStatus,
         PaymentAccountStatus accountStatus,

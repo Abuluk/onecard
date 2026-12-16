@@ -12,18 +12,18 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class ReconciliationImportMapper {
     private static final String COLUMNS = "import_id, channel_id, batch_id, object_ref, object_sha256, row_count, "
-            + "rule_version, status, matched_count, difference_count, create_time";
+            + "rule_version, status, matched_count, difference_count, range_from, range_to, create_time";
     private final JdbcTemplate jdbc;
 
     public ReconciliationImportMapper(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     public void insert(UUID id, ReconciliationImportDTO request, String ruleVersion, Instant now) {
         jdbc.update("INSERT INTO reconciliation_import (import_id, channel_id, batch_id, object_ref, object_sha256, "
-                        + "row_count, rule_version, status, create_time, update_time) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, 'REGISTERED', ?, ?)",
+                        + "row_count, rule_version, status, range_from, range_to, create_time, update_time) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, 'REGISTERED', ?, ?, ?, ?)",
                 id.toString(), request.channelId(), request.batchId(), request.objectRef(),
                 request.objectSha256().toLowerCase(), request.rowCount(), ruleVersion,
-                Timestamp.from(now), Timestamp.from(now));
+                Timestamp.from(request.from()), Timestamp.from(request.to()), Timestamp.from(now), Timestamp.from(now));
     }
 
     public ReconciliationImport findByBatch(String channelId, String batchId) {
@@ -57,7 +57,12 @@ public class ReconciliationImportMapper {
                         rs.getString("object_sha256"), rs.getInt("row_count"), rs.getString("rule_version"),
                         rs.getString("status"),
                         rs.getInt("matched_count"), rs.getInt("difference_count"),
+                        instant(rs.getTimestamp("range_from")), instant(rs.getTimestamp("range_to")),
                         rs.getTimestamp("create_time").toInstant()), parameters);
         return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    private static Instant instant(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toInstant();
     }
 }

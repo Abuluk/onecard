@@ -209,12 +209,15 @@ class AccountLedgerIntegrationTest {
                 CurrencyCode.CNY, "TOP_UP", "snapshot-source-2"), "payment-adapter");
 
         Instant from = Instant.now().minusSeconds(60);
-        Instant to = Instant.now().plusSeconds(1);
+        Instant to = Instant.now().plusSeconds(60);
         var firstPage = reconciliationService.findJournalSnapshots(
-                new AccountJournalSnapshotQuery(from, to, null, null, 1));
+                new AccountJournalSnapshotQuery(from, to, null, null, 1, null));
 
         assertThat(firstPage.items()).hasSize(1);
         assertThat(firstPage.hasMore()).isTrue();
+        assertThat(firstPage.snapshotAt()).isNotNull();
+        assertThat(firstPage.completeThrough()).isEqualTo(firstPage.snapshotAt());
+        assertThat(firstPage.complete()).isFalse();
         assertThat(firstPage.nextCreatedAt()).isNotNull();
         assertThat(firstPage.nextJournalId()).isEqualTo(firstPage.items().getFirst().journalId());
         assertThat(firstPage.items().getFirst().lines()).hasSize(2);
@@ -226,12 +229,21 @@ class AccountLedgerIntegrationTest {
                 .map(line -> line.creditAmount()).reduce(BigDecimal.ZERO, BigDecimal::add))
                 .isEqualByComparingTo(firstPage.items().getFirst().amount());
 
+        accountService.credit(new CreditFundsDTO("snapshot-credit-after-watermark", account.accountId(), "6.00",
+                CurrencyCode.CNY, "TOP_UP", "snapshot-source-after-watermark"), "payment-adapter");
+        jdbc.update("UPDATE account_journal SET created_at = ? WHERE operation_id = ?",
+                java.sql.Timestamp.from(firstPage.snapshotAt().plusSeconds(2)), "snapshot-credit-after-watermark");
+
         var lastPage = reconciliationService.findJournalSnapshots(new AccountJournalSnapshotQuery(
-                from, to, firstPage.nextCreatedAt(), firstPage.nextJournalId(), 1));
+                from, to, firstPage.nextCreatedAt(), firstPage.nextJournalId(), 1, firstPage.snapshotAt()));
 
         assertThat(lastPage.items()).hasSize(1);
         assertThat(lastPage.items().getFirst().operationId()).isNotEqualTo(firstPage.items().getFirst().operationId());
         assertThat(lastPage.hasMore()).isFalse();
+        assertThat(lastPage.items()).noneMatch(item -> item.operationId().equals("snapshot-credit-after-watermark"));
+        assertThat(lastPage.snapshotAt()).isEqualTo(firstPage.snapshotAt());
+        assertThat(lastPage.completeThrough()).isEqualTo(firstPage.snapshotAt());
+        assertThat(lastPage.complete()).isFalse();
         assertThat(lastPage.nextCreatedAt()).isNull();
         assertThat(lastPage.nextJournalId()).isNull();
     }
@@ -242,14 +254,29 @@ class AccountLedgerIntegrationTest {
         Instant to = Instant.parse("2026-12-01T00:00:00Z");
 
         assertThatThrownBy(() -> reconciliationService.findJournalSnapshots(
-                new AccountJournalSnapshotQuery(from, to, null, null, 100)))
+                new AccountJournalSnapshotQuery(from, to, null, null, 100, null)))
                 .isInstanceOf(BizException.class);
         assertThatThrownBy(() -> reconciliationService.findJournalSnapshots(
-                new AccountJournalSnapshotQuery(from, from.plusSeconds(86400), from, null, 100)))
+                new AccountJournalSnapshotQuery(from, from.plusSeconds(86400), from, null, 100, from)))
                 .isInstanceOf(BizException.class);
         assertThatThrownBy(() -> reconciliationService.findJournalSnapshots(
-                new AccountJournalSnapshotQuery(from, from.plusSeconds(32L * 86400), null, null, 100)))
+                new AccountJournalSnapshotQuery(from, from.plusSeconds(32L * 86400), null, null, 100, null)))
                 .isInstanceOf(BizException.class);
+    }
+
+    @Test
+    void marksJournalSnapshotCompleteWhenWatermarkCoversTheRequestedRange() {
+        Instant to = Instant.now().minusSeconds(1);
+        Instant from = to.minusSeconds(30);
+
+        var page = reconciliationService.findJournalSnapshots(new AccountJournalSnapshotQuery(
+                from, to, null, null, 100, to));
+
+        assertThat(page.items()).isEmpty();
+        assertThat(page.hasMore()).isFalse();
+        assertThat(page.snapshotAt()).isEqualTo(to);
+        assertThat(page.completeThrough()).isEqualTo(to);
+        assertThat(page.complete()).isTrue();
     }
 
     @Test

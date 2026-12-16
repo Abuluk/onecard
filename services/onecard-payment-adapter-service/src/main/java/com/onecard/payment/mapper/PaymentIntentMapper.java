@@ -8,6 +8,7 @@ import com.onecard.payment.api.dto.PaymentIntentDTO;
 import com.onecard.payment.api.dto.PaymentPlatformStatus;
 import com.onecard.payment.api.dto.PaymentRefundStatus;
 import com.onecard.payment.entity.PaymentIntent;
+import com.onecard.payment.api.dto.PaymentReconciliationSnapshotQuery;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -53,16 +54,32 @@ public class PaymentIntentMapper {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
-    public List<PaymentIntent> findForReconciliation(String channelId, Instant from, Instant to) {
-        return jdbc.query("SELECT " + COLUMNS + " FROM payment_intent p WHERE p.channel_id = ? "
+    public ReconciliationSnapshotRead findForReconciliation(PaymentReconciliationSnapshotQuery query,
+            int fetchSize) {
+        Instant snapshotAt = query.snapshotAt() == null
+                ? jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(6)", Timestamp.class).toInstant()
+                : query.snapshotAt();
+        String cursorClause = query.afterPaymentId() == null ? "" : "AND p.payment_id > ? ";
+        String sql = "SELECT " + COLUMNS + " FROM payment_intent p WHERE p.channel_id = ? "
                         + "AND p.platform_status = 'SUCCEEDED' AND ("
                         + "EXISTS (SELECT 1 FROM payment_channel_attempt a WHERE a.payment_id = p.payment_id "
                         + "AND a.request_type IN ('PAYMENT_CREATE', 'PAYMENT_QUERY') AND a.status = 'SUCCEEDED' "
-                        + "AND a.response_time >= ? AND a.response_time < ?) "
+                        + "AND a.response_time >= ? AND a.response_time < ? AND a.response_time <= ?) "
                         + "OR EXISTS (SELECT 1 FROM payment_refund r WHERE r.payment_id = p.payment_id "
-                        + "AND r.update_time >= ? AND r.update_time < ?)) ORDER BY p.payment_id",
-                PaymentIntentMapper::map, channelId, Timestamp.from(from), Timestamp.from(to),
-                Timestamp.from(from), Timestamp.from(to));
+                        + "AND r.update_time >= ? AND r.update_time < ? AND r.update_time <= ?)) "
+                        + cursorClause + "ORDER BY p.payment_id LIMIT ?";
+        List<Object> parameters = new java.util.ArrayList<>();
+        parameters.add(query.channelId());
+        parameters.add(Timestamp.from(query.from()));
+        parameters.add(Timestamp.from(query.to()));
+        parameters.add(Timestamp.from(snapshotAt));
+        parameters.add(Timestamp.from(query.from()));
+        parameters.add(Timestamp.from(query.to()));
+        parameters.add(Timestamp.from(snapshotAt));
+        if (query.afterPaymentId() != null) parameters.add(query.afterPaymentId().toString());
+        parameters.add(fetchSize);
+        List<PaymentIntent> payments = jdbc.query(sql, PaymentIntentMapper::map, parameters.toArray());
+        return new ReconciliationSnapshotRead(snapshotAt, payments);
     }
 
     public PaymentIntent findForUpdate(UUID paymentId) {
@@ -147,5 +164,11 @@ public class PaymentIntentMapper {
                 rs.getString("request_digest"), rs.getTimestamp("expires_at").toInstant(),
                 rs.getTimestamp("create_time").toInstant(), rs.getTimestamp("update_time").toInstant(),
                 rs.getString("payment_payload"));
+    }
+
+    public record ReconciliationSnapshotRead(Instant snapshotAt, List<PaymentIntent> payments) {
+        public ReconciliationSnapshotRead {
+            payments = List.copyOf(payments);
+        }
     }
 }

@@ -22,3 +22,7 @@ file and include context, decision, and consequences.
 - [ADR-0015: Device protocol, identity, and registration boundary](0015-device-protocol-and-identity.md)
 - [ADR-0017: Phase 7 personnel access and snapshot protocol](0017-phase7-personnel-access-snapshot-protocol.md)
 - [ADR-0018: Phase 8 real payment channel adapters](0018-phase8-real-payment-channel-adapters.md)
+- [ADR-0020: Phase 10 account journal snapshots](0020-phase10-account-journal-snapshots.md)
+- [ADR-0021: Phase 10 transaction source snapshots](0021-phase10-transaction-source-snapshots.md)
+- [ADR-0022: Phase 10 payment and refund source snapshots](0022-phase10-payment-reconciliation-snapshots.md)
+- [ADR-0023: Phase 10 sealed reconciliation input range](0023-phase10-sealed-reconciliation-input-range.md)

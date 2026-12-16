@@ -24,7 +24,7 @@ class AccountJournalSnapshotContractTest {
     void returnsUnavailableInsteadOfAnEmptySuccessfulSnapshotWhenAccountServiceFallsBack() {
         AccountJournalSnapshotQuery query = new AccountJournalSnapshotQuery(
                 Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-02T00:00:00Z"),
-                null, null, 100);
+                null, null, 100, null);
 
         var result = new AccountServiceFallbackFactory().create(new IllegalStateException("unavailable"))
                 .findJournalSnapshots(query);
@@ -41,7 +41,7 @@ class AccountJournalSnapshotContractTest {
         UUID afterJournalId = UUID.randomUUID();
 
         AccountJournalSnapshotQuery query = new AccountJournalSnapshotQuery(
-                from, to, afterCreatedAt, afterJournalId, 200);
+                from, to, afterCreatedAt, afterJournalId, 200, to);
 
         assertThat(query.from()).isEqualTo(from);
         assertThat(query.to()).isEqualTo(to);
@@ -76,9 +76,11 @@ class AccountJournalSnapshotContractTest {
             Instant from = Instant.parse("2026-12-01T00:00:00Z");
             Instant to = Instant.parse("2026-12-02T00:00:00Z");
             Instant afterCreatedAt = Instant.parse("2026-12-01T12:00:00Z");
+            Instant snapshotAt = Instant.parse("2026-12-01T18:00:00Z");
             UUID afterJournalId = UUID.fromString("10000000-0000-4000-8000-000000000001");
-            var query = new AccountJournalSnapshotQuery(from, to, afterCreatedAt, afterJournalId, 200);
-            var page = new AccountJournalSnapshotPageVO(java.util.List.of(), null, null, false);
+            var query = new AccountJournalSnapshotQuery(from, to, afterCreatedAt, afterJournalId, 200, snapshotAt);
+            var page = new AccountJournalSnapshotPageVO(java.util.List.of(), null, null, false,
+                    snapshotAt, to, true);
             AccountServiceClient client = Feign.builder()
                     .contract(new SpringMvcContract())
                     .decoder((response, type) -> Result.success(page))
@@ -89,6 +91,7 @@ class AccountJournalSnapshotContractTest {
                     .contains("to=2026-12-02T00%3A00%3A00Z")
                     .contains("afterCreatedAt=2026-12-01T12%3A00%3A00Z")
                     .contains("afterJournalId=" + afterJournalId)
+                    .contains("snapshotAt=2026-12-01T18%3A00%3A00Z")
                     .contains("limit=200");
         } finally {
             server.stop(0);

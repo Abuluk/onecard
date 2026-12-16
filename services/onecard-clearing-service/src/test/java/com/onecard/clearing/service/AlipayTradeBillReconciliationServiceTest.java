@@ -9,6 +9,8 @@ import com.onecard.common.result.Result;
 import com.onecard.payment.api.PaymentAdapterReconciliationClient;
 import com.onecard.payment.api.dto.PaymentAccountStatus;
 import com.onecard.payment.api.dto.PaymentPlatformStatus;
+import com.onecard.payment.api.dto.PaymentReconciliationSnapshotPageVO;
+import com.onecard.payment.api.dto.PaymentReconciliationSnapshotQuery;
 import com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
@@ -49,15 +51,19 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "batch-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 1));
-        PaymentReconciliationSnapshotVO snapshot = new PaymentReconciliationSnapshotVO(UUID.randomUUID(),
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+        UUID paymentId = UUID.randomUUID();
+        PaymentReconciliationSnapshotVO snapshot = new PaymentReconciliationSnapshotVO(paymentId, "payment-operation-1",
                 "merchant-1", "trade-1", "0.01", Instant.parse("2026-12-12T08:00:00Z"),
                 PaymentPlatformStatus.SUCCEEDED, PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of());
-        when(payments.findSnapshots("ALIPAY_PRECREATE_DEV", FROM, TO)).thenReturn(Result.success(List.of(snapshot)));
+        Instant snapshotAt = Instant.parse("2026-12-16T00:00:00Z");
+        when(payments.findSnapshots(new PaymentReconciliationSnapshotQuery("ALIPAY_PRECREATE_DEV", FROM, TO,
+                null, 500, null))).thenReturn(Result.success(new PaymentReconciliationSnapshotPageVO(
+                        List.of(snapshot), null, false, snapshotAt, TO, true)));
         MockMultipartFile upload = new MockMultipartFile("file", "alipay-trade.csv", "text/csv", file);
 
-        ReconciliationProcessVO first = service.process(registered.importId(), upload, FROM, TO);
-        ReconciliationProcessVO retry = service.process(registered.importId(), upload, FROM, TO);
+        ReconciliationProcessVO first = service.process(registered.importId(), upload);
+        ReconciliationProcessVO retry = service.process(registered.importId(), upload);
 
         assertThat(first.status()).isEqualTo("MATCHED");
         assertThat(first.ruleVersion()).isEqualTo("alipay-reconciliation-v1");
@@ -65,7 +71,107 @@ class AlipayTradeBillReconciliationServiceTest {
         assertThat(first.matchedCount()).isEqualTo(1);
         assertThat(first.differenceCount()).isZero();
         assertThat(retry).isEqualTo(first);
-        verify(payments).findSnapshots("ALIPAY_PRECREATE_DEV", FROM, TO);
+        var sourceSnapshot = jdbc.queryForMap("SELECT source_name AS SOURCE_NAME, snapshot_at AS SNAPSHOT_AT, "
+                + "complete_through AS COMPLETE_THROUGH, is_complete AS IS_COMPLETE, record_count AS RECORD_COUNT, "
+                + "content_sha256 AS CONTENT_SHA256 FROM reconciliation_source_snapshot WHERE import_id = ?",
+                registered.importId().toString());
+        assertThat(sourceSnapshot).containsEntry("SOURCE_NAME", "PAYMENT_ADAPTER")
+                .containsEntry("IS_COMPLETE", true).containsEntry("RECORD_COUNT", 1);
+        assertThat(sourceSnapshot.get("COMPLETE_THROUGH")).isEqualTo(java.sql.Timestamp.from(TO));
+        assertThat(sourceSnapshot.get("CONTENT_SHA256").toString()).matches("[0-9a-f]{64}");
+        assertThat(jdbc.queryForList("SELECT account_operation_id FROM reconciliation_match WHERE import_id = ? "
+                        + "ORDER BY record_index", String.class, registered.importId().toString()))
+                .containsExactly("payment-operation-1");
+        verify(payments).findSnapshots(new PaymentReconciliationSnapshotQuery("ALIPAY_PRECREATE_DEV", FROM, TO,
+                null, 500, null));
+    }
+
+    @Test
+    void readsAllPaymentPagesUsingTheSameSnapshotWatermarkBeforeMatching() throws Exception {
+        byte[] file = detailCsv(UUID.randomUUID().toString());
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
+        String batchId = "paged-" + UUID.randomUUID();
+        ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+        UUID firstPaymentId = UUID.fromString("10000000-0000-4000-8000-000000000001");
+        UUID secondPaymentId = UUID.fromString("10000000-0000-4000-8000-000000000002");
+        PaymentReconciliationSnapshotVO first = new PaymentReconciliationSnapshotVO(firstPaymentId,
+                "payment-operation-1", "merchant-1", "trade-1", "0.01",
+                Instant.parse("2026-12-12T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
+                PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of());
+        PaymentReconciliationSnapshotVO second = new PaymentReconciliationSnapshotVO(secondPaymentId,
+                "payment-operation-2", "merchant-2", "trade-2", "0.02",
+                Instant.parse("2026-12-11T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
+                PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of());
+        Instant snapshotAt = Instant.parse("2026-12-16T00:00:00Z");
+        PaymentReconciliationSnapshotQuery firstQuery = new PaymentReconciliationSnapshotQuery(
+                "ALIPAY_PRECREATE_DEV", FROM, TO, null, 500, null);
+        PaymentReconciliationSnapshotQuery secondQuery = new PaymentReconciliationSnapshotQuery(
+                "ALIPAY_PRECREATE_DEV", FROM, TO, firstPaymentId, 500, snapshotAt);
+        when(payments.findSnapshots(firstQuery)).thenReturn(Result.success(new PaymentReconciliationSnapshotPageVO(
+                List.of(first), firstPaymentId, true, snapshotAt, TO, true)));
+        when(payments.findSnapshots(secondQuery)).thenReturn(Result.success(new PaymentReconciliationSnapshotPageVO(
+                List.of(second), null, false, snapshotAt, TO, true)));
+
+        ReconciliationProcessVO result = service.process(registered.importId(),
+                new MockMultipartFile("file", "alipay-trade.csv", "text/csv", file));
+
+        assertThat(result.status()).isEqualTo("MATCHED");
+        assertThat(result.matchedCount()).isEqualTo(1);
+        assertThat(result.differenceCount()).isZero();
+        verify(payments).findSnapshots(firstQuery);
+        verify(payments).findSnapshots(secondQuery);
+    }
+
+    @Test
+    void refusesToPersistMatchesWhenThePaymentSnapshotIsIncomplete() throws Exception {
+        byte[] file = detailCsv(UUID.randomUUID().toString());
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
+        String batchId = "incomplete-" + UUID.randomUUID();
+        ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+        Instant snapshotAt = TO.minusSeconds(60);
+        PaymentReconciliationSnapshotQuery query = new PaymentReconciliationSnapshotQuery(
+                "ALIPAY_PRECREATE_DEV", FROM, TO, null, 500, null);
+        when(payments.findSnapshots(query)).thenReturn(Result.success(new PaymentReconciliationSnapshotPageVO(
+                List.of(), null, false, snapshotAt, snapshotAt, false)));
+
+        assertThatThrownBy(() -> service.process(registered.importId(),
+                new MockMultipartFile("file", "alipay-trade.csv", "text/csv", file)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("does not cover");
+
+        assertThat(importMapper.findByIdForUpdate(registered.importId()).status()).isEqualTo("REGISTERED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_match WHERE import_id = ?",
+                Integer.class, registered.importId().toString())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot WHERE import_id = ?",
+                Integer.class, registered.importId().toString())).isZero();
+    }
+
+    @Test
+    void keepsReturningExistingCompletedImportsThatPrecedePersistedRanges() throws Exception {
+        byte[] file = detailCsv(UUID.randomUUID().toString());
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
+        UUID importId = UUID.randomUUID();
+        jdbc.update("INSERT INTO reconciliation_import (import_id, channel_id, batch_id, object_ref, object_sha256, "
+                        + "row_count, status, create_time, update_time, matched_count, difference_count, rule_version) "
+                        + "VALUES (?, 'ALIPAY_PRECREATE_DEV', ?, ?, ?, 1, 'MATCHED', CURRENT_TIMESTAMP(6), "
+                        + "CURRENT_TIMESTAMP(6), 1, 0, 'alipay-reconciliation-v1')",
+                importId.toString(), "legacy-" + importId, "vault://legacy/" + importId, digest);
+        jdbc.update("INSERT INTO reconciliation_match (match_id, import_id, record_index, source_row_number, "
+                        + "business_type, merchant_order_no, provider_trade_no, provider_amount, service_fee, "
+                        + "match_status, create_time) VALUES (?, ?, 1, 3, '交易', 'merchant-1', 'trade-1', "
+                        + "0.01, 0.00, 'MATCHED', CURRENT_TIMESTAMP(6))",
+                UUID.randomUUID().toString(), importId.toString());
+
+        ReconciliationProcessVO result = service.process(importId,
+                new MockMultipartFile("file", "alipay-trade.csv", "text/csv", file));
+
+        assertThat(result.status()).isEqualTo("MATCHED");
+        assertThat(result.matchedCount()).isEqualTo(1);
+        assertThat(result.differences()).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot WHERE import_id = ?",
+                Integer.class, importId.toString())).isZero();
     }
 
     @Test
@@ -76,16 +182,16 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "empty-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 0));
+                batchId, "vault://dev/alipay/" + batchId, digest, 0, FROM, TO));
 
         ReconciliationProcessVO result = service.process(registered.importId(),
-                new MockMultipartFile("file", "empty.csv", "text/csv", file), FROM, TO);
+                new MockMultipartFile("file", "empty.csv", "text/csv", file));
 
         assertThat(result.status()).isEqualTo("EMPTY_TEMPLATE");
         assertThat(result.emptyTemplate()).isTrue();
         assertThat(result.differenceCount()).isZero();
         assertThatThrownBy(() -> service.process(registered.importId(),
-                new MockMultipartFile("file", "changed.csv", "text/csv", detailCsv(UUID.randomUUID().toString())), FROM, TO))
+                new MockMultipartFile("file", "changed.csv", "text/csv", detailCsv(UUID.randomUUID().toString()))))
                 .isInstanceOf(BizException.class);
     }
 
@@ -95,10 +201,10 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "row-count-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 2));
+                batchId, "vault://dev/alipay/" + batchId, digest, 2, FROM, TO));
 
         assertThatThrownBy(() -> service.process(registered.importId(),
-                new MockMultipartFile("file", "detail.csv", "text/csv", file), FROM, TO))
+                new MockMultipartFile("file", "detail.csv", "text/csv", file)))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("registered row count");
         assertThat(importMapper.findByIdForUpdate(registered.importId()).status()).isEqualTo("REGISTERED");
@@ -110,12 +216,12 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "unsupported-rule-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 1));
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
         jdbc.update("UPDATE reconciliation_import SET rule_version = ? WHERE import_id = ?",
                 "alipay-reconciliation-v2-unknown", registered.importId().toString());
 
         assertThatThrownBy(() -> service.process(registered.importId(),
-                new MockMultipartFile("file", "detail.csv", "text/csv", file), FROM, TO))
+                new MockMultipartFile("file", "detail.csv", "text/csv", file)))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("rule is unsupported");
     }

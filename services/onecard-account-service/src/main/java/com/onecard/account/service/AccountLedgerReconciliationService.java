@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -44,17 +45,33 @@ public class AccountLedgerReconciliationService {
                                 || !query.afterCreatedAt().isBefore(query.to())))) {
             throw new BizException("ACCOUNT_JOURNAL_CURSOR_INVALID", "Journal snapshot cursor is invalid");
         }
+        if (query.afterCreatedAt() != null && query.snapshotAt() == null) {
+            throw new BizException("ACCOUNT_JOURNAL_CURSOR_INVALID", "Snapshot cursor must include snapshotAt");
+        }
+        if (query.snapshotAt() != null && query.afterCreatedAt() != null
+                && query.afterCreatedAt().isAfter(query.snapshotAt())) {
+            throw new BizException("ACCOUNT_JOURNAL_CURSOR_INVALID", "Journal cursor is after the snapshot watermark");
+        }
+        if (query.snapshotAt() != null && (query.snapshotAt().isBefore(query.from())
+                || query.snapshotAt().isAfter(Instant.now().plusSeconds(5)))) {
+            throw new BizException("ACCOUNT_JOURNAL_SNAPSHOT_INVALID", "Journal snapshot time is invalid");
+        }
         if (query.limit() < 1 || query.limit() > 500) {
             throw new BizException("ACCOUNT_JOURNAL_LIMIT_INVALID", "Journal snapshot limit must be between 1 and 500");
         }
 
-        var snapshots = mapper.journalSnapshots(query, query.limit() + 1);
+        var read = mapper.journalSnapshots(query, query.limit() + 1);
+        var snapshots = read.snapshots();
         boolean hasMore = snapshots.size() > query.limit();
         var items = hasMore ? snapshots.subList(0, query.limit()) : snapshots;
-        if (!hasMore) return new AccountJournalSnapshotPageVO(items, null, null, false);
+        Instant completeThrough = query.to().isBefore(read.snapshotAt()) ? query.to() : read.snapshotAt();
+        boolean complete = !completeThrough.isBefore(query.to());
+        if (!hasMore) return new AccountJournalSnapshotPageVO(items, null, null, false,
+                read.snapshotAt(), completeThrough, complete);
 
         AccountJournalSnapshotVO last = items.getLast();
-        return new AccountJournalSnapshotPageVO(items, last.createdAt(), last.journalId(), true);
+        return new AccountJournalSnapshotPageVO(items, last.createdAt(), last.journalId(), true,
+                read.snapshotAt(), completeThrough, complete);
     }
 
     public record ReconciliationResult(int accountCount, List<AccountMismatch> accountMismatches,

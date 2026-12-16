@@ -30,21 +30,31 @@ public class PaymentChannelAttemptMapper {
                 Timestamp.from(now), status, providerCode, responseDigest, retryReason, attemptId.toString()) == 1;
     }
 
-    public Map<UUID, Instant> firstSuccessfulResponses(List<UUID> paymentIds) {
+    public Map<UUID, Instant> firstSuccessfulResponses(List<UUID> paymentIds, Instant snapshotAt) {
         if (paymentIds.isEmpty()) return Map.of();
         String placeholders = String.join(",", java.util.Collections.nCopies(paymentIds.size(), "?"));
         List<PaymentResponseTime> rows = jdbc.query("SELECT payment_id, MIN(response_time) AS response_time "
                         + "FROM payment_channel_attempt WHERE payment_id IN (" + placeholders + ") "
                         + "AND request_type IN ('PAYMENT_CREATE', 'PAYMENT_QUERY') AND status = 'SUCCEEDED' "
+                        + "AND response_time <= ? "
                         + "GROUP BY payment_id", (rs, row) -> new PaymentResponseTime(
                                 UUID.fromString(rs.getString("payment_id")),
                                 rs.getTimestamp("response_time").toInstant()),
-                paymentIds.stream().map(UUID::toString).toArray());
+                appendSnapshotAt(paymentIds, snapshotAt));
         Map<UUID, Instant> result = new LinkedHashMap<>();
         rows.forEach(value -> result.put(value.paymentId(), value.responseTime()));
         return Map.copyOf(result);
     }
 
     private record PaymentResponseTime(UUID paymentId, Instant responseTime) {
+    }
+
+    private static Object[] appendSnapshotAt(List<UUID> paymentIds, Instant snapshotAt) {
+        Object[] parameters = new Object[paymentIds.size() + 1];
+        for (int index = 0; index < paymentIds.size(); index++) {
+            parameters[index] = paymentIds.get(index).toString();
+        }
+        parameters[paymentIds.size()] = Timestamp.from(snapshotAt);
+        return parameters;
     }
 }

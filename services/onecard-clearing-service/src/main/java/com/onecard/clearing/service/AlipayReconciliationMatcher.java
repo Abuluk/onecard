@@ -40,21 +40,23 @@ public class AlipayReconciliationMatcher {
             recordIndex++;
             String key = row.businessType() + "|" + row.merchantOrderNo() + "|" + row.refundRequestNo();
             if (!seenProviderEntries.add(key)) {
-                result.add(match(recordIndex, row, "DIFFERENCE", "DUPLICATE_PROVIDER_ENTRY", null, null));
+                result.add(match(recordIndex, row, "DIFFERENCE", "DUPLICATE_PROVIDER_ENTRY", null, null, null));
             } else if ("交易".equals(row.businessType())) {
                 PaymentReconciliationSnapshotVO payment = paymentsByOrder.get(row.merchantOrderNo());
                 result.add(match(recordIndex, row, paymentDifference(row, payment),
-                        paymentDifferenceCode(row, payment), payment == null ? null : payment.paymentId(), null));
+                        paymentDifferenceCode(row, payment), payment == null ? null : payment.paymentId(), null,
+                        payment == null ? null : payment.operationId()));
                 observedPayments.add(row.merchantOrderNo());
             } else if ("退款".equals(row.businessType())) {
                 RefundReference refund = refundsByRequest.get(refundKey(row.merchantOrderNo(), row.refundRequestNo()));
                 result.add(match(recordIndex, row, refundDifference(row, refund, from, to),
                         refundDifferenceCode(row, refund, from, to),
                         refund == null ? null : refund.payment().paymentId(),
-                        refund == null ? null : refund.refund().refundId()));
+                        refund == null ? null : refund.refund().refundId(),
+                        refund == null ? null : refund.refund().accountReversalOperationId()));
                 observedRefunds.add(refundKey(row.merchantOrderNo(), row.refundRequestNo()));
             } else {
-                result.add(match(recordIndex, row, "DIFFERENCE", "UNSUPPORTED_BUSINESS_TYPE", null, null));
+                result.add(match(recordIndex, row, "DIFFERENCE", "UNSUPPORTED_BUSINESS_TYPE", null, null, null));
             }
         }
 
@@ -65,7 +67,8 @@ public class AlipayReconciliationMatcher {
                 recordIndex++;
                 result.add(new ReconciliationMatch(recordIndex, null, "交易", payment.merchantOrderNo(),
                         payment.channelOrderNo(), null, new BigDecimal(payment.amount()), null,
-                        "DIFFERENCE", "MISSING_PROVIDER_ENTRY", payment.paymentId(), null));
+                        "DIFFERENCE", "MISSING_PROVIDER_ENTRY", payment.paymentId(), null,
+                        payment.operationId()));
             }
             for (PaymentReconciliationRefundVO refund : payment.refunds()) {
                 if (inside(refund.updatedAt(), from, to)
@@ -73,7 +76,8 @@ public class AlipayReconciliationMatcher {
                     recordIndex++;
                     result.add(new ReconciliationMatch(recordIndex, null, "退款", payment.merchantOrderNo(),
                             payment.channelOrderNo(), refund.refundRequestNo(), new BigDecimal(refund.amount()),
-                            null, "DIFFERENCE", "MISSING_PROVIDER_ENTRY", payment.paymentId(), refund.refundId()));
+                            null, "DIFFERENCE", "MISSING_PROVIDER_ENTRY", payment.paymentId(), refund.refundId(),
+                            refund.accountReversalOperationId()));
                 }
             }
         }
@@ -129,10 +133,10 @@ public class AlipayReconciliationMatcher {
     }
 
     private static ReconciliationMatch match(int recordIndex, AlipayTradeBillRow row, String status,
-            String code, UUID paymentId, UUID refundId) {
+            String code, UUID paymentId, UUID refundId, String accountOperationId) {
         return new ReconciliationMatch(recordIndex, row.lineNumber(), row.businessType(), row.merchantOrderNo(),
                 row.providerTradeNo(), row.refundRequestNo(), row.orderAmount(), row.serviceFee(), status,
-                code, paymentId, refundId);
+                code, paymentId, refundId, accountOperationId);
     }
 
     private record RefundReference(PaymentReconciliationSnapshotVO payment, PaymentReconciliationRefundVO refund) {

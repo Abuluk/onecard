@@ -44,12 +44,14 @@ public class PaymentRefundMapper {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
-    public List<PaymentRefund> findByPayments(List<UUID> paymentIds) {
+    public List<PaymentRefund> findForReconciliation(List<UUID> paymentIds, Instant from, Instant to,
+            Instant snapshotAt) {
         if (paymentIds.isEmpty()) return List.of();
         String placeholders = String.join(",", java.util.Collections.nCopies(paymentIds.size(), "?"));
         return jdbc.query("SELECT " + COLUMNS + " FROM payment_refund WHERE payment_id IN (" + placeholders
-                        + ") ORDER BY payment_id, refund_id", PaymentRefundMapper::map,
-                paymentIds.stream().map(UUID::toString).toArray());
+                        + ") AND update_time >= ? AND update_time < ? AND update_time <= ? "
+                        + "ORDER BY payment_id, refund_id", PaymentRefundMapper::map,
+                appendParameters(paymentIds, from, to, snapshotAt));
     }
 
     public BigDecimal totalRequested(UUID paymentId) {
@@ -122,6 +124,17 @@ public class PaymentRefundMapper {
                 PaymentAccountStatus.valueOf(rs.getString("account_status")), rs.getString("channel_refund_no"),
                 rs.getString("failure_code"), rs.getString("reason"), rs.getTimestamp("create_time").toInstant(),
                 rs.getTimestamp("update_time").toInstant());
+    }
+
+    private static Object[] appendParameters(List<UUID> paymentIds, Instant from, Instant to, Instant snapshotAt) {
+        Object[] parameters = new Object[paymentIds.size() + 3];
+        for (int index = 0; index < paymentIds.size(); index++) {
+            parameters[index] = paymentIds.get(index).toString();
+        }
+        parameters[paymentIds.size()] = Timestamp.from(from);
+        parameters[paymentIds.size() + 1] = Timestamp.from(to);
+        parameters[paymentIds.size() + 2] = Timestamp.from(snapshotAt);
+        return parameters;
     }
 
     private record RefundAmount(PaymentRefundStatus status, BigDecimal amount) {

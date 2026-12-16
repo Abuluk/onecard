@@ -4,6 +4,7 @@ import com.onecard.transaction.api.dto.TransactionReconciliationQuery;
 import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotVO;
 import com.onecard.transaction.api.dto.TransactionReconciliationType;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -18,8 +19,10 @@ public class TransactionReconciliationMapper {
         this.jdbc = jdbc;
     }
 
-    public List<TransactionReconciliationSnapshotVO> findSnapshots(
-            TransactionReconciliationQuery query, int fetchSize) {
+    public TransactionSnapshotRead findSnapshots(TransactionReconciliationQuery query, int fetchSize) {
+        Instant snapshotAt = query.snapshotAt() == null
+                ? jdbc.queryForObject("SELECT CURRENT_TIMESTAMP(6)", Timestamp.class).toInstant()
+                : query.snapshotAt();
         String cursorClause = query.afterCreatedAt() == null ? ""
                 : "AND (source.created_at > ? OR (source.created_at = ? AND "
                         + "(source.operation_id > ? OR (source.operation_id = ? AND source.record_type > ?)))) ";
@@ -51,12 +54,13 @@ public class TransactionReconciliationMapper {
                 + "ON review.offline_operation_id = offline.operation_id "
                 + "LEFT JOIN offline_compensation_result compensation "
                 + "ON compensation.offline_operation_id = offline.operation_id) source "
-                + "WHERE source.created_at >= ? AND source.created_at < ? " + cursorClause
+                + "WHERE source.created_at >= ? AND source.created_at < ? AND source.created_at <= ? " + cursorClause
                 + "ORDER BY source.created_at, source.operation_id, source.record_type LIMIT ?";
 
         List<Object> parameters = new ArrayList<>();
         parameters.add(Timestamp.from(query.from()));
         parameters.add(Timestamp.from(query.to()));
+        parameters.add(Timestamp.from(snapshotAt));
         if (query.afterCreatedAt() != null) {
             parameters.add(Timestamp.from(query.afterCreatedAt()));
             parameters.add(Timestamp.from(query.afterCreatedAt()));
@@ -66,7 +70,7 @@ public class TransactionReconciliationMapper {
         }
         parameters.add(fetchSize);
 
-        return jdbc.query(sql, (rs, row) -> new TransactionReconciliationSnapshotVO(
+        List<TransactionReconciliationSnapshotVO> snapshots = jdbc.query(sql, (rs, row) -> new TransactionReconciliationSnapshotVO(
                 TransactionReconciliationType.valueOf(rs.getString("record_type")), rs.getString("operation_id"),
                 UUID.fromString(rs.getString("account_id")), uuid(rs.getString("card_id")),
                 rs.getBigDecimal("amount"), com.onecard.transaction.api.dto.TransactionCurrencyCode.valueOf(rs.getString("currency")),
@@ -76,6 +80,7 @@ public class TransactionReconciliationMapper {
                 rs.getTimestamp("created_at").toInstant(), rs.getString("tenant_id"), rs.getString("terminal_id"),
                 number(rs.getObject("local_sequence")), uuid(rs.getString("reservation_id")),
                 uuid(rs.getString("message_id"))), parameters.toArray());
+        return new TransactionSnapshotRead(snapshotAt, snapshots);
     }
 
     private static UUID uuid(String value) {
@@ -89,5 +94,12 @@ public class TransactionReconciliationMapper {
     private static java.time.Instant occurredAt(Timestamp timestamp, String text) {
         if (timestamp != null) return timestamp.toInstant();
         return text == null ? null : java.time.Instant.parse(text);
+    }
+
+    public record TransactionSnapshotRead(Instant snapshotAt,
+            List<TransactionReconciliationSnapshotVO> snapshots) {
+        public TransactionSnapshotRead {
+            snapshots = List.copyOf(snapshots);
+        }
     }
 }

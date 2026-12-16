@@ -15,5 +15,6 @@ public record ReconciliationMatch(
         String matchStatus,
         String differenceCode,
         UUID paymentId,
-        UUID refundId) {
+        UUID refundId,
+        String accountOperationId) {
 }

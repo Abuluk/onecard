@@ -64,7 +64,7 @@ spring:
               - onecard.clearing.reconciliation.import
           onecard-payment-adapter-service:
             provider: service-identity
-            client-id: ${SERVICE_CLEARING_TO_PAYMENT_ADAPTER_CLIENT_ID:onecard-clearing-service}
+            client-id: ${SERVICE_CLEARING_TO_PAYMENT_ADAPTER_CLIENT_ID:onecard-clearing-to-payment-adapter}
             client-secret: ${SERVICE_CLEARING_TO_PAYMENT_ADAPTER_CLIENT_SECRET:}
             authorization-grant-type: client_credentials
             scope:
@@ -89,7 +89,7 @@ onecard:
       enabled: ${PAYMENT_ADAPTER_API_ENABLED:false}
       allowed-clients: ${PAYMENT_ADAPTER_API_ALLOWED_CLIENTS:}
     reconciliation:
-      allowed-clients: ${PAYMENT_ADAPTER_RECONCILIATION_ALLOWED_CLIENTS:onecard-clearing-service}
+      allowed-clients: ${PAYMENT_ADAPTER_RECONCILIATION_ALLOWED_CLIENTS:onecard-clearing-to-payment-adapter}
     recovery:
       enabled: ${PAYMENT_ADAPTER_RECOVERY_ENABLED:false}
       poll-delay-ms: ${PAYMENT_ADAPTER_RECOVERY_POLL_DELAY_MS:100}

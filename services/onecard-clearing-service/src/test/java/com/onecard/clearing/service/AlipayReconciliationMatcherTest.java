@@ -23,10 +23,10 @@ class AlipayReconciliationMatcherTest {
     void matchesPaidAndRefundRowsAndIsStableAcrossRuns() {
         UUID paymentId = UUID.randomUUID();
         UUID refundId = UUID.randomUUID();
-        PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId, "merchant-1",
+        PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId, "payment-operation-1", "merchant-1",
                 "trade-1", "0.01", Instant.parse("2026-12-12T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
                 PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of(new PaymentReconciliationRefundVO(refundId,
-                        "refund-1", "0.01", PaymentRefundStatus.REVERSED, PaymentAccountStatus.POSTED,
+                        "refund-1", "payment-refund-" + refundId, "0.01", PaymentRefundStatus.REVERSED, PaymentAccountStatus.POSTED,
                         Instant.parse("2026-12-12T08:10:00Z"))));
         List<AlipayTradeBillRow> rows = List.of(
                 new AlipayTradeBillRow(3, "trade-1", "merchant-1", "交易", new BigDecimal("0.01"),
@@ -40,13 +40,15 @@ class AlipayReconciliationMatcherTest {
         assertThat(first).extracting(row -> row.matchStatus()).containsExactly("MATCHED", "MATCHED");
         assertThat(first).extracting(row -> row.paymentId()).containsOnly(paymentId);
         assertThat(first.get(1).refundId()).isEqualTo(refundId);
+        assertThat(first).extracting(row -> row.accountOperationId()).containsExactly(
+                "payment-operation-1", "payment-refund-" + refundId);
         assertThat(second).isEqualTo(first);
     }
 
     @Test
     void classifiesAmountMismatchDuplicateAndMissingProviderRows() {
         UUID paymentId = UUID.randomUUID();
-        PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId, "merchant-1",
+        PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId, "payment-operation-1", "merchant-1",
                 "trade-1", "0.01", Instant.parse("2026-12-12T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
                 PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of());
         List<AlipayTradeBillRow> rows = List.of(
@@ -75,5 +77,29 @@ class AlipayReconciliationMatcherTest {
 
         assertThat(result).extracting(row -> row.differenceCode())
                 .containsExactly("UNSUPPORTED_BUSINESS_TYPE", "UNMATCHED_PROVIDER_REFUND");
+    }
+
+    @Test
+    void classifiesPaymentStateAndLateRefundDifferencesWithoutPostingCorrections() {
+        UUID paymentId = UUID.randomUUID();
+        UUID refundId = UUID.randomUUID();
+        PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId,
+                "payment-operation-1", "merchant-1", "trade-1", "0.01",
+                Instant.parse("2026-12-12T08:00:00Z"), PaymentPlatformStatus.SUCCEEDED,
+                PaymentAccountStatus.UNKNOWN, UUID.randomUUID(), List.of(new PaymentReconciliationRefundVO(refundId,
+                        "refund-1", "payment-refund-" + refundId, "0.01", PaymentRefundStatus.REVERSED,
+                        PaymentAccountStatus.POSTED, TO.plusSeconds(1))));
+        List<AlipayTradeBillRow> rows = List.of(
+                new AlipayTradeBillRow(3, "trade-1", "merchant-1", "交易", new BigDecimal("0.01"),
+                        BigDecimal.ZERO, null, null),
+                new AlipayTradeBillRow(4, "trade-1", "merchant-1", "退款", new BigDecimal("0.01"),
+                        BigDecimal.ZERO, "refund-1", null));
+
+        var result = matcher.match(UUID.randomUUID(), rows, List.of(payment), FROM, TO);
+
+        assertThat(result).extracting(row -> row.differenceCode())
+                .containsExactly("PAYMENT_STATE_MISMATCH", "REFUND_DATE_MISMATCH");
+        assertThat(result).extracting(row -> row.accountOperationId())
+                .containsExactly("payment-operation-1", "payment-refund-" + refundId);
     }
 }

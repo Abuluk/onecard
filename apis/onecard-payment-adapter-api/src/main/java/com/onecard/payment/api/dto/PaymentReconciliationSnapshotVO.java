@@ -6,6 +6,7 @@ import java.time.Instant;
 
 public record PaymentReconciliationSnapshotVO(
         UUID paymentId,
+        String operationId,
         String merchantOrderNo,
         String channelOrderNo,
         String amount,

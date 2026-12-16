@@ -12,5 +12,7 @@ public record ReconciliationImportVO(
         Integer rowCount,
         String ruleVersion,
         String status,
+        Instant from,
+        Instant to,
         Instant createdAt) {
 }

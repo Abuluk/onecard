@@ -63,6 +63,8 @@ management:
     db:
       enabled: ${CLEARING_DB_ENABLED:true}
 onecard:
+  security:
+    issuer-uri: ${OIDC_ISSUER_URI}
   clearing:
     api:
       enabled: ${CLEARING_API_ENABLED:false}

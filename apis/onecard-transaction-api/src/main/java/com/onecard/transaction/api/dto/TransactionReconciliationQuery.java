@@ -11,5 +11,6 @@ public record TransactionReconciliationQuery(
         Instant afterCreatedAt,
         String afterOperationId,
         TransactionReconciliationType afterRecordType,
-        @Min(1) @Max(500) int limit) {
+        @Min(1) @Max(500) int limit,
+        Instant snapshotAt) {
 }

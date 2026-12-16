@@ -8,7 +8,10 @@ public record AccountJournalSnapshotPageVO(
         List<AccountJournalSnapshotVO> items,
         Instant nextCreatedAt,
         UUID nextJournalId,
-        boolean hasMore) {
+        boolean hasMore,
+        Instant snapshotAt,
+        Instant completeThrough,
+        boolean complete) {
 
     public AccountJournalSnapshotPageVO {
         items = List.copyOf(items);

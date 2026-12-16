@@ -61,9 +61,10 @@ class TransactionReconciliationSnapshotIntegrationTest {
         UUID creditJournalId = UUID.randomUUID();
         insertDebit("reconciliation-debit", accountId, debitJournalId);
         insertCredit("reconciliation-credit", accountId, creditJournalId);
+        Instant snapshotAt = CREATED_AT.plusSeconds(1);
 
         var firstPage = reconciliationService.findSnapshots(
-                new TransactionReconciliationQuery(FROM, TO, null, null, null, 1));
+                new TransactionReconciliationQuery(FROM, TO, null, null, null, 1, snapshotAt));
 
         assertThat(firstPage.items()).hasSize(1);
         assertThat(firstPage.items().getFirst().recordType()).isEqualTo(TransactionReconciliationType.DEBIT);
@@ -74,9 +75,15 @@ class TransactionReconciliationSnapshotIntegrationTest {
         assertThat(firstPage.items().getFirst().occurredAt())
                 .isEqualTo(Instant.parse("2026-01-01T11:59:00Z"));
         assertThat(firstPage.hasMore()).isTrue();
+        assertThat(firstPage.snapshotAt()).isEqualTo(snapshotAt);
+        assertThat(firstPage.completeThrough()).isEqualTo(snapshotAt);
+        assertThat(firstPage.complete()).isFalse();
+
+        insertDebit("reconciliation-after-watermark", accountId, UUID.randomUUID(), snapshotAt.plusSeconds(1));
 
         var lastPage = reconciliationService.findSnapshots(new TransactionReconciliationQuery(FROM, TO,
-                firstPage.nextCreatedAt(), firstPage.nextOperationId(), firstPage.nextRecordType(), 1));
+                firstPage.nextCreatedAt(), firstPage.nextOperationId(), firstPage.nextRecordType(), 1,
+                firstPage.snapshotAt()));
 
         assertThat(lastPage.items()).hasSize(1);
         assertThat(lastPage.items().getFirst().recordType()).isEqualTo(TransactionReconciliationType.CREDIT);
@@ -84,17 +91,36 @@ class TransactionReconciliationSnapshotIntegrationTest {
         assertThat(lastPage.items().getFirst().journalId()).isEqualTo(creditJournalId);
         assertThat(lastPage.items().getFirst().occurredAt()).isNull();
         assertThat(lastPage.hasMore()).isFalse();
+        assertThat(lastPage.items()).noneMatch(item -> item.operationId().equals("reconciliation-after-watermark"));
+        assertThat(lastPage.snapshotAt()).isEqualTo(firstPage.snapshotAt());
+        assertThat(lastPage.completeThrough()).isEqualTo(snapshotAt);
+        assertThat(lastPage.complete()).isFalse();
         assertThat(lastPage.nextCreatedAt()).isNull();
     }
 
     @Test
     void rejectsInvalidRangeAndIncompleteCursor() {
         assertThatThrownBy(() -> reconciliationService.findSnapshots(
-                new TransactionReconciliationQuery(TO, FROM, null, null, null, 100)))
+                new TransactionReconciliationQuery(TO, FROM, null, null, null, 100, null)))
                 .isInstanceOf(BizException.class);
         assertThatThrownBy(() -> reconciliationService.findSnapshots(
-                new TransactionReconciliationQuery(FROM, TO, CREATED_AT, null, null, 100)))
+                new TransactionReconciliationQuery(FROM, TO, CREATED_AT, null, null, 100, CREATED_AT)))
                 .isInstanceOf(BizException.class);
+    }
+
+    @Test
+    void marksSnapshotCompleteWhenWatermarkCoversTheRequestedRange() {
+        Instant to = Instant.now().minusSeconds(1);
+        Instant from = to.minusSeconds(30);
+
+        var page = reconciliationService.findSnapshots(new TransactionReconciliationQuery(
+                from, to, null, null, null, 100, to));
+
+        assertThat(page.items()).isEmpty();
+        assertThat(page.hasMore()).isFalse();
+        assertThat(page.snapshotAt()).isEqualTo(to);
+        assertThat(page.completeThrough()).isEqualTo(to);
+        assertThat(page.complete()).isTrue();
     }
 
     @Test
@@ -117,7 +143,7 @@ class TransactionReconciliationSnapshotIntegrationTest {
                 messageId.toString(), "a".repeat(64), operationId);
 
         var page = reconciliationService.findSnapshots(new TransactionReconciliationQuery(FROM, TO,
-                null, null, null, 100));
+                null, null, null, 100, null));
 
         var offline = page.items().stream()
                 .filter(item -> item.recordType() == TransactionReconciliationType.OFFLINE_CONSUMPTION)
@@ -137,12 +163,16 @@ class TransactionReconciliationSnapshotIntegrationTest {
     }
 
     private void insertDebit(String operationId, UUID accountId, UUID journalId) {
+        insertDebit(operationId, accountId, journalId, CREATED_AT);
+    }
+
+    private void insertDebit(String operationId, UUID accountId, UUID journalId, Instant createdAt) {
         jdbc.update("INSERT INTO transaction_debit (operation_id, account_id, card_id, amount, currency, source_type, "
                         + "source_ref, occurred_at, state, journal_id, account_protocol, create_time, update_time) "
                         + "VALUES (?, ?, ?, ?, 'CNY', 'SALE', ?, ?, 'COMPLETED', ?, 'COMMAND', ?, ?)",
                 operationId, accountId.toString(), UUID.randomUUID().toString(), new BigDecimal("3.25"),
                 operationId + "-source", Timestamp.from(Instant.parse("2026-01-01T11:59:00Z")),
-                journalId.toString(), Timestamp.from(CREATED_AT), Timestamp.from(CREATED_AT));
+                journalId.toString(), Timestamp.from(createdAt), Timestamp.from(createdAt));
     }
 
     private void insertCredit(String operationId, UUID accountId, UUID journalId) {

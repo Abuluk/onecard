@@ -10,8 +10,8 @@
 ## 决策
 
 1. `onecard-transaction-api` 提供只读、有界的统一来源快照，记录类型区分扣款、充值和终端补传。
-2. 时间范围使用 `[from, to)` 并筛选来源记录的 `create_time`。响应同时提供 `occurredAt` 和 `createdAt`，用于将业务发生时间与交易服务接收/记录时间区分。交易服务快照最大范围为 31 天，每页最多 500 条。
-3. 稳定游标由 `(created_at, operation_id, record_type)` 组成，查询按相同元组排序，不依赖全量计数。
+2. 时间范围使用 `[from, to)` 并筛选来源记录的 `create_time`。响应同时提供 `occurredAt` 和 `createdAt`，用于将业务发生时间与交易服务接收/记录时间区分。交易服务快照最大范围为 31 天，每页最多 500 条。首请求读取交易数据库当前时间作为 `snapshotAt`，后续页沿用该水位，只读取 `create_time <= snapshotAt` 的记录。
+3. 稳定游标由 `(created_at, operation_id, record_type)` 组成，查询按相同元组排序，不依赖全量计数。页面返回 `completeThrough = min(to, snapshotAt)`；`complete` 表示创建时间水位已覆盖请求区间终点，`hasMore` 单独表示是否还有分页记录。
 4. 扣款与充值记录返回 `operationId`、账户/卡引用、金额/币种、来源引用、状态和 journal ID。终端补传记录另返回租户、终端、`localSequence`、`reservationId` 和 inbox `messageId`。
 5. 在线交易与离线设备注册分别作为来源记录返回。相同 `operationId` 同时出现在两种记录时，表示两个持有服务的证据通过该稳定 ID 关联，清结算需按来源类型分别比较。
 6. 完整空页和来源不可用通过 `Result` 状态区分。Feign fallback 返回 `TRANSACTION_UNAVAILABLE`，调用方不能将其当作零笔交易。
@@ -21,7 +21,7 @@
 ## 后果
 
 - 清结算可通过交易服务契约取得在线交易和终端补传证据，应用身份不需访问交易或设备数据库。
-- 交易服务按 `create_time` 增加联合索引。业务发生时间仍需作为响应字段参与迟到数据和跨日规则。
+- 交易服务按 `create_time` 增加联合索引。业务发生时间仍需作为响应字段参与迟到数据和跨日规则。若 `complete=false`，调用方须在后续批次重新读取尚未覆盖的时间区间。`complete=true` 不证明没有较早创建时间、较晚提交的事务。批次结案前需要按批准的迟到窗口重读重叠区间，或使用来源服务提供的提交安全水位。
 - 统一快照结果中的来源类型必须保留，以免把终端事件和交易状态重复汇总为两笔资金交易。
 - 最大范围和分页上限是来源 API 的技术边界。批次若需更长回溯，调用方须按较短时间段分片读取。
 

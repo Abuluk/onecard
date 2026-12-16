@@ -24,11 +24,13 @@ class ReconciliationSourceSnapshotServiceTest {
         AccountServiceClient accounts = mock(AccountServiceClient.class);
         TransactionServiceClient transactions = mock(TransactionServiceClient.class);
         var accountQuery = new AccountJournalSnapshotQuery(Instant.EPOCH, Instant.EPOCH.plusSeconds(60),
-                null, null, 100);
+                null, null, 100, null);
         var transactionQuery = new TransactionReconciliationQuery(Instant.EPOCH, Instant.EPOCH.plusSeconds(60),
-                null, null, null, 100);
-        var accountPage = new AccountJournalSnapshotPageVO(List.of(), null, null, false);
-        var transactionPage = new TransactionReconciliationSnapshotPageVO(List.of(), null, null, null, false);
+                null, null, null, 100, null);
+        var accountPage = new AccountJournalSnapshotPageVO(List.of(), null, null, false, Instant.EPOCH,
+                Instant.EPOCH, false);
+        var transactionPage = new TransactionReconciliationSnapshotPageVO(List.of(), null, null, null, false,
+                Instant.EPOCH, Instant.EPOCH, false);
         when(accounts.findJournalSnapshots(accountQuery)).thenReturn(Result.success(accountPage));
         when(transactions.findReconciliationSnapshots(transactionQuery)).thenReturn(Result.success(transactionPage));
 
@@ -43,9 +45,9 @@ class ReconciliationSourceSnapshotServiceTest {
         AccountServiceClient accounts = mock(AccountServiceClient.class);
         TransactionServiceClient transactions = mock(TransactionServiceClient.class);
         var accountQuery = new AccountJournalSnapshotQuery(Instant.EPOCH, Instant.EPOCH.plusSeconds(60),
-                null, null, 100);
+                null, null, 100, null);
         var transactionQuery = new TransactionReconciliationQuery(Instant.EPOCH, Instant.EPOCH.plusSeconds(60),
-                null, null, null, 100);
+                null, null, null, 100, null);
         when(accounts.findJournalSnapshots(accountQuery))
                 .thenReturn(Result.failure("ACCOUNT_UNAVAILABLE", "Account service is unavailable"));
         when(transactions.findReconciliationSnapshots(transactionQuery))

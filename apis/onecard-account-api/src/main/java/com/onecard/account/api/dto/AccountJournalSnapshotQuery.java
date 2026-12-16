@@ -11,5 +11,6 @@ public record AccountJournalSnapshotQuery(
         @NotNull Instant to,
         Instant afterCreatedAt,
         UUID afterJournalId,
-        @Min(1) @Max(500) int limit) {
+        @Min(1) @Max(500) int limit,
+        Instant snapshotAt) {
 }

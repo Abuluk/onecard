@@ -1,6 +1,6 @@
 # 阶段 10 开发计划
 
-- **状态** 阶段 10 开发进行中，账户只读账本快照首切片已实现
+- **状态** 阶段 10 开发进行中，三个来源分页水位已实现，支付宝导入范围和支付摘要已持久化
 - **日期** 2026-12-16
 - **阶段定义** [开发阶段规划](../docs/开发阶段规划.md)
 - **任务跟踪** [阶段 10 任务清单](phase10-todo.md)
@@ -15,8 +15,8 @@
 
 - 阶段规划要求阶段 2、4、6、8 的契约和业务 ID 可追溯，并要求日切规则、交易/账户/终端/渠道对账、差异分类、幂等处理、人工复核、双人审批、经账户契约提交结果和只读报表方案。
 - 清结算服务已有账单导入登记、文件 SHA-256 校验、支付宝账单解析和匹配、规则版本持久化、差异记录及对应测试。阶段 10 应扩展这些能力，不重建已有导入链路。
-- 支付适配服务已有按渠道和时间范围查询支付/退款对账快照的契约。账户服务原先只有按 `operationId` 查单操作的契约，本阶段新增按 journal 记录时间范围分页读取 journal/分录的只读接口。交易服务新增了扣款、充值和终端补传来源分页快照接口。
-- 账户与交易快照的时间口径、稳定游标、分页范围和调用权限分别记录在 [ADR-0020](../docs/adr/0020-phase10-account-journal-snapshots.md) 和 [ADR-0021](../docs/adr/0021-phase10-transaction-source-snapshots.md)。
+- 支付适配服务已将无界支付/退款快照更新为分页水位契约。账户服务原先只有按 `operationId` 查单操作的契约，本阶段新增按 journal 记录时间范围分页读取 journal/分录的只读接口。交易服务新增了扣款、充值和终端补传来源分页快照接口。
+- 账户、交易与支付快照的时间口径、稳定游标、分页范围和调用权限分别记录在 [ADR-0020](../docs/adr/0020-phase10-account-journal-snapshots.md)、[ADR-0021](../docs/adr/0021-phase10-transaction-source-snapshots.md) 和 [ADR-0022](../docs/adr/0022-phase10-payment-reconciliation-snapshots.md)。支付宝导入的固定范围和重放身份见 [ADR-0023](../docs/adr/0023-phase10-sealed-reconciliation-input-range.md)。
 - 设备侧已有稳定的 `messageId`、`localSeqNo`、`operationId`、`reservationId` 等追踪字段。实施前需核对它们在交易服务来源快照中的映射和完整性。
 - Compose 已登记清结算独立 schema、应用账号和迁移账号配置。开始新增持久化前仍须在目标 Docker/OceanBase 环境验证实际账号、授权范围、迁移失败关闭和恢复行为。
 - 阶段 8 当前决定为支付宝负责商户结算，阶段 8 不调用 OneCard 账户执行商户结算。阶段 10 规划中的“清分结算结果经账户契约提交”须先明确是 OneCard 账本内的哪类已授权记账，不得推断为商户结算或自行设计会计分录。
@@ -106,8 +106,8 @@
 - 交易服务已提供 31 天范围内的扣款、充值、终端补传快照，含 `occurredAt`/`createdAt`、terminal local sequence、reservation/message IDs 和 `(created_at, operation_id, record_type)` 游标。
 - 账户和交易来源均使用专用 reconciliation scope/caller allowlist，fallback 保持失败语义，单测核验 Feign query 参数序列化。
 - 清结算服务已接入 account/transaction Feign 契约和来源读取 service wrapper，并有失败与空页语义测试。
-- account、transaction 运行时 Springdoc 定义已通过模块内测试核验路径、分页参数和认证 scope。
-- 尚需冻结跨页 source snapshot watermark、部分数据/完成水位及 payment 快照的迟到语义，完成真实 Keycloak/Feign 调用和 Gateway Knife4j 核验后才可结束本工作项。
+- account、transaction、payment 运行时 Springdoc 定义已通过测试核验路径、分页参数和认证 scope；清结算导入文档展示注册范围并移除上传处理时重复输入的范围参数。
+- account/transaction/payment 已使用固定 `snapshotAt` 时间上界、`completeThrough` 和独立 `complete` 标记，并采用各来源稳定游标。payment 已由无界列表统一切换为分页响应，清结算按水位续读。`complete` 只表示查询水位覆盖区间终点，不能证明较早时间的异步记录已提交；支付状态也未保存历史版本。批次关账仍需确定迟到重读窗口或来源提交安全水位。
 
 **验证方式**
 
@@ -117,7 +117,7 @@
 
 **依赖**  工作项 1。**规模**  大。
 
-**进度记录（2026-12-16）**  账户与交易快照 API/Controller/Mapper、账户 V5 与交易 V14 创建时间索引迁移、专用 scope、Feign fallback、清结算来源 wrapper、DTO/分页/权限/运行时文档测试已实现。H2 迁移、账户/交易分页集成、完整清结算模块测试和仓库 `clean verify` 通过。全仓 20 个模块共 803 项测试，失败 0、错误 0、跳过 48。已在 Docker 复用旧 OceanBase 卷启动并恢复集群，账户 V5、交易 V14 和清结算 V3 迁移记录均为成功。临时 OIDC mock 签发两个只读 client audience，清结算到账户/交易真实分页 Feign 调用成功，游标续读成功，账户/交易/清结算跨 schema 访问均被拒绝。Gateway 聚合 account/transaction OpenAPI 已返回新增路径与 bearer scheme。该环境验证使用既有 Docker 卷和本机临时 OIDC，未执行生产 Keycloak 或正式凭据验证。跨页高水位和 payment 迟到完整性语义尚待冻结。Compose YAML 通过 `docker compose config --quiet` 语法校验，校验时仅为缺失的 `NACOS_AUTH_TOKEN` 提供进程内临时占位值。
+**进度记录（2026-12-16）**  账户与交易分页快照及清结算 Feign 接入已验证，账户 V5、交易 V14 与清结算 V3 曾在既有 Docker/OceanBase 卷记录迁移成功，跨 schema 访问拒绝。account/transaction 固定水位增量测试通过，stateless Compose Gateway/Knife4j 显示新字段。支付无界列表已统一为有界分页水位契约，清结算按固定水位续页；支付服务 H2 SQL/迁移测试、授权和运行时文档测试通过。清结算 V4 固定导入范围及 payment 来源 manifest 已完成。H2 V3→最新版本升级测试确认历史导入、差异和规则版本保留；旧差异的新增账户操作键为空。历史已完成导入可重放原结果。完整 payment 来源摘要与匹配、终态在同一事务提交，不完整水位不会落任何结果。导入身份更改范围会被拒绝。支付入账和退款冲正的 account `operationId` 写入匹配明细。修改 API 和服务后的全仓 `clean verify` 通过，20 个模块成功，817 项测试失败/错误为 0、跳过 48；之后新增的 matcher 状态/迟到单测也通过。Compose YAML 和 `git diff --check` 通过。Docker Gateway 实际聚合显示 payment/clearing 新 DTO 和 serviceBearer，上传处理路径不再带重复范围参数，Gateway/Knife4j 页面 HTTP 200。V4/V5 及支付 V5 尚未在 OceanBase 验证，因为旧数据卷重启后仍报告 `Server is initializing`，本轮使用 stateless 服务配置。跨来源游标持久化/重启恢复、统一审批/账户提交模型、状态历史和迟到结案规则、生产 Keycloak、支付宝时区/手续费口径仍待处理。Compose YAML 使用本地环境文件通过 `docker compose config --quiet`。
 
 ### 工作项 3 | 清结算批次和差异持久化模型
 

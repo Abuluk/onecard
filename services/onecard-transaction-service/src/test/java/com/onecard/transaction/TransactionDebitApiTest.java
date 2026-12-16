@@ -141,7 +141,8 @@ class TransactionDebitApiTest {
                 Instant.parse("2026-12-16T10:00:00Z"), Instant.parse("2026-12-16T10:01:00Z"),
                 null, null, null, null, null);
         when(reconciliationService.findSnapshots(any())).thenReturn(
-                new TransactionReconciliationSnapshotPageVO(List.of(item), null, null, null, false));
+                new TransactionReconciliationSnapshotPageVO(List.of(item), null, null, null, false,
+                        Instant.now(), Instant.now(), true));
 
         String path = "/api/transactions/internal/v1/reconciliation/snapshots";
         for (String bearer : new String[] {"reconciliation-wrong-scope", "reconciliation-wrong-client"}) {

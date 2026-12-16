@@ -4,6 +4,9 @@ import com.onecard.common.exception.BizException;
 import com.onecard.payment.api.dto.PaymentIntentDTO;
 import com.onecard.payment.api.dto.PaymentEnvironment;
 import com.onecard.payment.api.dto.PaymentProvider;
+import com.onecard.payment.api.dto.PaymentReconciliationSnapshotPageVO;
+import com.onecard.payment.api.dto.PaymentReconciliationSnapshotQuery;
+import com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO;
 import com.onecard.payment.config.PaymentChannelRegistry;
 import com.onecard.payment.config.PaymentBusinessMetrics;
 import com.onecard.payment.entity.PaymentIntent;
@@ -17,9 +20,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -250,26 +256,53 @@ public class PaymentIntentService {
         return value;
     }
 
-    public java.util.List<com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO> reconciliationSnapshots(
-            String channelId, Instant from, Instant to) {
-        if (from == null || to == null || !from.isBefore(to)
-                || java.time.Duration.between(from, to).compareTo(java.time.Duration.ofDays(2)) > 0) {
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public PaymentReconciliationSnapshotPageVO reconciliationSnapshots(PaymentReconciliationSnapshotQuery query) {
+        if (query.channelId() == null || query.channelId().isBlank() || query.from() == null || query.to() == null
+                || !query.from().isBefore(query.to())
+                || Duration.between(query.from(), query.to()).compareTo(Duration.ofDays(2)) > 0) {
             throw new BizException("RECONCILIATION_RANGE_INVALID", "Reconciliation range must be positive and at most two days");
         }
-        java.util.List<PaymentIntent> payments = mapper.findForReconciliation(channelId, from, to);
+        if (query.afterPaymentId() != null && query.snapshotAt() == null) {
+            throw new BizException("RECONCILIATION_CURSOR_INVALID", "Payment snapshot cursor must include snapshotAt");
+        }
+        if (query.snapshotAt() != null && (query.snapshotAt().isBefore(query.from())
+                || query.snapshotAt().isAfter(Instant.now().plusSeconds(5)))) {
+            throw new BizException("RECONCILIATION_SNAPSHOT_INVALID", "Payment snapshot time is invalid");
+        }
+        if (query.limit() < 1 || query.limit() > 500) {
+            throw new BizException("RECONCILIATION_LIMIT_INVALID", "Payment snapshot page size must be between 1 and 500");
+        }
+
+        var read = mapper.findForReconciliation(query, query.limit() + 1);
+        List<PaymentIntent> payments = read.payments();
+        boolean hasMore = payments.size() > query.limit();
+        List<PaymentIntent> items = hasMore ? payments.subList(0, query.limit()) : payments;
+        return snapshotPage(query, read.snapshotAt(), items, hasMore);
+    }
+
+    private PaymentReconciliationSnapshotPageVO snapshotPage(PaymentReconciliationSnapshotQuery query,
+            Instant snapshotAt, List<PaymentIntent> payments, boolean hasMore) {
         java.util.List<UUID> paymentIds = payments.stream().map(PaymentIntent::paymentId).toList();
-        java.util.Map<UUID, Instant> completedAtByPayment = attempts.firstSuccessfulResponses(paymentIds);
-        java.util.Map<UUID, java.util.List<com.onecard.payment.entity.PaymentRefund>> refundsByPayment =
-                refunds.findByPayments(paymentIds).stream().collect(java.util.stream.Collectors.groupingBy(
-                        com.onecard.payment.entity.PaymentRefund::paymentId));
-        return payments.stream().map(payment -> new com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO(
-                payment.paymentId(), payment.merchantOrderNo(), payment.channelOrderNo(),
+        Map<UUID, Instant> completedAtByPayment = attempts.firstSuccessfulResponses(paymentIds, snapshotAt);
+        Map<UUID, List<com.onecard.payment.entity.PaymentRefund>> refundsByPayment =
+                refunds.findForReconciliation(paymentIds, query.from(), query.to(), snapshotAt).stream()
+                        .collect(java.util.stream.Collectors.groupingBy(com.onecard.payment.entity.PaymentRefund::paymentId));
+        List<PaymentReconciliationSnapshotVO> snapshots = payments.stream().map(payment -> new PaymentReconciliationSnapshotVO(
+                payment.paymentId(), payment.operationId(), payment.merchantOrderNo(), payment.channelOrderNo(),
                 payment.amount().toPlainString(), completedAtByPayment.get(payment.paymentId()),
                 payment.platformStatus(), payment.accountStatus(),
-                payment.accountJournalId(), refundsByPayment.getOrDefault(payment.paymentId(), java.util.List.of())
+                payment.accountJournalId(), refundsByPayment.getOrDefault(payment.paymentId(), List.of())
                         .stream().map(refund -> new com.onecard.payment.api.dto.PaymentReconciliationRefundVO(
-                                refund.refundId(), refund.refundRequestNo(), refund.amount().toPlainString(), refund.refundStatus(),
+                                refund.refundId(), refund.refundRequestNo(),
+                                PaymentRefundService.accountReversalOperationId(refund),
+                                refund.amount().toPlainString(), refund.refundStatus(),
                                 refund.accountStatus(), refund.updatedAt())).toList())).toList();
+        Instant completeThrough = query.to().isBefore(snapshotAt) ? query.to() : snapshotAt;
+        boolean complete = !completeThrough.isBefore(query.to());
+        UUID nextPaymentId = hasMore ? snapshots.getLast().paymentId() : null;
+        return new PaymentReconciliationSnapshotPageVO(snapshots, nextPaymentId, hasMore,
+                snapshotAt, completeThrough, complete);
     }
 
     private static String digest(PaymentIntentDTO request) {

@@ -8,7 +8,10 @@ public record TransactionReconciliationSnapshotPageVO(
         Instant nextCreatedAt,
         String nextOperationId,
         TransactionReconciliationType nextRecordType,
-        boolean hasMore) {
+        boolean hasMore,
+        Instant snapshotAt,
+        Instant completeThrough,
+        boolean complete) {
 
     public TransactionReconciliationSnapshotPageVO {
         items = List.copyOf(items);

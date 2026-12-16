@@ -6,6 +6,7 @@ import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotPageVO;
 import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotVO;
 import com.onecard.transaction.mapper.TransactionReconciliationMapper;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -42,19 +43,36 @@ public class TransactionReconciliationService {
             throw new BizException("TRANSACTION_RECONCILIATION_CURSOR_INVALID",
                     "Transaction reconciliation cursor is outside the requested range");
         }
+        if (completeCursor && query.snapshotAt() == null) {
+            throw new BizException("TRANSACTION_RECONCILIATION_CURSOR_INVALID",
+                    "Transaction reconciliation cursor must include snapshotAt");
+        }
+        if (completeCursor && query.snapshotAt() != null && query.afterCreatedAt().isAfter(query.snapshotAt())) {
+            throw new BizException("TRANSACTION_RECONCILIATION_CURSOR_INVALID",
+                    "Transaction reconciliation cursor is after the snapshot watermark");
+        }
+        if (query.snapshotAt() != null && (query.snapshotAt().isBefore(query.from())
+                || query.snapshotAt().isAfter(Instant.now().plusSeconds(5)))) {
+            throw new BizException("TRANSACTION_RECONCILIATION_SNAPSHOT_INVALID",
+                    "Transaction reconciliation snapshot time is invalid");
+        }
         if (query.limit() < 1 || query.limit() > MAX_LIMIT) {
             throw new BizException("TRANSACTION_RECONCILIATION_LIMIT_INVALID",
                     "Transaction reconciliation page size must be between 1 and 500");
         }
 
-        List<TransactionReconciliationSnapshotVO> snapshots = mapper.findSnapshots(query, query.limit() + 1);
+        var read = mapper.findSnapshots(query, query.limit() + 1);
+        List<TransactionReconciliationSnapshotVO> snapshots = read.snapshots();
         boolean hasMore = snapshots.size() > query.limit();
         List<TransactionReconciliationSnapshotVO> items = hasMore
                 ? snapshots.subList(0, query.limit()) : snapshots;
-        if (!hasMore) return new TransactionReconciliationSnapshotPageVO(items, null, null, null, false);
+        Instant completeThrough = query.to().isBefore(read.snapshotAt()) ? query.to() : read.snapshotAt();
+        boolean complete = !completeThrough.isBefore(query.to());
+        if (!hasMore) return new TransactionReconciliationSnapshotPageVO(items, null, null, null, false,
+                read.snapshotAt(), completeThrough, complete);
 
         TransactionReconciliationSnapshotVO last = items.getLast();
         return new TransactionReconciliationSnapshotPageVO(items, last.createdAt(), last.operationId(),
-                last.recordType(), true);
+                last.recordType(), true, read.snapshotAt(), completeThrough, complete);
     }
 }

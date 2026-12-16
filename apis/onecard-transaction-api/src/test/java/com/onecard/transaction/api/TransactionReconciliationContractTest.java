@@ -24,7 +24,7 @@ class TransactionReconciliationContractTest {
     void transactionFallbackDoesNotReturnAnEmptySuccessfulPage() {
         TransactionReconciliationQuery query = new TransactionReconciliationQuery(
                 Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-02T00:00:00Z"),
-                null, null, null, 100);
+                null, null, null, 100, null);
 
         var result = new TransactionServiceClientFallbackFactory()
                 .create(new IllegalStateException("unavailable"))
@@ -61,9 +61,11 @@ class TransactionReconciliationContractTest {
             Instant from = Instant.parse("2026-12-01T00:00:00Z");
             Instant to = Instant.parse("2026-12-02T00:00:00Z");
             Instant afterCreatedAt = Instant.parse("2026-12-01T12:00:00Z");
+            Instant snapshotAt = Instant.parse("2026-12-01T18:00:00Z");
             var query = new TransactionReconciliationQuery(from, to, afterCreatedAt,
-                    "operation-1", TransactionReconciliationType.DEBIT, 200);
-            var page = new TransactionReconciliationSnapshotPageVO(java.util.List.of(), null, null, null, false);
+                    "operation-1", TransactionReconciliationType.DEBIT, 200, snapshotAt);
+            var page = new TransactionReconciliationSnapshotPageVO(java.util.List.of(), null, null, null, false,
+                    snapshotAt, to, true);
             TransactionServiceClient client = Feign.builder()
                     .contract(new SpringMvcContract())
                     .decoder((response, type) -> Result.success(page))
@@ -75,6 +77,7 @@ class TransactionReconciliationContractTest {
                     .contains("afterCreatedAt=2026-12-01T12%3A00%3A00Z")
                     .contains("afterOperationId=operation-1")
                     .contains("afterRecordType=DEBIT")
+                    .contains("snapshotAt=2026-12-01T18%3A00%3A00Z")
                     .contains("limit=200");
         } finally {
             server.stop(0);
