@@ -3,6 +3,7 @@ package com.onecard.clearing;
 import com.onecard.clearing.entity.ReconciliationImport;
 import com.onecard.clearing.service.ReconciliationImportService;
 import com.onecard.clearing.service.ReconciliationDifferenceQueryService;
+import com.onecard.clearing.service.ReconciliationReportService;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -34,6 +35,7 @@ class ClearingImportSecurityTest {
     @Autowired private MockMvc mvc;
     @MockitoBean private ReconciliationImportService imports;
     @MockitoBean private ReconciliationDifferenceQueryService differences;
+    @MockitoBean private ReconciliationReportService reports;
     @MockitoBean private JwtDecoder clearingJwtDecoder;
 
     @Test
@@ -85,6 +87,8 @@ class ClearingImportSecurityTest {
         UUID importId = UUID.randomUUID();
         when(differences.page(importId, null, null, 20))
                 .thenReturn(new ReconciliationDifferenceQueryService.DifferencePage(java.util.List.of(), null, null, false));
+        when(reports.page(any())).thenReturn(new ReconciliationReportService.ReportPage(
+                java.util.List.of(), null, null, null, false));
         String path = "/api/clearing/internal/v1/reconciliation/imports/" + importId + "/differences";
 
         for (String bearer : new String[] {"read-wrong-scope", "read-wrong-client"}) {
@@ -98,6 +102,18 @@ class ClearingImportSecurityTest {
         mvc.perform(get(path).param("limit", "501").header("Authorization", "Bearer read-allowed"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+        mvc.perform(get("/api/clearing/internal/v1/reconciliation/reports/batches")
+                        .param("limit", "20").header("Authorization", "Bearer read-wrong-scope"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/clearing/internal/v1/reconciliation/reports/batches")
+                        .param("limit", "20").header("Authorization", "Bearer read-wrong-client"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/clearing/internal/v1/reconciliation/reports/batches")
+                        .param("limit", "20").header("Authorization", "Bearer read-allowed"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items").isArray())
+                .andExpect(jsonPath("$.data.hasMore").value(false));
     }
 
     @Test
@@ -116,6 +132,14 @@ class ClearingImportSecurityTest {
                         + ".get.parameters[*].name").value(org.hamcrest.Matchers.containsInAnyOrder(
                                 "importId", "afterDifferenceId", "afterRecordType", "limit")))
                 .andExpect(jsonPath("$.paths['/api/clearing/internal/v1/reconciliation/imports/{importId}/differences']"
+                        + ".get.security[0].serviceBearer").isArray());
+        mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/clearing/internal/v1/reconciliation/reports/batches']"
+                        + ".get.parameters[*].name").value(org.hamcrest.Matchers.containsInAnyOrder(
+                                "registeredFrom", "registeredTo", "channelId", "status", "differenceCode",
+                                "registeredAtCutoff", "afterCreatedAt", "afterImportId", "limit")))
+                .andExpect(jsonPath("$.paths['/api/clearing/internal/v1/reconciliation/reports/batches']"
                         + ".get.security[0].serviceBearer").isArray());
     }
 

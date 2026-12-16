@@ -54,7 +54,8 @@ public class ClearingSecurityConfiguration {
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), clients, "onecard.clearing.reconciliation.import")))
                         .requestMatchers(HttpMethod.GET,
-                                "/api/clearing/internal/v1/reconciliation/imports/*/differences")
+                                "/api/clearing/internal/v1/reconciliation/imports/*/differences",
+                                "/api/clearing/internal/v1/reconciliation/reports/batches")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), readClients, "onecard.clearing.reconciliation.read")))
                         .anyRequest().denyAll())
