@@ -14,7 +14,7 @@
 | 交易服务持有的终端补传证据 | `offline_transaction`、`device_consumption_inbox`、审核和补偿结果 | `tenantId`、`terminalId`、`localSequence`、`reservationId`、`messageId`、`operationId`；补传可与交易记录通过 `operationId` 关联 | `occurredAt` 是终端上报的业务时间；`createdAt` 是交易服务接收记录时间 | 记录随交易快照分页返回。账户预留结清、释放和补偿的完成条件及迟到窗口仍待批次规则确定 |
 | 支付适配服务 | `payment_intent`、`payment_channel_attempt`、`payment_refund` | `paymentId`、支付 `operationId`、`accountId`、currency、`merchantOrderNo`、`channelOrderNo`、`refundId`、`refundRequestNo`、确定性的 `accountReversalOperationId`；成功入账直接返回 `accountJournalId` | 支付范围由成功渠道尝试的 `response_time` 决定；退款由 `update_time` 决定；最大查询区间为 2 天 | 分页游标为 `paymentId`，`snapshotAt` 限制尝试/退款时间字段，`complete` 与其他来源统一表示时间范围覆盖。分页间支付意图/退款状态仍是当前值，表无状态历史，迟到提交和批次关账仍须重读策略。退款冲正 journal ID 由账户来源查询 |
 | 支付渠道账单 | 清结算解析的支付宝明细文件 | `providerTradeNo`、`merchantOrderNo`、`refundRequestNo`；`lineNumber` 只标识文件内行 | `completedAt` 当前解析为无时区的 `LocalDateTime`；渠道账期和时区尚未确定 | 清结算保存 `objectRef`、`objectSha256`、解析行数和规则版本。空文件会拒绝导入。当前匹配使用订单号、渠道单号、金额、支付/退款状态；服务费与账单完成时间尚未参与规则判定 |
-| 清结算服务 | `reconciliation_import`、`reconciliation_match`、`reconciliation_source_snapshot` | `importId`、`batchId`、渠道、对象摘要、固定 `[from,to)`、源文件行号、支付/退款 ID、支付入账/退款冲正 `accountOperationId` | 注册时封存账单对应查询范围；来源摘要保留 `snapshotAt` 和 `completeThrough` | V4 增加导入范围和来源摘要表；V5 增加匹配行到账户操作的稳定业务 ID。支付账单匹配事务会保存 payment source 条目数、完整水位和内容摘要。当前没有跨来源持久游标、完整 payload 快照或独立业务日批次流程 |
+| 清结算服务 | `reconciliation_import`、`reconciliation_match`、`reconciliation_source_snapshot`、`reconciliation_source_difference` | `importId`、`batchId`、渠道、对象摘要、固定 `[from,to)`、源文件行号、支付/退款 ID、支付入账/退款冲正 `accountOperationId`、稳定差异 ID | 导入身份按渠道/批次或渠道/摘要；登记时间是 `create_time`，不等同业务日；来源摘要保留 `snapshotAt` 和 `completeThrough` | V4 固定范围和来源 manifest；V5 保存账户操作身份；V6 保存交易/账户来源差异；V7 统一来源证据列；V8 为统一差异 keyset 分页加索引；V9 为登记时间报表分页加索引。支付、交易和账户匹配行、来源差异、manifest 与导入终态在同一清结算事务提交。当前没有跨来源持久游标、完整 payload 快照或独立业务日批次流程 |
 
 ## 已确定的关联
 
@@ -27,6 +27,8 @@
 - 交易到账本 matcher 同时检查账户单边记录。扣款/预留结清按交易 operationId 或交易持有的 journalId 关联；支付入账/退款冲正按 payment/refund account operationId 关联。仅对账户契约明确的 `DEBIT`、`RESERVATION_SETTLEMENT`、`CREDIT/PAYMENT_CHANNEL` 和 `CREDIT_REVERSAL/PAYMENT_REFUND` 类型生成孤立来源差异，并校验未匹配 journal 借贷平衡。预留创建/释放不被误作消费扣款。
 - 支付分页 DTO 现在提供 `accountId` 和 `PaymentCreditCurrency`，便于核对 payment credit 与账户 journal。清结算读取已发布时间范围内的成功 payment 与已冲正 refund，核对账户 operation ID、refund 的原支付 operation ID、journal ID、金额、币种、账户和分录平衡；V7 将来源差异列统一为 `source_journal_id/source_amount`，升级保留 V6 已写入差异。
 - 离线交易快照提供 `reservationReleaseOperationId`，与交易服务确定性 `offline-reconcile:<UUID.nameUUIDFromBytes(operationId)>` 身份统一。清结算可将被拒绝在线重放释放和离线交易证据相连，并识别无对应离线交易的同命名空间释放流水。
+- 清结算统一差异查询和只读批次报表仅读清结算自有表。差异页游标为 `(differenceId, recordType)`；批次报表游标为 `(registeredAt, importId)`，`registeredAtCutoff` 是登记 `create_time` 上界，不构成数据库提交水位。批次状态可能在分页请求之间变化。
+- 清结算指标读取最近一次 15 秒后台刷新的待处理导入计数。刷新失败保留最近成功值，由 `onecard_clearing_reconciliation_pending_imports_refresh_success_timestamp_seconds` 表达陈旧状态；指标 scrape 不查询数据库。
 
 ## 待决规则
 
@@ -35,6 +37,7 @@
 - 支付宝账单的无时区 `completedAt` 如何映射到业务日、服务费及退款手续费如何核算，仍需依据渠道协议确定。
 - 当前可用的是开发/沙箱合成账单。非空官方账单的逐笔证据继续待采集，不影响合成数据驱动的阶段开发。
 - 在上述规则确认前，交易和支付来源只用于只读核对，不能据此发起未批准的账户记账或更正。
+- 本地 OceanBase 的现有 observer 数据目录阻止 OBD 重部署，`obcluster` 仍报告 configured，数据库连接返回 `Server is initializing`；V9 OceanBase 迁移、schema 账号与迁移恢复验证待环境恢复。
 
 ## 对应代码
 
