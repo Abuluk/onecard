@@ -56,11 +56,14 @@
 
 **报表监控配置核对（2026-12-17）**  Categraf 已配置清结算 `/actuator/prometheus` 抓取和 application 标签，N9E 文件内已有 pending reconciliation 告警，当前本地规则无通知渠道。GreptimeDB 实际查询 `up{application="onecard-clearing-service"}` 返回 `0`，Categraf 日志显示指标请求超过 5 秒超时；清结算 datasource 指向仍在初始化的 OceanBase，报表指标摄取和告警触发/恢复尚未完成。未增加无经批准阈值的报表性能告警。
 
+**OceanBase V9 验证状态（2026-12-17）**  现有 OceanBase 卷中的 `/root/ob/observer` 已有数据，OBD 对当前 `obcluster` 部署返回 OBD-1002，容器内 `obclient` 查询仍返回 `Server is initializing`。现有数据卷保持原样，没有运行清理或强制部署。V9 已通过 H2 全量迁移测试，OceanBase 迁移和权限验证尚未重做。
+
 ## 工作项 0 | 阶段准入和工作区基线
 
 - [x] 阅读阶段规划和项目说明中与清结算有关的规则。
 - [x] 盘点现有支付宝导入、摘要校验、规则版本和匹配测试。
 - [ ] 确认清结算 schema 实际账号、迁移身份、权限拒绝和启动失败关闭。
+- [ ] 在保留现有 OceanBase 数据卷前提下恢复 `obcluster` 可用并复验清结算最新迁移。
 - [x] 确认清结算仍只通过服务契约读取来源，没有跨服务 schema 依赖。
 - [ ] 补齐来源/业务 ID/状态所有权/责任矩阵及未验证环境项。
 
