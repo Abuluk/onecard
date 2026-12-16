@@ -1,12 +1,14 @@
 package com.onecard.clearing;
 
 import com.onecard.clearing.entity.ReconciliationImport;
+import com.onecard.clearing.dto.ReconciliationReportQuery;
 import com.onecard.clearing.service.ReconciliationImportService;
 import com.onecard.clearing.service.ReconciliationDifferenceQueryService;
 import com.onecard.clearing.service.ReconciliationReportService;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -17,7 +19,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 import static org.mockito.ArgumentMatchers.any;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -103,17 +107,35 @@ class ClearingImportSecurityTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 
-        mvc.perform(get("/api/clearing/internal/v1/reconciliation/reports/batches")
-                        .param("limit", "20").header("Authorization", "Bearer read-wrong-scope"))
+        String reportPath = "/api/clearing/internal/v1/reconciliation/reports/batches";
+        mvc.perform(get(reportPath).param("limit", "20")
+                        .header("Authorization", "Bearer read-wrong-scope"))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/clearing/internal/v1/reconciliation/reports/batches")
-                        .param("limit", "20").header("Authorization", "Bearer read-wrong-client"))
+        mvc.perform(get(reportPath).param("limit", "20")
+                        .header("Authorization", "Bearer read-wrong-client"))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/clearing/internal/v1/reconciliation/reports/batches")
-                        .param("limit", "20").header("Authorization", "Bearer read-allowed"))
+        mvc.perform(get(reportPath).param("limit", "101")
+                        .header("Authorization", "Bearer read-allowed"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        mvc.perform(get(reportPath).param("limit", "20")
+                        .param("registeredFrom", "2026-12-12T00:00:00Z")
+                        .param("registeredTo", "2026-12-13T00:00:00Z")
+                        .param("channelId", "ALIPAY_DEV")
+                        .param("status", "MANUAL_REVIEW")
+                        .param("differenceCode", "AMOUNT_MISMATCH")
+                        .header("Authorization", "Bearer read-allowed"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items").isArray())
                 .andExpect(jsonPath("$.data.hasMore").value(false));
+        ArgumentCaptor<ReconciliationReportQuery> reportQuery = ArgumentCaptor.forClass(ReconciliationReportQuery.class);
+        verify(reports).page(reportQuery.capture());
+        assertThat(reportQuery.getValue().registeredFrom()).isEqualTo(Instant.parse("2026-12-12T00:00:00Z"));
+        assertThat(reportQuery.getValue().registeredTo()).isEqualTo(Instant.parse("2026-12-13T00:00:00Z"));
+        assertThat(reportQuery.getValue().channelId()).isEqualTo("ALIPAY_DEV");
+        assertThat(reportQuery.getValue().status()).isEqualTo("MANUAL_REVIEW");
+        assertThat(reportQuery.getValue().differenceCode()).isEqualTo("AMOUNT_MISMATCH");
+        assertThat(reportQuery.getValue().limit()).isEqualTo(20);
     }
 
     @Test
