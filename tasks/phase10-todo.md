@@ -54,6 +54,8 @@
 
 **交易终态及跨日身份补测（2026-12-17）**  matcher 测试确认在线扣款结果未知时只保留非终态差异，不误报缺账本，确定拒绝不要求扣款 journal。离线交易与后续日期的预留结清 journal 按 journalId 关联，拒绝重放释放按确定性 operationId 关联。来源 manifest 测试验证交易 1 条、账户 0 条的摘要计数以及完整输入 JSON 的 SHA-256。清结算及依赖的 49 项测试通过，失败/错误/跳过均为 0。该测试仅证明输入快照包含双方证据时的身份匹配，不证明迟到来源在封存批次后自动重读。完整在线超时/终端切换端到端场景及业务迟到重读策略仍待完成。
 
+**报表监控配置核对（2026-12-17）**  Categraf 已配置清结算 `/actuator/prometheus` 抓取和 application 标签，N9E 文件内已有 pending reconciliation 告警，当前本地规则无通知渠道。GreptimeDB 实际查询 `up{application="onecard-clearing-service"}` 返回 `0`，Categraf 日志显示指标请求超过 5 秒超时；清结算 datasource 指向仍在初始化的 OceanBase，报表指标摄取和告警触发/恢复尚未完成。未增加无经批准阈值的报表性能告警。
+
 ## 工作项 0 | 阶段准入和工作区基线
 
 - [x] 阅读阶段规划和项目说明中与清结算有关的规则。
@@ -247,7 +249,8 @@
 - [x] 报表代码只访问清结算自有表，使用 `(registeredAt, importId)` keyset 分页和 1..100 页大小。
 - [ ] 用获批数据量并行运行批次和报表，确认查询对数据库、批次和在线交易的影响。
 - [x] 通过 Gateway 聚合 Springdoc/Knife4j 核验路径、参数、响应及 serviceBearer。读取路由使用独立 read scope/client allowlist，dev 默认 API 关闭，prod Springdoc 关闭。
-- [ ] 核对报表自定义指标和告警。当前没有新增报表专属指标，运行负载和告警条件待性能目标确认。
+- [x] 核对现有 Categraf 清结算 Prometheus 抓取项及 N9E pending-reconciliation 告警配置。当前没有新增报表专属指标，也没有未获批阈值的性能告警。
+- [ ] 在数据库可用后确认指标入库和告警触发/恢复。当前 `up{application="onecard-clearing-service"}` 为 0，Categraf 的 5 秒指标抓取超时。
 
 **验证方式**
 
