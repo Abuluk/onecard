@@ -30,6 +30,9 @@ public class AccountServiceFallbackFactory implements FallbackFactory<AccountSer
             public Result<AccountOperationVO> reverse(ReverseFundsDTO request) { return unavailable(); }
             public Result<AccountOperationVO> reverseCredit(ReverseCreditFundsDTO request) { return unavailable(); }
             public Result<AccountOperationVO> getOperation(String operationId) { return unavailable(); }
+            public Result<AccountJournalSnapshotPageVO> findJournalSnapshots(AccountJournalSnapshotQuery query) {
+                return unavailable();
+            }
             public Result<ReservationVO> createReservation(CreateReservationDTO request) { return unavailable(); }
             public Result<ReservationVO> settleReservation(UUID reservationId, SettleReservationDTO request) { return unavailable(); }
             public Result<ReservationVO> releaseReservation(UUID reservationId, ReleaseReservationDTO request) { return unavailable(); }

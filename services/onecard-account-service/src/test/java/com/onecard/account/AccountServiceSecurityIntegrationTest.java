@@ -67,9 +67,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.hamcrest.Matchers.containsString;
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "springdoc.api-docs.enabled=true")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @ExtendWith(OutputCaptureExtension.class)
@@ -90,6 +93,7 @@ class AccountServiceSecurityIntegrationTest {
     private static final String CREDIT_SCOPE = "onecard.account.funds.credit";
     private static final String DEBIT_SCOPE = "onecard.account.funds.debit";
     private static final String RESERVE_SCOPE = "onecard.account.reserve.manage";
+    private static final String RECONCILIATION_SCOPE = "onecard.account.reconciliation.read";
     private static final String KEY_ID = "account-service-test-key";
     private static final KeyPair SIGNING_KEY = generateKeyPair();
     private static final KeyPair WRONG_SIGNING_KEY = generateKeyPair();
@@ -335,6 +339,49 @@ class AccountServiceSecurityIntegrationTest {
                         .header("Authorization", "Bearer " + token(
                                 SIGNING_KEY, ISSUER, AUDIENCE, "onecard.account.invoke", Instant.now().plusSeconds(60))))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void journalSnapshotsRequireTheDedicatedScopeAndClearingCaller() throws Exception {
+        String path = "/api/account/internal/v1/reconciliation/journals";
+        String from = Instant.now().minusSeconds(60).toString();
+        String to = Instant.now().toString();
+
+        mockMvc.perform(get(path).param("from", from).param("to", to).param("limit", "100"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get(path).param("from", from).param("to", to).param("limit", "100")
+                        .header("Authorization", "Bearer " + token(SIGNING_KEY, ISSUER, AUDIENCE,
+                                BALANCE_SCOPE, "onecard-clearing-to-account", Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).param("from", from).param("to", to).param("limit", "100")
+                        .header("Authorization", "Bearer " + token(SIGNING_KEY, ISSUER, AUDIENCE,
+                                RECONCILIATION_SCOPE, "onecard-payment-adapter-to-account",
+                                Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(path).param("from", from).param("to", to).param("limit", "100")
+                        .header("Authorization", "Bearer " + token(SIGNING_KEY, ISSUER, AUDIENCE,
+                                RECONCILIATION_SCOPE, "onecard-clearing-to-account",
+                                Instant.now().plusSeconds(60))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("SUCCESS"))
+                .andExpect(jsonPath("$.data.items").isArray());
+        mockMvc.perform(get(path).param("from", from).param("to", to).param("limit", "501")
+                        .header("Authorization", "Bearer " + token(SIGNING_KEY, ISSUER, AUDIENCE,
+                                RECONCILIATION_SCOPE, "onecard-clearing-to-account",
+                                Instant.now().plusSeconds(60))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
+    void runtimeApiDocsDescribeJournalSnapshotParametersAndAuthentication() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("/api/account/internal/v1/reconciliation/journals")))
+                .andExpect(content().string(containsString("afterCreatedAt")))
+                .andExpect(content().string(containsString("afterJournalId")))
+                .andExpect(content().string(containsString("serviceBearer")))
+                .andExpect(content().string(containsString(RECONCILIATION_SCOPE)));
     }
 
     @Test

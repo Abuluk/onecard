@@ -68,6 +68,8 @@ onecard:
   security:
     issuer-uri: ${OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
   transaction:
+    reconciliation:
+      allowed-clients: ${TRANSACTION_RECONCILIATION_ALLOWED_CLIENTS:onecard-clearing-to-transaction}
     notification:
       outbox:
         enabled: ${TRANSACTION_NOTIFICATION_OUTBOX_ENABLED:false}

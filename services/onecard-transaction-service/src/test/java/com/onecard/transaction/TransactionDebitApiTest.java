@@ -4,6 +4,11 @@ import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.device.api.DeviceConsumptionDigest;
 import com.onecard.transaction.entity.TransactionCredit;
 import com.onecard.transaction.entity.TransactionDebit;
+import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotPageVO;
+import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotVO;
+import com.onecard.transaction.api.dto.TransactionReconciliationType;
+import com.onecard.transaction.api.dto.TransactionCurrencyCode;
+import java.util.List;
 import com.onecard.transaction.service.DeviceConsumptionEventHandler;
 import com.onecard.transaction.service.DeviceConsumptionDlqReplayService;
 import com.onecard.transaction.service.TransactionCreditService;
@@ -27,21 +32,27 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.hamcrest.Matchers.containsString;
 
 @SpringBootTest(properties = {"onecard.transaction.api.enabled=true", "onecard.transaction.api.allowed-clients=terminal-service",
         "onecard.transaction.credit.allowed-clients=payment-adapter",
+        "onecard.transaction.reconciliation.allowed-clients=clearing-service",
+        "onecard.transaction.reconciliation.allowed-clients=clearing-service",
         "onecard.transaction.device-consumer.dlq-replay.enabled=true",
         "onecard.transaction.device-consumer.dlq-replay.allowed-clients=dlq-operator",
         "onecard.security.issuer-uri=http://issuer.test", "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:1/jwks",
-        "service.auth-test-target-url=127.0.0.1:1"})
+        "service.auth-test-target-url=127.0.0.1:1", "springdoc.api-docs.enabled=true"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class TransactionDebitApiTest {
     @Autowired private MockMvc mvc;
     @MockitoBean private TransactionDebitService service;
     @MockitoBean private TransactionCreditService creditService;
+    @MockitoBean private com.onecard.transaction.service.TransactionReconciliationService reconciliationService;
     @MockitoBean private DeviceConsumptionDlqReplayService dlqReplayService;
     @MockitoBean private DeviceConsumptionEventHandler deviceConsumptions;
     @MockitoBean private JwtDecoder transactionJwtDecoder;
@@ -77,6 +88,12 @@ class TransactionDebitApiTest {
                 .thenReturn(token("payment-adapter", "onecard.transaction.debit"));
         when(transactionJwtDecoder.decode("wrong-credit-client"))
                 .thenReturn(token("terminal-service", "onecard.transaction.credit"));
+        when(transactionJwtDecoder.decode("reconciliation-allowed"))
+                .thenReturn(token("clearing-service", "onecard.transaction.reconciliation.read"));
+        when(transactionJwtDecoder.decode("reconciliation-wrong-scope"))
+                .thenReturn(token("clearing-service", "onecard.transaction.debit"));
+        when(transactionJwtDecoder.decode("reconciliation-wrong-client"))
+                .thenReturn(token("payment-adapter", "onecard.transaction.reconciliation.read"));
         var credit = new TransactionCredit("credit-1", UUID.randomUUID(), new BigDecimal("5.00"), CurrencyCode.CNY,
                 "AGGREGATOR", "payment-1", TransactionCredit.State.CREDIT_PENDING, null, null);
         when(creditService.submit(any())).thenReturn(credit);
@@ -106,6 +123,51 @@ class TransactionDebitApiTest {
         mvc.perform(post(outcomePath).header("Authorization", "Bearer allowed-credit")
                 .contentType("application/json").content(outcomeBody)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.state").value("COMPLETED"));
+    }
+
+    @Test
+    void reconciliationSnapshotsRequireDedicatedScopeAndApprovedClient() throws Exception {
+        when(transactionJwtDecoder.decode("reconciliation-allowed"))
+                .thenReturn(token("clearing-service", "onecard.transaction.reconciliation.read"));
+        when(transactionJwtDecoder.decode("reconciliation-wrong-scope"))
+                .thenReturn(token("clearing-service", "onecard.transaction.debit"));
+        when(transactionJwtDecoder.decode("reconciliation-wrong-client"))
+                .thenReturn(token("payment-adapter", "onecard.transaction.reconciliation.read"));
+        UUID accountId = UUID.randomUUID();
+        UUID journalId = UUID.randomUUID();
+        var item = new TransactionReconciliationSnapshotVO(TransactionReconciliationType.DEBIT,
+                "reconciliation-operation", accountId, UUID.randomUUID(), new BigDecimal("1.00"),
+                TransactionCurrencyCode.CNY, "SALE", "source-1", "COMPLETED", journalId,
+                Instant.parse("2026-12-16T10:00:00Z"), Instant.parse("2026-12-16T10:01:00Z"),
+                null, null, null, null, null);
+        when(reconciliationService.findSnapshots(any())).thenReturn(
+                new TransactionReconciliationSnapshotPageVO(List.of(item), null, null, null, false));
+
+        String path = "/api/transactions/internal/v1/reconciliation/snapshots";
+        for (String bearer : new String[] {"reconciliation-wrong-scope", "reconciliation-wrong-client"}) {
+            mvc.perform(get(path).param("from", "2026-12-16T00:00:00Z").param("to", "2026-12-17T00:00:00Z")
+                            .param("limit", "100").header("Authorization", "Bearer " + bearer))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(get(path).param("from", "2026-12-16T00:00:00Z").param("to", "2026-12-17T00:00:00Z")
+                        .param("limit", "100").header("Authorization", "Bearer reconciliation-allowed"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].operationId").value("reconciliation-operation"))
+                .andExpect(jsonPath("$.data.items[0].journalId").value(journalId.toString()));
+        mvc.perform(get(path).param("from", "2026-12-16T00:00:00Z").param("to", "2026-12-17T00:00:00Z")
+                        .param("limit", "501").header("Authorization", "Bearer reconciliation-allowed"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
+    void runtimeApiDocsDescribeTransactionReconciliationQueryAndAuthentication() throws Exception {
+        mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("/api/transactions/internal/v1/reconciliation/snapshots")))
+                .andExpect(content().string(containsString("afterOperationId")))
+                .andExpect(content().string(containsString("serviceBearer")))
+                .andExpect(content().string(containsString("onecard.transaction.reconciliation.read")));
     }
 
     @Test

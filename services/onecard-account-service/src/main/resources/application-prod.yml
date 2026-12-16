@@ -29,6 +29,7 @@ onecard:
     audience: ${OIDC_AUDIENCE}
     callers:
       balance-read: ${ACCOUNT_BALANCE_READ_CLIENTS}
+      reconciliation-read: ${ACCOUNT_RECONCILIATION_READ_CLIENTS}
       card-manage: ${ACCOUNT_CARD_MANAGE_CLIENTS:}
       funds-credit: ${ACCOUNT_FUNDS_CREDIT_CLIENTS}
       funds-debit: ${ACCOUNT_FUNDS_DEBIT_CLIENTS}

@@ -54,6 +54,7 @@ public class AccountServiceSecurityConfiguration {
             @Value("${onecard.dev.config-probe.enabled:false}") boolean configProbeEnabled,
             @Value("${onecard.dev.service-auth-probe.enabled:false}") boolean serviceAuthProbeEnabled,
             @Value("#{'${onecard.security.callers.balance-read:onecard-transaction-to-account,onecard-risk-to-account}'.split(',')}") List<String> balanceReadCallers,
+            @Value("#{'${onecard.security.callers.reconciliation-read:onecard-clearing-to-account}'.split(',')}") List<String> reconciliationReadCallers,
             @Value("#{'${onecard.security.callers.card-manage:}'.split(',')}") List<String> cardManageCallers,
             @Value("#{'${onecard.security.callers.funds-credit:onecard-payment-adapter-to-account,onecard-clearing-to-account}'.split(',')}") List<String> fundsCreditCallers,
             @Value("#{'${onecard.security.callers.funds-debit:onecard-transaction-to-account}'.split(',')}") List<String> fundsDebitCallers,
@@ -102,6 +103,9 @@ public class AccountServiceSecurityConfiguration {
                     if (environment.acceptsProfiles(Profiles.of("test"))) {
                         authorize.requestMatchers("/test/**").hasAuthority("SCOPE_onecard.account.test");
                     }
+                    authorize.requestMatchers(HttpMethod.GET,
+                                    "/api/account/internal/v1/reconciliation/journals")
+                            .access(servicePermission("onecard.account.reconciliation.read", reconciliationReadCallers));
                     authorize.requestMatchers(HttpMethod.GET,
                                     "/api/account/internal/v1/accounts/*",
                                     "/api/account/internal/v1/accounts/*/balance",

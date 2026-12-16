@@ -1,6 +1,8 @@
 package com.onecard.account.api;
 
 import com.onecard.account.api.dto.AccountBalanceVO;
+import com.onecard.account.api.dto.AccountJournalSnapshotPageVO;
+import com.onecard.account.api.dto.AccountJournalSnapshotQuery;
 import com.onecard.account.api.dto.AccountOperationVO;
 import com.onecard.account.api.dto.AccountVO;
 import com.onecard.account.api.dto.BindCardDTO;
@@ -23,6 +25,7 @@ import com.onecard.common.result.Result;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.cloud.openfeign.SpringQueryMap;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -88,6 +91,10 @@ public interface AccountServiceClient {
 
     @GetMapping("/operations/{operationId}")
     Result<AccountOperationVO> getOperation(@PathVariable String operationId);
+
+    @GetMapping("/reconciliation/journals")
+    Result<AccountJournalSnapshotPageVO> findJournalSnapshots(
+            @Valid @SpringQueryMap AccountJournalSnapshotQuery query);
 
     @PostMapping("/reservations")
     Result<ReservationVO> createReservation(@Valid @RequestBody CreateReservationDTO request);

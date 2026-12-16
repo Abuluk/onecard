@@ -1,6 +1,6 @@
 # 阶段 10 开发计划
 
-- **状态** 计划已编写，阶段 10 开发任务尚未实施
+- **状态** 阶段 10 开发进行中，账户只读账本快照首切片已实现
 - **日期** 2026-12-16
 - **阶段定义** [开发阶段规划](../docs/开发阶段规划.md)
 - **任务跟踪** [阶段 10 任务清单](phase10-todo.md)
@@ -15,7 +15,8 @@
 
 - 阶段规划要求阶段 2、4、6、8 的契约和业务 ID 可追溯，并要求日切规则、交易/账户/终端/渠道对账、差异分类、幂等处理、人工复核、双人审批、经账户契约提交结果和只读报表方案。
 - 清结算服务已有账单导入登记、文件 SHA-256 校验、支付宝账单解析和匹配、规则版本持久化、差异记录及对应测试。阶段 10 应扩展这些能力，不重建已有导入链路。
-- 支付适配服务已有按渠道和时间范围查询支付/退款对账快照的契约。账户服务已有按 `operationId` 查单操作的契约，交易服务已有按 `operationId` 查交易的契约。当前账户和交易契约都没有阶段 10 所需的有界流水分页/批次快照接口。
+- 支付适配服务已有按渠道和时间范围查询支付/退款对账快照的契约。账户服务原先只有按 `operationId` 查单操作的契约，本阶段新增按 journal 记录时间范围分页读取 journal/分录的只读接口。交易服务新增了扣款、充值和终端补传来源分页快照接口。
+- 账户与交易快照的时间口径、稳定游标、分页范围和调用权限分别记录在 [ADR-0020](../docs/adr/0020-phase10-account-journal-snapshots.md) 和 [ADR-0021](../docs/adr/0021-phase10-transaction-source-snapshots.md)。
 - 设备侧已有稳定的 `messageId`、`localSeqNo`、`operationId`、`reservationId` 等追踪字段。实施前需核对它们在交易服务来源快照中的映射和完整性。
 - Compose 已登记清结算独立 schema、应用账号和迁移账号配置。开始新增持久化前仍须在目标 Docker/OceanBase 环境验证实际账号、授权范围、迁移失败关闭和恢复行为。
 - 阶段 8 当前决定为支付宝负责商户结算，阶段 8 不调用 OneCard 账户执行商户结算。阶段 10 规划中的“清分结算结果经账户契约提交”须先明确是 OneCard 账本内的哪类已授权记账，不得推断为商户结算或自行设计会计分录。
@@ -101,10 +102,12 @@
 
 **完成条件**
 
-- 对账查询能关联支付/退款、交易/补传、账户操作/账本分录及终端序号，字段和状态语义经过契约评审。
-- 完整空结果、部分结果、来源不可用、游标失效和范围超限有明确响应。
-- Feign 客户端具有明确连接/读取超时和 fallback，fallback 不伪造空成功结果。
-- 调用方按契约测试与编译通过。
+- 账户服务已提供 31 天范围内的只读账本快照，含 journal 分录、`(created_at, journal_id)` 游标和 500 条页上限。
+- 交易服务已提供 31 天范围内的扣款、充值、终端补传快照，含 `occurredAt`/`createdAt`、terminal local sequence、reservation/message IDs 和 `(created_at, operation_id, record_type)` 游标。
+- 账户和交易来源均使用专用 reconciliation scope/caller allowlist，fallback 保持失败语义，单测核验 Feign query 参数序列化。
+- 清结算服务已接入 account/transaction Feign 契约和来源读取 service wrapper，并有失败与空页语义测试。
+- account、transaction 运行时 Springdoc 定义已通过模块内测试核验路径、分页参数和认证 scope。
+- 尚需冻结跨页 source snapshot watermark、部分数据/完成水位及 payment 快照的迟到语义，完成真实 Keycloak/Feign 调用和 Gateway Knife4j 核验后才可结束本工作项。
 
 **验证方式**
 
@@ -113,6 +116,8 @@
 - 因修改 `apis/*-api`，运行全仓 Maven Wrapper 测试。
 
 **依赖**  工作项 1。**规模**  大。
+
+**进度记录（2026-12-16）**  账户与交易快照 API/Controller/Mapper、账户 V5 与交易 V14 创建时间索引迁移、专用 scope、Feign fallback、清结算来源 wrapper、DTO/分页/权限/运行时文档测试已实现。H2 迁移、账户/交易分页集成、完整清结算模块测试和仓库 `clean verify` 通过。全仓 20 个模块共 803 项测试，失败 0、错误 0、跳过 48。已在 Docker 复用旧 OceanBase 卷启动并恢复集群，账户 V5、交易 V14 和清结算 V3 迁移记录均为成功。临时 OIDC mock 签发两个只读 client audience，清结算到账户/交易真实分页 Feign 调用成功，游标续读成功，账户/交易/清结算跨 schema 访问均被拒绝。Gateway 聚合 account/transaction OpenAPI 已返回新增路径与 bearer scheme。该环境验证使用既有 Docker 卷和本机临时 OIDC，未执行生产 Keycloak 或正式凭据验证。跨页高水位和 payment 迟到完整性语义尚待冻结。Compose YAML 通过 `docker compose config --quiet` 语法校验，校验时仅为缺失的 `NACOS_AUTH_TOKEN` 提供进程内临时占位值。
 
 ### 工作项 3 | 清结算批次和差异持久化模型
 

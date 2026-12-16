@@ -28,6 +28,20 @@ spring:
             authorization-grant-type: client_credentials
             scope:
               - onecard.payment.reconciliation.read
+          onecard-account-service:
+            provider: service-identity
+            client-id: ${SERVICE_CLEARING_TO_ACCOUNT_CLIENT_ID:onecard-clearing-to-account}
+            client-secret: ${SERVICE_CLEARING_TO_ACCOUNT_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
+            scope:
+              - onecard.account.reconciliation.read
+          onecard-transaction-service:
+            provider: service-identity
+            client-id: ${SERVICE_CLEARING_TO_TRANSACTION_CLIENT_ID:onecard-clearing-to-transaction}
+            client-secret: ${SERVICE_CLEARING_TO_TRANSACTION_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
+            scope:
+              - onecard.transaction.reconciliation.read
         provider:
           service-identity:
             token-uri: ${SERVICE_OIDC_TOKEN_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/token}

@@ -9,6 +9,8 @@ import com.onecard.account.dto.CompensateHoldDTO;
 import com.onecard.account.mapper.AccountReviewHoldMapper;
 
 import com.onecard.account.api.dto.AccountOperationVO;
+import com.onecard.account.api.dto.AccountJournalSnapshotQuery;
+import com.onecard.common.exception.BizException;
 import com.onecard.account.api.dto.AccountStatus;
 import com.onecard.account.api.dto.BindCardDTO;
 import com.onecard.account.api.dto.ChangeAccountStatusDTO;
@@ -196,6 +198,58 @@ class AccountLedgerIntegrationTest {
         String changedPayload = jdbc.queryForObject("SELECT payload FROM account_outbox WHERE operation_id = ?",
                 String.class, "privacy-account-freeze");
         assertThat(changedPayload).contains(account.accountId().toString(), "FROZEN").doesNotContain(subjectRef);
+    }
+
+    @Test
+    void readsPostedJournalsInStablePagesWithTheirLedgerLines() {
+        var account = createAccount();
+        accountService.credit(new CreditFundsDTO("snapshot-credit-1", account.accountId(), "3.25",
+                CurrencyCode.CNY, "TOP_UP", "snapshot-source-1"), "payment-adapter");
+        accountService.credit(new CreditFundsDTO("snapshot-credit-2", account.accountId(), "4.75",
+                CurrencyCode.CNY, "TOP_UP", "snapshot-source-2"), "payment-adapter");
+
+        Instant from = Instant.now().minusSeconds(60);
+        Instant to = Instant.now().plusSeconds(1);
+        var firstPage = reconciliationService.findJournalSnapshots(
+                new AccountJournalSnapshotQuery(from, to, null, null, 1));
+
+        assertThat(firstPage.items()).hasSize(1);
+        assertThat(firstPage.hasMore()).isTrue();
+        assertThat(firstPage.nextCreatedAt()).isNotNull();
+        assertThat(firstPage.nextJournalId()).isEqualTo(firstPage.items().getFirst().journalId());
+        assertThat(firstPage.items().getFirst().lines()).hasSize(2);
+        assertThat(firstPage.items().getFirst().status().name()).isEqualTo("POSTED");
+        assertThat(firstPage.items().getFirst().lines().stream()
+                .map(line -> line.debitAmount()).reduce(BigDecimal.ZERO, BigDecimal::add))
+                .isEqualByComparingTo(firstPage.items().getFirst().amount());
+        assertThat(firstPage.items().getFirst().lines().stream()
+                .map(line -> line.creditAmount()).reduce(BigDecimal.ZERO, BigDecimal::add))
+                .isEqualByComparingTo(firstPage.items().getFirst().amount());
+
+        var lastPage = reconciliationService.findJournalSnapshots(new AccountJournalSnapshotQuery(
+                from, to, firstPage.nextCreatedAt(), firstPage.nextJournalId(), 1));
+
+        assertThat(lastPage.items()).hasSize(1);
+        assertThat(lastPage.items().getFirst().operationId()).isNotEqualTo(firstPage.items().getFirst().operationId());
+        assertThat(lastPage.hasMore()).isFalse();
+        assertThat(lastPage.nextCreatedAt()).isNull();
+        assertThat(lastPage.nextJournalId()).isNull();
+    }
+
+    @Test
+    void rejectsInvalidJournalSnapshotRangeAndUnpairedCursor() {
+        Instant from = Instant.parse("2026-12-02T00:00:00Z");
+        Instant to = Instant.parse("2026-12-01T00:00:00Z");
+
+        assertThatThrownBy(() -> reconciliationService.findJournalSnapshots(
+                new AccountJournalSnapshotQuery(from, to, null, null, 100)))
+                .isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> reconciliationService.findJournalSnapshots(
+                new AccountJournalSnapshotQuery(from, from.plusSeconds(86400), from, null, 100)))
+                .isInstanceOf(BizException.class);
+        assertThatThrownBy(() -> reconciliationService.findJournalSnapshots(
+                new AccountJournalSnapshotQuery(from, from.plusSeconds(32L * 86400), null, null, 100)))
+                .isInstanceOf(BizException.class);
     }
 
     @Test

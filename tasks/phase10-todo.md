@@ -1,6 +1,6 @@
 # 阶段 10 任务清单
 
-- **状态** 计划已建立，阶段 10 开发尚未开始
+- **状态** 阶段 10 开发进行中，账户只读账本快照首切片已实现
 - **日期** 2026-12-16
 - **实施计划** [phase10-plan.md](phase10-plan.md)
 - **阶段定义** [开发阶段规划](../docs/开发阶段规划.md)
@@ -13,14 +13,19 @@
 - [x] 已核对阶段 8/9 任务文档、清结算服务现有迁移、API、实现与测试。
 - [x] 已确认账户/交易现有契约以按业务 ID 查询为主，阶段 10 范围查询需要通过服务 API 增补。
 - [x] 已检查 Git 工作区并保留已有变更。
-- [ ] 在 Docker/OceanBase 环境验证清结算 schema、应用账号和迁移账号的实际权限及迁移恢复行为。
-- [ ] 整理来源、稳定业务 ID、字段语义和数据所有权映射表。
+- [x] 在 Docker/OceanBase 环境验证清结算 schema、应用账号和迁移账号的实际权限及迁移恢复行为。旧 OceanBase 卷已安全复用，V5/V14/V3 迁移成功，跨 schema 访问拒绝。
+- [ ] 整理来源、稳定业务 ID、字段语义和数据所有权映射表，包括快照完成水位及迟到数据口径。
+
+**首个实现切片验证（2026-12-16）**  `./mvnw.cmd --batch-mode --no-transfer-progress clean verify` 全仓 20 个模块通过，803 项测试，失败 0、错误 0、跳过 48。account/transaction 快照 H2 集成迁移、Feign query 参数 URL 序列化、权限与运行时文档测试通过，清结算服务 18 项测试全通过。`git diff --check` 通过。Compose YAML 使用临时环境占位值通过 `docker compose config --quiet`。
+
+**Docker 实际验证（2026-12-16）**  复用既有 OceanBase 数据卷启动集群，未执行清理、强制覆盖或删除卷。账户 V5、交易 V14 和清结算 V3 Flyway 记录成功，app 账号可读自有 schema，跨服务 schema 读取被拒绝。临时 OIDC mock 为 `onecard-clearing-to-account` 和 `onecard-clearing-to-transaction` 签发目标 audience，清结算容器实际分页读取账户和交易数据并完成两次游标续读。Gateway `/openapi/account/v3/api-docs`、`/openapi/transaction/v3/api-docs` 均包含新增路径和 bearer scheme，Knife4j 8 个服务分组配置正常。正式 Keycloak、正式凭据和生产环境高水位仍待验证。
 
 ## 工作项 0 | 阶段准入和工作区基线
 
 - [x] 阅读阶段规划和项目说明中与清结算有关的规则。
 - [x] 盘点现有支付宝导入、摘要校验、规则版本和匹配测试。
 - [ ] 确认清结算 schema 实际账号、迁移身份、权限拒绝和启动失败关闭。
+- [x] 确认清结算仍只通过服务契约读取来源，没有跨服务 schema 依赖。
 - [ ] 补齐来源/业务 ID/状态所有权/责任矩阵及未验证环境项。
 
 **验证方式**
@@ -47,17 +52,27 @@
 
 ## 工作项 2 | 来源快照与服务间查询契约
 
-- [ ] 在对应 `apis/*-api` 为账户账本/操作、交易和终端补传定义有界分页或快照契约。
-- [ ] 确认支付/退款快照范围、完整性、水位、迟到数据和状态字段满足对账要求。
-- [ ] 补充来源归属、业务 ID、金额、币种、时间、状态和关联 journal 的 DTO/VO。
-- [ ] 明确最大页大小、稳定排序、游标、范围限制、部分结果及来源不可用响应。
-- [ ] 为 Feign 配置超时和 fallback，验证 fallback 返回不可用语义而非空成功。
-- [ ] 更新调用方并运行 API/调用方契约测试和全仓测试。
+- [x] 在 `onecard-account-api` 为账户账本定义半开时间范围、稳定 `(created_at, journal_id)` 游标、响应快照和最多 31 天/500 条分页范围。
+- [x] 账户服务通过只读重复读事务查询 journal 及分录行，按 `(created_at, journal_id)` 排序并添加 V5 联合索引迁移。
+- [x] 账户快照接口使用专用 `onecard.account.reconciliation.read` scope 和 `onecard-clearing-to-account` caller allowlist。
+- [x] 账户 Feign fallback 返回 `ACCOUNT_UNAVAILABLE`，不把不可用映射为空结果。
+- [x] 在 `onecard-transaction-api` 定义扣款、充值、终端补传三类分页快照和 `(created_at, operation_id, record_type)` 游标。
+- [x] 交易服务以 `create_time` 范围查询，额外返回业务 `occurredAt`、终端 local sequence、reservation 与 inbox message ID，添加 V14 索引迁移。
+- [x] 交易快照接口使用专用 `onecard.transaction.reconciliation.read` scope/caller allowlist，fallback 返回 `TRANSACTION_UNAVAILABLE`。
+- [x] account、transaction 两个 API 的 SpringQueryMap 实际 HTTP 序列化测试通过，运行时 Springdoc 参数/权限语义测试通过。
+- [x] 清结算增加 account/transaction API 依赖、服务身份 registration 和来源读取 wrapper。来源不可用时抛统一业务异常，完整空页正常返回。
+- [ ] 确认支付/退款快照完整性、水位和迟到数据语义。
+- [ ] 冻结跨页一致性/快照水位及批次读取完成判定，不能把 `hasMore=false` 单独视为多来源数据已完整。
+- [x] 在 Docker/OceanBase 验证账户 V5 和交易 V14 迁移、应用账号授权与重启行为。
+- [x] 使用本机临时 OIDC mock 验证两个 read-only client scope/audience/caller，执行 clearing 到账户/交易的真实分页和游标续读。正式 Keycloak 仍待配置验证。
+- [x] 通过 Gateway 聚合 OpenAPI 核验 account/transaction 新增路径和 bearer scheme，Knife4j 分组配置包含 8 个服务。
 
 **验证方式**
 
 - DTO/VO 单测、WireMock 或 MockWebServer 请求/超时/fallback 测试、调用方编译。
 - 分页完整性、水位、空结果和部分结果契约测试。
+- account/transaction API Feign query URL 测试、fallback 测试、分页/分录集成测试、scope/caller 权限和 Springdoc 运行时文档测试均已通过。
+- 清结算服务完整 `clean test` 通过，18 项测试，0 失败/错误/跳过。
 - Maven Wrapper 全仓 `clean verify`。
 
 **依赖**  工作项 1。**规模**  大。

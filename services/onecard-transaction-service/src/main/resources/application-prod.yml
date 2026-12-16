@@ -54,6 +54,8 @@ spring:
             token-uri: ${SERVICE_OIDC_TOKEN_URI}
 onecard:
   transaction:
+    reconciliation:
+      allowed-clients: ${TRANSACTION_RECONCILIATION_ALLOWED_CLIENTS}
     notification:
       outbox:
         enabled: true

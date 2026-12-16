@@ -40,6 +40,8 @@ public class TransactionApiSecurityConfiguration {
     SecurityFilterChain transactionApiSecurity(HttpSecurity http, JsonMapper json,
             @Value("#{'${onecard.transaction.api.allowed-clients:}'.split(',')}") List<String> debitClients,
             @Value("#{'${onecard.transaction.credit.allowed-clients:}'.split(',')}") List<String> creditClients,
+            @Value("#{'${onecard.transaction.reconciliation.allowed-clients:onecard-clearing-to-transaction}'.split(',')}")
+            List<String> reconciliationClients,
             @Value("#{'${onecard.transaction.device-consumer.dlq-replay.allowed-clients:}'.split(',')}")
             List<String> dlqReplayClients) throws Exception {
         var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-transaction-service", json);
@@ -67,6 +69,10 @@ public class TransactionApiSecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/transactions/internal/v1/credits/*")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), creditClients, "onecard.transaction.credit")))
+                        .requestMatchers(HttpMethod.GET, "/api/transactions/internal/v1/reconciliation/snapshots")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                allowed(authentication.get(), reconciliationClients,
+                                        "onecard.transaction.reconciliation.read")))
                         .requestMatchers(HttpMethod.POST,
                                 "/api/transactions/internal/v1/device-consumption-dlq/*/replays")
                         .access((authentication, context) -> new AuthorizationDecision(allowed(authentication.get(),
