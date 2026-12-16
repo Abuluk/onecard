@@ -256,21 +256,21 @@ public class TransactionAccountReconciliationMatcher {
 
     private static Difference difference(TransactionReconciliationSnapshotVO transaction,
             AccountJournalSnapshotVO journal, String code) {
-        return new Difference(transaction.operationId(), transaction.recordType().name(), transaction.accountId(),
+        return new Difference(null, transaction.operationId(), transaction.recordType().name(), transaction.accountId(),
                 transaction.journalId(), journal == null ? null : journal.journalId(), transaction.amount(),
                 journal == null ? null : journal.amount(), transaction.currency().name(), code,
                 transaction.tenantId(), transaction.terminalId(), transaction.localSequence(), transaction.messageId());
     }
 
     private static Difference difference(AccountJournalSnapshotVO journal, String code) {
-        return new Difference(journal.operationId(), "ACCOUNT_JOURNAL", journal.accountId(), null,
+        return new Difference(null, journal.operationId(), "ACCOUNT_JOURNAL", journal.accountId(), null,
                 journal.journalId(), null, journal.amount(), journal.currency().name(), code,
                 null, null, null, null);
     }
 
     private static Difference difference(PaymentAccountOperationEvidence payment,
             AccountJournalSnapshotVO journal, String code) {
-        return new Difference(payment.operationId(), payment.recordType(), payment.accountId(),
+        return new Difference(null, payment.operationId(), payment.recordType(), payment.accountId(),
                 payment.sourceJournalId(), journal == null ? null : journal.journalId(), payment.sourceAmount(),
                 journal == null ? null : journal.amount(), payment.currency(), code, null, null, null, null);
     }
@@ -289,7 +289,7 @@ public class TransactionAccountReconciliationMatcher {
             UUID sourceJournalId, BigDecimal sourceAmount, String currency, boolean inRange, boolean accountPosted) {
     }
 
-    public record Difference(String operationId, String recordType, UUID accountId,
+    public record Difference(UUID differenceId, String operationId, String recordType, UUID accountId,
             UUID sourceJournalId, UUID accountJournalId, BigDecimal sourceAmount,
             BigDecimal accountAmount, String currency, String differenceCode, String tenantId,
             String terminalId, Long localSequence, UUID messageId) {

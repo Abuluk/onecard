@@ -125,6 +125,10 @@
 
 **终端预留释放来源与全仓验证（2026-12-17）**  交易分页快照新增 `reservationReleaseOperationId`，清结算逐笔匹配离线交易与预留释放 journal，并识别同命名空间孤立释放、金额/币种/账户/类型差异。交易来源集成测试核对 deterministic ID 与离线恢复流程一致。全仓 `clean verify` 20 个模块通过，833 项测试失败/错误为 0、跳过 48。Docker Gateway/Knife4j 聚合文档包含交易 `reservationReleaseOperationId`，交易、支付、清结算运行容器健康，API 开关恢复原运行配置。OceanBase unhealthy，V7 迁移尚未实测于目标数据库。
 
+**差异统一分页查询（2026-12-17）**  工作项 7 开始实现统一差异列表，按同一 import 查询账单行与交易/账户来源证据，使用 `(differenceId, recordType)` 稳定游标和 1..500 页大小，V8 为两类差异加入 keyset 索引。服务内 query/VO 和 clearing-service 导入 HTTP 请求 DTO 分别归属，清结算服务不再依赖自有 clearing-api 模块，仅由 Payment 等调用方消费 Feign 契约。读取接口配置独立 `onecard.clearing.reconciliation.read` scope 与 `CLEARING_API_READ_CLIENTS` allowlist。全仓 `clean verify` 20 个模块通过，836 项测试失败/错误为 0、跳过 48。Docker 聚合运行文档和默认读权限拒绝行为待验证。
+
+**差异分页全仓与运行时核验（2026-12-17）**  全仓 `clean verify` 20 个模块通过，836 项测试失败/错误为 0、跳过 48。Gateway/Knife4j 实际聚合 clearing `/imports/{importId}/differences`，查询参数为 `afterDifferenceId`、`afterRecordType`、`limit`，响应合并账单/来源字段并返回 next cursor，bearer 文档描述独立 read scope。容器以 API 开发开关临时启用且 `CLEARING_API_READ_CLIENTS` 留空，之后恢复 clearing API 关闭；transaction/payment API 开启，三个服务健康。OceanBase unhealthy，V8 索引未在其上实测。工作项 7 的分派/复核/审批/审计状态记录仍未实现。
+
 ### 工作项 3 | 清结算批次和差异持久化模型
 
 基于已评审规则扩展清结算 schema，保存业务日/范围、来源快照水位、输入摘要、规则版本、执行状态、差异、人工操作、审批及账户提交结果。为批次重试、重复输入、差异记录和资金操作身份建立唯一约束与必要索引。
@@ -198,7 +202,7 @@
 
 ### 工作项 7 | 差异查询、人工复核与双人审批
 
-提供清结算自有的差异查询、分派、备注、接受/驳回和审批接口。保留操作者、审批者、原因、时间、原状态和最终状态。复核结果与原始来源及规则版本关联。
+在已实现的统一差异查询上继续增加清结算自有的分派、备注、接受/驳回和审批接口。保留操作者、审批者、原因、时间、原状态和最终状态。复核结果与原始来源及规则版本关联。
 
 **完成条件**
 

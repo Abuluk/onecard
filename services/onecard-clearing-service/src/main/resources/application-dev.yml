@@ -70,3 +70,4 @@ onecard:
     api:
       enabled: ${CLEARING_API_ENABLED:false}
       allowed-clients: ${CLEARING_API_ALLOWED_CLIENTS:onecard-payment-adapter-service}
+      read-clients: ${CLEARING_API_READ_CLIENTS:}

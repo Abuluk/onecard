@@ -62,6 +62,7 @@ public class TransactionAccountReconciliationService {
                 journals.complete(), journals.items().size(), digest(journals.items()), recordedAt);
         if (!result.isEmpty()) {
             differences.insertAll(importId, result, recordedAt);
+            return differences.findByImport(importId);
         }
         return result;
     }

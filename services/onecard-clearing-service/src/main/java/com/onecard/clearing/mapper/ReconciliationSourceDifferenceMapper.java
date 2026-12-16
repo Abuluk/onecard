@@ -44,11 +44,11 @@ public class ReconciliationSourceDifferenceMapper {
     }
 
     public List<Difference> findByImport(UUID importId) {
-        return jdbc.query("SELECT operation_id, record_type, account_id, source_journal_id, account_journal_id, "
+        return jdbc.query("SELECT difference_id, operation_id, record_type, account_id, source_journal_id, account_journal_id, "
                         + "source_amount, account_amount, currency, difference_code, tenant_id, terminal_id, "
                         + "local_sequence, message_id FROM reconciliation_source_difference "
-                        + "WHERE import_id = ? ORDER BY operation_id, record_type, difference_code",
-                (rs, row) -> new Difference(rs.getString("operation_id"),
+                        + "WHERE import_id = ? ORDER BY difference_id",
+                (rs, row) -> new Difference(UUID.fromString(rs.getString("difference_id")), rs.getString("operation_id"),
                         rs.getString("record_type"),
                         UUID.fromString(rs.getString("account_id")), uuid(rs.getString("source_journal_id")),
                         uuid(rs.getString("account_journal_id")), rs.getBigDecimal("source_amount"),

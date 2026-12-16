@@ -1,8 +1,8 @@
 package com.onecard.clearing.service;
 
 import com.onecard.clearing.api.dto.ReconciliationImportDTO;
-import com.onecard.clearing.api.dto.ReconciliationProcessVO;
-import com.onecard.clearing.api.dto.ReconciliationSourceDifferenceVO;
+import com.onecard.clearing.vo.ReconciliationDifferenceVO;
+import com.onecard.clearing.vo.ReconciliationProcessVO;
 import com.onecard.clearing.entity.ReconciliationImport;
 import com.onecard.clearing.mapper.ReconciliationImportMapper;
 import com.onecard.common.exception.BizException;
@@ -135,7 +135,7 @@ class AlipayTradeBillReconciliationServiceTest {
                 new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence("payment-operation-2",
                         null, "PAYMENT", second.accountId(), second.accountJournalId(), new java.math.BigDecimal("0.02"),
                         "CNY", false, true)))).thenReturn(List.of(
-                new TransactionAccountReconciliationMatcher.Difference("offline-1",
+                new TransactionAccountReconciliationMatcher.Difference(null, "offline-1",
                         com.onecard.transaction.api.dto.TransactionReconciliationType.OFFLINE_CONSUMPTION.name(),
                         UUID.randomUUID(), null, null, new java.math.BigDecimal("1.00"), null, "CNY",
                         "OFFLINE_ACCOUNT_JOURNAL_MISSING", "tenant-a", "terminal-a", 1L, UUID.randomUUID())));
@@ -148,7 +148,7 @@ class AlipayTradeBillReconciliationServiceTest {
         assertThat(result.differenceCount()).isZero();
         assertThat(result.sourceDifferenceCount()).isEqualTo(1);
         assertThat(result.sourceDifferences()).hasSize(1)
-                .extracting(ReconciliationSourceDifferenceVO::differenceCode)
+                .extracting(ReconciliationDifferenceVO::differenceCode)
                 .containsExactly("OFFLINE_ACCOUNT_JOURNAL_MISSING");
         verify(payments).findSnapshots(firstQuery);
         verify(payments).findSnapshots(secondQuery);

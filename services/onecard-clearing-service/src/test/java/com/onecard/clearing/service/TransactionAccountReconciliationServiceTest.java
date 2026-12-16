@@ -39,6 +39,10 @@ class TransactionAccountReconciliationServiceTest {
                 List.of(transaction), Instant.parse("2026-12-13T00:00:00Z"), TO, true));
         when(reader.accountJournals(FROM, TO)).thenReturn(new ReconciliationSourceSnapshotReader.SourceRead<>(
                 List.of(), Instant.parse("2026-12-13T00:00:00Z"), TO, true));
+        when(differences.findByImport(importId)).thenReturn(List.of(
+                new TransactionAccountReconciliationMatcher.Difference(UUID.randomUUID(), "missing-operation", "DEBIT",
+                        transaction.accountId(), null, null, new java.math.BigDecimal("1.00"), null,
+                        "CNY", "ACCOUNT_JOURNAL_MISSING", null, null, null, null)));
 
         var result = new TransactionAccountReconciliationService(reader, matcher, differences, snapshots,
                 tools.jackson.databind.json.JsonMapper.builder().build(),

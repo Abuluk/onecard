@@ -48,6 +48,8 @@
 
 **终端预留释放全仓验证（2026-12-17）**  全仓 `clean verify` 20 个模块、833 项测试通过，失败/错误为 0，跳过 48。交易快照集成测试 4 项全通过，清结算 matcher 9 项全通过。Gateway/Knife4j 运行时文档确认交易快照包含 `reservationReleaseOperationId`。transaction API=true、payment API=true、clearing API=false，三个服务健康。
 
+**统一差异分页查询实现与全仓验证（2026-12-17）**  清结算新增统一 GET 差异分页，涵盖账单行和交易/账户证据，稳定游标 `(differenceId, recordType)`，最多 500 行。V8 为两类差异加分页索引，H2 V3→V8 测试确认历史证据保留且跨两张差异表翻页无重复或遗漏。读取权限独立 read scope/client allowlist。服务内部展示模型归 clearing-service，清结算服务移除无用 clearing-api 模块依赖，Payment 调用清结算的 Feign 契约仍留在 API 模块。全仓 `clean verify` 20 模块，836 测试失败/错误 0、跳过 48。Docker Gateway/Knife4j 实际确认统一路径、三个游标/页大小参数、完整差异响应字段和 serviceBearer；容器启用 API 仅为文档核验，读客户端 allowlist 为空，随后恢复 clearing API false。transaction/payment API=true，三服务健康。
+
 ## 工作项 0 | 阶段准入和工作区基线
 
 - [x] 阅读阶段规划和项目说明中与清结算有关的规则。
@@ -181,11 +183,15 @@
 
 ## 工作项 7 | 差异查询、人工复核与双人审批
 
-- [ ] 实现差异查询、分派、备注、接受/驳回及审批记录。
+- [x] 账单行与交易/账户来源证据合成统一 `ReconciliationDifferenceVO`，包括稳定 `differenceId`、来源类型和证据字段。
+- [x] 按导入查询统一差异，用 `(differenceId, recordType)` 稳定续页，页大小限制为 1..500。
+- [x] 独立 read scope 和 allowlist 保护差异查询。未配置 read client 时没有客户端可访问该读路由。
+- [x] 通过 Controller 权限测试及 Springdoc 测试确认路径、分页游标、响应和 bearer；V3→V8 H2 迁移/分页测试覆盖账单及来源差异。
+- [ ] 实现差异分派、备注、接受/驳回及审批记录。
 - [ ] 执行操作范围、角色、操作者分离和敏感数据最小化。
 - [ ] 处理并发更新、重复请求、过期状态和已终结差异。
-- [ ] 新增外部 DTO/Query/VO 与 Controller 验证，不暴露实体或内部契约。
-- [ ] 更新 Springdoc/Knife4j 运行时接口文档与权限语义。
+- [x] 为统一差异查询新增 clearing-service DTO/VO 与 Controller，不暴露实体或其他服务契约。
+- [x] 更新 Springdoc/Knife4j 运行时差异分页接口和只读权限文档。
 
 **验证方式**
 

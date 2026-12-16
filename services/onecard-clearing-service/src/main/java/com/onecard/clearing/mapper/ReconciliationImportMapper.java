@@ -38,6 +38,10 @@ public class ReconciliationImportMapper {
         return find("import_id = ? FOR UPDATE", importId.toString());
     }
 
+    public ReconciliationImport findById(UUID importId) {
+        return find("import_id = ?", importId.toString());
+    }
+
     public boolean updateProcessingResult(UUID importId, String status, int matchedCount, int differenceCount,
             Instant now) {
         return jdbc.update("UPDATE reconciliation_import SET status = ?, matched_count = ?, difference_count = ?, "

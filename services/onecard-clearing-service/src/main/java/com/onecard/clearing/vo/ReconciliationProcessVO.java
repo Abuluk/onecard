@@ -1,4 +1,4 @@
-package com.onecard.clearing.api.dto;
+package com.onecard.clearing.vo;
 
 import java.util.List;
 import java.util.UUID;
@@ -15,7 +15,7 @@ public record ReconciliationProcessVO(
         int sourceDifferenceCount,
         boolean emptyTemplate,
         List<ReconciliationDifferenceVO> differences,
-        List<ReconciliationSourceDifferenceVO> sourceDifferences) {
+        List<ReconciliationDifferenceVO> sourceDifferences) {
 
     public ReconciliationProcessVO {
         differences = List.copyOf(differences);

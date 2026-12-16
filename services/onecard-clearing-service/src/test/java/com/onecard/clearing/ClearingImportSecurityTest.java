@@ -1,8 +1,8 @@
 package com.onecard.clearing;
 
-import com.onecard.clearing.api.dto.ReconciliationImportVO;
 import com.onecard.clearing.entity.ReconciliationImport;
 import com.onecard.clearing.service.ReconciliationImportService;
+import com.onecard.clearing.service.ReconciliationDifferenceQueryService;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -24,6 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {"onecard.clearing.api.enabled=true",
         "onecard.clearing.api.allowed-clients=onecard-payment-adapter-service",
+        "onecard.clearing.api.read-clients=clearing-reader",
         "onecard.security.issuer-uri=http://issuer.test",
         "springdoc.api-docs.enabled=true",
         "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:1/jwks"})
@@ -32,6 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class ClearingImportSecurityTest {
     @Autowired private MockMvc mvc;
     @MockitoBean private ReconciliationImportService imports;
+    @MockitoBean private ReconciliationDifferenceQueryService differences;
     @MockitoBean private JwtDecoder clearingJwtDecoder;
 
     @Test
@@ -61,21 +63,60 @@ class ClearingImportSecurityTest {
                         .contentType("application/json").content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.ruleVersion").value("alipay-reconciliation-v1"));
+
+        String emptyTemplate = "{\"channelId\":\"ALIPAY_DEV\",\"batchId\":\"batch-empty\","
+                + "\"objectRef\":\"opaque-clearing-object-1\",\"objectSha256\":\""
+                + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"rowCount\":0,"
+                + "\"from\":\"2026-12-12T00:00:00Z\",\"to\":\"2026-12-13T00:00:00Z\"}";
+        mvc.perform(post(path).header("Authorization", "Bearer allowed")
+                        .contentType("application/json").content(emptyTemplate))
+                .andExpect(status().isOk());
         mvc.perform(get(path).header("Authorization", "Bearer allowed")).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void sourceDifferenceReadRequiresDedicatedScopeAndClient() throws Exception {
+        when(clearingJwtDecoder.decode("read-allowed"))
+                .thenReturn(token("clearing-reader", "onecard.clearing.reconciliation.read"));
+        when(clearingJwtDecoder.decode("read-wrong-scope"))
+                .thenReturn(token("clearing-reader", "onecard.clearing.reconciliation.import"));
+        when(clearingJwtDecoder.decode("read-wrong-client"))
+                .thenReturn(token("other-service", "onecard.clearing.reconciliation.read"));
+        UUID importId = UUID.randomUUID();
+        when(differences.page(importId, null, null, 20))
+                .thenReturn(new ReconciliationDifferenceQueryService.DifferencePage(java.util.List.of(), null, null, false));
+        String path = "/api/clearing/internal/v1/reconciliation/imports/" + importId + "/differences";
+
+        for (String bearer : new String[] {"read-wrong-scope", "read-wrong-client"}) {
+            mvc.perform(get(path).param("limit", "20").header("Authorization", "Bearer " + bearer))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(get(path).param("limit", "20").header("Authorization", "Bearer read-allowed"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items").isArray())
+                .andExpect(jsonPath("$.data.hasMore").value(false));
+        mvc.perform(get(path).param("limit", "501").header("Authorization", "Bearer read-allowed"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     }
 
     @Test
     void documentsTheSealedRangeOnRegistrationAndRemovesItFromTheProcessingRequest() throws Exception {
         mvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.components.schemas.ReconciliationImportDTO.properties.from.format")
+                .andExpect(jsonPath("$.components.schemas.ReconciliationImportRequestDTO.properties.from.format")
                         .value("date-time"))
-                .andExpect(jsonPath("$.components.schemas.ReconciliationImportDTO.properties.to.format")
+                .andExpect(jsonPath("$.components.schemas.ReconciliationImportRequestDTO.properties.to.format")
                         .value("date-time"))
                 .andExpect(jsonPath("$.paths['/api/clearing/internal/v1/reconciliation/imports/{importId}/alipay-trade-bill']"
                         + ".post.parameters[*].name").value(org.hamcrest.Matchers.contains("importId")))
                 .andExpect(jsonPath("$.paths['/api/clearing/internal/v1/reconciliation/imports'].post.security[0].serviceBearer")
-                        .isArray());
+                        .isArray())
+                .andExpect(jsonPath("$.paths['/api/clearing/internal/v1/reconciliation/imports/{importId}/differences']"
+                        + ".get.parameters[*].name").value(org.hamcrest.Matchers.containsInAnyOrder(
+                                "importId", "afterDifferenceId", "afterRecordType", "limit")))
+                .andExpect(jsonPath("$.paths['/api/clearing/internal/v1/reconciliation/imports/{importId}/differences']"
+                        + ".get.security[0].serviceBearer").isArray());
     }
 
     private static Jwt token(String client, String scope) {

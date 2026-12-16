@@ -40,7 +40,8 @@ public class ClearingSecurityConfiguration {
     @Order(0)
     @ConditionalOnProperty(name = "onecard.clearing.api.enabled", havingValue = "true")
     SecurityFilterChain clearingApiSecurity(HttpSecurity http, JsonMapper json,
-            @Value("${onecard.clearing.api.allowed-clients:}") List<String> clients) throws Exception {
+            @Value("${onecard.clearing.api.allowed-clients:}") List<String> clients,
+            @Value("${onecard.clearing.api.read-clients:}") List<String> readClients) throws Exception {
         var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-clearing-service", json);
         var denied = ServletSecurityErrorHandlers.accessDeniedHandler("onecard-clearing-service", json);
         return http.securityMatcher("/api/clearing/internal/v1/**").csrf(AbstractHttpConfigurer::disable)
@@ -51,7 +52,11 @@ public class ClearingSecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/clearing/internal/v1/reconciliation/imports",
                                 "/api/clearing/internal/v1/reconciliation/imports/*/alipay-trade-bill")
                         .access((authentication, context) -> new AuthorizationDecision(
-                                allowed(authentication.get(), clients)))
+                                allowed(authentication.get(), clients, "onecard.clearing.reconciliation.import")))
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/clearing/internal/v1/reconciliation/imports/*/differences")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                allowed(authentication.get(), readClients, "onecard.clearing.reconciliation.read")))
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(entry).accessDeniedHandler(denied))
                 .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(entry).accessDeniedHandler(denied)
@@ -79,10 +84,11 @@ public class ClearingSecurityConfiguration {
                         .anyRequest().denyAll()).build();
     }
 
-    private static boolean allowed(org.springframework.security.core.Authentication authentication, List<String> clients) {
+    private static boolean allowed(org.springframework.security.core.Authentication authentication,
+            List<String> clients, String requiredScope) {
         if (!(authentication instanceof JwtAuthenticationToken token)) return false;
         String client = token.getToken().getClaimAsString("azp");
         return client != null && clients.contains(client) && token.getAuthorities().stream()
-                .anyMatch(authority -> "SCOPE_onecard.clearing.reconciliation.import".equals(authority.getAuthority()));
+                .anyMatch(authority -> ("SCOPE_" + requiredScope).equals(authority.getAuthority()));
     }
 }

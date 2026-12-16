@@ -1,9 +1,7 @@
 package com.onecard.clearing.service;
 
-import com.onecard.clearing.api.dto.ReconciliationDifferenceVO;
-import com.onecard.clearing.api.dto.ReconciliationImportDTO;
-import com.onecard.clearing.api.dto.ReconciliationProcessVO;
-import com.onecard.clearing.api.dto.ReconciliationSourceDifferenceVO;
+import com.onecard.clearing.vo.ReconciliationDifferenceVO;
+import com.onecard.clearing.vo.ReconciliationProcessVO;
 import com.onecard.clearing.entity.AlipayTradeBillRow;
 import com.onecard.clearing.entity.ReconciliationImport;
 import com.onecard.clearing.entity.ReconciliationMatch;
@@ -245,8 +243,7 @@ public class AlipayTradeBillReconciliationService {
             List<TransactionAccountReconciliationMatcher.Difference> sourceDifferences) {
         List<ReconciliationDifferenceVO> differences = rows.stream()
                 .filter(row -> !"MATCHED".equals(row.matchStatus()))
-                .map(row -> new ReconciliationDifferenceVO(row.sourceRowNumber(), row.businessType(),
-                        row.merchantOrderNo(), row.providerTradeNo(), row.differenceCode())).toList();
+                .map(AlipayTradeBillReconciliationService::toBillDifference).toList();
         return new ReconciliationProcessVO(registration.importId(), registration.channelId(), registration.batchId(),
                 registration.ruleVersion(), registration.status(), registration.rowCount(),
                 registration.matchedCount(), registration.differenceCount(), sourceDifferences.size(),
@@ -254,13 +251,20 @@ public class AlipayTradeBillReconciliationService {
                 sourceDifferences.stream().map(AlipayTradeBillReconciliationService::toSourceDifference).toList());
     }
 
-    private static ReconciliationSourceDifferenceVO toSourceDifference(
+    private static ReconciliationDifferenceVO toBillDifference(ReconciliationMatch row) {
+        return new ReconciliationDifferenceVO(null, "PROVIDER_BILL", row.accountOperationId(),
+                row.sourceRowNumber(), row.businessType(), row.merchantOrderNo(), row.providerTradeNo(),
+                row.refundRequestNo(), row.providerAmount(), row.serviceFee(), row.paymentId(), row.refundId(),
+                null, null, null, null, null, null, row.differenceCode(), null, null, null, null);
+    }
+
+    private static ReconciliationDifferenceVO toSourceDifference(
             TransactionAccountReconciliationMatcher.Difference difference) {
-        return new ReconciliationSourceDifferenceVO(difference.operationId(), difference.recordType(),
+        return new ReconciliationDifferenceVO(difference.differenceId(), difference.recordType(),
+                difference.operationId(), null, null, null, null, null, null, null, null, null,
                 difference.accountId(), difference.sourceJournalId(), difference.accountJournalId(),
-                difference.sourceAmount(), difference.accountAmount(), difference.currency(),
-                difference.differenceCode(), difference.tenantId(), difference.terminalId(),
-                difference.localSequence(), difference.messageId());
+                difference.sourceAmount(), difference.accountAmount(), difference.currency(), difference.differenceCode(),
+                difference.tenantId(), difference.terminalId(), difference.localSequence(), difference.messageId());
     }
 
     private Instant now() {

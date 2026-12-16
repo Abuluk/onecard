@@ -1,6 +1,7 @@
 package com.onecard.clearing;
 
 import com.onecard.clearing.mapper.ReconciliationSourceDifferenceMapper;
+import com.onecard.clearing.mapper.ReconciliationDifferenceQueryMapper;
 import com.onecard.clearing.mapper.ReconciliationSourceSnapshotMapper;
 import com.onecard.clearing.service.TransactionAccountReconciliationMatcher.Difference;
 import java.math.BigDecimal;
@@ -85,13 +86,34 @@ class ReconciliationImportRangeMigrationTest {
         assertThat(snapshots.countByImportAndSource(reconciliationId, "TRANSACTION")).isEqualTo(1);
 
         ReconciliationSourceDifferenceMapper differences = new ReconciliationSourceDifferenceMapper(jdbc);
-        differences.insertAll(reconciliationId, java.util.List.of(new Difference("operation-1",
+        differences.insertAll(reconciliationId, java.util.List.of(new Difference(null, "operation-1",
                 "ACCOUNT_JOURNAL", accountId, null, journalId, null, new BigDecimal("1.00"), "CNY",
                 "ACCOUNT_JOURNAL_WITHOUT_TRANSACTION", null, null, null, null)), createdAt);
 
-        assertThat(differences.findByImport(reconciliationId)).filteredOn(row -> "ACCOUNT_JOURNAL".equals(row.recordType()))
-                .containsExactly(new Difference("operation-1", "ACCOUNT_JOURNAL", accountId, null, journalId, null,
-                        new BigDecimal("1.00"), "CNY", "ACCOUNT_JOURNAL_WITHOUT_TRANSACTION",
-                        null, null, null, null));
+        assertThat(differences.findByImport(reconciliationId)).filteredOn(row -> "operation-1".equals(row.operationId()))
+                .singleElement().satisfies(row -> {
+                    assertThat(row.differenceId()).isNotNull();
+                    assertThat(row.recordType()).isEqualTo("ACCOUNT_JOURNAL");
+                    assertThat(row.accountId()).isEqualTo(accountId);
+                    assertThat(row.accountJournalId()).isEqualTo(journalId);
+                    assertThat(row.differenceCode()).isEqualTo("ACCOUNT_JOURNAL_WITHOUT_TRANSACTION");
+                });
+
+        ReconciliationDifferenceQueryMapper unifiedDifferences = new ReconciliationDifferenceQueryMapper(jdbc);
+        var unifiedFirstPage = unifiedDifferences.findPage(reconciliationId, null, null, 1);
+        assertThat(unifiedFirstPage.items()).hasSize(1);
+        assertThat(unifiedFirstPage.hasMore()).isTrue();
+        var unifiedSecondPage = unifiedDifferences.findPage(reconciliationId, unifiedFirstPage.nextDifferenceId(),
+                unifiedFirstPage.nextRecordType(), 1);
+        assertThat(unifiedSecondPage.items()).hasSize(1);
+        assertThat(unifiedSecondPage.hasMore()).isTrue();
+        var unifiedLastPage = unifiedDifferences.findPage(reconciliationId, unifiedSecondPage.nextDifferenceId(),
+                unifiedSecondPage.nextRecordType(), 1);
+        assertThat(unifiedLastPage.items()).hasSize(1);
+        assertThat(unifiedLastPage.hasMore()).isFalse();
+        assertThat(java.util.stream.Stream.of(unifiedFirstPage, unifiedSecondPage, unifiedLastPage)
+                .flatMap(page -> page.items().stream())
+                .map(ReconciliationDifferenceQueryMapper.DifferenceRow::recordType).toList())
+                .containsExactlyInAnyOrder("DEBIT", "ACCOUNT_JOURNAL", "PROVIDER_BILL");
     }
 }
