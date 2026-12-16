@@ -56,11 +56,11 @@
 
 **导入事务中断重试补测（2026-12-17）**  在账单匹配行和 payment manifest 写入后、导入终态更新时注入异常。H2 验证整笔事务回滚，导入仍为 `REGISTERED` 且无差异/manifest；用同一摘要和封存范围重试会重新读取来源并只提交一份结果。清结算及依赖 50 项测试通过，失败/错误/跳过均为 0。这证明从已封存输入重跑的原子收敛，不代表持久游标或跨服务完整 payload 已存储。
 
-**报表监控配置核对（2026-12-17）**  Categraf 已配置清结算 `/actuator/prometheus` 抓取和 application 标签，N9E 文件内已有 pending reconciliation 告警，当前本地规则无通知渠道。GreptimeDB 实际查询 `up{application="onecard-clearing-service"}` 返回 `0`，Categraf 日志显示指标请求超过 5 秒超时；清结算 datasource 指向仍在初始化的 OceanBase，报表指标摄取和告警触发/恢复尚未完成。未增加无经批准阈值的报表性能告警。
+**清结算指标抓取与告警恢复（2026-12-17）**  首次实测发现旧 pending-import gauge 在 Prometheus scrape 时同步查询 clearing DB，OceanBase 不可用时抓取超 5 秒并在 GreptimeDB 显示 `up=0`。现已改为定时刷新内存缓存，scrape 不访问数据库；新增刷新开关和最近成功时间指标、告警规则、仪表盘面板及运行说明。公共指标白名单已放行这三个清结算指标。全仓 `clean verify` 20 模块通过，847 项测试失败/错误 0、跳过 48。stateless Docker 中验证抓取成功并查询到 3 个指标。通过 N9E service API 将仓库内 3 条相关告警规则写入本地规则库，均无通知渠道；临时启用 metric refresh 后，刷新失败规则实际触发并写入 `alert_cur_event`，恢复关闭 refresh 后历史状态变为 `is_recovered=1`、当前事件归零。之后恢复 clearing API false、read client allowlist 空、stateless DB false，并恢复 N9E 原配置。N9E 数据库的告警记录只存在本地运行环境，规则定义以仓库 JSON 为准。
 
 **OceanBase V9 验证状态（2026-12-17）**  现有 OceanBase 卷中的 `/root/ob/observer` 已有数据，OBD 对当前 `obcluster` 部署返回 OBD-1002，容器内 `obclient` 查询仍返回 `Server is initializing`。现有数据卷保持原样，没有运行清理或强制部署。V9 已通过 H2 全量迁移测试，OceanBase 迁移和权限验证尚未重做。
 
-**阶段10当前全仓复验（2026-12-17）**  `./mvnw.cmd --batch-mode --no-transfer-progress clean verify` 全部 20 个模块成功，842 项测试失败/错误 0、跳过 48。清结算服务 49 项测试全通过，新增报表筛选/日期绑定、安全边界、统一差异游标、终态分类和 manifest 内容摘要覆盖。该结果不包含 Docker/OceanBase V9 迁移、报表并发性能或业务规则待决项的验证。
+**阶段10当前全仓复验（2026-12-17）**  `./mvnw.cmd --batch-mode --no-transfer-progress clean verify` 全部 20 个模块成功，847 项测试失败/错误 0、跳过 48。清结算服务 54 项测试全通过，新增报表筛选/日期绑定、指标缓存刷新与陈旧状态、安全边界、事务中断恢复、统一差异游标和终态分类覆盖。该结果不包含 Docker/OceanBase V9 迁移、获批数据量下报表并发性能或业务规则待决项的验证。
 
 ## 工作项 0 | 阶段准入和工作区基线
 
@@ -258,7 +258,10 @@
 - [ ] 用获批数据量并行运行批次和报表，确认查询对数据库、批次和在线交易的影响。
 - [x] 通过 Gateway 聚合 Springdoc/Knife4j 核验路径、参数、响应及 serviceBearer。读取路由使用独立 read scope/client allowlist，dev 默认 API 关闭，prod Springdoc 关闭。
 - [x] 核对现有 Categraf 清结算 Prometheus 抓取项及 N9E pending-reconciliation 告警配置。当前没有新增报表专属指标，也没有未获批阈值的性能告警。
-- [ ] 在数据库可用后确认指标入库和告警触发/恢复。当前 `up{application="onecard-clearing-service"}` 为 0，Categraf 的 5 秒指标抓取超时。
+- [x] 将 pending-import 指标改为 15 秒后台缓存刷新，scrape 不直接访问数据库，并暴露 refresh-enabled/last-success 指标。
+- [x] 新增清结算指标刷新陈旧告警和运行看板，已导入本地 N9E 验证且通知渠道为空；模拟刷新失败时实际触发，恢复后关闭当前事件。
+- [x] Docker/GreptimeDB 核验 stateless 配置下清结算 scrape 为 up=1 且三个指标已摄取。正常 DB 数据刷新仍需在 OceanBase 恢复后验证。
+- [ ] 用获批数据量并行运行批次和报表，确认查询对数据库、批次和在线交易的影响。
 
 **验证方式**
 

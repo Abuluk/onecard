@@ -30,6 +30,8 @@ class OneCardMetricFilterTest {
                 "onecard_device_outbox_retries_total",
                 "onecard_transaction_device_consumption_dlq_replays_total",
                 "onecard_clearing_reconciliation_pending_imports",
+                "onecard_clearing_reconciliation_metrics_refresh_enabled",
+                "onecard_clearing_reconciliation_pending_imports_refresh_success_timestamp_seconds",
                 "onecard.notification.delivery.backlog",
                 "onecard.notification.delivery.results",
                 "onecard.notification.delivery.oldest.pending.age.seconds",

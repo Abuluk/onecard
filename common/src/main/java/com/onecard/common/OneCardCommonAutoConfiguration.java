@@ -22,6 +22,8 @@ public class OneCardCommonAutoConfiguration {
 
     private static final Set<String> APPROVED_CUSTOM_METRIC_NAMES = Set.of(
             "onecard_clearing_reconciliation_pending_imports",
+            "onecard_clearing_reconciliation_metrics_refresh_enabled",
+            "onecard_clearing_reconciliation_pending_imports_refresh_success_timestamp_seconds",
             "onecard_device_authentication_rejections_total",
             "onecard_device_connection_timeouts_total",
             "onecard_device_connected_devices",

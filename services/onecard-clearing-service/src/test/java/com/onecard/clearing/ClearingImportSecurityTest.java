@@ -26,6 +26,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 
 @SpringBootTest(properties = {"onecard.clearing.api.enabled=true",
         "onecard.clearing.api.allowed-clients=onecard-payment-adapter-service",
@@ -163,6 +164,18 @@ class ClearingImportSecurityTest {
                                 "registeredAtCutoff", "afterCreatedAt", "afterImportId", "limit")))
                 .andExpect(jsonPath("$.paths['/api/clearing/internal/v1/reconciliation/reports/batches']"
                         + ".get.security[0].serviceBearer").isArray());
+    }
+
+    @Test
+    void exposesCachedReconciliationMetricsAndRefreshState() throws Exception {
+        mvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "onecard_clearing_reconciliation_pending_imports{")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "onecard_clearing_reconciliation_metrics_refresh_enabled{")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "onecard_clearing_reconciliation_pending_imports_refresh_success_timestamp_seconds{")));
     }
 
     private static Jwt token(String client, String scope) {

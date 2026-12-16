@@ -35,6 +35,40 @@
   },
   {
     "group_id": 1,
+    "name": "Clearing reconciliation metrics are stale",
+    "note": "Fires when enabled clearing metrics have not refreshed from the clearing database within 60 seconds. The local rule has no notification channels.",
+    "prod": "metric",
+    "cate": "prometheus",
+    "datasource_ids": [1],
+    "datasource_queries": [{"match_type": 0, "op": "in", "values": [1]}],
+    "severity": 0,
+    "severities": [2],
+    "disabled": 0,
+    "prom_for_duration": 60,
+    "prom_eval_interval": 15,
+    "rule_config": {
+      "queries": [
+        {
+          "prom_ql": "onecard_clearing_reconciliation_metrics_refresh_enabled{application=\"onecard-clearing-service\"} == 1 and (onecard_clearing_reconciliation_pending_imports_refresh_success_timestamp_seconds{application=\"onecard-clearing-service\"} == 0 or time() - onecard_clearing_reconciliation_pending_imports_refresh_success_timestamp_seconds{application=\"onecard-clearing-service\"} > 60)",
+          "severity": 2
+        }
+      ]
+    },
+    "notify_recovered": 1,
+    "notify_channels": [],
+    "notify_repeat_step": 60,
+    "notify_max_number": 0,
+    "recover_duration": 0,
+    "callbacks": [],
+    "append_tags": ["team=onecard", "service=onecard-clearing-service", "channel=alipay-sandbox"],
+    "annotations": {
+      "summary": "Clearing pending-import metrics are stale.",
+      "description": "Inspect clearing database connectivity, the last successful refresh timestamp, and the scheduled metrics refresh log.",
+      "runbook": "docs/ops/phase10-clearing.md"
+    }
+  },
+  {
+    "group_id": 1,
     "name": "Payment callback recovery pending",
     "note": "Fires when verified callbacks remain RECEIVED or ACCOUNT_UNKNOWN for at least 60 seconds. The local rule has no notification channels.",
     "prod": "metric",

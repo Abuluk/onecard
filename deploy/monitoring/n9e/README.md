@@ -29,13 +29,16 @@ is present in GreptimeDB and the transaction on-call route is confirmed.
 `onecard-payment-alerts.json` covers reconciliation imports awaiting processing
 or manual review and verified payment callbacks awaiting recovery. The local
 validation profile has no notification channels. The clearing gauge returns to
-zero after an import reaches `MATCHED`, and the callback gauge returns to zero
-after pending recovery events reach a terminal processing state. The service
-overview includes Alipay signature outcomes, callback recovery delay, pending
-events, provider operation rates and latency, account posting delay, and refund
-convergence delay. Provider outcome rates distinguish the configured Alipay
-product, operation and normalized outcome while keeping raw provider error codes
-out of metric labels.
+zero on the next refresh after an import reaches `MATCHED`, and the callback
+gauge returns to zero after pending recovery events reach a terminal processing
+state. The service overview includes Alipay signature outcomes, callback recovery
+delay, pending events, provider operation rates and latency, account posting
+delay, and refund convergence delay. Provider outcome rates distinguish the
+configured Alipay product, operation and normalized outcome while keeping raw
+provider error codes out of metric labels. Clearing pending-import metrics
+refresh from the database every 15 seconds outside the scrape request. The alert
+and dashboard track the last successful refresh so a database outage does not
+block Prometheus scraping.
 
 `onecard-notification-alerts.json` contains disabled templates for provider
 temporary failures, rate limits, unknown results and delivery failures. Enable

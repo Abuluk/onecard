@@ -34,3 +34,7 @@ management:
   endpoint:
     health:
       show-details: never
+onecard:
+  clearing:
+    metrics:
+      refresh-enabled: ${CLEARING_METRICS_REFRESH_ENABLED:${CLEARING_DB_ENABLED:false}}

@@ -204,6 +204,36 @@
         "transformations": [{"id": "organize", "options": {}}],
         "links": [],
         "maxPerRow": 2
+      },
+      {
+        "id": "b8ad2171-2579-48a9-b2f2-39a77f775c1f",
+        "name": "Pending reconciliation imports",
+        "type": "stat",
+        "version": "3.0.0",
+        "datasourceCate": "prometheus",
+        "datasourceValue": "${datasource}",
+        "layout": {"i": "b8ad2171-2579-48a9-b2f2-39a77f775c1f", "x": 0, "y": 52, "w": 12, "h": 5, "isResizable": true},
+        "custom": {"calc": "lastNotNull", "colSpan": 1, "colorMode": "value", "graphMode": "none", "textMode": "value", "textSize": {}, "valueField": "Value"},
+        "options": {"standardOptions": {}, "thresholds": {"steps": [{"color": "#41A36A", "type": "base", "value": null}, {"color": "#D94A4A", "type": "threshold", "value": 1}]}},
+        "targets": [{"expr": "onecard_clearing_reconciliation_pending_imports{application=~\"$application\"}", "legend": "{{application}}", "refId": "A"}],
+        "transformations": [{"id": "organize", "options": {}}],
+        "links": [],
+        "maxPerRow": 2
+      },
+      {
+        "id": "07a176f4-a0ae-4317-8904-b25ec8a72a5f",
+        "name": "Reconciliation metrics refresh age",
+        "type": "timeseries",
+        "version": "3.0.0",
+        "datasourceCate": "prometheus",
+        "datasourceValue": "${datasource}",
+        "layout": {"i": "07a176f4-a0ae-4317-8904-b25ec8a72a5f", "x": 12, "y": 52, "w": 12, "h": 8, "isResizable": true},
+        "custom": {"drawStyle": "lines", "fillOpacity": 0.2, "lineInterpolation": "linear", "lineWidth": 2, "scaleDistribution": {"type": "linear"}, "spanNulls": false, "stack": "off"},
+        "options": {"legend": {"displayMode": "list"}, "standardOptions": {"util": "seconds"}, "thresholds": {"steps": [{"color": "#634CD9", "type": "base", "value": null}]}, "tooltip": {"mode": "all", "sort": "none"}},
+        "targets": [{"expr": "time() - onecard_clearing_reconciliation_pending_imports_refresh_success_timestamp_seconds{application=~\"$application\"} and (onecard_clearing_reconciliation_pending_imports_refresh_success_timestamp_seconds{application=~\"$application\"} > 0)", "legend": "{{application}}", "refId": "A"}],
+        "transformations": [{"id": "organize", "options": {}}],
+        "links": [],
+        "maxPerRow": 2
       }
     ],
     "var": [

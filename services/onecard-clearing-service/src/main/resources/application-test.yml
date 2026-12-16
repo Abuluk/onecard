@@ -16,3 +16,5 @@ onecard:
     api:
       enabled: false
       allowed-clients: ""
+    metrics:
+      refresh-enabled: true

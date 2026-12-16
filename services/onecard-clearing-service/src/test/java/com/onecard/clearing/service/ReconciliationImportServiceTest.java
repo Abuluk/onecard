@@ -60,6 +60,7 @@ class ReconciliationImportServiceTest {
                 "vault://dev/alipay/" + batchId, sha256(batchId), 1, FROM, TO);
 
         var registration = service.register(request);
+        reconciliationMetrics.refreshPendingReconciliation();
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         reconciliationMetrics.bindTo(registry);
         Gauge pending = registry.get("onecard_clearing_reconciliation_pending_imports")
@@ -69,6 +70,7 @@ class ReconciliationImportServiceTest {
                 + "WHERE status IN ('REGISTERED', 'MANUAL_REVIEW', 'EMPTY_TEMPLATE')", Integer.class));
 
         imports.updateProcessingResult(registration.importId(), "MATCHED", 1, 0, java.time.Instant.now());
+        reconciliationMetrics.refreshPendingReconciliation();
 
         assertThat(pending.value()).isEqualTo(previous - 1);
     }
