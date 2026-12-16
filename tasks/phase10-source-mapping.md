@@ -10,7 +10,7 @@
 | 来源服务 | 事实记录 | 稳定身份和关联字段 | 时间字段和范围 | 当前完整性语义 |
 | --- | --- | --- | --- | --- |
 | 账户服务 | `account_journal`、`account_operation`、`account_journal_line` | `operationId`、`journalId`、`accountId`；分录以 `journalId` 和 `lineNo` 归属 | `createdAt` 来自 `account_journal.created_at`；查询使用 `[from, to)`，上界受 `snapshotAt` 限制 | 每页游标为 `(createdAt, journalId)`；`completeThrough` 表示水位覆盖到的位置，`complete` 表示水位达到 `to`。它不表明较早创建时间的未提交事务已经可见 |
-| 交易服务 | `transaction_debit`、`transaction_credit` | `operationId`、`journalId`、`accountId`、`cardId`；记录类型区分扣款、充值和离线消费 | `occurredAt` 表示业务发生时间；`createdAt` 来自服务记录时间。在线扣款和充值的 `create_time` 由应用时间写入，离线消费使用数据库默认时间 | 每页游标为 `(createdAt, operationId, recordType)`；固定 `snapshotAt` 过滤创建时间。`complete` 只表示时间上界达到 `to`，迟到提交仍需重读策略 |
+| 交易服务 | `transaction_debit`、`transaction_credit`、`offline_transaction`、`device_consumption_inbox` | `operationId`、`journalId`、`accountId`、`cardId`、`tenantId`、`terminalId`、`localSequence`、`reservationId`、`messageId`；记录类型区分扣款、充值和离线消费 | `occurredAt` 表示业务发生时间；`createdAt` 来自服务记录时间。在线扣款和充值的 `create_time` 由应用时间写入，离线消费使用数据库默认时间 | 每页游标为 `(createdAt, operationId, recordType)`；固定 `snapshotAt` 过滤创建时间。`complete` 只表示时间上界达到 `to`，迟到提交仍需重读策略。清结算以这些身份分类终端重复、消息重复、缺失 journal 和金额/币种差异 |
 | 交易服务持有的终端补传证据 | `offline_transaction`、`device_consumption_inbox`、审核和补偿结果 | `tenantId`、`terminalId`、`localSequence`、`reservationId`、`messageId`、`operationId`；补传可与交易记录通过 `operationId` 关联 | `occurredAt` 是终端上报的业务时间；`createdAt` 是交易服务接收记录时间 | 记录随交易快照分页返回。账户预留结清、释放和补偿的完成条件及迟到窗口仍待批次规则确定 |
 | 支付适配服务 | `payment_intent`、`payment_channel_attempt`、`payment_refund` | `paymentId`、支付 `operationId`、`merchantOrderNo`、`channelOrderNo`、`refundId`、`refundRequestNo`、确定性的 `accountReversalOperationId`；成功入账直接返回 `accountJournalId` | 支付范围由成功渠道尝试的 `response_time` 决定；退款由 `update_time` 决定；最大查询区间为 2 天 | 分页游标为 `paymentId`，`snapshotAt` 限制尝试/退款时间字段，`complete` 与其他来源统一表示时间范围覆盖。分页间支付意图/退款状态仍是当前值，表无状态历史，迟到提交和批次关账仍须重读策略。退款冲正 journal ID 由账户来源查询 |
 | 支付渠道账单 | 清结算解析的支付宝明细文件 | `providerTradeNo`、`merchantOrderNo`、`refundRequestNo`；`lineNumber` 只标识文件内行 | `completedAt` 当前解析为无时区的 `LocalDateTime`；渠道账期和时区尚未确定 | 清结算保存 `objectRef`、`objectSha256`、解析行数和规则版本。空文件会拒绝导入。当前匹配使用订单号、渠道单号、金额、支付/退款状态；服务费与账单完成时间尚未参与规则判定 |
@@ -21,6 +21,7 @@
 - 支付成功快照中的 `operationId`、`accountJournalId` 可直接关联账户账本及交易来源。账户和交易快照的 `operationId`、`journalId`、金额及币种可用于核对同一笔入账或扣款。
 - 退款请求通过 `paymentId`、`refundRequestNo` 和 `refundId` 识别。账户冲正操作使用 `payment-refund-{refundId}` 作为幂等 `operationId`，其来源引用为 `refundRequestNo`，原操作引用为支付操作 ID。
 - 终端补传快照和线上交易可能有相同 `operationId`。它们是交易服务与设备接入流程的不同证据记录，清结算应按记录类型保留来源并单独核对。
+- 交易到账本证据差异写入清结算自有 `reconciliation_source_difference`，不写入交易或账户 schema。差异规则和引用字段见 [ADR-0024](../docs/adr/0024-phase10-transaction-account-evidence-differences.md)。
 - 支付平台账单通过商户订单号和渠道交易号与本地支付关联，退款通过退款请求号关联。清结算当前不自动修正账户账本。
 
 ## 待决规则

@@ -26,3 +26,4 @@ file and include context, decision, and consequences.
 - [ADR-0021: Phase 10 transaction source snapshots](0021-phase10-transaction-source-snapshots.md)
 - [ADR-0022: Phase 10 payment and refund source snapshots](0022-phase10-payment-reconciliation-snapshots.md)
 - [ADR-0023: Phase 10 sealed reconciliation input range](0023-phase10-sealed-reconciliation-input-range.md)
+- [ADR-0024: Phase 10 transaction/account evidence differences](0024-phase10-transaction-account-evidence-differences.md)
