@@ -27,11 +27,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -42,7 +48,7 @@ class AlipayTradeBillReconciliationServiceTest {
 
     @Autowired private AlipayTradeBillReconciliationService service;
     @Autowired private ReconciliationImportService imports;
-    @Autowired private ReconciliationImportMapper importMapper;
+    @MockitoSpyBean private ReconciliationImportMapper importMapper;
     @Autowired private JdbcTemplate jdbc;
     @MockitoBean private PaymentAdapterReconciliationClient payments;
     @MockitoBean private TransactionAccountReconciliationService transactionAccounts;
@@ -177,6 +183,50 @@ class AlipayTradeBillReconciliationServiceTest {
                 Integer.class, registered.importId().toString())).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot WHERE import_id = ?",
                 Integer.class, registered.importId().toString())).isZero();
+    }
+
+    @Test
+    void rollsBackPersistedEvidenceAndRetriesAnInterruptedBatchFromTheSealedInput() throws Exception {
+        byte[] file = detailCsv(UUID.randomUUID().toString());
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
+        String batchId = "recovery-" + UUID.randomUUID();
+        ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+        UUID paymentId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID accountJournalId = UUID.randomUUID();
+        PaymentReconciliationSnapshotVO snapshot = new PaymentReconciliationSnapshotVO(paymentId,
+                "payment-operation-recovery", accountId, "merchant-1", "trade-1", "0.01",
+                PaymentCreditCurrency.CNY, Instant.parse("2026-12-12T08:00:00Z"),
+                PaymentPlatformStatus.SUCCEEDED, PaymentAccountStatus.POSTED, accountJournalId, List.of());
+        PaymentReconciliationSnapshotQuery query = new PaymentReconciliationSnapshotQuery(
+                "ALIPAY_PRECREATE_DEV", FROM, TO, null, 500, null);
+        when(payments.findSnapshots(query)).thenReturn(Result.success(new PaymentReconciliationSnapshotPageVO(
+                List.of(snapshot), null, false, Instant.parse("2026-12-16T00:00:00Z"), TO, true)));
+        doThrow(new IllegalStateException("simulated interruption before terminal status commit"))
+                .doCallRealMethod().when(importMapper).updateProcessingResult(
+                        eq(registered.importId()), eq("MATCHED"), eq(1), eq(0), any(Instant.class));
+        MockMultipartFile upload = new MockMultipartFile("file", "alipay-trade.csv", "text/csv", file);
+
+        assertThatThrownBy(() -> service.process(registered.importId(), upload))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("simulated interruption");
+
+        assertThat(importMapper.findByIdForUpdate(registered.importId()).status()).isEqualTo("REGISTERED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_match WHERE import_id = ?",
+                Integer.class, registered.importId().toString())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot WHERE import_id = ?",
+                Integer.class, registered.importId().toString())).isZero();
+
+        ReconciliationProcessVO retry = service.process(registered.importId(), upload);
+
+        assertThat(retry.status()).isEqualTo("MATCHED");
+        assertThat(retry.matchedCount()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_match WHERE import_id = ?",
+                Integer.class, registered.importId().toString())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot WHERE import_id = ?",
+                Integer.class, registered.importId().toString())).isEqualTo(1);
+        verify(payments, times(2)).findSnapshots(query);
     }
 
     @Test
