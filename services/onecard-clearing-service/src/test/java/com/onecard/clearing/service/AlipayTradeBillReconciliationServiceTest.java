@@ -186,6 +186,28 @@ class AlipayTradeBillReconciliationServiceTest {
     }
 
     @Test
+    void leavesAnImportRegisteredWhenThePaymentSourceIsUnavailable() throws Exception {
+        byte[] file = detailCsv(UUID.randomUUID().toString());
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
+        String batchId = "unavailable-payment-source-" + UUID.randomUUID();
+        ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+        when(payments.findSnapshots(any(PaymentReconciliationSnapshotQuery.class)))
+                .thenReturn(Result.failure("PAYMENT_ADAPTER_UNAVAILABLE", "Payment service is unavailable"));
+
+        assertThatThrownBy(() -> service.process(registered.importId(),
+                new MockMultipartFile("file", "alipay-trade.csv", "text/csv", file)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("snapshots are unavailable");
+
+        assertThat(importMapper.findByIdForUpdate(registered.importId()).status()).isEqualTo("REGISTERED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_match WHERE import_id = ?",
+                Integer.class, registered.importId().toString())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot WHERE import_id = ?",
+                Integer.class, registered.importId().toString())).isZero();
+    }
+
+    @Test
     void refusesToCommitPaymentMatchesWhenTransactionOrAccountSnapshotIsIncomplete() throws Exception {
         byte[] file = detailCsv(UUID.randomUUID().toString());
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));

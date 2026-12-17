@@ -129,6 +129,8 @@
 
 **差异分页全仓与运行时核验（2026-12-17）**  全仓 `clean verify` 20 个模块通过，836 项测试失败/错误为 0、跳过 48。Gateway/Knife4j 实际聚合 clearing `/imports/{importId}/differences`，查询参数为 `afterDifferenceId`、`afterRecordType`、`limit`，响应合并账单/来源字段并返回 next cursor，bearer 文档描述独立 read scope。容器以 API 开发开关临时启用且 `CLEARING_API_READ_CLIENTS` 留空，之后恢复 clearing API 关闭；transaction/payment API 开启，三个服务健康。OceanBase unhealthy，V8 索引未在其上实测。工作项 7 的分派/复核/审批/审计状态记录仍未实现。
 
+**沙箱范围确认与来源恢复回归（2026-12-17）**  用户确认支付宝沙箱默认只导出空账单，非空官方逐笔匹配列为生产验证证据，不阻断开发。清结算测试现捕获 account/transaction 复合游标实际续页请求，固定 snapshotAt/completeThrough；payment 不可用或交易来源 incomplete 时，导入保持 REGISTERED 且不提交匹配、manifest 和终态。matcher 另覆盖同 operationId 在线 `DEBIT_UNKNOWN` 与离线 `ONLINE_PENDING` 关联，以及完成后按 journalId 收敛。清结算及依赖 58 项测试通过。全仓 `clean verify` 20 模块通过，851 项失败/错误 0、跳过 48。清结算 OceanBase V9 迁移仍未验证，差异审批、账户更正/结算需业务规则确认。
+
 ### 工作项 3 | 清结算批次和差异持久化模型
 
 基于已评审规则扩展清结算 schema，保存业务日/范围、来源快照水位、输入摘要、规则版本、执行状态、差异、人工操作、审批及账户提交结果。为批次重试、重复输入、差异记录和资金操作身份建立唯一约束与必要索引。
