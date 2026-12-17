@@ -30,6 +30,7 @@
 - 清结算统一差异查询和只读批次报表仅读清结算自有表。差异页游标为 `(differenceId, recordType)`；批次报表游标为 `(registeredAt, importId)`，`registeredAtCutoff` 是登记 `create_time` 上界，不构成数据库提交水位。批次状态可能在分页请求之间变化。
 - 清结算指标读取最近一次 15 秒后台刷新的待处理导入计数。刷新失败保留最近成功值，由 `onecard_clearing_reconciliation_pending_imports_refresh_success_timestamp_seconds` 表达陈旧状态；指标 scrape 不查询数据库。
 - 清结算 Reader 逐页传递 account `(createdAt,journalId)` 和 transaction `(createdAt,operationId,recordType)` 稳定游标，后续页复用首屏 `snapshotAt`/`completeThrough` 水位。支付来源完成而交易来源 incomplete 时，处理事务不落账单匹配、payment manifest 或导入终态。
+- 在线结果未知而进入终端补传对账时，在线扣款和离线对账快照可共享 `operationId`。清结算按各自 `recordType` 保留两类非终态证据；在线交易完成且 review reconciliation 终态后，同一 journal ID 可关联核对。
 
 ## 待决规则
 

@@ -157,6 +157,31 @@ class TransactionAccountReconciliationMatcherTest {
     }
 
     @Test
+    void distinguishesAnUnresolvedOnlineOperationFromItsOfflineReconciliationRecord() {
+        var onlineUnknown = transaction("online-to-offline", TransactionReconciliationType.DEBIT,
+                "DEBIT_UNKNOWN", null, "2.00", null, null, null);
+        var offlinePending = transaction("online-to-offline", TransactionReconciliationType.OFFLINE_CONSUMPTION,
+                "ONLINE_PENDING", null, "2.00", "tenant-a", "terminal-a", UUID.randomUUID());
+
+        assertThat(matcher.reconcile(List.of(onlineUnknown, offlinePending), List.of(), List.of()).differences())
+                .extracting(TransactionAccountReconciliationMatcher.Difference::recordType,
+                        TransactionAccountReconciliationMatcher.Difference::differenceCode)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple("DEBIT", "TRANSACTION_STATE_NOT_FINAL"),
+                        org.assertj.core.groups.Tuple.tuple("OFFLINE_CONSUMPTION", "TRANSACTION_STATE_NOT_FINAL"));
+
+        UUID journalId = UUID.randomUUID();
+        var onlineCompleted = transaction("online-to-offline", TransactionReconciliationType.DEBIT,
+                "COMPLETED", journalId, "2.00", null, null, null);
+        var offlineReconciled = transaction("online-to-offline", TransactionReconciliationType.OFFLINE_CONSUMPTION,
+                "RECONCILED", journalId, "2.00", "tenant-a", "terminal-a", UUID.randomUUID());
+        var journal = journal("online-to-offline", journalId, AccountOperationType.DEBIT, "DEVICE_CONSUMPTION");
+
+        assertThat(matcher.reconcile(List.of(onlineCompleted, offlineReconciled), List.of(journal), List.of())
+                .differences()).isEmpty();
+    }
+
+    @Test
     void doesNotClassifyPaymentOperationsOutsideTheSealedRangeAsMissing() {
         var payment = new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence(
                 "payment-outside-range", null, "PAYMENT", ACCOUNT_ID, UUID.randomUUID(),

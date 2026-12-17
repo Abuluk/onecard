@@ -58,6 +58,8 @@
 
 **来源续页和不完整输入回归（2026-12-17）**  Reader 测试捕获 account `(createdAt,journalId)` 和 transaction `(createdAt,operationId,recordType)` 的实际续页请求，确认续页复用第一页 snapshotAt、completeThrough 范围及稳定游标。另验证 payment 来源完整而交易来源不完整时，导入仍为 `REGISTERED`，账单匹配行和 payment manifest 均不落库。清结算及依赖 56 项测试通过，失败/错误/跳过均为 0。
 
+**在线未知结果与离线重放关联补测（2026-12-17）**  清结算 matcher 现覆盖相同 operationId 同时出现在 `DEBIT_UNKNOWN` 在线扣款和 `ONLINE_PENDING` 离线对账记录中的情形，两类证据都保留非终态差异，不误报缺账本。在线结果最终为 `COMPLETED` 且 offline review 为 `RECONCILED` 时，通过同一 journalId 核对后无差异。清结算及依赖 57 项测试通过，失败/错误/跳过均为 0。此单测覆盖关联规则，不替代交易/设备/账户端到端故障切换和账务状态恢复验证。
+
 **导入事务中断重试补测（2026-12-17）**  在账单匹配行和 payment manifest 写入后、导入终态更新时注入异常。H2 验证整笔事务回滚，导入仍为 `REGISTERED` 且无差异/manifest；用同一摘要和封存范围重试会重新读取来源并只提交一份结果。清结算及依赖 50 项测试通过，失败/错误/跳过均为 0。这证明从已封存输入重跑的原子收敛，不代表持久游标或跨服务完整 payload 已存储。
 
 **清结算指标抓取与告警恢复（2026-12-17）**  首次实测发现旧 pending-import gauge 在 Prometheus scrape 时同步查询 clearing DB，OceanBase 不可用时抓取超 5 秒并在 GreptimeDB 显示 `up=0`。现已改为定时刷新内存缓存，scrape 不访问数据库；新增刷新开关和最近成功时间指标、告警规则、仪表盘面板及运行说明。公共指标白名单已放行这三个清结算指标。全仓 `clean verify` 20 模块通过，847 项测试失败/错误 0、跳过 48。stateless Docker 中验证抓取成功并查询到 3 个指标。通过 N9E service API 将仓库内 3 条相关告警规则写入本地规则库，均无通知渠道；临时启用 metric refresh 后，刷新失败规则实际触发并写入 `alert_cur_event`，恢复关闭 refresh 后历史状态变为 `is_recovered=1`、当前事件归零。之后恢复 clearing API false、read client allowlist 空、stateless DB false，并恢复 N9E 原配置。N9E 数据库的告警记录只存在本地运行环境，规则定义以仓库 JSON 为准。
