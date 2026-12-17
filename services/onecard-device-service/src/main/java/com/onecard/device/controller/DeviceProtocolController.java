@@ -22,6 +22,8 @@ import com.onecard.device.vo.DeviceEventReceiptStatus;
 import com.onecard.device.vo.DeviceEventReceiptVO;
 import com.onecard.device.vo.DeviceShadowReportReceiptStatus;
 import com.onecard.device.vo.DeviceShadowReportReceiptVO;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Valid;
@@ -47,6 +49,9 @@ import java.security.cert.X509Certificate;
 import java.util.UUID;
 
 @RestController
+@Tag(
+        name = "终端设备协议",
+        description = "终端和控制器的设备身份协议入口。除激活外，请求按设备证书/签名、时间戳及 nonce 校验。设备消息接收回执仅代表服务端已受理，业务结果需使用状态查询确认。")
 @RequestMapping("/api/device/v1/tenants/{tenantId}/devices/{terminalId}")
 @Validated
 public class DeviceProtocolController {
@@ -64,6 +69,9 @@ public class DeviceProtocolController {
     }
 
     @PostMapping("/activation")
+    @Operation(
+            summary = "激活已登记设备",
+            description = "用途：校验设备激活证明并建立设备身份凭据。使用：设备登记后提交 DeviceActivationDTO 原始请求体，并提供 X-Device-Nonce、X-Device-Signature 及登记所需客户端证书。激活成功后保存服务端签发的设备凭据。")
     public Result<DeviceActivationVO> activateDevice(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
@@ -86,6 +94,9 @@ public class DeviceProtocolController {
     }
 
     @GetMapping("/commands")
+    @Operation(
+            summary = "拉取设备待处理命令",
+            description = "用途：设备按命令版本游标拉取服务端已排队命令。使用：传 afterVersion 和 limit，limit 最大为 100，并对请求签名。设备执行命令后必须调用确认接口。")
     public Result<DeviceCommandBatchVO> pollCommands(
             @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
             @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
@@ -107,6 +118,9 @@ public class DeviceProtocolController {
     }
 
     @PostMapping("/commands/poll")
+    @Operation(
+            summary = "批量认领待处理命令",
+            description = "用途：通过请求体提交 afterVersion 和 limit 拉取并认领命令。使用：提交 PollDeviceCommandsDTO 原始报文并提供设备 nonce 和签名。与 GET 命令轮询采用对应协议方式，不应并行重复认领同一批次。")
     public Result<DeviceCommandBatchVO> claimCommands(
             @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
             @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
@@ -127,6 +141,9 @@ public class DeviceProtocolController {
     }
 
     @PostMapping("/commands/{commandId}/acknowledgements")
+    @Operation(
+            summary = "确认设备命令处理结果",
+            description = "用途：回报设备对指定命令的执行成功或失败结果。使用：传 commandId、AcknowledgeDeviceCommandDTO 和设备签名；HTTP 202 表示确认已受理待处理，HTTP 200 表示已记录。")
     public ResponseEntity<Result<DeviceCommandAckVO>> acknowledgeCommand(
             @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
             @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
@@ -148,6 +165,9 @@ public class DeviceProtocolController {
     }
 
     @PostMapping("/events")
+    @Operation(
+            summary = "上报设备业务事件",
+            description = "用途：上报消费、门禁或协议定义的设备事件，由设备服务持久化并分发给对应业务处理方。使用：提交 SubmitDeviceEventDTO 原始体并签名；HTTP 202/回执状态表示已受理，不代表业务交易已完成。")
     public ResponseEntity<Result<DeviceEventReceiptVO>> submitEvent(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
@@ -174,6 +194,9 @@ public class DeviceProtocolController {
     }
 
     @PostMapping("/debits")
+    @Operation(
+            summary = "提交在线消费扣款",
+            description = "用途：终端在线时发起一笔消费交易。使用：提交含账户、卡片、金额、设备序列号和稳定消息标识的消费事件，并提供设备签名。业务拒绝按交易结果返回，不应转换为离线成功；超时后使用原 messageId 查询状态。")
     public Result<DeviceDebitVO> submitOnlineDebit(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
@@ -197,6 +220,9 @@ public class DeviceProtocolController {
     }
 
     @GetMapping("/transactions/{messageId}/status")
+    @Operation(
+            summary = "查询设备消费结果",
+            description = "用途：确认指定终端消息是否已完成风险判断和账户记账。使用：传 messageId 和 localSeqNo，并对查询请求签名。终端超时后应先查询该接口，再决定同键重试。")
     public Result<DeviceDebitVO> getDebitStatus(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
@@ -220,6 +246,9 @@ public class DeviceProtocolController {
     }
 
     @GetMapping("/cards/{cardId}/offline-policy")
+    @Operation(
+            summary = "查询卡片离线消费策略",
+            description = "用途：终端读取服务端针对该卡片和终端下发的离线策略快照。使用：传 cardId 并签名请求，按策略版本、额度、有效期和终端本地规则执行。策略存在不代表当前允许生产离线消费。")
     public Result<DeviceOfflinePolicyVO> getOfflinePolicy(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
@@ -242,6 +271,9 @@ public class DeviceProtocolController {
     }
 
     @PostMapping("/heartbeat")
+    @Operation(
+            summary = "上报设备心跳",
+            description = "用途：更新设备最近在线时间及运行状态。使用：提交 DeviceHeartbeatDTO 原始请求体并提供设备 nonce、签名和证书。HTTP 202 表示心跳已受理，连接状态由服务端观测更新。")
     public ResponseEntity<Result<DeviceHeartbeatReceiptVO>> submitHeartbeat(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
@@ -268,6 +300,9 @@ public class DeviceProtocolController {
     }
 
     @PostMapping("/shadow/reports")
+    @Operation(
+            summary = "上报设备实际状态",
+            description = "用途：将设备当前配置或运行状态写入设备影子 reported 部分。使用：提交 DeviceShadowReportDTO 和设备签名，携带报告版本以支持冲突检测。受理回执不表示管理侧期望值已收敛。")
     public ResponseEntity<Result<DeviceShadowReportReceiptVO>> submitShadowReport(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,

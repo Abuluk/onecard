@@ -21,7 +21,9 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @Validated
-@Tag(name = "Notification preferences")
+@Tag(
+        name = "通知偏好",
+        description = "管理接收人对不同事件类型的通知偏好。偏好只影响通知投递，不影响账户、交易或支付状态。")
 @SecurityRequirement(name = "bearerAuth")
 @RequestMapping("/api/notifications/v1/preferences")
 @ConditionalOnProperty(name = "onecard.notification.api.enabled", havingValue = "true")
@@ -33,15 +35,17 @@ public class NotificationPreferenceController {
     }
 
     @GetMapping
-    @Operation(summary = "Query notification preferences",
-            description = "Requires the onecard.notification.query scope.")
+    @Operation(
+            summary = "查询通知偏好",
+            description = "用途：读取租户、接收人及事件类型对应的通知设置。使用：在查询条件中提供 tenantId、recipientRef 和可选 eventType；需要 onecard.notification.query scope。")
     public Result<List<NotificationPreferenceVO>> list(@Valid NotificationPreferenceQuery request) {
         return Result.success(service.list(request.tenantId(), request.recipientRef(), request.eventType()));
     }
 
     @PutMapping
-    @Operation(summary = "Update one notification preference",
-            description = "Requires the onecard.notification.manage scope.")
+    @Operation(
+            summary = "更新通知偏好",
+            description = "用途：启用或关闭某接收人的特定通知类型。使用：提交 NotificationPreferenceDTO，按响应核对保存结果；需要 onecard.notification.manage scope。")
     public Result<NotificationPreferenceVO> update(@Valid @RequestBody NotificationPreferenceDTO request) {
         return Result.success(service.update(request));
     }

@@ -5,6 +5,8 @@ import com.onecard.access.service.AccessSigningKeyRotationException;
 import com.onecard.access.vo.AccessSigningKeyRotationVO;
 import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -25,6 +27,9 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 @RestController
+@Tag(
+        name = "门禁签名密钥轮换",
+        description = "门禁服务管理签名密钥轮换流程。创建轮换后，配套设备命令负责向控制器下发轮换信息，需持续查询轮换状态并确认设备结果。")
 @RequestMapping("/api/access/management/v1/tenants/{tenantId}/signing-key-rotations")
 @ConditionalOnProperty(name = "onecard.access.signing-key-rotation.enabled", havingValue = "true")
 @Validated
@@ -37,6 +42,9 @@ public class AccessSigningKeyRotationController {
     }
 
     @PostMapping
+    @Operation(
+            summary = "启动门禁签名密钥轮换",
+            description = "用途：为租户启动一项受审计的签名密钥轮换操作。使用：提交轮换请求并保存返回的 rotationId，之后通过状态接口跟踪设备同步和轮换完成情况。")
     public ResponseEntity<Result<AccessSigningKeyRotationVO>> start(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
@@ -47,6 +55,9 @@ public class AccessSigningKeyRotationController {
     }
 
     @GetMapping("/{rotationId}")
+    @Operation(
+            summary = "查询密钥轮换状态",
+            description = "用途：检查指定 rotationId 的执行状态、关联命令及设备确认情况。使用：启动轮换后轮询，设备确认前不应将其视为完成。")
     public Result<AccessSigningKeyRotationVO> get(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,

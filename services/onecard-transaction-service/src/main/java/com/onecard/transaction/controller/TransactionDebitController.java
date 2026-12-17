@@ -8,6 +8,8 @@ import com.onecard.transaction.api.dto.TransactionDebitVO;
 import com.onecard.transaction.entity.TransactionDebit;
 import com.onecard.transaction.service.TransactionDebitService;
 import com.onecard.transaction.service.TransactionDebitQueryService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -24,6 +26,9 @@ import org.springframework.http.HttpStatus;
 import com.onecard.common.exception.BizException;
 
 @RestController
+@Tag(
+        name = "交易扣款",
+        description = "交易服务内部扣款接口。交易服务负责编排风控判断、账户扣款和交易状态推进。调用方应使用稳定 operationId，并在超时后查询原操作。")
 @Validated
 @RequestMapping("/api/transactions/internal/v1/debits")
 @ConditionalOnProperty(name = "onecard.transaction.api.enabled", havingValue = "true")
@@ -37,11 +42,17 @@ public class TransactionDebitController {
     }
 
     @PostMapping
+    @Operation(
+            summary = "提交交易扣款",
+            description = "用途：发起一笔需要风控和账户扣款的交易。使用：提交 TransactionDebitDTO，operationId 对同一业务请求保持不变。响应未到终态时调用查询接口确认，不能换新 ID 重复扣款。")
     public Result<TransactionDebitVO> submit(@Valid @RequestBody TransactionDebitDTO request) {
         return Result.success(toResponse(transactions.submit(toAccountRequest(request))));
     }
 
     @GetMapping("/{operationId}")
+    @Operation(
+            summary = "查询交易扣款状态",
+            description = "用途：读取风险决定、账户处理状态和交易终态。使用：传入提交时的 operationId，适用于请求超时、调用失败或需要轮询状态的场景。")
     public Result<TransactionDebitVO> get(@PathVariable @NotBlank @Size(max = 128) String operationId) {
         try {
             return Result.success(query.get(operationId));

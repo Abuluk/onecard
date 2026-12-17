@@ -1,9 +1,23 @@
-# API Documentation
+# 接口文档与调用说明
 
-The optional Compose `api-docs` profile serves Knife4j through the Gateway.
-Springdoc generates runtime API definitions from service controllers. Those
-definitions are available only in the `dev` profile. The dev Gateway denies
-business API requests by default, so Knife4j can browse the definitions while
-interactive requests remain subject to Gateway and service authorization.
-The notification service is exposed as the `通知服务` group at
-`/openapi/notification/v3/api-docs`.
+系统业务边界和主要操作流程见[一卡通系统介绍](../系统介绍.md)。
+
+## 本地查看
+
+本地 Docker 栈通过可选的 `api-docs` Compose profile 启动 Knife4j 页面，地址为 `http://localhost:8180/doc.html`。Springdoc 从各业务服务的 Controller 实时生成接口定义，Gateway 将账户、交易、支付适配、清结算、风控、门禁、设备和通知服务聚合为文档分组。只有 `dev` profile 开启这些文档端点，生产配置关闭服务端 Springdoc 端点。
+
+## 按业务流程使用
+
+- **账户与卡务**：由授权管理服务创建账户、登记卡片并绑定到账户。查询余额使用账户查询接口。涉及充值和消费的资金写操作应由支付适配服务或交易服务编排调用。
+- **在线消费**：设备先登记并完成设备激活，再以设备协议签名调用设备服务的消费接口。设备服务接收消息后进入交易服务，交易服务执行风控评估并调用账户服务扣款。终端以原 `messageId` 查询最终状态，超时重试保持原标识。
+- **充值与退款**：支付适配服务创建支付意图。渠道回调经过签名、时间戳和 nonce 校验后更新渠道状态，确认成功后再执行账户入账。退款提交后查询退款和账户冲正状态。
+- **账单对账**：清结算服务先登记账单批次，再上传并处理账单，随后分页查询差异。差异建议与审批分开提交，建议人和审批人必须是不同身份。
+- **门禁权限下发**：管理端维护门资产与策略草稿，发布策略后排队下发权限快照。下发接口返回“已受理”时仍需继续查询设备确认状态。
+
+具体接口的请求字段、用途、调用顺序、状态语义和幂等说明以 Knife4j 中对应操作的描述为准。接口分组按服务和业务场景组织，设备协议、内部服务调用及管理接口的认证要求不同。
+
+## 鉴权和在线调试
+
+开发环境的 Gateway 默认拒绝业务请求，因此文档可以浏览不代表“调试”按钮可以直接执行所有操作。普通业务路由需具备符合 OIDC issuer、audience 和角色要求的 bearer token，并且路由策略需显式开放。服务间接口还要求对应 OAuth2 客户端身份和 scope。设备协议接口使用设备证书、nonce 和签名，不使用用户 token 冒充设备身份。支付回调需要渠道签名，禁止手工构造成功回调来确认入账。
+
+只读接口可以先在页面检查参数和返回模型。执行资金写入、设备生命周期管理、门禁策略发布、对账审批或消息重放前，应核对接口说明中的调用方、幂等键和状态前置条件。

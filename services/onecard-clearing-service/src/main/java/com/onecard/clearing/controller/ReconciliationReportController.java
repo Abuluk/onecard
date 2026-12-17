@@ -6,6 +6,7 @@ import com.onecard.clearing.vo.ReconciliationReportPageVO;
 import com.onecard.common.result.Result;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -15,6 +16,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@Tag(
+        name = "清结算只读报表",
+        description = "供财务及授权查询服务浏览清结算批次和差异汇总，不触发来源导入、复核审批或资金变更。")
 @RequestMapping("/api/clearing/internal/v1/reconciliation/reports")
 @ConditionalOnProperty(name = "onecard.clearing.api.enabled", havingValue = "true")
 public class ReconciliationReportController {

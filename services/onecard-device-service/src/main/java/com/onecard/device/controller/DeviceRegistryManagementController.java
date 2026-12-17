@@ -11,6 +11,8 @@ import com.onecard.device.service.DeviceRegistryService;
 import com.onecard.device.service.DeviceOfflinePolicyService;
 import com.onecard.device.vo.DeviceManagementVO;
 import com.onecard.device.vo.DeviceOfflinePolicyVO;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -31,6 +33,9 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@Tag(
+        name = "设备登记与生命周期",
+        description = "管理服务负责设备登记、卡片离线策略及设备暂停、恢复、撤销和证书轮换。设备生命周期变更会校验操作者并生成审计记录。")
 @RequestMapping("/api/device/management/v1/tenants/{tenantId}/devices")
 @Validated
 public class DeviceRegistryManagementController {
@@ -44,6 +49,9 @@ public class DeviceRegistryManagementController {
     }
 
     @PostMapping
+    @Operation(
+            summary = "登记设备",
+            description = "用途：为租户登记一个终端或控制器。使用：提交 RegisterDeviceDTO，保存返回的 terminalId 和设备激活材料，后续由设备使用协议入口激活。")
     public ResponseEntity<Result<DeviceManagementVO>> register(
             @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
             @Valid @RequestBody RegisterDeviceDTO request) {
@@ -53,6 +61,9 @@ public class DeviceRegistryManagementController {
     }
 
     @GetMapping("/{terminalId}")
+    @Operation(
+            summary = "查询设备管理信息",
+            description = "用途：读取设备登记资料、状态和生命周期信息。使用：传 tenantId、terminalId。")
     public Result<DeviceManagementVO> get(
             @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
             @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId) {
@@ -60,6 +71,9 @@ public class DeviceRegistryManagementController {
     }
 
     @PutMapping("/{terminalId}/cards/{cardId}/offline-policy")
+    @Operation(
+            summary = "配置设备卡片离线策略",
+            description = "用途：设置某终端对指定卡片执行本地离线消费校验时采用的策略快照。使用：传设备和 cardId，并提交 SetDeviceOfflinePolicyDTO。该配置不代表终端离线扣款额度已获生产启用。")
     public Result<DeviceOfflinePolicyVO> setOfflinePolicy(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
@@ -71,6 +85,9 @@ public class DeviceRegistryManagementController {
     }
 
     @PostMapping("/{terminalId}/suspend")
+    @Operation(
+            summary = "暂停设备",
+            description = "用途：暂时禁止指定设备继续执行被暂停的设备业务。使用：提交 DeviceLifecycleDTO 和原因，可传 Idempotency-Key；重复请求应复用同一键。")
     public Result<DeviceManagementVO> suspend(
             @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
             @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
@@ -81,6 +98,9 @@ public class DeviceRegistryManagementController {
     }
 
     @PostMapping("/{terminalId}/resume")
+    @Operation(
+            summary = "恢复设备",
+            description = "用途：在暂停原因解除后恢复设备可用状态。使用：提交 DeviceLifecycleDTO 和 Idempotency-Key，先确认设备及其凭证仍有效。")
     public Result<DeviceManagementVO> resume(
             @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
             @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
@@ -91,6 +111,9 @@ public class DeviceRegistryManagementController {
     }
 
     @PostMapping("/{terminalId}/revoke")
+    @Operation(
+            summary = "撤销设备",
+            description = "用途：永久撤销设备登记及其后续接入资格。使用：提交 DeviceLifecycleDTO 和 Idempotency-Key，确认设备身份或凭证泄露等撤销原因。")
     public Result<DeviceManagementVO> revoke(
             @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
             @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
@@ -101,6 +124,9 @@ public class DeviceRegistryManagementController {
     }
 
     @PostMapping("/{terminalId}/certificate-rotation")
+    @Operation(
+            summary = "轮换设备证书",
+            description = "用途：为设备启动证书轮换并生成后续设备交付流程。使用：提交 RotateDeviceCertificateDTO 和 Idempotency-Key，保存响应并跟踪设备确认状态。")
     public Result<DeviceManagementVO> rotateCertificate(
             @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
             @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,

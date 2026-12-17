@@ -4,6 +4,8 @@ Spring Cloud monorepo for the eight backend services listed in
 [`docs/微服务划分.md`](docs/微服务划分.md). Backend service modules live under
 `services/`, POS-side applications and processes live under `terminals/`, and
 shared Feign contracts live under `apis/`.
+The current service responsibilities and Mermaid function map are in
+[`docs/系统介绍.md`](docs/系统介绍.md).
 
 Prerequisites are JDK 25, the checked-in Maven wrapper, Docker Compose v2, and
 k6 for the full local smoke. Build and test all modules:

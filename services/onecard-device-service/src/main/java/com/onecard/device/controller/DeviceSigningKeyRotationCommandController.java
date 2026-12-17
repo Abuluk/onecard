@@ -2,6 +2,8 @@ package com.onecard.device.controller;
 
 import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import com.onecard.device.api.dto.AccessSigningKeyRotationCommandDTO;
 import com.onecard.device.api.dto.AccessSigningKeyRotationCommandVO;
 import com.onecard.device.dto.CreateDeviceCommandDTO;
@@ -29,6 +31,9 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.UUID;
 
 @RestController
+@Tag(
+        name = "设备签名密钥轮换命令",
+        description = "由门禁服务创建控制器签名密钥轮换命令并查询设备确认结果。命令创建是异步受理，须等设备读取和确认后才表示轮换完成。")
 @RequestMapping("/api/device/internal/v1/tenants/{tenantId}/devices/{terminalId}/signing-key-rotation-commands")
 @ConditionalOnProperty(name = {"onecard.device.registry.enabled", "onecard.device.signing-key-rotation.enabled"},
         havingValue = "true")
@@ -44,6 +49,9 @@ public class DeviceSigningKeyRotationCommandController {
     }
 
     @PostMapping
+    @Operation(
+            summary = "创建签名密钥轮换命令",
+            description = "用途：把 Access 服务批准的签名密钥轮换材料转换为设备命令。使用：提交轮换命令 DTO，保存 commandId 并监控下发结果，调用方不得将密钥材料写入日志。")
     public ResponseEntity<Result<AccessSigningKeyRotationCommandVO>> create(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
@@ -71,6 +79,9 @@ public class DeviceSigningKeyRotationCommandController {
     }
 
     @GetMapping("/{commandId}")
+    @Operation(
+            summary = "查询签名密钥轮换命令",
+            description = "用途：查询设备轮换命令的状态、投递次数和设备确认信息。使用：传入创建命令时返回的 commandId。")
     public Result<AccessSigningKeyRotationCommandVO> getStatus(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
