@@ -186,9 +186,9 @@ GRANT ALL PRIVILEGES ON onecard_account_perf.* TO 'onecard_perf_migrator'@'%';
         "--env", "OIDC_JWK_SET_URI=http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs",
         "--env", "OIDC_AUDIENCE=onecard-account-service",
         "--env", "ACCOUNT_CARD_MANAGE_CLIENTS=onecard-phase2-card-fixture",
-        "--env", "ACCOUNT_FUNDS_CREDIT_CLIENTS=onecard-payment-adapter-to-account,onecard-clearing-to-account",
+        "--env", "ACCOUNT_FUNDS_CREDIT_CLIENTS=onecard-payment-adapter-to-account",
         "--env", "ACCOUNT_FUNDS_DEBIT_CLIENTS=onecard-transaction-to-account",
-        "--env", "ACCOUNT_FUNDS_REVERSE_CLIENTS=onecard-transaction-to-account,onecard-payment-adapter-to-account,onecard-clearing-to-account",
+        "--env", "ACCOUNT_FUNDS_REVERSE_CLIENTS=onecard-transaction-to-account,onecard-payment-adapter-to-account",
         "--env", "ACCOUNT_RESERVE_MANAGE_CLIENTS=onecard-transaction-to-account,onecard-device-to-account",
         "onecard-dev/account-service:phase2"
     )

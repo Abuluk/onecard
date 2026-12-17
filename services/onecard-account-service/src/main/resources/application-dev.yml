@@ -39,9 +39,9 @@ onecard:
       balance-read: ${ACCOUNT_BALANCE_READ_CLIENTS:onecard-transaction-to-account,onecard-risk-to-account,onecard-payment-adapter-to-account}
       reconciliation-read: ${ACCOUNT_RECONCILIATION_READ_CLIENTS:onecard-clearing-to-account}
       card-manage: ${ACCOUNT_CARD_MANAGE_CLIENTS:}
-      funds-credit: ${ACCOUNT_FUNDS_CREDIT_CLIENTS:onecard-payment-adapter-to-account,onecard-clearing-to-account}
+      funds-credit: ${ACCOUNT_FUNDS_CREDIT_CLIENTS:onecard-payment-adapter-to-account}
       funds-debit: ${ACCOUNT_FUNDS_DEBIT_CLIENTS:onecard-transaction-to-account}
-      funds-reverse: ${ACCOUNT_FUNDS_REVERSE_CLIENTS:onecard-transaction-to-account,onecard-payment-adapter-to-account,onecard-clearing-to-account}
+      funds-reverse: ${ACCOUNT_FUNDS_REVERSE_CLIENTS:onecard-transaction-to-account,onecard-payment-adapter-to-account}
       reserve-manage: ${ACCOUNT_RESERVE_MANAGE_CLIENTS:onecard-transaction-to-account,onecard-device-to-account}
   outbox:
     enabled: ${ACCOUNT_OUTBOX_ENABLED:false}

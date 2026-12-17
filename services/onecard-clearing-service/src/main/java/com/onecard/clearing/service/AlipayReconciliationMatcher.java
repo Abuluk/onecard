@@ -6,6 +6,7 @@ import com.onecard.payment.api.dto.PaymentReconciliationRefundVO;
 import com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -41,6 +42,11 @@ public class AlipayReconciliationMatcher {
             String key = row.businessType() + "|" + row.merchantOrderNo() + "|" + row.refundRequestNo();
             if (!seenProviderEntries.add(key)) {
                 result.add(match(recordIndex, row, "DIFFERENCE", "DUPLICATE_PROVIDER_ENTRY", null, null, null));
+            } else if (("交易".equals(row.businessType()) || "退款".equals(row.businessType()))
+                    && !providerTimeInRange(row.completedAt(), from, to)) {
+                result.add(match(recordIndex, row, "DIFFERENCE",
+                        row.completedAt() == null ? "PROVIDER_COMPLETION_TIME_MISSING" : "PROVIDER_DATE_MISMATCH",
+                        null, null, null));
             } else if ("交易".equals(row.businessType())) {
                 PaymentReconciliationSnapshotVO payment = paymentsByOrder.get(row.merchantOrderNo());
                 result.add(match(recordIndex, row, paymentDifference(row, payment),
@@ -130,6 +136,10 @@ public class AlipayReconciliationMatcher {
 
     private static boolean inside(Instant value, Instant from, Instant to) {
         return value != null && !value.isBefore(from) && value.isBefore(to);
+    }
+
+    private static boolean providerTimeInRange(LocalDateTime completedAt, Instant from, Instant to) {
+        return completedAt != null && inside(completedAt.atZone(ClearingBusinessDay.ZONE).toInstant(), from, to);
     }
 
     private static ReconciliationMatch match(int recordIndex, AlipayTradeBillRow row, String status,

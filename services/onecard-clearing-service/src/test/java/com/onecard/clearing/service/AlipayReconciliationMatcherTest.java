@@ -9,6 +9,7 @@ import com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO;
 import com.onecard.payment.api.dto.PaymentRefundStatus;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -16,8 +17,9 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class AlipayReconciliationMatcherTest {
-    private static final Instant FROM = Instant.parse("2026-12-12T00:00:00Z");
-    private static final Instant TO = Instant.parse("2026-12-13T00:00:00Z");
+    private static final Instant FROM = Instant.parse("2026-12-11T16:00:00Z");
+    private static final Instant TO = Instant.parse("2026-12-12T16:00:00Z");
+    private static final LocalDateTime PROVIDER_COMPLETED_AT = LocalDateTime.parse("2026-12-12T08:00:00");
     private final AlipayReconciliationMatcher matcher = new AlipayReconciliationMatcher();
 
     @Test
@@ -32,9 +34,9 @@ class AlipayReconciliationMatcherTest {
                         Instant.parse("2026-12-12T08:10:00Z"))));
         List<AlipayTradeBillRow> rows = List.of(
                 new AlipayTradeBillRow(3, "trade-1", "merchant-1", "交易", new BigDecimal("0.01"),
-                        BigDecimal.ZERO, null, null),
+                        BigDecimal.ZERO, null, PROVIDER_COMPLETED_AT),
                 new AlipayTradeBillRow(4, "trade-1", "merchant-1", "退款", new BigDecimal("0.01"),
-                        BigDecimal.ZERO, "refund-1", null));
+                        BigDecimal.ZERO, "refund-1", PROVIDER_COMPLETED_AT));
 
         var first = matcher.match(UUID.randomUUID(), rows, List.of(payment), FROM, TO);
         var second = matcher.match(UUID.randomUUID(), rows, List.of(payment), FROM, TO);
@@ -56,9 +58,9 @@ class AlipayReconciliationMatcherTest {
                 PaymentAccountStatus.POSTED, UUID.randomUUID(), List.of());
         List<AlipayTradeBillRow> rows = List.of(
                 new AlipayTradeBillRow(3, "trade-1", "merchant-1", "交易", new BigDecimal("0.02"),
-                        BigDecimal.ZERO, null, null),
+                        BigDecimal.ZERO, null, PROVIDER_COMPLETED_AT),
                 new AlipayTradeBillRow(4, "trade-1", "merchant-1", "交易", new BigDecimal("0.02"),
-                        BigDecimal.ZERO, null, null));
+                        BigDecimal.ZERO, null, PROVIDER_COMPLETED_AT));
 
         var result = matcher.match(UUID.randomUUID(), rows, List.of(payment), FROM, TO);
 
@@ -74,7 +76,7 @@ class AlipayReconciliationMatcherTest {
                 new AlipayTradeBillRow(3, "trade-1", "merchant-1", "收费", new BigDecimal("0.01"),
                         BigDecimal.ZERO, null, null),
                 new AlipayTradeBillRow(4, "trade-1", "merchant-1", "退款", new BigDecimal("0.01"),
-                        BigDecimal.ZERO, "unknown-refund", null));
+                        BigDecimal.ZERO, "unknown-refund", PROVIDER_COMPLETED_AT));
 
         var result = matcher.match(UUID.randomUUID(), rows, List.of(), FROM, TO);
 
@@ -94,9 +96,9 @@ class AlipayReconciliationMatcherTest {
                         PaymentAccountStatus.POSTED, TO.plusSeconds(1))));
         List<AlipayTradeBillRow> rows = List.of(
                 new AlipayTradeBillRow(3, "trade-1", "merchant-1", "交易", new BigDecimal("0.01"),
-                        BigDecimal.ZERO, null, null),
+                        BigDecimal.ZERO, null, PROVIDER_COMPLETED_AT),
                 new AlipayTradeBillRow(4, "trade-1", "merchant-1", "退款", new BigDecimal("0.01"),
-                        BigDecimal.ZERO, "refund-1", null));
+                        BigDecimal.ZERO, "refund-1", PROVIDER_COMPLETED_AT));
 
         var result = matcher.match(UUID.randomUUID(), rows, List.of(payment), FROM, TO);
 
@@ -104,5 +106,29 @@ class AlipayReconciliationMatcherTest {
                 .containsExactly("PAYMENT_STATE_MISMATCH", "REFUND_DATE_MISMATCH");
         assertThat(result).extracting(row -> row.accountOperationId())
                 .containsExactly("payment-operation-1", "payment-refund-" + refundId);
+    }
+
+    @Test
+    void rejectsProviderRowsOutsideTheShanghaiBusinessDay() {
+        AlipayTradeBillRow row = new AlipayTradeBillRow(3, "trade-1", "merchant-1", "交易",
+                new BigDecimal("0.01"), BigDecimal.ZERO, null, LocalDateTime.parse("2026-12-13T00:00:00"));
+
+        var result = matcher.match(UUID.randomUUID(), List.of(row), List.of(), FROM, TO);
+
+        assertThat(result).singleElement().satisfies(match -> {
+            assertThat(match.matchStatus()).isEqualTo("DIFFERENCE");
+            assertThat(match.differenceCode()).isEqualTo("PROVIDER_DATE_MISMATCH");
+        });
+    }
+
+    @Test
+    void classifiesProviderRowsWithoutCompletionTime() {
+        AlipayTradeBillRow row = new AlipayTradeBillRow(3, "trade-1", "merchant-1", "交易",
+                new BigDecimal("0.01"), BigDecimal.ZERO, null, null);
+
+        var result = matcher.match(UUID.randomUUID(), List.of(row), List.of(), FROM, TO);
+
+        assertThat(result).singleElement().satisfies(match ->
+                assertThat(match.differenceCode()).isEqualTo("PROVIDER_COMPLETION_TIME_MISSING"));
     }
 }

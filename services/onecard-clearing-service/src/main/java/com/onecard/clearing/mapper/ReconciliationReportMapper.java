@@ -3,6 +3,7 @@ package com.onecard.clearing.mapper;
 import com.onecard.clearing.dto.ReconciliationReportQuery;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -20,7 +21,7 @@ public class ReconciliationReportMapper {
 
     public ReportPage findPage(ReconciliationReportQuery query) {
         StringBuilder sql = new StringBuilder("SELECT i.import_id, i.channel_id, i.batch_id, i.status, "
-                + "i.create_time, i.range_from, i.range_to, i.row_count, i.matched_count, i.difference_count "
+                + "i.create_time, i.business_day, i.range_from, i.range_to, i.row_count, i.matched_count, i.difference_count "
                 + "FROM reconciliation_import i WHERE 1 = 1");
         List<Object> parameters = new ArrayList<>();
         if (query.registeredFrom() != null) {
@@ -36,6 +37,10 @@ public class ReconciliationReportMapper {
         if (query.channelId() != null) {
             sql.append(" AND i.channel_id = ?");
             parameters.add(query.channelId());
+        }
+        if (query.businessDay() != null) {
+            sql.append(" AND i.business_day = ?");
+            parameters.add(java.sql.Date.valueOf(query.businessDay()));
         }
         if (query.status() != null) {
             sql.append(" AND i.status = ?");
@@ -61,6 +66,7 @@ public class ReconciliationReportMapper {
         List<ReportBatch> batches = jdbc.query(sql.toString(), (rs, row) -> new ReportBatch(
                 UUID.fromString(rs.getString("import_id")), rs.getString("channel_id"), rs.getString("batch_id"),
                 rs.getString("status"), rs.getTimestamp("create_time").toInstant(),
+                localDate(rs.getDate("business_day")),
                 instant(rs.getTimestamp("range_from")), instant(rs.getTimestamp("range_to")),
                 rs.getInt("row_count"), rs.getInt("matched_count"), rs.getInt("difference_count")),
                 parameters.toArray());
@@ -93,6 +99,10 @@ public class ReconciliationReportMapper {
         return timestamp == null ? null : timestamp.toInstant();
     }
 
+    private static LocalDate localDate(java.sql.Date date) {
+        return date == null ? null : date.toLocalDate();
+    }
+
     private static Timestamp timestamp(Instant instant) {
         return Timestamp.from(instant.truncatedTo(ChronoUnit.MICROS));
     }
@@ -104,7 +114,8 @@ public class ReconciliationReportMapper {
     }
 
     public record ReportBatch(UUID importId, String channelId, String batchId, String status, Instant createdAt,
-            Instant rangeFrom, Instant rangeTo, int rowCount, int matchedCount, int billDifferenceCount) {
+            LocalDate businessDay, Instant rangeFrom, Instant rangeTo, int rowCount, int matchedCount,
+            int billDifferenceCount) {
     }
 
     public record DifferenceCategory(UUID importId, String recordType, String differenceCode, long count) {

@@ -3,6 +3,7 @@ package com.onecard.clearing.mapper;
 import com.onecard.clearing.dto.ReconciliationReportQuery;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 import org.flywaydb.core.Flyway;
 import org.h2.jdbcx.JdbcDataSource;
@@ -25,12 +26,15 @@ class ReconciliationReportMapperTest {
         Instant registeredAt = Instant.parse("2026-12-16T12:00:00Z");
         UUID firstId = UUID.fromString("00000000-0000-0000-0000-000000000001");
         UUID secondId = UUID.fromString("00000000-0000-0000-0000-000000000002");
-        insertImport(jdbc, firstId, "ALIPAY_DEV", "first", "MANUAL_REVIEW", registeredAt);
-        insertImport(jdbc, secondId, "ALIPAY_DEV", "second", "MANUAL_REVIEW", registeredAt);
-        insertImport(jdbc, UUID.randomUUID(), "ALIPAY_PRECREATE_DEV", "other-channel", "MANUAL_REVIEW", registeredAt);
-        insertImport(jdbc, UUID.randomUUID(), "ALIPAY_DEV", "other-status", "MATCHED", registeredAt);
+        LocalDate businessDay = LocalDate.parse("2026-12-16");
+        insertImport(jdbc, firstId, "ALIPAY_DEV", "first", "MANUAL_REVIEW", businessDay, registeredAt);
+        insertImport(jdbc, secondId, "ALIPAY_DEV", "second", "MANUAL_REVIEW", businessDay, registeredAt);
+        insertImport(jdbc, UUID.randomUUID(), "ALIPAY_PRECREATE_DEV", "other-channel", "MANUAL_REVIEW",
+                businessDay.minusDays(1), registeredAt);
+        insertImport(jdbc, UUID.randomUUID(), "ALIPAY_DEV", "other-status", "MATCHED", businessDay, registeredAt);
         UUID upperBoundId = UUID.randomUUID();
-        insertImport(jdbc, upperBoundId, "ALIPAY_DEV", "upper-bound", "MANUAL_REVIEW", registeredAt.plusSeconds(1));
+        insertImport(jdbc, upperBoundId, "ALIPAY_DEV", "upper-bound", "MANUAL_REVIEW", businessDay,
+                registeredAt.plusSeconds(1));
         insertBillDifference(jdbc, firstId, "AMOUNT_MISMATCH", registeredAt);
         insertBillDifference(jdbc, secondId, "AMOUNT_MISMATCH", registeredAt);
         insertBillDifference(jdbc, upperBoundId, "AMOUNT_MISMATCH", registeredAt.plusSeconds(1));
@@ -38,18 +42,20 @@ class ReconciliationReportMapperTest {
 
         ReconciliationReportMapper mapper = new ReconciliationReportMapper(jdbc);
         ReconciliationReportQuery query = new ReconciliationReportQuery(registeredAt.minusSeconds(1),
-                registeredAt.plusSeconds(1), "ALIPAY_DEV", "MANUAL_REVIEW", "AMOUNT_MISMATCH",
+                registeredAt.plusSeconds(1), businessDay, "ALIPAY_DEV", "MANUAL_REVIEW", "AMOUNT_MISMATCH",
                 registeredAt.plusSeconds(1), null, null, 1);
         var firstPage = mapper.findPage(query);
 
         assertThat(firstPage.items()).singleElement().satisfies(batch -> {
             assertThat(batch.importId()).isEqualTo(firstId);
             assertThat(batch.batchId()).isEqualTo("first");
+            assertThat(batch.businessDay()).isEqualTo(businessDay);
         });
         assertThat(firstPage.hasMore()).isTrue();
 
         ReconciliationReportQuery nextQuery = new ReconciliationReportQuery(query.registeredFrom(),
-                query.registeredTo(), query.channelId(), query.status(), query.differenceCode(), query.registeredAtCutoff(),
+                query.registeredTo(), query.businessDay(), query.channelId(), query.status(), query.differenceCode(),
+                query.registeredAtCutoff(),
                 firstPage.nextCreatedAt(), firstPage.nextImportId(), 1);
         var secondPage = mapper.findPage(nextQuery);
         assertThat(secondPage.items()).singleElement().satisfies(batch -> {
@@ -68,13 +74,14 @@ class ReconciliationReportMapperTest {
     }
 
     private static void insertImport(JdbcTemplate jdbc, UUID importId, String channelId, String batchId,
-            String status, Instant createdAt) {
+            String status, LocalDate businessDay, Instant createdAt) {
         jdbc.update("INSERT INTO reconciliation_import (import_id, channel_id, batch_id, object_ref, object_sha256, "
                         + "row_count, status, create_time, update_time, matched_count, difference_count, rule_version, "
-                        + "range_from, range_to) VALUES (?, ?, ?, 'opaque', ?, 2, ?, ?, ?, 1, 1, 'rule-v1', ?, ?)",
+                        + "business_day, range_from, range_to) "
+                        + "VALUES (?, ?, ?, 'opaque', ?, 2, ?, ?, ?, 1, 1, 'rule-v1', ?, ?, ?)",
                 importId.toString(), channelId, batchId, importId.toString().replace("-", "").repeat(2), status,
                 Timestamp.from(createdAt),
-                Timestamp.from(createdAt), Timestamp.from(createdAt.minusSeconds(3600)),
+                Timestamp.from(createdAt), java.sql.Date.valueOf(businessDay), Timestamp.from(createdAt.minusSeconds(3600)),
                 Timestamp.from(createdAt));
     }
 

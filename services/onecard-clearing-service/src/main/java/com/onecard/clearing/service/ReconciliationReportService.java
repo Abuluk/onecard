@@ -47,7 +47,7 @@ public class ReconciliationReportService {
         Instant registeredAtCutoff = (query.registeredAtCutoff() == null ? clock.instant() : query.registeredAtCutoff())
                 .truncatedTo(ChronoUnit.MICROS);
         ReconciliationReportQuery pageQuery = new ReconciliationReportQuery(query.registeredFrom(),
-                query.registeredTo(), query.channelId(), query.status(), query.differenceCode(), registeredAtCutoff,
+                query.registeredTo(), query.businessDay(), query.channelId(), query.status(), query.differenceCode(), registeredAtCutoff,
                 query.afterCreatedAt(), query.afterImportId(), query.limit());
         var page = reports.findPage(pageQuery);
         List<UUID> importIds = page.items().stream().map(ReconciliationReportMapper.ReportBatch::importId).toList();
@@ -63,7 +63,7 @@ public class ReconciliationReportService {
                     .filter(category -> !"PROVIDER_BILL".equals(category.recordType()))
                     .mapToLong(ReconciliationDifferenceCategoryVO::count).sum();
             return new ReconciliationReportBatchVO(batch.importId(), batch.channelId(), batch.batchId(), batch.status(),
-                    batch.createdAt(), batch.rangeFrom(), batch.rangeTo(), batch.rowCount(), batch.matchedCount(),
+                    batch.createdAt(), batch.businessDay(), batch.rangeFrom(), batch.rangeTo(), batch.rowCount(), batch.matchedCount(),
                     batch.billDifferenceCount(), sourceDifferenceCount, categories);
         }).toList();
         return new ReportPage(items, registeredAtCutoff, page.nextCreatedAt(), page.nextImportId(), page.hasMore());

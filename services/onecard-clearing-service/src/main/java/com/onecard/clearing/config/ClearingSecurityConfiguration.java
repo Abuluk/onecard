@@ -41,7 +41,11 @@ public class ClearingSecurityConfiguration {
     @ConditionalOnProperty(name = "onecard.clearing.api.enabled", havingValue = "true")
     SecurityFilterChain clearingApiSecurity(HttpSecurity http, JsonMapper json,
             @Value("${onecard.clearing.api.allowed-clients:}") List<String> clients,
-            @Value("${onecard.clearing.api.read-clients:}") List<String> readClients) throws Exception {
+            @Value("${onecard.clearing.api.read-clients:}") List<String> readClients,
+            @Value("${onecard.clearing.api.review-clients:}") List<String> reviewClients,
+            @Value("${onecard.clearing.api.approver-clients:}") List<String> approverClients,
+            @Value("${onecard.clearing.review.reviewer-role:onecard-auditor}") String reviewerRole,
+            @Value("${onecard.clearing.review.approver-role:onecard-admin}") String approverRole) throws Exception {
         var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-clearing-service", json);
         var denied = ServletSecurityErrorHandlers.accessDeniedHandler("onecard-clearing-service", json);
         return http.securityMatcher("/api/clearing/internal/v1/**").csrf(AbstractHttpConfigurer::disable)
@@ -55,9 +59,20 @@ public class ClearingSecurityConfiguration {
                                 allowed(authentication.get(), clients, "onecard.clearing.reconciliation.import")))
                         .requestMatchers(HttpMethod.GET,
                                 "/api/clearing/internal/v1/reconciliation/imports/*/differences",
+                                "/api/clearing/internal/v1/reconciliation/imports/*/differences/*/review",
                                 "/api/clearing/internal/v1/reconciliation/reports/batches")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), readClients, "onecard.clearing.reconciliation.read")))
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/clearing/internal/v1/reconciliation/imports/*/differences/*/review")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                new ClearingUserAuthorization(reviewClients, reviewerRole,
+                                        "onecard.clearing.reconciliation.review").isAllowed(authentication.get())))
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/clearing/internal/v1/reconciliation/imports/*/differences/*/approval")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                new ClearingUserAuthorization(approverClients, approverRole,
+                                        "onecard.clearing.reconciliation.approve").isAllowed(authentication.get())))
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(entry).accessDeniedHandler(denied))
                 .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(entry).accessDeniedHandler(denied)

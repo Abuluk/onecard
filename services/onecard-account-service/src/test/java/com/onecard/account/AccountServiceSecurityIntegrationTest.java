@@ -285,6 +285,20 @@ class AccountServiceSecurityIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 
+        mockMvc.perform(post("/api/account/internal/v1/funds/credits")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, CREDIT_SCOPE, "onecard-clearing-to-account",
+                                Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+
+        mockMvc.perform(post("/api/account/internal/v1/funds/reversals")
+                        .header("Authorization", "Bearer " + token(
+                                SIGNING_KEY, ISSUER, AUDIENCE, "onecard.account.funds.reverse",
+                                "onecard-clearing-to-account", Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACCESS_DENIED"));
+
         mockMvc.perform(post("/api/account/internal/v1/reservations")
                         .header("Authorization", "Bearer " + token(
                                 SIGNING_KEY, ISSUER, AUDIENCE, RESERVE_SCOPE, "onecard-device-to-account",

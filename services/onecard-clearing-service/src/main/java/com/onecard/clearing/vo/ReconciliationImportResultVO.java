@@ -1,6 +1,7 @@
 package com.onecard.clearing.vo;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 public record ReconciliationImportResultVO(
@@ -12,7 +13,11 @@ public record ReconciliationImportResultVO(
         Integer rowCount,
         String ruleVersion,
         String status,
+        LocalDate businessDay,
         Instant from,
         Instant to,
+        UUID recheckOfImportId,
+        String recheckReason,
+        int importRevision,
         Instant createdAt) {
 }

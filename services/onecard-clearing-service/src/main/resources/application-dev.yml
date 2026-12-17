@@ -71,3 +71,8 @@ onecard:
       enabled: ${CLEARING_API_ENABLED:false}
       allowed-clients: ${CLEARING_API_ALLOWED_CLIENTS:onecard-payment-adapter-service}
       read-clients: ${CLEARING_API_READ_CLIENTS:}
+      review-clients: ${CLEARING_API_REVIEW_CLIENTS:onecard-clearing-reviewer}
+      approver-clients: ${CLEARING_API_APPROVER_CLIENTS:onecard-clearing-approver}
+    review:
+      reviewer-role: ${CLEARING_RECONCILIATION_REVIEWER_ROLE:onecard-auditor}
+      approver-role: ${CLEARING_RECONCILIATION_APPROVER_ROLE:onecard-admin}

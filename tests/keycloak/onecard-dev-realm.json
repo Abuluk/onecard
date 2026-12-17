@@ -31,7 +31,32 @@
       "name": "onecard.account.reserve.manage",
       "protocol": "openid-connect",
       "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.account.reconciliation.read",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.clearing.reconciliation.review",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.clearing.reconciliation.approve",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
     }
+  ],
+  "roles": {
+    "realm": [
+      { "name": "onecard-auditor", "description": "Reviews clearing reconciliation differences" },
+      { "name": "onecard-admin", "description": "Approves clearing reconciliation dispositions" }
+    ]
+  },
+  "groups": [
+    { "name": "clearing-reviewers", "realmRoles": ["onecard-auditor"] },
+    { "name": "clearing-approvers", "realmRoles": ["onecard-admin"] }
   ],
   "clients": [
     {
@@ -80,7 +105,7 @@
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "protocol": "openid-connect",
-      "optionalClientScopes": ["onecard.account.funds.credit", "onecard.account.funds.reverse"],
+      "optionalClientScopes": [],
       "protocolMappers": [
         {
           "name": "onecard-account-service-audience",
@@ -105,7 +130,7 @@
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "protocol": "openid-connect",
-      "optionalClientScopes": ["onecard.account.funds.credit", "onecard.account.funds.reverse"],
+      "optionalClientScopes": ["onecard.account.reconciliation.read"],
       "protocolMappers": [
         {
           "name": "onecard-account-service-audience",
@@ -164,6 +189,70 @@
           "consentRequired": false,
           "config": {
             "included.client.audience": "onecard-account-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "onecard-clearing-reviewer",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": ["http://localhost:8081/*"],
+      "webOrigins": ["http://localhost:8081"],
+      "defaultClientScopes": ["profile", "email", "roles"],
+      "optionalClientScopes": [
+        "onecard.clearing.reconciliation.read",
+        "onecard.clearing.reconciliation.review"
+      ],
+      "protocolMappers": [
+        {
+          "name": "onecard-clearing-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "onecard-clearing-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "onecard-clearing-approver",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": ["http://localhost:8081/*"],
+      "webOrigins": ["http://localhost:8081"],
+      "defaultClientScopes": ["profile", "email", "roles"],
+      "optionalClientScopes": [
+        "onecard.clearing.reconciliation.read",
+        "onecard.clearing.reconciliation.approve"
+      ],
+      "protocolMappers": [
+        {
+          "name": "onecard-clearing-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "onecard-clearing-service",
             "id.token.claim": "false",
             "access.token.claim": "true",
             "userinfo.token.claim": "false",

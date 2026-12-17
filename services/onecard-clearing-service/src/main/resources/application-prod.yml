@@ -70,5 +70,10 @@ onecard:
       enabled: ${CLEARING_API_ENABLED:false}
       allowed-clients: ${CLEARING_API_ALLOWED_CLIENTS}
       read-clients: ${CLEARING_API_READ_CLIENTS:}
+      review-clients: ${CLEARING_API_REVIEW_CLIENTS:}
+      approver-clients: ${CLEARING_API_APPROVER_CLIENTS:}
+    review:
+      reviewer-role: ${CLEARING_RECONCILIATION_REVIEWER_ROLE:onecard-auditor}
+      approver-role: ${CLEARING_RECONCILIATION_APPROVER_ROLE:onecard-admin}
     metrics:
       refresh-enabled: ${CLEARING_METRICS_REFRESH_ENABLED:${CLEARING_DB_ENABLED:true}}

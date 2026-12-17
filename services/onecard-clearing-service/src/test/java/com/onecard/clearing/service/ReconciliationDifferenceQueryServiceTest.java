@@ -27,7 +27,8 @@ class ReconciliationDifferenceQueryServiceTest {
         var sourcePage = new ReconciliationDifferenceQueryMapper.DifferencePage(List.of(), null, null, false);
         when(imports.findById(importId)).thenReturn(new ReconciliationImport(importId, "ALIPAY_DEV", "batch",
                 "vault://batch", "a".repeat(64), 1, "rule-v1", "MANUAL_REVIEW", 0, 1,
-                Instant.EPOCH, Instant.EPOCH.plusSeconds(60), Instant.EPOCH));
+                java.time.LocalDate.of(1970, 1, 1), Instant.EPOCH, Instant.EPOCH.plusSeconds(60), null, null, 0,
+                Instant.EPOCH));
         when(differences.findPage(importId, cursor, "ACCOUNT_JOURNAL", 25)).thenReturn(sourcePage);
 
         var result = new ReconciliationDifferenceQueryService(imports, differences)

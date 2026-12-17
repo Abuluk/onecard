@@ -26,7 +26,7 @@ public class ReconciliationReportController {
 
     @GetMapping("/batches")
     @Operation(summary = "分页查询只读对账批次报表",
-            description = "按登记时间半开范围、渠道、批次状态和差异类型筛选清结算自有数据。"
+            description = "按登记时间半开范围、业务日、渠道、批次状态和差异类型筛选清结算自有数据。"
                     + "第一页返回 registeredAtCutoff，后续页需连同 afterCreatedAt 和 afterImportId 传回。"
                     + "截止值使用 create_time，不代表数据库提交水位。"
                     + "需要 onecard.clearing.reconciliation.read scope。")

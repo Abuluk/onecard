@@ -17,6 +17,9 @@ import com.onecard.payment.api.dto.PaymentReconciliationSnapshotVO;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
@@ -43,8 +46,9 @@ import static org.mockito.ArgumentMatchers.eq;
 @ActiveProfiles("test")
 class AlipayTradeBillReconciliationServiceTest {
     private static final Charset GB18030 = Charset.forName("GB18030");
-    private static final Instant FROM = Instant.parse("2026-12-12T00:00:00Z");
-    private static final Instant TO = Instant.parse("2026-12-13T00:00:00Z");
+    private static final LocalDate BUSINESS_DAY = LocalDate.parse("2026-12-12");
+    private static final Instant FROM = Instant.parse("2026-12-11T16:00:00Z");
+    private static final Instant TO = Instant.parse("2026-12-12T16:00:00Z");
 
     @Autowired private AlipayTradeBillReconciliationService service;
     @Autowired private ReconciliationImportService imports;
@@ -60,7 +64,7 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "batch-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, BUSINESS_DAY, null, null));
         UUID paymentId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();
         UUID accountJournalId = UUID.randomUUID();
@@ -110,7 +114,7 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "paged-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, BUSINESS_DAY, null, null));
         UUID firstPaymentId = UUID.fromString("10000000-0000-4000-8000-000000000001");
         UUID secondPaymentId = UUID.fromString("10000000-0000-4000-8000-000000000002");
         UUID firstAccountId = UUID.randomUUID();
@@ -161,12 +165,70 @@ class AlipayTradeBillReconciliationServiceTest {
     }
 
     @Test
+    void rereadsAllSourcesIntoANewRevisionWhenLatePaymentEvidenceArrives() throws Exception {
+        LocalDate businessDay = LocalDate.now(ZoneId.of("Asia/Shanghai")).minusDays(1);
+        Instant from = ClearingBusinessDay.from(businessDay);
+        Instant to = ClearingBusinessDay.to(businessDay);
+        String batchId = "late-recheck-" + UUID.randomUUID();
+        byte[] file = detailCsv(UUID.randomUUID().toString(), businessDay);
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
+        String objectRef = "vault://dev/alipay/" + batchId;
+        ReconciliationImport original = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
+                batchId, objectRef, digest, 1, businessDay, null, null));
+        PaymentReconciliationSnapshotQuery query = new PaymentReconciliationSnapshotQuery(
+                "ALIPAY_PRECREATE_DEV", from, to, null, 500, null);
+        Instant firstSnapshotAt = Instant.now().minusSeconds(120);
+        Instant secondSnapshotAt = Instant.now();
+        when(payments.findSnapshots(query))
+                .thenReturn(Result.success(new PaymentReconciliationSnapshotPageVO(List.of(), null, false,
+                                firstSnapshotAt, to, true)),
+                        Result.success(new PaymentReconciliationSnapshotPageVO(List.of(new PaymentReconciliationSnapshotVO(
+                                        UUID.randomUUID(), "late-payment-operation", UUID.randomUUID(), "merchant-1",
+                                        "trade-1", "0.01", PaymentCreditCurrency.CNY,
+                                        businessDay.atTime(12, 0).atZone(ZoneId.of("Asia/Shanghai")).toInstant(),
+                                        PaymentPlatformStatus.SUCCEEDED, PaymentAccountStatus.POSTED, UUID.randomUUID(),
+                                        List.of())), null, false, secondSnapshotAt, to, true)));
+        when(transactionAccounts.reconcile(eq(original.importId()), eq(from), eq(to), any())).thenReturn(List.of());
+
+        MockMultipartFile upload = new MockMultipartFile("file", "alipay-trade.csv", "text/csv", file);
+        ReconciliationProcessVO firstResult = service.process(original.importId(), upload);
+        ReconciliationImport recheck = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
+                batchId + "-recheck-1", objectRef, digest, 1, businessDay, original.importId(),
+                "Late payment source entry"));
+        when(transactionAccounts.reconcile(eq(recheck.importId()), eq(from), eq(to), any())).thenReturn(List.of());
+
+        ReconciliationProcessVO recheckResult = service.process(recheck.importId(), upload);
+
+        assertThat(firstResult.status()).isEqualTo("MANUAL_REVIEW");
+        assertThat(recheckResult.status()).isEqualTo("MATCHED");
+        assertThat(recheck.importRevision()).isEqualTo(1);
+        assertThat(importMapper.findById(original.importId()).status()).isEqualTo("MANUAL_REVIEW");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot WHERE import_id = ?",
+                Integer.class, original.importId().toString())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot WHERE import_id = ?",
+                Integer.class, recheck.importId().toString())).isEqualTo(1);
+        Instant firstPersistedSnapshot = jdbc.queryForObject("SELECT snapshot_at FROM reconciliation_source_snapshot "
+                        + "WHERE import_id = ? AND source_name = 'PAYMENT_ADAPTER'", java.sql.Timestamp.class,
+                original.importId().toString()).toInstant();
+        Instant secondPersistedSnapshot = jdbc.queryForObject("SELECT snapshot_at FROM reconciliation_source_snapshot "
+                        + "WHERE import_id = ? AND source_name = 'PAYMENT_ADAPTER'", java.sql.Timestamp.class,
+                recheck.importId().toString()).toInstant();
+        assertThat(java.time.Duration.between(firstSnapshotAt, firstPersistedSnapshot).abs())
+                .isLessThanOrEqualTo(java.time.Duration.ofNanos(1_000));
+        assertThat(java.time.Duration.between(secondSnapshotAt, secondPersistedSnapshot).abs())
+                .isLessThanOrEqualTo(java.time.Duration.ofNanos(1_000));
+        verify(payments, times(2)).findSnapshots(query);
+        verify(transactionAccounts).reconcile(eq(original.importId()), eq(from), eq(to), any());
+        verify(transactionAccounts).reconcile(eq(recheck.importId()), eq(from), eq(to), any());
+    }
+
+    @Test
     void keepsBillAndSourceDifferenceTotalsConsistentInTheBatchResult() throws Exception {
         byte[] file = detailCsv(UUID.randomUUID().toString());
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "combined-differences-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, BUSINESS_DAY, null, null));
         UUID paymentId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();
         UUID accountJournalId = UUID.randomUUID();
@@ -211,7 +273,7 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "incomplete-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, BUSINESS_DAY, null, null));
         Instant snapshotAt = TO.minusSeconds(60);
         PaymentReconciliationSnapshotQuery query = new PaymentReconciliationSnapshotQuery(
                 "ALIPAY_PRECREATE_DEV", FROM, TO, null, 500, null);
@@ -236,7 +298,7 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "unavailable-payment-source-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, BUSINESS_DAY, null, null));
         when(payments.findSnapshots(any(PaymentReconciliationSnapshotQuery.class)))
                 .thenReturn(Result.failure("PAYMENT_ADAPTER_UNAVAILABLE", "Payment service is unavailable"));
 
@@ -258,7 +320,7 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "incomplete-owned-source-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, BUSINESS_DAY, null, null));
         UUID accountId = UUID.randomUUID();
         UUID accountJournalId = UUID.randomUUID();
         PaymentReconciliationSnapshotVO snapshot = new PaymentReconciliationSnapshotVO(UUID.randomUUID(),
@@ -291,7 +353,7 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "recovery-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, BUSINESS_DAY, null, null));
         UUID paymentId = UUID.randomUUID();
         UUID accountId = UUID.randomUUID();
         UUID accountJournalId = UUID.randomUUID();
@@ -363,7 +425,7 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "empty-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 0, FROM, TO));
+                batchId, "vault://dev/alipay/" + batchId, digest, 0, BUSINESS_DAY, null, null));
 
         ReconciliationProcessVO result = service.process(registered.importId(),
                 new MockMultipartFile("file", "empty.csv", "text/csv", file));
@@ -382,7 +444,7 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "row-count-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 2, FROM, TO));
+                batchId, "vault://dev/alipay/" + batchId, digest, 2, BUSINESS_DAY, null, null));
 
         assertThatThrownBy(() -> service.process(registered.importId(),
                 new MockMultipartFile("file", "detail.csv", "text/csv", file)))
@@ -397,7 +459,7 @@ class AlipayTradeBillReconciliationServiceTest {
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
         String batchId = "unsupported-rule-" + UUID.randomUUID();
         ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
-                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, BUSINESS_DAY, null, null));
         jdbc.update("UPDATE reconciliation_import SET rule_version = ? WHERE import_id = ?",
                 "alipay-reconciliation-v2-unknown", registered.importId().toString());
 
@@ -408,9 +470,15 @@ class AlipayTradeBillReconciliationServiceTest {
     }
 
     private static byte[] detailCsv(String runId) {
+        return detailCsv(runId, BUSINESS_DAY);
+    }
+
+    private static byte[] detailCsv(String runId, LocalDate businessDay) {
         String value = "#支付宝交易明细查询\r\n"
                 + "支付宝交易号,商户订单号,业务类型,商品名称,完成时间,订单金额（元）,服务费（元）,退款批次号/请求号\r\n"
-                + "trade-1,merchant-1,交易,充值-" + runId + ",2026-12-12 16:00:00,0.01,0.00,\r\n";
+                + "trade-1,merchant-1,交易,充值-" + runId + ","
+                + businessDay.atTime(12, 0).format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                + ",0.01,0.00,\r\n";
         return value.getBytes(GB18030);
     }
 }
