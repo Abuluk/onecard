@@ -131,6 +131,10 @@
 
 **沙箱范围确认与来源恢复回归（2026-12-17）**  用户确认支付宝沙箱默认只导出空账单，非空官方逐笔匹配列为生产验证证据，不阻断开发。清结算测试现捕获 account/transaction 复合游标实际续页请求，固定 snapshotAt/completeThrough；payment 不可用或交易来源 incomplete 时，导入保持 REGISTERED 且不提交匹配、manifest 和终态。matcher 另覆盖同 operationId 在线 `DEBIT_UNKNOWN` 与离线 `ONLINE_PENDING` 关联，以及完成后按 journalId 收敛。清结算及依赖 58 项测试通过。全仓 `clean verify` 20 模块通过，851 项失败/错误 0、跳过 48。清结算 OceanBase V9 迁移仍未验证，差异审批、账户更正/结算需业务规则确认。
 
+**account 完整性与跨页水位回归（2026-12-17）**  Reader 增加 account `complete=false` / `completeThrough<to` 和 transaction 跨页 `snapshotAt` 变化拒绝测试，清结算及依赖 60 项测试通过，失败/错误/跳过均为 0。全仓最新 `clean verify` 待本轮完成。
+
+**阶段10当前全仓基线（2026-12-17）**  Maven Wrapper `clean verify` 的 20 个模块全部成功，共 853 项测试失败/错误 0、跳过 48；清结算服务 60 项测试通过。覆盖清结算来源查询/水位、付款及交易来源不可用、不完整输入回滚、统一差异分页、只读批次报表、缓存指标与运行时鉴权文档。OceanBase V9、审批/账户记账语义及生产负载仍未验证。
+
 ### 工作项 3 | 清结算批次和差异持久化模型
 
 基于已评审规则扩展清结算 schema，保存业务日/范围、来源快照水位、输入摘要、规则版本、执行状态、差异、人工操作、审批及账户提交结果。为批次重试、重复输入、差异记录和资金操作身份建立唯一约束与必要索引。

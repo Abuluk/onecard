@@ -86,6 +86,33 @@ class ReconciliationSourceSnapshotReaderTest {
     }
 
     @Test
+    void rejectsAnIncompleteAccountSourceBeforeItCanBeMatched() {
+        ReconciliationSourceSnapshotService sources = mock(ReconciliationSourceSnapshotService.class);
+        when(sources.accountJournals(any())).thenReturn(new AccountJournalSnapshotPageVO(
+                List.of(), null, null, false, SNAPSHOT, SNAPSHOT.minusSeconds(1), false));
+
+        assertThatThrownBy(() -> new ReconciliationSourceSnapshotReader(sources).accountJournals(FROM, TO))
+                .isInstanceOf(com.onecard.common.exception.BizException.class)
+                .hasMessageContaining("incomplete");
+    }
+
+    @Test
+    void rejectsTransactionPagesWhenTheSnapshotWatermarkChanges() {
+        ReconciliationSourceSnapshotService sources = mock(ReconciliationSourceSnapshotService.class);
+        Instant cursorCreatedAt = Instant.parse("2026-12-12T01:00:00Z");
+        when(sources.transactions(any())).thenReturn(
+                new TransactionReconciliationSnapshotPageVO(List.of(mock(TransactionReconciliationSnapshotVO.class)),
+                        cursorCreatedAt, "operation-1", com.onecard.transaction.api.dto.TransactionReconciliationType.DEBIT,
+                        true, SNAPSHOT, TO, true),
+                new TransactionReconciliationSnapshotPageVO(List.of(), null, null, null,
+                        false, SNAPSHOT.minusSeconds(1), TO, true));
+
+        assertThatThrownBy(() -> new ReconciliationSourceSnapshotReader(sources).transactions(FROM, TO))
+                .isInstanceOf(com.onecard.common.exception.BizException.class)
+                .hasMessageContaining("watermark changed");
+    }
+
+    @Test
     void rejectsAnAccountCursorThatMovesBackwardInDatabaseSortOrder() {
         ReconciliationSourceSnapshotService sources = mock(ReconciliationSourceSnapshotService.class);
         Instant createdAt = Instant.parse("2026-12-12T08:00:00Z");
