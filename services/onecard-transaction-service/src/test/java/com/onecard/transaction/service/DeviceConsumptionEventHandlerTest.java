@@ -4,6 +4,9 @@ import com.onecard.account.api.AccountServiceClient;
 import com.onecard.account.api.dto.DebitCommandStatus;
 import com.onecard.account.api.dto.DebitCommandVO;
 import com.onecard.account.api.dto.DebitFundsDTO;
+import com.onecard.account.api.dto.ReleaseReservationDTO;
+import com.onecard.account.api.dto.ReservationStatus;
+import com.onecard.account.api.dto.ReservationVO;
 import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
 import com.onecard.device.api.DeviceConsumptionDigest;
@@ -237,6 +240,79 @@ class DeviceConsumptionEventHandlerTest {
                 "school-a:terminal-a:33333333-3333-3333-3333-333333333333"))
                 .isEqualTo("HOLD_PENDING");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM transaction_debit", Integer.class)).isZero();
+        source.destroy();
+    }
+
+    @Test
+    void onlineTimeoutFallsBackToOfflineAndReconcilesTheSameOperationAfterRecovery() throws Exception {
+        var source = new SingleConnectionDataSource("jdbc:h2:mem:device_online_offline_recovery_"
+                + UUID.randomUUID().toString().replace("-", "") + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "", true);
+        Flyway.configure().dataSource(source).locations("classpath:db/migration").load().migrate();
+        JdbcTemplate jdbc = new JdbcTemplate(source);
+        DeviceConsumptionInboxMapper inboxMapper = new DeviceConsumptionInboxMapper(jdbc);
+        TransactionDebitMapper debitMapper = new TransactionDebitMapper(jdbc);
+        OfflineTransactionMapper offlineMapper = new OfflineTransactionMapper(jdbc);
+        TransactionRiskGate risk = org.mockito.Mockito.mock(TransactionRiskGate.class);
+        AccountServiceClient account = org.mockito.Mockito.mock(AccountServiceClient.class);
+        TransactionDebitService debitService = new TransactionDebitService(debitMapper, risk, account);
+        OfflineReviewService offlineReview = new OfflineReviewService(offlineMapper, account, risk, debitService);
+        DeviceConsumptionEventHandler eventHandler = new DeviceConsumptionEventHandler(JSON_MAPPER, inboxMapper,
+                debitService, offlineReview);
+        UUID accountId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        UUID cardId = UUID.fromString("22222222-2222-2222-2222-222222222222");
+        UUID reservationId = UUID.fromString("44444444-4444-4444-8444-444444444444");
+        String operationId = "school-a:terminal-a:33333333-3333-3333-3333-333333333333";
+        String identity = "\"accountId\":\"" + accountId + "\",\"cardId\":\"" + cardId
+                + "\",\"amount\":\"10.00\",\"currency\":\"CNY\",\"sourceRef\":\"receipt-1\","
+                + "\"reservationId\":\"" + reservationId + "\",\"tokenVersion\":3";
+        String onlineBody = event("{" + identity + ",\"mode\":\"ONLINE\"}");
+        String offlineBody = event("{" + identity + ",\"mode\":\"OFFLINE\"}");
+        UUID journalId = UUID.randomUUID();
+        ReservationVO activeReservation = new ReservationVO(reservationId, accountId, cardId, "terminal-a", "10.00",
+                "10.00", com.onecard.account.api.dto.CurrencyCode.CNY, 3,
+                java.time.Instant.parse("2027-01-01T00:00:00Z"), ReservationStatus.ACTIVE);
+        when(account.getReservation(reservationId)).thenReturn(Result.success(activeReservation));
+        when(risk.evaluate(any())).thenAnswer(invocation -> {
+            var request = (com.onecard.risk.api.dto.EvaluateRiskDTO) invocation.getArgument(0);
+            return Result.success(new RiskDecisionVO(request.operationId(), RiskDecision.PASS, "test", 1,
+                    request.occurredAt(), true));
+        });
+        when(account.submitDebitCommand(any())).thenReturn(Result.failure("ACCOUNT_UNAVAILABLE", "timeout"));
+
+        assertThat(eventHandler.handle(onlineBody.getBytes(StandardCharsets.UTF_8)))
+                .isEqualTo(DeviceConsumptionEventHandler.HandleResult.PROCESSED);
+        assertThat(debitMapper.find(operationId).state())
+                .isEqualTo(com.onecard.transaction.entity.TransactionDebit.State.DEBIT_UNKNOWN);
+
+        assertThat(eventHandler.handle(offlineBody.getBytes(StandardCharsets.UTF_8)))
+                .isEqualTo(DeviceConsumptionEventHandler.HandleResult.PROCESSED);
+        assertThat(offlineMapper.find(operationId).state())
+                .isEqualTo(com.onecard.transaction.entity.OfflineTransaction.State.ONLINE_PENDING);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM transaction_debit WHERE operation_id = ?", Integer.class,
+                operationId)).isEqualTo(1);
+        verify(account, never()).releaseReservation(any(), any());
+
+        when(account.getDebitCommand(operationId)).thenReturn(Result.success(new DebitCommandVO(operationId, accountId,
+                "10.00", com.onecard.account.api.dto.CurrencyCode.CNY, DebitCommandStatus.POSTED, null, journalId)));
+        assertThat(debitService.advance(operationId).state())
+                .isEqualTo(com.onecard.transaction.entity.TransactionDebit.State.POSTED_PENDING_CONFIRMATION);
+        when(risk.confirm(eq(operationId), any())).thenReturn(Result.success(new RiskDecisionVO(operationId,
+                RiskDecision.PASS, "POSTED", 1, debitMapper.find(operationId).occurredAt(), false)));
+        assertThat(debitService.advance(operationId).state())
+                .isEqualTo(com.onecard.transaction.entity.TransactionDebit.State.COMPLETED);
+        ReservationVO releasedReservation = new ReservationVO(reservationId, accountId, cardId, "terminal-a", "10.00",
+                "0.00", com.onecard.account.api.dto.CurrencyCode.CNY, 3,
+                java.time.Instant.parse("2027-01-01T00:00:00Z"), ReservationStatus.PARTIALLY_CLOSED);
+        when(account.releaseReservation(eq(reservationId), any())).thenReturn(Result.success(releasedReservation));
+
+        assertThat(offlineReview.advance(operationId).state())
+                .isEqualTo(com.onecard.transaction.entity.OfflineTransaction.State.RECONCILED);
+        var release = org.mockito.ArgumentCaptor.forClass(ReleaseReservationDTO.class);
+        verify(account).releaseReservation(eq(reservationId), release.capture());
+        assertThat(release.getValue().operationId()).startsWith("offline-reconcile:");
+        assertThat(debitMapper.find(operationId).journalId()).isEqualTo(journalId);
+        assertThat(jdbc.queryForObject("SELECT processing_mode FROM device_consumption_inbox WHERE message_id = ?",
+                String.class, "33333333-3333-3333-3333-333333333333")).isEqualTo("OFFLINE");
         source.destroy();
     }
 

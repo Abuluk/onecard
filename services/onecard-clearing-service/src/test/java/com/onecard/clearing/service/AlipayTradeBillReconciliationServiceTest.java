@@ -161,6 +161,51 @@ class AlipayTradeBillReconciliationServiceTest {
     }
 
     @Test
+    void keepsBillAndSourceDifferenceTotalsConsistentInTheBatchResult() throws Exception {
+        byte[] file = detailCsv(UUID.randomUUID().toString());
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
+        String batchId = "combined-differences-" + UUID.randomUUID();
+        ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+        UUID paymentId = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        UUID accountJournalId = UUID.randomUUID();
+        PaymentReconciliationSnapshotVO payment = new PaymentReconciliationSnapshotVO(paymentId,
+                "payment-operation-1", accountId, "merchant-1", "trade-provider-mismatch", "0.01",
+                PaymentCreditCurrency.CNY, Instant.parse("2026-12-12T08:00:00Z"),
+                PaymentPlatformStatus.SUCCEEDED, PaymentAccountStatus.POSTED, accountJournalId, List.of());
+        PaymentReconciliationSnapshotQuery query = new PaymentReconciliationSnapshotQuery(
+                "ALIPAY_PRECREATE_DEV", FROM, TO, null, 500, null);
+        when(payments.findSnapshots(query)).thenReturn(Result.success(new PaymentReconciliationSnapshotPageVO(
+                List.of(payment), null, false, Instant.parse("2026-12-16T00:00:00Z"), TO, true)));
+        when(transactionAccounts.reconcile(registered.importId(), FROM, TO, List.of(
+                new TransactionAccountReconciliationMatcher.PaymentAccountOperationEvidence("payment-operation-1",
+                        null, "PAYMENT", accountId, accountJournalId, new java.math.BigDecimal("0.01"),
+                        "CNY", true, true)))).thenReturn(List.of(new TransactionAccountReconciliationMatcher.Difference(
+                null, "offline-operation-1",
+                com.onecard.transaction.api.dto.TransactionReconciliationType.OFFLINE_CONSUMPTION.name(),
+                accountId, null, null, new java.math.BigDecimal("1.00"), null, "CNY",
+                "OFFLINE_ACCOUNT_JOURNAL_MISSING", "tenant-a", "terminal-a", 7L, UUID.randomUUID())));
+
+        ReconciliationProcessVO result = service.process(registered.importId(),
+                new MockMultipartFile("file", "alipay-trade.csv", "text/csv", file));
+
+        assertThat(result.status()).isEqualTo("MANUAL_REVIEW");
+        assertThat(result.sourceRowCount()).isEqualTo(1);
+        assertThat(result.matchedCount() + result.differenceCount()).isEqualTo(result.sourceRowCount());
+        assertThat(result.differenceCount()).isEqualTo(result.differences().size()).isEqualTo(1);
+        assertThat(result.sourceDifferenceCount()).isEqualTo(result.sourceDifferences().size()).isEqualTo(1);
+        assertThat(result.differences()).extracting(ReconciliationDifferenceVO::differenceCode)
+                .containsExactly("PROVIDER_TRADE_NO_MISMATCH");
+        assertThat(result.sourceDifferences()).extracting(ReconciliationDifferenceVO::differenceCode)
+                .containsExactly("OFFLINE_ACCOUNT_JOURNAL_MISSING");
+        assertThat(jdbc.queryForObject("SELECT row_count FROM reconciliation_import WHERE import_id = ?",
+                Integer.class, registered.importId().toString())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT difference_count FROM reconciliation_import WHERE import_id = ?",
+                Integer.class, registered.importId().toString())).isEqualTo(1);
+    }
+
+    @Test
     void refusesToPersistMatchesWhenThePaymentSnapshotIsIncomplete() throws Exception {
         byte[] file = detailCsv(UUID.randomUUID().toString());
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));

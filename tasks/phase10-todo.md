@@ -64,7 +64,7 @@
 
 **账户来源完整性与跨页水位回归（2026-12-17）**  额外覆盖 account 来源 `complete=false` 或 `completeThrough<to`，以及 transaction 后续页 snapshotAt 改变的拒绝路径；Reader 不返回部分快照。清结算及依赖 60 项测试通过，失败/错误/跳过均为 0。
 
-**阶段10全仓当前基线（2026-12-17）**  Maven Wrapper `clean verify` 20 个模块全部成功，853 项测试失败/错误为 0、跳过 48；清结算服务 60 项测试全部通过。该基线包括来源不可用、分页游标/水位变化拒绝、不完整输入回滚、在线未知与离线重放关联、统一差异与只读报表、指标刷新及安全文档测试；未覆盖 OceanBase V9 实测、生产业务规则和获批规模验证。
+**阶段10全仓当前基线（2026-12-17）**  Maven Wrapper `clean verify` 20 个模块全部成功，855 项测试失败/错误为 0、跳过 48；清结算服务 61 项测试全部通过。该基线包括来源不可用、分页游标/水位变化拒绝、不完整输入回滚、在线未知与离线重放关联、统一差异与只读报表、指标刷新及安全文档测试；未覆盖 OceanBase V9 实测、生产业务规则和获批规模验证。
 
 **沙箱输入范围与全仓最新验证（2026-12-17）**  用户确认支付宝沙箱按默认配置仅返回空账单，因此非空官方账单逐笔匹配从开发项移为生产验证证据。清结算补测 account/transaction 实际复合游标续页及水位固定，并验证支付来源完整、交易来源 incomplete 时不落账单匹配和 manifest；覆盖 online `DEBIT_UNKNOWN` 与 offline `ONLINE_PENDING` 同 operationId 及两者最终按 journalId 收敛。全仓 `clean verify` 20 个模块通过，851 项测试失败/错误 0、跳过 48。此验证不含 OceanBase V9 或生产业务规则/规模门槛。
 
@@ -204,7 +204,9 @@
 - [x] 清结算来源 Reader 续页透传 account/transaction 稳定复合游标并复用首屏水位。
 - [x] 交易来源 incomplete 时不提交 payment 匹配、manifest 和批次终态。
 - [x] account 来源 incomplete 和 transaction 跨页水位变化均拒绝返回部分快照。
-- [ ] 覆盖在线超时与终端切换的端到端状态过程、迟到来源重读策略及来源汇总一致性。
+- [x] 覆盖在线超时后复用同一 operationId/messageId 转离线并以同一 journalId 收敛：引用阶段 6 跨设备服务/RocketMQ/账户联测，并新增 H2 真实 mapper/service 集成测试，验证 DEBIT_UNKNOWN 下保持 ONLINE_PENDING、不重复建交易或释放预留，账户确认后完成原扣款、幂等释放原预留并转为 RECONCILED。
+- [x] 对完整 payment/account/transaction 来源快照保存条数和 SHA-256；分别核对账单行总数、匹配/账单差异计数和来源差异计数，报表按来源类别汇总。
+- [ ] 明确迟到来源重读时间窗或来源提交安全水位，并验证封存批次发现迟到记录后的重读/重跑语义。
 - [x] 来源不完整时不生成交易到账本差异。
 
 **验证方式**
@@ -295,7 +297,7 @@
 - [ ] 记录完成窗口、读取量、索引/分区表现、差异率、峰值内存、资源隔离和在线影响。
 - [ ] 完成批次/规则版本/输入可追溯和无重复资金副作用的退出证据。
 - [ ] 逐项列出尚未获得的真实账单、合同、审批或生产规模证据。
-- [x] 运行受影响模块与全仓 Maven Wrapper 测试、Knife4j 冒烟和 `git diff --check`。最新全仓统计为 853 项，失败/错误 0、跳过 48。
+- [x] 运行受影响模块与全仓 Maven Wrapper 测试、Knife4j 冒烟和 `git diff --check`。最新全仓统计为 855 项，失败/错误 0、跳过 48。
 
 **验证方式**
 
@@ -314,6 +316,12 @@
 - [ ] 获批的最大日交易量、离线积压量、批次窗口和在线影响门槛。
 - [ ] 清结算 OceanBase 实际账号/权限和迁移恢复验证证据。
 - [ ] 非空官方账单真实逐笔匹配证据。
+
+**在线超时转离线恢复集成回归（2026-12-17）**  DeviceConsumptionEventHandlerTest 使用完整 H2 V14 schema、真实 inbox/debit/offline mapper 和服务，先模拟在线账户命令超时进入 DEBIT_UNKNOWN，再以同 messageId 和请求摘要将 inbox 升级为 OFFLINE。离线对账保持 ONLINE_PENDING 且未释放预留；账户随后返回原操作的 POSTED journal，交易状态机确认完成，离线复核只用确定性释放 operationId 释放剩余预留并转为 RECONCILED。交易服务定向测试 13 项通过，失败/错误/跳过均为 0。远程账户和风险调用使用 mock，真实跨服务链路证据仍引用阶段 6 联测；迟到来源重读仍未解决。
+
+**账单和来源差异汇总交叉校验（2026-12-17）**  新增清结算服务集成测试，在同一批次同时产生 provider trade number 差异和离线账户 journal 差异。校验账单行数等于匹配数与账单差异数之和，账单差异和来源差异分别与响应明细数量一致，批次状态为 MANUAL_REVIEW，数据库保留账单差异计数。AlipayTradeBillReconciliationServiceTest 11 项通过，失败/错误/跳过均为 0。该结果不定义迟到来源重读窗口。
+
+**阶段10本轮最终全仓验证（2026-12-17）**  Maven Wrapper `clean verify` 的 20 个模块全部通过，855 项测试失败/错误为 0、跳过 48。清结算服务 61 项测试全通过。跳过项含环境门控测试；当前 OceanBase 容器不健康，故不构成 OceanBase 迁移/权限验证证据。stateless Docker 服务和先前 Knife4j/N9E 运行验收记录保持不变。
 
 ## 检查点
 
