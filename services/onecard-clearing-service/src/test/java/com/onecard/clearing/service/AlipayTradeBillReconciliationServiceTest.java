@@ -186,6 +186,39 @@ class AlipayTradeBillReconciliationServiceTest {
     }
 
     @Test
+    void refusesToCommitPaymentMatchesWhenTransactionOrAccountSnapshotIsIncomplete() throws Exception {
+        byte[] file = detailCsv(UUID.randomUUID().toString());
+        String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));
+        String batchId = "incomplete-owned-source-" + UUID.randomUUID();
+        ReconciliationImport registered = imports.register(new ReconciliationImportDTO("ALIPAY_PRECREATE_DEV",
+                batchId, "vault://dev/alipay/" + batchId, digest, 1, FROM, TO));
+        UUID accountId = UUID.randomUUID();
+        UUID accountJournalId = UUID.randomUUID();
+        PaymentReconciliationSnapshotVO snapshot = new PaymentReconciliationSnapshotVO(UUID.randomUUID(),
+                "payment-operation-incomplete-source", accountId, "merchant-1", "trade-1", "0.01",
+                PaymentCreditCurrency.CNY, Instant.parse("2026-12-12T08:00:00Z"),
+                PaymentPlatformStatus.SUCCEEDED, PaymentAccountStatus.POSTED, accountJournalId, List.of());
+        when(payments.findSnapshots(any(PaymentReconciliationSnapshotQuery.class)))
+                .thenReturn(Result.success(new PaymentReconciliationSnapshotPageVO(List.of(snapshot), null, false,
+                        Instant.parse("2026-12-16T00:00:00Z"), TO, true)));
+        doThrow(new BizException("TRANSACTION_RECONCILIATION_INCOMPLETE",
+                "Transaction reconciliation snapshot does not cover the requested range"))
+                .when(transactionAccounts).reconcile(eq(registered.importId()), eq(FROM), eq(TO),
+                        any());
+
+        assertThatThrownBy(() -> service.process(registered.importId(),
+                new MockMultipartFile("file", "alipay-trade.csv", "text/csv", file)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("does not cover the requested range");
+
+        assertThat(importMapper.findByIdForUpdate(registered.importId()).status()).isEqualTo("REGISTERED");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_match WHERE import_id = ?",
+                Integer.class, registered.importId().toString())).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reconciliation_source_snapshot WHERE import_id = ?",
+                Integer.class, registered.importId().toString())).isZero();
+    }
+
+    @Test
     void rollsBackPersistedEvidenceAndRetriesAnInterruptedBatchFromTheSealedInput() throws Exception {
         byte[] file = detailCsv(UUID.randomUUID().toString());
         String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(file));

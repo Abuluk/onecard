@@ -29,13 +29,14 @@
 - 离线交易快照提供 `reservationReleaseOperationId`，与交易服务确定性 `offline-reconcile:<UUID.nameUUIDFromBytes(operationId)>` 身份统一。清结算可将被拒绝在线重放释放和离线交易证据相连，并识别无对应离线交易的同命名空间释放流水。
 - 清结算统一差异查询和只读批次报表仅读清结算自有表。差异页游标为 `(differenceId, recordType)`；批次报表游标为 `(registeredAt, importId)`，`registeredAtCutoff` 是登记 `create_time` 上界，不构成数据库提交水位。批次状态可能在分页请求之间变化。
 - 清结算指标读取最近一次 15 秒后台刷新的待处理导入计数。刷新失败保留最近成功值，由 `onecard_clearing_reconciliation_pending_imports_refresh_success_timestamp_seconds` 表达陈旧状态；指标 scrape 不查询数据库。
+- 清结算 Reader 逐页传递 account `(createdAt,journalId)` 和 transaction `(createdAt,operationId,recordType)` 稳定游标，后续页复用首屏 `snapshotAt`/`completeThrough` 水位。支付来源完成而交易来源 incomplete 时，处理事务不落账单匹配、payment manifest 或导入终态。
 
 ## 待决规则
 
 - 业务日的时区、切账时点、渠道账期和节假日规则仍需确认。
 - 支付/退款快照需要固定水位、跨表一致性和迟到重读窗口，或来源侧提供可证明提交完成的水位。
 - 支付宝账单的无时区 `completedAt` 如何映射到业务日、服务费及退款手续费如何核算，仍需依据渠道协议确定。
-- 当前可用的是开发/沙箱合成账单。非空官方账单的逐笔证据继续待采集，不影响合成数据驱动的阶段开发。
+- 支付宝沙箱按用户确认的默认设置只提供空账单。清结算逐笔开发验证使用合成数据，非空官方账单的真实逐笔证据作为生产验证项待取得。
 - 在上述规则确认前，交易和支付来源只用于只读核对，不能据此发起未批准的账户记账或更正。
 - 本地 OceanBase 的现有 observer 数据目录阻止 OBD 重部署，`obcluster` 仍报告 configured，数据库连接返回 `Server is initializing`；V9 OceanBase 迁移、schema 账号与迁移恢复验证待环境恢复。
 

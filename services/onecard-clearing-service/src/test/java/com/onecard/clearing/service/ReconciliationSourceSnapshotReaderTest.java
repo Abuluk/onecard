@@ -1,7 +1,9 @@
 package com.onecard.clearing.service;
 
 import com.onecard.account.api.dto.AccountJournalSnapshotPageVO;
+import com.onecard.account.api.dto.AccountJournalSnapshotQuery;
 import com.onecard.account.api.dto.AccountJournalSnapshotVO;
+import com.onecard.transaction.api.dto.TransactionReconciliationQuery;
 import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotPageVO;
 import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotVO;
 import java.time.Instant;
@@ -13,7 +15,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
+import org.mockito.ArgumentCaptor;
 
 class ReconciliationSourceSnapshotReaderTest {
     private static final Instant FROM = Instant.parse("2026-12-12T00:00:00Z");
@@ -24,9 +29,11 @@ class ReconciliationSourceSnapshotReaderTest {
     void readsAllAccountPagesWithTheSameWatermark() {
         ReconciliationSourceSnapshotService sources = mock(ReconciliationSourceSnapshotService.class);
         AccountJournalSnapshotVO item = mock(AccountJournalSnapshotVO.class);
+        Instant cursorCreatedAt = Instant.parse("2026-12-12T01:00:00Z");
+        UUID cursorJournalId = UUID.randomUUID();
         when(sources.accountJournals(any())).thenReturn(
-                new AccountJournalSnapshotPageVO(List.of(item), Instant.parse("2026-12-12T01:00:00Z"),
-                        java.util.UUID.randomUUID(), true, SNAPSHOT, TO, true),
+                new AccountJournalSnapshotPageVO(List.of(item), cursorCreatedAt,
+                        cursorJournalId, true, SNAPSHOT, TO, true),
                 new AccountJournalSnapshotPageVO(List.of(), null, null, false, SNAPSHOT, TO, true));
 
         var read = new ReconciliationSourceSnapshotReader(sources).accountJournals(FROM, TO);
@@ -34,6 +41,36 @@ class ReconciliationSourceSnapshotReaderTest {
         assertThat(read.items()).containsExactly(item);
         assertThat(read.snapshotAt()).isEqualTo(SNAPSHOT);
         assertThat(read.complete()).isTrue();
+        ArgumentCaptor<AccountJournalSnapshotQuery> queries = ArgumentCaptor.forClass(AccountJournalSnapshotQuery.class);
+        verify(sources, times(2)).accountJournals(queries.capture());
+        assertThat(queries.getAllValues()).containsExactly(
+                new AccountJournalSnapshotQuery(FROM, TO, null, null, 500, null),
+                new AccountJournalSnapshotQuery(FROM, TO, cursorCreatedAt, cursorJournalId, 500, SNAPSHOT));
+    }
+
+    @Test
+    void readsAllTransactionPagesWithTheSameWatermarkAndCompositeCursor() {
+        ReconciliationSourceSnapshotService sources = mock(ReconciliationSourceSnapshotService.class);
+        TransactionReconciliationSnapshotVO item = mock(TransactionReconciliationSnapshotVO.class);
+        Instant cursorCreatedAt = Instant.parse("2026-12-12T01:00:00Z");
+        when(sources.transactions(any())).thenReturn(
+                new TransactionReconciliationSnapshotPageVO(List.of(item), cursorCreatedAt, "operation-1",
+                        com.onecard.transaction.api.dto.TransactionReconciliationType.DEBIT,
+                        true, SNAPSHOT, TO, true),
+                new TransactionReconciliationSnapshotPageVO(List.of(), null, null, null,
+                        false, SNAPSHOT, TO, true));
+
+        var read = new ReconciliationSourceSnapshotReader(sources).transactions(FROM, TO);
+
+        assertThat(read.items()).containsExactly(item);
+        assertThat(read.snapshotAt()).isEqualTo(SNAPSHOT);
+        assertThat(read.complete()).isTrue();
+        ArgumentCaptor<TransactionReconciliationQuery> queries = ArgumentCaptor.forClass(TransactionReconciliationQuery.class);
+        verify(sources, times(2)).transactions(queries.capture());
+        assertThat(queries.getAllValues()).containsExactly(
+                new TransactionReconciliationQuery(FROM, TO, null, null, null, 500, null),
+                new TransactionReconciliationQuery(FROM, TO, cursorCreatedAt, "operation-1",
+                        com.onecard.transaction.api.dto.TransactionReconciliationType.DEBIT, 500, SNAPSHOT));
     }
 
     @Test
