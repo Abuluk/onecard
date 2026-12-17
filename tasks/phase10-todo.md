@@ -144,7 +144,8 @@
 - [x] 迁移升级测试在 V3 已有导入和差异数据后执行 V4，旧行、ruleVersion、差异和摘要保持不变，旧导入范围保留 null。
 - [ ] 建立经业务确认的统一批次/规则运行、审批和账户提交结果模型，以及所需唯一约束。
 - [ ] 验证清结算应用账号仅访问自有 schema，迁移账号与运行身份隔离。
-- [ ] 验证 Flyway 迁移失败会阻止服务就绪，按恢复步骤处理部分 DDL 状态。
+- [x] 运行 database-fail-closed-smoke.ps1，确认账户、交易、清结算服务启用 Flyway 且数据库不可达时均以退出码 1 停止，日志识别到数据库/Flyway 连接故障。
+- [ ] 在 OceanBase 中注入部分 DDL 迁移中断，按恢复步骤修复并验证服务保持未就绪直到迁移完成。
 
 **验证方式**
 
@@ -322,6 +323,8 @@
 **账单和来源差异汇总交叉校验（2026-12-17）**  新增清结算服务集成测试，在同一批次同时产生 provider trade number 差异和离线账户 journal 差异。校验账单行数等于匹配数与账单差异数之和，账单差异和来源差异分别与响应明细数量一致，批次状态为 MANUAL_REVIEW，数据库保留账单差异计数。AlipayTradeBillReconciliationServiceTest 11 项通过，失败/错误/跳过均为 0。该结果不定义迟到来源重读窗口。
 
 **阶段10本轮最终全仓验证（2026-12-17）**  Maven Wrapper `clean verify` 的 20 个模块全部通过，855 项测试失败/错误为 0、跳过 48。清结算服务 61 项测试全通过。跳过项含环境门控测试。当前 OceanBase 容器不健康，故不构成 OceanBase 迁移/权限验证证据。stateless Docker 服务和先前 Knife4j/N9E 运行验收记录保持不变。
+
+**三服务数据库故障关闭冒烟（2026-12-17）**  database-fail-closed-smoke.ps1 扩展到 account、transaction、clearing。脚本为每个服务启用 Flyway，并分配没有监听者的临时 loopback 端口。三个进程全部以退出码 1 结束，脚本核验每份日志都含数据库/Flyway/Hikari 连接错误标记。没有访问共享数据库。该结果验证连接失败关闭，不代替 OceanBase 部分 DDL 中断与迁移账号权限验证。
 
 ## 检查点
 

@@ -107,11 +107,11 @@ port. All nine processes must exit unsuccessfully within 60 seconds and identify
 the missing Nacos configuration in their logs. It does not connect to or alter
 the shared Nacos server.
 
-`database-fail-closed-smoke.ps1` explicitly enables Flyway for account and
-transaction, disables optional Nacos imports, and points each service at an
-unused loopback database port. Both applications must fail startup with a
-database connectivity/migration error rather than run without their configured
-database.
+`database-fail-closed-smoke.ps1` explicitly enables Flyway for account,
+transaction, and clearing, disables optional Nacos imports, and points each
+service at an unused loopback database port. All three applications must fail
+startup with a database connectivity/migration error rather than run without
+their configured database.
 
 `platform-recovery-smoke.ps1` builds and starts all nine applications in an
 isolated Compose project, verifies their Nacos registrations, stops and

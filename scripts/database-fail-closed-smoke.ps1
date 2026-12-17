@@ -3,7 +3,8 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $outputDirectory = Join-Path $root "artifacts/database-fail-closed-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
 $services = @(
     @{ Name = "account"; Module = "services/onecard-account-service"; Jar = "services/onecard-account-service/target/onecard-account-service-1.0.0-SNAPSHOT.jar" },
-    @{ Name = "transaction"; Module = "services/onecard-transaction-service"; Jar = "services/onecard-transaction-service/target/onecard-transaction-service-1.0.0-SNAPSHOT.jar" }
+    @{ Name = "transaction"; Module = "services/onecard-transaction-service"; Jar = "services/onecard-transaction-service/target/onecard-transaction-service-1.0.0-SNAPSHOT.jar" },
+    @{ Name = "clearing"; Module = "services/onecard-clearing-service"; Jar = "services/onecard-clearing-service/target/onecard-clearing-service-1.0.0-SNAPSHOT.jar" }
 )
 
 function Get-FreeLocalPort {
@@ -17,7 +18,7 @@ function Get-FreeLocalPort {
 try {
     New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
     & (Join-Path $root "mvnw.cmd") --batch-mode --no-transfer-progress `
-        -pl services/onecard-account-service,services/onecard-transaction-service -am '-DskipTests' package
+        -pl services/onecard-account-service,services/onecard-transaction-service,services/onecard-clearing-service -am '-DskipTests' package
     if ($LASTEXITCODE -ne 0) {
         throw "Unable to build the database fail-closed smoke targets."
     }
@@ -61,9 +62,9 @@ try {
     @(
         "# Database unavailable fail-closed smoke",
         "",
-        "- Target: account and transaction services with Flyway explicitly enabled.",
-        "- Database endpoint: per-service ephemeral loopback port with no listener.",
-        "- Result: $($results -join '; ').",
+        "- Flyway was enabled for $($services.Name -join ', ').",
+        "- Each service used an unused loopback database port.",
+        "- Results $($results -join ', ').",
         "- Startup logs are in this directory."
     ) | Set-Content -LiteralPath (Join-Path $outputDirectory "report.md")
     Write-Host "Database fail-closed smoke passed. Evidence: $outputDirectory"
