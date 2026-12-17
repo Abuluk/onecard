@@ -23,7 +23,6 @@ final class ClearingUserAuthorization {
         Object rolesClaim = claims.get("realm_access");
         if (!(claims.get("sub") instanceof String subject) || subject.isBlank() || subject.length() > 123
                 || !(claims.get("sid") instanceof String sessionId) || sessionId.isBlank()
-                || !"Bearer".equals(claims.get("typ"))
                 || !(claims.get("azp") instanceof String client) || !allowedClients.contains(client)
                 || !(claims.get("scope") instanceof String scope)
                 || !List.of(scope.split("\\s+")).contains(requiredScope)

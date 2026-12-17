@@ -258,9 +258,9 @@ class ClearingImportSecurityTest {
     }
 
     private static Jwt userToken(String client, String scope, String role, String subject) {
-        return Jwt.withTokenValue("token").header("alg", "RS256").subject(subject)
+        return Jwt.withTokenValue("token").header("alg", "RS256").header("typ", "JWT").subject(subject)
                 .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).claim("azp", client)
-                .claim("scope", scope).claim("sid", "session-1").claim("typ", "Bearer")
+                .claim("scope", scope).claim("sid", "session-1")
                 .claim("realm_access", java.util.Map.of("roles", java.util.List.of(role))).build();
     }
 }
