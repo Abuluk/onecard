@@ -23,6 +23,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 
@@ -31,11 +32,63 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PaymentIntentServiceTest {
+    @Test
+    void submitsSandboxRechargeAtTheRequestedAmount() {
+        PaymentIntentMapper mapper = mock(PaymentIntentMapper.class);
+        PaymentChannelRegistry channels = mock(PaymentChannelRegistry.class);
+        PaymentChannelAttemptMapper attempts = mock(PaymentChannelAttemptMapper.class);
+        PaymentProviderAdapter adapter = mock(PaymentProviderAdapter.class);
+        PaymentChannelProfile profile = precreateProfile();
+        Instant now = Instant.parse("2026-12-11T00:00:00Z");
+        PaymentIntentDTO request = new PaymentIntentDTO("amount-1-23", UUID.randomUUID(), "1.23",
+                PaymentCreditCurrency.CNY, profile.channelId(), "merchant-order-amount-1-23",
+                now.plusSeconds(300));
+        UUID[] paymentId = new UUID[1];
+        UUID attemptId = UUID.randomUUID();
+        AtomicReference<PaymentPlatformStatus> platformStatus = new AtomicReference<>(PaymentPlatformStatus.CREATED);
+        AtomicReference<PaymentChannelStatus> channelStatus = new AtomicReference<>(PaymentChannelStatus.NOT_SUBMITTED);
+        AtomicReference<String> paymentPayload = new AtomicReference<>();
+        doAnswer(invocation -> {
+            paymentId[0] = invocation.getArgument(0);
+            return null;
+        }).when(mapper).insert(any(), eq(request), any(), any());
+        doAnswer(invocation -> {
+            platformStatus.set(invocation.getArgument(2));
+            channelStatus.set(invocation.getArgument(3));
+            return true;
+        }).when(mapper).updateChannelOutcome(any(), any(), any(), any(), any(), any());
+        doAnswer(invocation -> {
+            paymentPayload.set(invocation.getArgument(1));
+            return true;
+        }).when(mapper).updatePaymentPayload(any(), any(), any());
+        when(mapper.findById(any())).thenAnswer(invocation -> new PaymentIntent(paymentId[0], request.operationId(),
+                request.accountId(), new BigDecimal(request.amount()), request.currency(), request.channelId(),
+                request.merchantOrderNo(), null, platformStatus.get(), channelStatus.get(),
+                PaymentAccountStatus.NOT_SUBMITTED, PaymentRefundStatus.NOT_REQUESTED,
+                PaymentClearingStatus.UNMATCHED, null, null, "a".repeat(64), request.expiresAt(), now, now,
+                paymentPayload.get()));
+        when(mapper.claimSubmission(any(), eq(now))).thenReturn(true);
+        when(channels.requireEnabled(profile.channelId())).thenReturn(profile);
+        when(channels.requireAdapter(profile)).thenReturn(adapter);
+        when(attempts.begin(any(), eq("PAYMENT_CREATE"), eq(request.merchantOrderNo()), any())).thenReturn(attemptId);
+        when(adapter.create(eq(profile), any(), eq(null))).thenReturn(new PaymentProviderAdapter.ProviderPaymentResult(
+                null, "10000", PaymentProviderOutcome.PENDING, "b".repeat(64), "https://qr.example.test/1-23"));
+        PaymentIntentService service = new PaymentIntentService(mapper, channels, attempts,
+                mock(PaymentCreditService.class), Clock.fixed(now, ZoneOffset.UTC));
+
+        PaymentIntent created = service.create(request);
+
+        assertThat(created.amount()).isEqualByComparingTo("1.23");
+        assertThat(created.paymentPayload()).isEqualTo("https://qr.example.test/1-23");
+        verify(adapter).create(eq(profile), any(), eq(null));
+    }
+
     @Test
     void refusesToPersistAnIntentWhenTheProviderAdapterIsUnavailable() {
         PaymentIntentMapper mapper = mock(PaymentIntentMapper.class);
@@ -169,7 +222,47 @@ class PaymentIntentServiceTest {
     }
 
     @Test
-    void rejectsUnapprovedSandboxAmountsAndMissingBarcodeCodesBeforePersisting() {
+    void refreshesPrecreateQrUsingTheOriginalMerchantOrderNumber() {
+        PaymentIntentMapper mapper = mock(PaymentIntentMapper.class);
+        PaymentChannelRegistry channels = mock(PaymentChannelRegistry.class);
+        PaymentChannelAttemptMapper attempts = mock(PaymentChannelAttemptMapper.class);
+        PaymentCreditService credits = mock(PaymentCreditService.class);
+        PaymentProviderAdapter adapter = mock(PaymentProviderAdapter.class);
+        PaymentIntent original = new PaymentIntent(UUID.randomUUID(), "operation-qr-retry", UUID.randomUUID(),
+                new BigDecimal("123.45"), PaymentCreditCurrency.CNY, "ALIPAY_DEV", "merchant-order-qr-retry",
+                null, PaymentPlatformStatus.UNKNOWN, PaymentChannelStatus.UNKNOWN, PaymentAccountStatus.NOT_SUBMITTED,
+                PaymentRefundStatus.NOT_REQUESTED, PaymentClearingStatus.UNMATCHED, null, "CHANNEL_OUTCOME_UNKNOWN",
+                "a".repeat(64), Instant.parse("2026-12-11T00:05:00Z"), Instant.parse("2026-12-11T00:00:00Z"),
+                Instant.parse("2026-12-11T00:00:00Z"));
+        PaymentChannelProfile profile = precreateProfile();
+        Instant now = Instant.parse("2026-12-11T00:00:05Z");
+        String qrPayload = "https://qr.alipay.com/recovered";
+        when(mapper.findById(original.paymentId())).thenReturn(original);
+        when(channels.requireEnabled(profile.channelId())).thenReturn(profile);
+        when(channels.requireAdapter(profile)).thenReturn(adapter);
+        when(attempts.begin(eq(original.paymentId()), eq("PAYMENT_QUERY"), eq(original.merchantOrderNo()), any()))
+                .thenReturn(UUID.randomUUID());
+        when(attempts.begin(eq(original.paymentId()), eq("PAYMENT_CREATE_RETRY"),
+                eq(original.merchantOrderNo()), eq(now))).thenReturn(UUID.randomUUID());
+        when(adapter.query(profile, original)).thenReturn(new PaymentProviderAdapter.ProviderPaymentResult(
+                null, "PRECREATE_WAITING_FOR_SCAN", PaymentProviderOutcome.PENDING, "c".repeat(64)));
+        when(adapter.create(profile, original, null)).thenReturn(new PaymentProviderAdapter.ProviderPaymentResult(
+                null, "10000", PaymentProviderOutcome.PENDING, "b".repeat(64), qrPayload));
+        PaymentIntentService service = new PaymentIntentService(mapper, channels, attempts, credits,
+                Clock.fixed(now, ZoneOffset.UTC));
+
+        service.refreshPrecreatePayload(original.paymentId());
+
+        verify(attempts).begin(original.paymentId(), "PAYMENT_CREATE_RETRY", original.merchantOrderNo(), now);
+        verify(adapter).query(profile, original);
+        verify(adapter).create(profile, original, null);
+        verify(mapper).updatePaymentPayload(original.paymentId(), qrPayload, now);
+        verify(mapper).updateChannelOutcome(original.paymentId(), null, PaymentPlatformStatus.PENDING,
+                PaymentChannelStatus.ACCEPTED, "10000", now);
+    }
+
+    @Test
+    void rejectsMissingBarcodeCodesBeforePersisting() {
         PaymentIntentMapper mapper = mock(PaymentIntentMapper.class);
         PaymentChannelRegistry channels = mock(PaymentChannelRegistry.class);
         PaymentChannelProfile profile = barcodeProfile();
@@ -179,9 +272,7 @@ class PaymentIntentServiceTest {
                 mock(PaymentChannelAttemptMapper.class), mock(PaymentCreditService.class),
                 Clock.fixed(Instant.parse("2026-12-11T00:00:00Z"), ZoneOffset.UTC));
 
-        assertThatThrownBy(() -> service.create(barcodeRequest("0.02", "28600000000000000000000001")))
-                .isInstanceOf(BizException.class).hasMessageContaining("approved test amount");
-        assertThatThrownBy(() -> service.create(barcodeRequest("0.01", null)))
+        assertThatThrownBy(() -> service.create(barcodeRequest("1.23", null)))
                 .isInstanceOf(BizException.class).hasMessageContaining("buyer auth code");
         verify(mapper, never()).insert(any(), any(), any(), any());
     }
@@ -333,6 +424,15 @@ class PaymentIntentServiceTest {
                 "TEST_PRODUCT", com.onecard.payment.api.dto.PaymentEnvironment.SANDBOX, "https://sandbox.example.test",
                 "merchant-ref", "sign-key-ref", "platform-cert-ref", "/callbacks", "query", "refund",
                 "settlement-v1", "0.01", "callback-secret-ref", "PROVIDER", true);
+    }
+
+    private static PaymentChannelProfile precreateProfile() {
+        return new PaymentChannelProfile("ALIPAY_DEV", com.onecard.payment.api.dto.PaymentProvider.ALIPAY,
+                "ALIPAY_PRECREATE", com.onecard.payment.api.dto.PaymentEnvironment.SANDBOX,
+                "https://openapi-sandbox.dl.alipaydev.com/gateway.do", "seller", "key-ref", "public-key-ref",
+                "/api/payment-adapter/channel/v1/ALIPAY_DEV/callbacks", "QUERY_BY_ORDER_NO",
+                "REFUND_BY_REQUEST_NO", "alipay-sandbox-v1", "0.01", "public-key-ref", "PROVIDER", true,
+                "https://tunnel.example.net/api/payment-adapter/channel/v1/ALIPAY_DEV/callbacks");
     }
 
     private static PaymentChannelProfile barcodeProfile() {

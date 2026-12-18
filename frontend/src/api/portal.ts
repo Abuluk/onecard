@@ -395,6 +395,10 @@ export const portalApi = {
     }),
   getRechargeOrder: (orderId: string) =>
     request<RechargeOrder>(`/payments/v1/me/recharge-orders/${encodeURIComponent(orderId)}`),
+  refreshRechargeOrder: (orderId: string) =>
+    request<RechargeOrder>(`/payments/v1/me/recharge-orders/${encodeURIComponent(orderId)}/refresh`, { method: 'POST' }),
+  refreshRechargeQrCode: (orderId: string) =>
+    request<RechargeOrder>(`/payments/v1/me/recharge-orders/${encodeURIComponent(orderId)}/qr-code`, { method: 'POST' }),
   getNotificationPreferences: () =>
     request<NotificationPreferences[]>('/notifications/v1/me/preferences'),
   saveNotificationPreference: (body: NotificationPreferences) =>

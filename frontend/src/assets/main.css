@@ -2264,6 +2264,59 @@
   margin: 0;
 }
 
+.qr-dialog-backdrop {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(20 31 24 / 54%);
+}
+
+.qr-dialog {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  width: min(100%, 380px);
+  padding: 28px;
+  text-align: center;
+}
+
+.qr-dialog h2,
+.qr-dialog p {
+  margin: 0;
+}
+
+.qr-dialog img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  padding: 8px;
+  background: #fff;
+}
+
+.qr-dialog__close {
+  justify-self: end;
+}
+
+.existing-order-lookup {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0 20px;
+}
+
+.existing-order-lookup__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.existing-order-lookup__controls input {
+  flex: 1 1 260px;
+}
+
 .real-preferences {
   display: grid;
   gap: 12px;

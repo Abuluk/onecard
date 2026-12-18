@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ArrowLeft, ArrowRight, BadgeCheck, CircleHelp, Smartphone } from '@lucide/vue'
 import { computed, onMounted, ref } from 'vue'
+import QRCode from 'qrcode'
+import { ApiError } from '@/api/http'
 import { RouterLink } from 'vue-router'
 
 import PageHeading from '@/components/PageHeading.vue'
@@ -11,15 +13,27 @@ import { portalApi, type RechargeOption, type RechargeOrder } from '@/api/portal
 const session = useSessionStore()
 const feedback = useFeedbackStore()
 const amount = ref('100')
+const existingOrderId = ref('')
 const channel = ref('WECHAT')
 const amounts = ['50', '100', '200', '500']
 const amountValue = computed(() => Number(amount.value) || 0)
+const normalizedAmount = computed(() => {
+  const value = amount.value.trim()
+  if (!/^\d+(?:\.\d{0,2})?$/.test(value)) return ''
+  const [integerPart, fractionPart = ''] = value.split('.')
+  return `${integerPart}.${fractionPart.padEnd(2, '0')}`
+})
 const fee = computed(() => 0)
 const options = ref<RechargeOption[]>([])
 const order = ref<RechargeOrder>()
 const loading = ref(true)
 const refreshingOrder = ref(false)
+const recoveringQr = ref(false)
 const error = ref('')
+const qrImage = ref('')
+const showQrDialog = ref(false)
+const submitting = ref(false)
+const pendingOperationId = ref<string>()
 
 onMounted(async () => {
   if (session.isDemo) return
@@ -39,14 +53,25 @@ function submitRequest(): void {
 
 async function submitRealRequest(): Promise<void> {
   error.value = ''
+  if (!normalizedAmount.value || amountValue.value < 0.01) {
+    error.value = '请输入大于零且最多两位小数的金额。'
+    return
+  }
+  submitting.value = true
+  pendingOperationId.value ??= crypto.randomUUID()
   try {
-    order.value = await portalApi.requestRecharge({
-      operationId: crypto.randomUUID(),
-      amount: `${amountValue.value.toFixed(2)}`,
+    const created = await portalApi.requestRecharge({
+      operationId: pendingOperationId.value,
+      amount: normalizedAmount.value,
       channelId: channel.value,
     })
+    pendingOperationId.value = undefined
+    await showOrder(created)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '充值订单创建失败，请稍后重试。'
+    if (cause instanceof ApiError && cause.status < 500) pendingOperationId.value = undefined
+  } finally {
+    submitting.value = false
   }
 }
 
@@ -56,12 +81,43 @@ async function refreshRealOrder(): Promise<void> {
   error.value = ''
   refreshingOrder.value = true
   try {
-    order.value = await portalApi.getRechargeOrder(order.value.orderId)
+    const updated = await portalApi.refreshRechargeOrder(order.value.orderId)
+    await showOrder(updated)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '充值订单状态读取失败，请稍后重试。'
   } finally {
     refreshingOrder.value = false
   }
+}
+
+async function recoverRealQrCode(): Promise<void> {
+  if (!order.value) return
+  error.value = ''
+  recoveringQr.value = true
+  try {
+    await showOrder(await portalApi.refreshRechargeQrCode(order.value.orderId))
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '二维码恢复失败，请先刷新订单状态。'
+  } finally {
+    recoveringQr.value = false
+  }
+}
+
+async function loadExistingOrder(): Promise<void> {
+  error.value = ''
+  try {
+    await showOrder(await portalApi.getRechargeOrder(existingOrderId.value.trim()))
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '充值订单读取失败。请确认订单号属于当前登录账户。'
+  }
+}
+
+async function showOrder(value: RechargeOrder): Promise<void> {
+  order.value = value
+  qrImage.value = value.paymentPayload
+    ? await QRCode.toDataURL(value.paymentPayload, { errorCorrectionLevel: 'M', margin: 2, width: 280 })
+    : ''
+  showQrDialog.value = Boolean(qrImage.value)
 }
 </script>
 
@@ -107,7 +163,39 @@ async function refreshRealOrder(): Promise<void> {
     <section v-else-if="error && !order" class="panel error-state">{{ error }}</section>
     <section v-else class="panel real-recharge-card">
       <div v-if="!options.length" class="empty-state"><h2>当前没有已启用的充值渠道</h2><p>支付渠道配置完成后，这里会显示可用的充值方式。</p></div>
-      <template v-else><PageHeading eyebrow="账户服务" title="创建充值订单" description="充值金额由服务端校验，到账状态以支付渠道和账户账务结果为准。" /><label class="field-label" for="real-amount">充值金额</label><div class="money-input"><span>¥</span><input id="real-amount" v-model="amount" type="number" min="10" max="2000" step="10" /></div><label class="field-label" for="real-channel">支付渠道</label><select id="real-channel" v-model="channel" class="real-select"><option v-for="item in options" :key="item.channelId" :value="item.channelId">{{ item.provider }} · {{ item.environment }}</option></select><button class="button button--primary" type="button" :disabled="amountValue < 0.01" @click="submitRealRequest">创建充值订单</button><p v-if="error" class="error-inline">{{ error }}</p><div v-if="order" class="order-result"><span class="eyebrow">订单状态 · {{ order.status }}</span><strong>{{ order.orderId }}</strong><p>渠道状态：{{ order.channelStatus }} · 账户状态：{{ order.accountStatus }}</p><p v-if="order.paymentPayload">支付信息：{{ order.paymentPayload }}</p><button class="button button--quiet" type="button" :disabled="refreshingOrder" @click="refreshRealOrder">{{ refreshingOrder ? '正在刷新…' : '刷新订单状态' }}</button></div></template>
+      <template v-else>
+        <PageHeading eyebrow="账户服务" title="创建充值订单" description="充值金额按输入金额提交。支付结果以渠道和账户账务确认状态为准。" />
+        <div v-if="!order" class="existing-order-lookup">
+          <label class="field-label" for="existing-order-id">恢复已有充值订单</label>
+          <div class="existing-order-lookup__controls">
+            <input id="existing-order-id" v-model.trim="existingOrderId" class="channel-text-input" placeholder="粘贴之前返回的订单 UUID" />
+            <button class="button button--quiet" type="button" :disabled="!existingOrderId" @click="loadExistingOrder">读取订单</button>
+          </div>
+        </div>
+        <label class="field-label" for="real-amount">充值金额</label>
+        <div class="money-input"><span>¥</span><input id="real-amount" v-model="amount" type="text" inputmode="decimal" autocomplete="off" :disabled="submitting" /></div>
+        <label class="field-label" for="real-channel">支付渠道</label>
+        <select id="real-channel" v-model="channel" class="real-select" :disabled="submitting"><option v-for="item in options" :key="item.channelId" :value="item.channelId">{{ item.provider }} · {{ item.environment }}</option></select>
+        <button class="button button--primary" type="button" :disabled="submitting || !normalizedAmount || amountValue < 0.01" @click="submitRealRequest">{{ submitting ? '正在创建…' : '创建充值订单' }}</button>
+        <p v-if="error" class="error-inline">{{ error }}</p>
+        <div v-if="order" class="order-result">
+          <span class="eyebrow">订单状态 · {{ order.status }}</span>
+          <strong>{{ order.orderId }}</strong>
+          <p>渠道状态：{{ order.channelStatus }} · 账户状态：{{ order.accountStatus }}</p>
+          <p v-if="order.status === 'UNKNOWN'" class="muted">支付渠道仍在确认此订单。刷新状态前请勿重复支付。</p>
+          <button v-if="order.paymentPayload" class="button button--secondary" type="button" @click="showQrDialog = true">查看付款二维码</button>
+          <button v-else-if="order.status === 'PENDING' || order.status === 'UNKNOWN'" class="button button--secondary" type="button" :disabled="recoveringQr" @click="recoverRealQrCode">{{ recoveringQr ? '正在恢复二维码…' : '恢复付款二维码' }}</button>
+          <button class="button button--quiet" type="button" :disabled="refreshingOrder" @click="refreshRealOrder">{{ refreshingOrder ? '正在查询支付渠道…' : '刷新订单状态' }}</button>
+        </div>
+      </template>
     </section>
+    <div v-if="showQrDialog && qrImage" class="qr-dialog-backdrop" @click.self="showQrDialog = false">
+      <section class="panel qr-dialog" role="dialog" aria-modal="true" aria-labelledby="recharge-qr-title">
+        <button class="button button--quiet qr-dialog__close" type="button" aria-label="关闭二维码" @click="showQrDialog = false">关闭</button>
+        <h2 id="recharge-qr-title">支付宝扫码支付</h2>
+        <img :src="qrImage" alt="支付宝充值付款二维码" width="280" height="280" />
+        <p>完成支付后刷新订单状态。到账以服务端确认结果为准。</p>
+      </section>
+    </div>
   </template>
 </template>

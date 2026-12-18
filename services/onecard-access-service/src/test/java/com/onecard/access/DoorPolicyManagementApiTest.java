@@ -38,7 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "onecard.access.door-policy.browser-admin.tenant-id=school-a",
         "onecard.access.snapshot.management.enabled=true",
         "onecard.security.issuer-uri=http://issuer.test/realms/access-test",
-        "onecard.security.audience=onecard-access-service",
+        "onecard.security.audience=onecard-api",
         "onecard.security.callers.door-policy-manage=phase7-door-admin",
         "onecard.security.callers.access-snapshot-manage=phase7-snapshot-admin",
         "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:1/jwks"
@@ -117,6 +117,19 @@ class DoorPolicyManagementApiTest {
         mockMvc.perform(get("/api/access/management/v1/tenants/school-b/doors")
                         .header("Authorization", bearer("browser-admin")))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void browserAdministratorTokenUsesTheSharedApiAudience() throws Exception {
+        when(accessJwtDecoder.decode("browser-admin"))
+                .thenReturn(Jwt.withTokenValue("browser-admin").header("alg", "none").subject("admin-user")
+                        .claim("aud", java.util.List.of("onecard-api"))
+                        .claim("realm_access", java.util.Map.of("roles", java.util.List.of("onecard-admin")))
+                        .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).build());
+
+        mockMvc.perform(get("/api/access/management/v1/tenants/school-a/doors")
+                        .header("Authorization", bearer("browser-admin")))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -227,6 +240,7 @@ class DoorPolicyManagementApiTest {
         if ("browser-admin".equals(token)) {
             Instant issuedAt = Instant.now();
             return Jwt.withTokenValue(token).header("alg", "none").subject("admin-user")
+                    .claim("aud", java.util.List.of("onecard-api"))
                     .claim("realm_access", java.util.Map.of("roles", java.util.List.of("onecard-admin")))
                     .issuedAt(issuedAt).expiresAt(issuedAt.plusSeconds(300)).build();
         }

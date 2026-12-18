@@ -94,6 +94,32 @@ public class RechargeSelfServiceController {
         return Result.success(toView(payment));
     }
 
+    @PostMapping("/{orderId}/refresh")
+    @Operation(summary = "刷新我的充值订单状态", description = "确认订单归属后主动向支付宝沙箱查询最新状态。订单状态未知时可以重试。")
+    public Result<RechargeOrderVO> refresh(
+            @PathVariable UUID orderId,
+            JwtAuthenticationToken authentication) {
+        UUID accountId = accountId(authentication);
+        PaymentIntent payment = payments.get(orderId);
+        if (!accountId.equals(payment.accountId())) {
+            throw new BizException("NOT_FOUND", "Recharge order was not found");
+        }
+        return Result.success(toView(payments.queryProviderState(orderId)));
+    }
+
+    @PostMapping("/{orderId}/qr-code")
+    @Operation(summary = "恢复支付宝付款二维码", description = "仅用于二维码尚未返回的待支付预下单。使用相同 merchant_order_no 重试支付宝预下单，不会新建平台订单或更改订单金额。")
+    public Result<RechargeOrderVO> refreshQrCode(
+            @PathVariable UUID orderId,
+            JwtAuthenticationToken authentication) {
+        UUID accountId = accountId(authentication);
+        PaymentIntent payment = payments.get(orderId);
+        if (!accountId.equals(payment.accountId())) {
+            throw new BizException("NOT_FOUND", "Recharge order was not found");
+        }
+        return Result.success(toView(payments.refreshPrecreatePayload(orderId)));
+    }
+
     private static UUID accountId(JwtAuthenticationToken authentication) {
         try {
             return UUID.fromString(authentication.getToken().getSubject());

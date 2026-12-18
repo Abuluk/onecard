@@ -175,6 +175,51 @@ public class PaymentIntentService {
     }
 
     @Transactional
+    public PaymentIntent refreshPrecreatePayload(UUID paymentId) {
+        PaymentIntent payment = get(paymentId);
+        if (payment.paymentPayload() != null && !payment.paymentPayload().isBlank()) return payment;
+        if (payment.platformStatus() == com.onecard.payment.api.dto.PaymentPlatformStatus.UNKNOWN
+                || payment.platformStatus() == com.onecard.payment.api.dto.PaymentPlatformStatus.PENDING) {
+            payment = queryProviderState(paymentId);
+            if (payment.paymentPayload() != null && !payment.paymentPayload().isBlank()) return payment;
+        }
+        if (payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.UNKNOWN
+                && payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.PENDING) {
+            return payment;
+        }
+        var profile = channels.requireEnabled(payment.channelId());
+        if (!ALIPAY_PRECREATE_PRODUCT.equals(profile.product())) {
+            throw new BizException("PAYMENT_QR_UNAVAILABLE", "The selected payment channel does not provide a QR code");
+        }
+        PaymentProviderAdapter adapter = channels.requireAdapter(profile);
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        UUID attemptId = attempts.begin(payment.paymentId(), "PAYMENT_CREATE_RETRY", payment.merchantOrderNo(), now);
+        PaymentProviderAdapter.ProviderPaymentResult result;
+        try {
+            result = java.util.Objects.requireNonNull(adapter.create(profile, payment, null),
+                    "Provider adapter must return a normalized result");
+        } catch (RuntimeException uncertain) {
+            Instant completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+            attempts.complete(attemptId, "UNKNOWN", null, null, "PROVIDER_QR_RECOVERY_UNKNOWN", completedAt);
+            return mapper.findById(paymentId);
+        }
+        Instant completedAt = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        attempts.complete(attemptId, result.outcome().name(), result.providerCode(), result.responseDigest(), null,
+                completedAt);
+        if (result.outcome() == PaymentProviderOutcome.PENDING && result.paymentPayload() != null
+                && !result.paymentPayload().isBlank()) {
+            mapper.updateChannelOutcome(paymentId, result.channelOrderNo(), result.platformStatus(),
+                    result.channelStatus(), result.providerCode(), completedAt);
+            mapper.updatePaymentPayload(paymentId, result.paymentPayload(), completedAt);
+        } else if (result.outcome() == PaymentProviderOutcome.SUCCEEDED) {
+            mapper.updateChannelOutcome(paymentId, result.channelOrderNo(), result.platformStatus(),
+                    result.channelStatus(), result.providerCode(), completedAt);
+            postAccountCredit(payment);
+        }
+        return mapper.findById(paymentId);
+    }
+
+    @Transactional
     public PaymentIntent close(UUID paymentId) {
         PaymentIntent payment = get(paymentId);
         if (payment.platformStatus() != com.onecard.payment.api.dto.PaymentPlatformStatus.PENDING
@@ -320,10 +365,6 @@ public class PaymentIntentService {
     private static void validateProviderRequest(com.onecard.payment.config.PaymentChannelProfile profile,
             PaymentIntentDTO request) {
         if (profile.provider() != PaymentProvider.ALIPAY) return;
-        if (profile.environment() == PaymentEnvironment.SANDBOX
-                && new java.math.BigDecimal(request.amount()).compareTo(new java.math.BigDecimal(profile.approvedTestAmount())) != 0) {
-            throw new BizException("PAYMENT_AMOUNT_NOT_APPROVED", "Sandbox payment amount does not match the approved test amount");
-        }
         if (ALIPAY_BARCODE_PRODUCT.equals(profile.product())
                 && (request.paymentAuthCode() == null || request.paymentAuthCode().isBlank())) {
             throw new BizException("PAYMENT_AUTH_CODE_REQUIRED", "Alipay barcode payment requires a buyer auth code");

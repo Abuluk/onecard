@@ -51,3 +51,12 @@ export async function getAccessToken(): Promise<string | undefined> {
   await keycloak.updateToken(30)
   return keycloak.token
 }
+
+export async function refreshAccessToken(): Promise<string | undefined> {
+  if (!keycloak?.authenticated) {
+    return undefined
+  }
+
+  await keycloak.updateToken(-1)
+  return keycloak.token
+}

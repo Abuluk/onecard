@@ -49,6 +49,7 @@ public class PaymentChannelCallbackController {
     @Operation(
             summary = "接收支付宝表单回调",
             description = "用途：接收支付宝 form-urlencoded 异步通知。使用：由支付宝按商户配置回调该地址，服务端读取原始表单并验签，成功响应纯文本 success。此接口不能用于主动查询支付结果。")
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.OK)
     public ResponseEntity<String> receiveAlipay(@PathVariable String channelId, HttpServletRequest request)
             throws IOException {
         String rawBody = org.springframework.util.StreamUtils.copyToString(request.getInputStream(),

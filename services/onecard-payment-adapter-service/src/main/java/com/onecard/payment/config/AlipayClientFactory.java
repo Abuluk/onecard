@@ -42,8 +42,8 @@ public class AlipayClientFactory {
         config.setFormat("json");
         config.setCharset("UTF-8");
         config.setSignType("RSA2");
-        config.setConnectTimeout(2_000);
-        config.setReadTimeout(5_000);
+        config.setConnectTimeout(5_000);
+        config.setReadTimeout(12_000);
         try {
             return new DefaultAlipayClient(config);
         } catch (AlipayApiException invalidConfiguration) {

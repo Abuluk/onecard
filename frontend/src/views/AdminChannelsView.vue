@@ -251,10 +251,11 @@ async function saveChannel(): Promise<void> {
             </div>
           </div>
 
-          <label class="field-label" for="channel-test-amount">批准的测试金额</label>
+          <label class="field-label" for="channel-test-amount">测试参考金额</label>
           <div class="channel-test-amount">
             <span>¥</span><input id="channel-test-amount" v-model.trim="draft.approvedTestAmount" type="number" min="0.01" step="0.01" required />
           </div>
+          <small class="channel-field-help">仅供联调参考，不限制用户充值金额。</small>
 
           <div class="channel-credential-state" :class="selectedChannel?.credentialsConfigured ? 'channel-credential-state--ready' : ''">
             <ShieldCheck :size="17" />

@@ -26,7 +26,7 @@ spring:
 onecard:
   security:
     issuer-uri: ${ACCESS_OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
-    audience: ${ACCESS_OIDC_AUDIENCE:onecard-access-service}
+    audience: ${ACCESS_OIDC_AUDIENCE:onecard-api}
     callers:
       door-policy-manage: ${ACCESS_DOOR_POLICY_MANAGE_CLIENTS:}
       access-audit-read: ${ACCESS_AUDIT_READ_CLIENTS:}

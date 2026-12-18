@@ -60,6 +60,12 @@ public class PaymentAdapterSecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/payments/v1/me/recharge-orders")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-user")))
+                        .requestMatchers(HttpMethod.POST, "/api/payments/v1/me/recharge-orders/*/refresh")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-user")))
+                        .requestMatchers(HttpMethod.POST, "/api/payments/v1/me/recharge-orders/*/qr-code")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-user")))
                         .requestMatchers(HttpMethod.GET,
                                 "/api/payments/v1/admin/channels",
                                 "/api/payments/v1/admin/payments",

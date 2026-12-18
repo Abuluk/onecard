@@ -16,6 +16,8 @@ spring:
               uri: http://onecard-payment-adapter-service:8084
               predicates:
                 - Path=/api/payments/**
+              metadata:
+                response-timeout: 20000
             - id: clearing-service
               uri: http://onecard-clearing-service:8085
               predicates:
