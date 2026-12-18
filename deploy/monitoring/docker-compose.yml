@@ -307,6 +307,13 @@ services:
       NACOS_SERVER_ADDR: nacos:8848
       OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://127.0.0.1:18080/realms/onecard-dev}
       OIDC_JWK_SET_URI: ${OIDC_JWK_SET_URI:-http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
+      ALIPAY_APP_ID: ${ALIPAY_APP_ID:-}
+      ALIPAY_APP_PRIVATE_KEY: ${ALIPAY_APP_PRIVATE_KEY:-}
+      ALIPAY_PUBLIC_KEY: ${ALIPAY_PUBLIC_KEY:-}
+      ALIPAY_SELLER_ID: ${ALIPAY_SELLER_ID:-}
+      ALIPAY_GATEWAY_URL: ${ALIPAY_GATEWAY_URL:-https://openapi-sandbox.dl.alipaydev.com/gateway.do}
+      ALIPAY_PRECREATE_CHANNEL_ENABLED: ${ALIPAY_PRECREATE_CHANNEL_ENABLED:-false}
+      ALIPAY_PRECREATE_NOTIFY_URL: ${ALIPAY_PRECREATE_NOTIFY_URL:-}
       PAYMENT_ADAPTER_DB_ENABLED: ${PAYMENT_ADAPTER_DB_ENABLED:-true}
       PAYMENT_ADAPTER_DB_URL: ${PAYMENT_ADAPTER_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_payment_adapter}
       PAYMENT_ADAPTER_DB_USERNAME: ${PAYMENT_ADAPTER_DB_USERNAME:-onecard_payment_adapter_app@onecard}
@@ -317,6 +324,7 @@ services:
       PAYMENT_ADAPTER_DB_SCHEMA: ${PAYMENT_ADAPTER_DB_SCHEMA:-onecard_payment_adapter}
       PAYMENT_ADAPTER_API_ENABLED: ${PAYMENT_ADAPTER_API_ENABLED:-false}
       PAYMENT_ADAPTER_API_ALLOWED_CLIENTS: ${PAYMENT_ADAPTER_API_ALLOWED_CLIENTS:-}
+      PAYMENT_CALLBACK_ENABLED: ${PAYMENT_CALLBACK_ENABLED:-false}
       PAYMENT_CHANNEL_MANAGEMENT_ENABLED: ${PAYMENT_CHANNEL_MANAGEMENT_ENABLED:-true}
       PAYMENT_ADAPTER_RECONCILIATION_ALLOWED_CLIENTS: ${PAYMENT_ADAPTER_RECONCILIATION_ALLOWED_CLIENTS:-onecard-clearing-to-payment-adapter}
       SERVICE_CLEARING_TO_PAYMENT_ADAPTER_CLIENT_ID: ${SERVICE_CLEARING_TO_PAYMENT_ADAPTER_CLIENT_ID:-onecard-clearing-to-payment-adapter}
@@ -332,6 +340,23 @@ services:
         condition: service_healthy
       onecard-business-db-init:
         condition: service_completed_successfully
+
+  onecard-payment-callback-ingress:
+    image: docker.1panel.live/library/nginx:stable-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3
+    networks: [onecard-private, payment-callback-ingress]
+    ports:
+      - "127.0.0.1:${PAYMENT_CALLBACK_INGRESS_PORT:-18084}:8080"
+    volumes:
+      - ../payment-callback/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      onecard-payment-adapter-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -t"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
 
   onecard-clearing-service:
     <<: *spring-service
@@ -607,3 +632,4 @@ networks:
   onecard-private:
     internal: true
   onecard-ingress: {}
+  payment-callback-ingress: {}
