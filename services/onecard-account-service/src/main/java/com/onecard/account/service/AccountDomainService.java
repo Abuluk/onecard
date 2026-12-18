@@ -101,6 +101,20 @@ public class AccountDomainService {
         }).value();
     }
 
+    public AccountVO createAccount(UUID accountId, CreateAccountDTO request, String actor) {
+        return idempotent(request.operationId(), "CREATE_ACCOUNT", List.of(actor, accountId, request), null,
+                AccountVO.class, operationId -> {
+                    dataMapper.createAccount(accountId, request);
+                    createCustomerLedgerAccounts(accountId);
+                    AccountVO result = new AccountVO(accountId, request.subjectSource(), request.subjectRef(),
+                            AccountStatus.ACTIVE, CurrencyCode.CNY);
+                    audit(operationId, actor, "ACCOUNT_CREATED", "ACCOUNT", accountId, null, "SUCCESS");
+                    enqueue(operationId, "ACCOUNT_CREATED", "ACCOUNT", accountId.toString(),
+                            new AccountStateEvent(accountId, AccountStatus.ACTIVE));
+                    return new IdempotentResult<>(result, accountId, null, null);
+                }).value();
+    }
+
     public AccountVO getAccount(UUID accountId) {
         return accountQueryMapper.findAccount(accountId).orElseThrow(() -> notFound("Account was not found"));
     }
@@ -269,9 +283,11 @@ public class AccountDomainService {
     }
 
     public AccountOperationVO reverse(ReverseFundsDTO request, String actor) {
+        String operationActor = request.operatorId() == null || request.operatorId().isBlank()
+                ? actor : "user:" + request.operatorId();
         BigDecimal amount = AccountMoney.parsePositive(request.amount());
         return postFunds(request.operationId(), "REVERSAL", request, request.accountId(), amount, request.sourceType(),
-                request.sourceRef(), request.originalOperationId(), actor, () -> {
+                request.sourceRef(), request.originalOperationId(), operationActor, () -> {
                     AccountStatus status = lockAccount(request.accountId());
                     AccountOperationVO original = dataMapper.findOperation(request.originalOperationId(), false, true);
                     if (original == null) throw notFound("Original operation was not found");

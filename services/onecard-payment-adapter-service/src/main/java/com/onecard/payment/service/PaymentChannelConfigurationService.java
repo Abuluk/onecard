@@ -9,6 +9,7 @@ import com.onecard.payment.config.PaymentChannelProperties;
 import com.onecard.payment.config.PaymentChannelRegistry;
 import com.onecard.payment.dto.PaymentChannelConfigurationDTO;
 import com.onecard.payment.entity.PaymentChannelConfiguration;
+import com.onecard.payment.mapper.PaymentAdminAuditMapper;
 import com.onecard.payment.mapper.PaymentChannelConfigurationMapper;
 import com.onecard.payment.vo.PaymentChannelConfigurationVO;
 import java.time.Clock;
@@ -33,20 +34,29 @@ public class PaymentChannelConfigurationService {
     private final PaymentChannelProperties properties;
     private final AlipayClientFactory alipayClients;
     private final Clock clock;
+    private final PaymentAdminAuditMapper audit;
 
     @Autowired
     public PaymentChannelConfigurationService(PaymentChannelConfigurationMapper mapper,
-            PaymentChannelRegistry channels, PaymentChannelProperties properties, AlipayClientFactory alipayClients) {
-        this(mapper, channels, properties, alipayClients, Clock.systemUTC());
+            PaymentChannelRegistry channels, PaymentChannelProperties properties, AlipayClientFactory alipayClients,
+            PaymentAdminAuditMapper audit) {
+        this(mapper, channels, properties, alipayClients, Clock.systemUTC(), audit);
     }
 
     PaymentChannelConfigurationService(PaymentChannelConfigurationMapper mapper, PaymentChannelRegistry channels,
             PaymentChannelProperties properties, AlipayClientFactory alipayClients, Clock clock) {
+        this(mapper, channels, properties, alipayClients, clock, null);
+    }
+
+    PaymentChannelConfigurationService(PaymentChannelConfigurationMapper mapper, PaymentChannelRegistry channels,
+            PaymentChannelProperties properties, AlipayClientFactory alipayClients, Clock clock,
+            PaymentAdminAuditMapper audit) {
         this.mapper = mapper;
         this.channels = channels;
         this.properties = properties;
         this.alipayClients = alipayClients;
         this.clock = clock;
+        this.audit = audit;
     }
 
     public List<PaymentChannelConfigurationVO> list() {
@@ -99,6 +109,10 @@ public class PaymentChannelConfigurationService {
         if (saved == null) {
             throw new BizException("CHANNEL_CONFIGURATION_NOT_FOUND",
                     "Saved payment channel configuration could not be reloaded");
+        }
+        if (audit != null) {
+            audit.record(null, actor, "PAYMENT_CHANNEL_CONFIGURATION_SAVED", "PAYMENT_CHANNEL", channelId,
+                    "revision=" + saved.revision(), "SUCCESS", now);
         }
         refreshRegistry();
         return toView(saved.toProfile(), saved);

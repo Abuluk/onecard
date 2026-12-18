@@ -49,6 +49,8 @@ public class AccessServiceSecurityConfiguration {
     SecurityFilterChain accessServiceSecurityFilterChain(HttpSecurity http, JsonMapper jsonMapper,
             @Value("${onecard.access.door-policy.management.enabled:false}") boolean managementEnabled,
             @Value("${onecard.security.callers.door-policy-manage:}") List<String> managementCallers,
+            @Value("${onecard.access.door-policy.browser-admin.enabled:false}") boolean browserAdminEnabled,
+            @Value("${onecard.access.door-policy.browser-admin.tenant-id:}") String browserAdminTenantId,
             @Value("${onecard.access.audit.query.enabled:false}") boolean auditQueryEnabled,
             @Value("${onecard.security.callers.access-audit-read:}") List<String> auditReaders,
             @Value("${onecard.access.audit.archive.enabled:false}") boolean auditArchiveEnabled,
@@ -81,16 +83,23 @@ public class AccessServiceSecurityConfiguration {
                     authorize.requestMatchers(HttpMethod.GET, "/v3/api-docs/**").permitAll();
                     authorize.requestMatchers("/actuator/**").denyAll();
                     if (managementEnabled) {
+                        var policyManage = doorPolicyPermission(managementCallers, browserAdminEnabled,
+                                browserAdminTenantId);
                         authorize.requestMatchers(HttpMethod.PUT,
                                         "/api/access/management/v1/tenants/{tenantId}/doors/{doorId}")
-                                .access(servicePermission("onecard.access.door-policy.manage", managementCallers));
+                                .access(policyManage);
+                        authorize.requestMatchers(HttpMethod.GET,
+                                        "/api/access/management/v1/tenants/{tenantId}/doors",
+                                        "/api/access/management/v1/tenants/{tenantId}/door-policies",
+                                        "/api/access/management/v1/tenants/{tenantId}/door-policy-audit-records")
+                                .access(policyManage);
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/access/management/v1/tenants/{tenantId}/door-policies")
-                                .access(servicePermission("onecard.access.door-policy.manage", managementCallers));
+                                .access(policyManage);
                         authorize.requestMatchers(HttpMethod.PUT,
                                         "/api/access/management/v1/tenants/{tenantId}/door-policies/{doorType}/{securityZone}/{policyVersion}/publication",
                                         "/api/access/management/v1/tenants/{tenantId}/door-policies/{doorType}/{securityZone}/{policyVersion}/revocation")
-                                .access(servicePermission("onecard.access.door-policy.manage", managementCallers));
+                                .access(policyManage);
                     }
                     if (snapshotManagementEnabled) {
                         authorize.requestMatchers(HttpMethod.POST,
@@ -155,5 +164,33 @@ public class AccessServiceSecurityConfiguration {
             return new AuthorizationDecision(hasScope && callerAllowed && pathTenant != null
                     && pathTenant.equals(tokenTenant));
         };
+    }
+
+    private static AuthorizationManager<RequestAuthorizationContext> doorPolicyPermission(List<String> allowedCallers,
+            boolean browserAdminEnabled, String browserAdminTenantId) {
+        return (authentication, context) -> {
+            var current = authentication.get();
+            String pathTenant = context.getVariables().get("tenantId");
+            boolean browserAdmin = browserAdminEnabled && browserAdminTenantId != null
+                    && browserAdminTenantId.equals(pathTenant) && hasRealmRole(current, "onecard-admin");
+            if (browserAdmin) return new AuthorizationDecision(true);
+            if (!(current instanceof JwtAuthenticationToken token)) return new AuthorizationDecision(false);
+            boolean hasScope = current.getAuthorities().stream()
+                    .anyMatch(authority -> authority.getAuthority().equals("SCOPE_onecard.access.door-policy.manage"));
+            String caller = token.getToken().getClaimAsString("azp");
+            String tokenTenant = token.getToken().getClaimAsString("tenant_id");
+            boolean callerAllowed = caller != null && allowedCallers.contains(caller);
+            boolean tenantMatches = pathTenant != null && pathTenant.equals(tokenTenant);
+            return new AuthorizationDecision(hasScope && callerAllowed && tenantMatches);
+        };
+    }
+
+    private static boolean hasRealmRole(org.springframework.security.core.Authentication authentication,
+            String requiredRole) {
+        if (!(authentication instanceof JwtAuthenticationToken token)) return false;
+        Object realmAccessClaim = token.getToken().getClaims().get("realm_access");
+        if (!(realmAccessClaim instanceof java.util.Map<?, ?> realmAccess)) return false;
+        Object rolesClaim = realmAccess.get("roles");
+        return rolesClaim instanceof java.util.Collection<?> roles && roles.contains(requiredRole);
     }
 }

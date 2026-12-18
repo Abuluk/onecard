@@ -28,11 +28,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = {
         "onecard.access.door-policy.management.enabled=true",
+        "onecard.access.door-policy.browser-admin.enabled=true",
+        "onecard.access.door-policy.browser-admin.tenant-id=school-a",
         "onecard.access.snapshot.management.enabled=true",
         "onecard.security.issuer-uri=http://issuer.test/realms/access-test",
         "onecard.security.audience=onecard-access-service",
@@ -89,6 +92,31 @@ class DoorPolicyManagementApiTest {
                 .andExpect(jsonPath("$.data.status").value("DRAFT"));
 
         verify(service).saveDoorAsset(any(DoorAsset.class), org.mockito.ArgumentMatchers.eq("phase7-door-admin"));
+    }
+
+    @Test
+    void browserAdministratorCanReadAndManageOnlyConfiguredTenant() throws Exception {
+        when(service.listAssets("school-a")).thenReturn(java.util.List.of());
+        when(service.listPolicies("school-a", null, null, 0, 20))
+                .thenReturn(new com.onecard.access.vo.DoorPolicyPageVO(java.util.List.of(), 0, 20, 0));
+        when(service.listPolicyAuditEvents("school-a", 0, 20))
+                .thenReturn(new com.onecard.access.vo.DoorPolicyAuditPageVO(java.util.List.of(), 0, 20, 0));
+
+        mockMvc.perform(get("/api/access/management/v1/tenants/school-a/doors")
+                        .header("Authorization", bearer("browser-admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray());
+        mockMvc.perform(get("/api/access/management/v1/tenants/school-a/door-policies")
+                        .header("Authorization", bearer("browser-admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(0));
+        mockMvc.perform(get("/api/access/management/v1/tenants/school-a/door-policy-audit-records")
+                        .header("Authorization", bearer("browser-admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(0));
+        mockMvc.perform(get("/api/access/management/v1/tenants/school-b/doors")
+                        .header("Authorization", bearer("browser-admin")))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -196,6 +224,12 @@ class DoorPolicyManagementApiTest {
     }
 
     private static Jwt jwt(String token) {
+        if ("browser-admin".equals(token)) {
+            Instant issuedAt = Instant.now();
+            return Jwt.withTokenValue(token).header("alg", "none").subject("admin-user")
+                    .claim("realm_access", java.util.Map.of("roles", java.util.List.of("onecard-admin")))
+                    .issuedAt(issuedAt).expiresAt(issuedAt.plusSeconds(300)).build();
+        }
         String azp = switch (token) {
             case "snapshot-allowed", "snapshot-wrong-tenant" -> "phase7-snapshot-admin";
             case "snapshot-wrong-caller" -> "unlisted-client";

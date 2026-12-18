@@ -17,6 +17,7 @@ import com.onecard.payment.config.PaymentChannelRegistry;
 import com.onecard.payment.config.PaymentBusinessMetrics;
 import com.onecard.payment.entity.PaymentIntent;
 import com.onecard.payment.entity.PaymentRefund;
+import com.onecard.payment.mapper.PaymentAdminAuditMapper;
 import com.onecard.payment.mapper.PaymentChannelAttemptMapper;
 import com.onecard.payment.mapper.PaymentIntentMapper;
 import com.onecard.payment.mapper.PaymentRefundMapper;
@@ -41,23 +42,32 @@ public class PaymentRefundService {
     private final TransactionTemplate transactions;
     private final Clock clock;
     private final PaymentBusinessMetrics businessMetrics;
+    private final PaymentAdminAuditMapper audit;
 
     @Autowired
     public PaymentRefundService(PaymentRefundMapper refunds, PaymentIntentMapper payments,
             PaymentChannelRegistry channels, PaymentChannelAttemptMapper attempts, AccountServiceClient account,
-            PlatformTransactionManager transactionManager, PaymentBusinessMetrics businessMetrics) {
-        this(refunds, payments, channels, attempts, account, transactionManager, Clock.systemUTC(), businessMetrics);
+            PlatformTransactionManager transactionManager, PaymentBusinessMetrics businessMetrics,
+            PaymentAdminAuditMapper audit) {
+        this(refunds, payments, channels, attempts, account, transactionManager, Clock.systemUTC(), businessMetrics, audit);
     }
 
     PaymentRefundService(PaymentRefundMapper refunds, PaymentIntentMapper payments, PaymentChannelRegistry channels,
             PaymentChannelAttemptMapper attempts, AccountServiceClient account,
             PlatformTransactionManager transactionManager, Clock clock) {
-        this(refunds, payments, channels, attempts, account, transactionManager, clock, null);
+        this(refunds, payments, channels, attempts, account, transactionManager, clock, null, null);
     }
 
     PaymentRefundService(PaymentRefundMapper refunds, PaymentIntentMapper payments, PaymentChannelRegistry channels,
             PaymentChannelAttemptMapper attempts, AccountServiceClient account,
             PlatformTransactionManager transactionManager, Clock clock, PaymentBusinessMetrics businessMetrics) {
+        this(refunds, payments, channels, attempts, account, transactionManager, clock, businessMetrics, null);
+    }
+
+    PaymentRefundService(PaymentRefundMapper refunds, PaymentIntentMapper payments, PaymentChannelRegistry channels,
+            PaymentChannelAttemptMapper attempts, AccountServiceClient account,
+            PlatformTransactionManager transactionManager, Clock clock, PaymentBusinessMetrics businessMetrics,
+            PaymentAdminAuditMapper audit) {
         this.refunds = refunds;
         this.payments = payments;
         this.channels = channels;
@@ -66,12 +76,17 @@ public class PaymentRefundService {
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock;
         this.businessMetrics = businessMetrics;
+        this.audit = audit;
     }
 
     public PaymentRefund create(PaymentRefundDTO request) {
+        return create(request, "service:payment-adapter");
+    }
+
+    public PaymentRefund create(PaymentRefundDTO request, String actor) {
         PaymentRefund registered;
         try {
-            registered = transactions.execute(status -> register(request));
+            registered = transactions.execute(status -> register(request, actor));
         } catch (DuplicateKeyException concurrentRetry) {
             registered = refunds.find(request.refundId());
             if (registered == null) registered = refunds.findByRequest(request.paymentId(), request.refundRequestNo());
@@ -91,7 +106,7 @@ public class PaymentRefundService {
         return registered;
     }
 
-    private PaymentRefund register(PaymentRefundDTO request) {
+    private PaymentRefund register(PaymentRefundDTO request, String actor) {
         PaymentRefund existing = refunds.find(request.refundId());
         if (existing == null) existing = refunds.findByRequest(request.paymentId(), request.refundRequestNo());
         if (existing != null) return requireSameRequest(existing, request);
@@ -116,6 +131,10 @@ public class PaymentRefundService {
             throw new BizException("REFUND_AMOUNT_EXCEEDED", "Cumulative refund amount exceeds the payment amount");
         }
         refunds.insert(request, now());
+        if (audit != null) {
+            audit.record(request.refundRequestNo(), actor, "PAYMENT_REFUND_REQUESTED", "PAYMENT_REFUND",
+                    request.refundId().toString(), request.reason(), "ACCEPTED", now());
+        }
         return refunds.find(request.refundId());
     }
 

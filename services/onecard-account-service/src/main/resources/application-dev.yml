@@ -29,6 +29,13 @@ spring:
         jwt:
           jwk-set-uri: ${OIDC_JWK_SET_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
 onecard:
+  keycloak:
+    account-provisioning:
+      enabled: ${KEYCLOAK_ACCOUNT_PROVISIONING_ENABLED:false}
+    admin-base-url: ${KEYCLOAK_ADMIN_BASE_URL:http://keycloak:8080}
+    realm: ${KEYCLOAK_REALM:onecard-dev}
+    provisioner-client-id: ${KEYCLOAK_ACCOUNT_PROVISIONER_CLIENT_ID:onecard-account-provisioner}
+    provisioner-client-secret: ${KEYCLOAK_ACCOUNT_PROVISIONER_CLIENT_SECRET:}
   dev:
     config-probe:
       enabled: ${ONECARD_DEV_CONFIG_PROBE_ENABLED:false}

@@ -13,6 +13,8 @@ import com.onecard.transaction.service.DeviceConsumptionEventHandler;
 import com.onecard.transaction.service.DeviceConsumptionDlqReplayService;
 import com.onecard.transaction.service.TransactionCreditService;
 import com.onecard.transaction.service.TransactionDebitService;
+import com.onecard.transaction.service.TransactionAdminService;
+import com.onecard.transaction.vo.TransactionAdminSummaryVO;
 import com.onecard.transaction.vo.DeviceConsumptionDlqReplayVO;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -51,6 +53,7 @@ import static org.hamcrest.Matchers.containsString;
 class TransactionDebitApiTest {
     @Autowired private MockMvc mvc;
     @MockitoBean private TransactionDebitService service;
+    @MockitoBean private TransactionAdminService adminService;
     @MockitoBean private TransactionCreditService creditService;
     @MockitoBean private com.onecard.transaction.service.TransactionReconciliationService reconciliationService;
     @MockitoBean private DeviceConsumptionDlqReplayService dlqReplayService;
@@ -239,8 +242,28 @@ class TransactionDebitApiTest {
                 .andExpect(jsonPath("$.data.replayStatus").value("REPLAYED"));
     }
 
+    @Test
+    void transactionSummaryRequiresAdministratorRealmRole() throws Exception {
+        when(transactionJwtDecoder.decode("user-token")).thenReturn(portalToken("onecard-user"));
+        when(transactionJwtDecoder.decode("admin-token")).thenReturn(portalToken("onecard-admin"));
+        when(adminService.summary()).thenReturn(new TransactionAdminSummaryVO(3, "21.50"));
+
+        mvc.perform(get("/api/transactions/v1/admin/summary").header("Authorization", "Bearer user-token"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/transactions/v1/admin/summary").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.todayCompletedCount").value(3));
+    }
+
     private static Jwt token(String client, String scope) {
         return Jwt.withTokenValue("token").header("alg", "RS256").subject("service")
                 .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).claim("azp", client).claim("scope", scope).build();
+    }
+
+    private static Jwt portalToken(String role) {
+        Instant now = Instant.now();
+        return Jwt.withTokenValue("portal-token").header("alg", "RS256").subject("local-test-user")
+                .claim("realm_access", java.util.Map.of("roles", java.util.List.of(role)))
+                .issuedAt(now).expiresAt(now.plusSeconds(60)).build();
     }
 }

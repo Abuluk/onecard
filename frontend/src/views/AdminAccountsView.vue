@@ -1,19 +1,118 @@
 <script setup lang="ts">
 import { Plus, Search, UserRound } from '@lucide/vue'
-import { ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 
-import ApiPendingState from '@/components/ApiPendingState.vue'
 import PageHeading from '@/components/PageHeading.vue'
+import { portalApi, type AdminAccountCreateRequest, type AdminAccountPage, type AdminAccountSummary, type AdminIdentityCapabilities, type AccountStatus } from '@/api/portal'
 import { useSessionStore } from '@/stores/session'
 
 const session = useSessionStore()
 const searchText = ref('')
+const statusFilter = ref<AccountStatus | ''>('')
+const accountPage = ref<AdminAccountPage>()
+const accountSummary = ref<AdminAccountSummary>()
+const identityCapabilities = ref<AdminIdentityCapabilities>()
+const loading = ref(true)
+const saving = ref(false)
+const error = ref('')
+const saveMessage = ref('')
+const pageSize = 20
+const createDraft = reactive({ username: '', email: '', subjectSource: 'LOCAL', subjectRef: '', temporaryPassword: '' })
+const createRequest = ref<AdminAccountCreateRequest>()
+const statusChange = ref<{ accountId: string; operationId: string; targetStatus: AccountStatus; reason: string }>()
+const statusSaving = ref(false)
 const accounts = [
   { name: '陈思远', id: '2024100862', department: '计算机学院', balance: '286.50', status: '正常' },
   { name: '周雨桐', id: '2023100241', department: '经济管理学院', balance: '48.00', status: '正常' },
   { name: '李明哲', id: '2025101137', department: '建筑学院', balance: '0.00', status: '待激活' },
   { name: '林同学', id: '2024102086', department: '人文学院', balance: '286.50', status: '正常' },
 ]
+
+onMounted(() => {
+  if (!session.isDemo) void loadWorkspace()
+})
+
+async function loadWorkspace(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    const [summary, capability] = await Promise.all([
+      portalApi.getAdminAccountSummary(),
+      portalApi.getAdminIdentityCapabilities(),
+    ])
+    accountSummary.value = summary
+    identityCapabilities.value = capability
+    await loadAccounts(0)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '账户管理数据读取失败。'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadAccounts(page: number): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    accountPage.value = await portalApi.getAdminAccounts(page, pageSize, searchText.value, statusFilter.value)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '账户列表读取失败。'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function submitCreateAccount(): Promise<void> {
+  if (!createRequest.value) {
+    createRequest.value = { ...createDraft, operationId: crypto.randomUUID() }
+  }
+
+  saving.value = true
+  error.value = ''
+  saveMessage.value = ''
+  try {
+    await portalApi.createAdminAccount(createRequest.value)
+    saveMessage.value = '账户和 Keycloak 登录身份已创建，首次登录需要修改临时密码。'
+    Object.assign(createDraft, { username: '', email: '', subjectSource: 'LOCAL', subjectRef: '', temporaryPassword: '' })
+    createRequest.value = undefined
+    await loadAccounts(0)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '账户创建失败。可使用相同请求重试。'
+  } finally {
+    saving.value = false
+  }
+}
+
+function beginStatusChange(accountId: string, currentStatus: AccountStatus): void {
+  statusChange.value = {
+    accountId,
+    operationId: crypto.randomUUID(),
+    targetStatus: currentStatus === 'ACTIVE' ? 'FROZEN' : 'ACTIVE',
+    reason: '',
+  }
+}
+
+async function submitStatusChange(): Promise<void> {
+  if (!statusChange.value) return
+
+  statusSaving.value = true
+  error.value = ''
+  try {
+    await portalApi.changeAdminAccountStatus(statusChange.value.accountId, statusChange.value.operationId,
+      statusChange.value.targetStatus, statusChange.value.reason)
+    statusChange.value = undefined
+    await loadAccounts(accountPage.value?.page ?? 0)
+    accountSummary.value = await portalApi.getAdminAccountSummary()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '账户状态变更失败。'
+  } finally {
+    statusSaving.value = false
+  }
+}
+
+function totalPages(data: AdminAccountPage): number {
+  return Math.max(1, Math.ceil(data.totalElements / data.size))
+}
 </script>
 
 <template>
@@ -30,5 +129,81 @@ const accounts = [
     </section>
     <p class="privacy-note">演示数据仅展示管理列表结构，新增、冻结和余额调整操作尚未接入。</p>
   </template>
-  <template v-else><ApiPendingState /></template>
+  <template v-else>
+    <PageHeading eyebrow="账户管理" title="账户列表" description="查询账户余额和状态，管理账户登录身份及冻结状态。" />
+    <section v-if="accountSummary" class="admin-stat-grid">
+      <article class="admin-stat panel"><div class="admin-stat__top"><span>全部账户</span></div><strong>{{ accountSummary.totalAccounts }}</strong></article>
+      <article class="admin-stat panel"><div class="admin-stat__top"><span>正常账户</span></div><strong>{{ accountSummary.activeAccounts }}</strong></article>
+      <article class="admin-stat panel"><div class="admin-stat__top"><span>冻结账户</span></div><strong>{{ accountSummary.frozenAccounts }}</strong></article>
+      <article class="admin-stat panel"><div class="admin-stat__top"><span>可用余额合计</span></div><strong>¥ {{ accountSummary.totalAvailableBalance }}</strong></article>
+    </section>
+
+    <details class="panel admin-create-panel">
+      <summary><Plus :size="16" /> 新增账户</summary>
+      <p v-if="identityCapabilities && !identityCapabilities.accountProvisioningEnabled" class="error-inline">
+        账户开通需要配置 Keycloak 专用服务身份，当前环境尚未启用。
+      </p>
+      <form class="admin-form-grid" @submit.prevent="submitCreateAccount">
+        <label class="field-label">登录用户名<input v-model="createDraft.username" class="real-select" required minlength="3" maxlength="128" autocomplete="off" :disabled="!!createRequest" /></label>
+        <label class="field-label">邮箱<input v-model="createDraft.email" class="real-select" required type="email" maxlength="254" autocomplete="off" :disabled="!!createRequest" /></label>
+        <label class="field-label">身份来源<input v-model="createDraft.subjectSource" class="real-select" required maxlength="64" :disabled="!!createRequest" /></label>
+        <label class="field-label">外部身份编号<input v-model="createDraft.subjectRef" class="real-select" required maxlength="128" :disabled="!!createRequest" /></label>
+        <label class="field-label">临时密码<input v-model="createDraft.temporaryPassword" class="real-select" required type="password" minlength="12" maxlength="128" autocomplete="new-password" :disabled="!!createRequest" /></label>
+        <div class="admin-form-actions">
+          <button class="button button--primary" type="submit" :disabled="saving || !identityCapabilities?.accountProvisioningEnabled">
+            {{ saving ? '正在创建…' : createRequest ? '使用相同请求重试' : '创建账户' }}
+          </button>
+          <button v-if="createRequest" class="button button--quiet" type="button" :disabled="saving" @click="createRequest = undefined">编辑开户信息</button>
+        </div>
+      </form>
+      <p class="muted">服务端创建禁用的 Keycloak 用户、建立同 UUID 账户并启用身份。首次登录需要修改临时密码。</p>
+    </details>
+
+    <section class="panel table-panel">
+      <div class="filter-row">
+        <div class="search-field"><Search :size="17" /><input v-model="searchText" aria-label="搜索账户" placeholder="账户 UUID、身份来源或外部身份编号" @keyup.enter="loadAccounts(0)" /></div>
+        <select v-model="statusFilter" class="real-select" aria-label="账户状态">
+          <option value="">全部状态</option><option value="ACTIVE">正常</option><option value="FROZEN">冻结</option><option value="CLOSED">已关闭</option>
+        </select>
+        <button class="button button--quiet" type="button" @click="loadAccounts(0)">查询</button>
+      </div>
+      <p v-if="saveMessage" class="success-inline" role="status">{{ saveMessage }}</p>
+      <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
+      <div v-if="loading" class="loading-state">正在读取账户…</div>
+      <div v-else-if="accountPage" class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>账户 UUID</th><th>身份来源 / 外部编号</th><th>状态</th><th class="align-right">可用余额</th><th class="align-right">账面余额</th><th>关联卡数</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="account in accountPage.items" :key="account.accountId">
+              <td class="muted">{{ account.accountId }}</td>
+              <td><strong>{{ account.subjectSource }}</strong><small class="cell-subtext">{{ account.subjectRef }}</small></td>
+              <td><span class="status-pill" :class="account.status === 'ACTIVE' ? 'status-pill--active' : ''"><i /> {{ account.status }}</span></td>
+              <td class="align-right amount-cell">¥ {{ account.availableBalance }}</td>
+              <td class="align-right muted">¥ {{ account.bookBalance }}</td>
+              <td>{{ account.cardCount }}</td>
+              <td><button v-if="account.status !== 'CLOSED'" class="button button--quiet" type="button" @click="beginStatusChange(account.accountId, account.status)">{{ account.status === 'ACTIVE' ? '冻结' : '恢复' }}</button></td>
+            </tr>
+            <tr v-if="!accountPage.items.length"><td colspan="7" class="empty-state">没有符合条件的账户。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="accountPage && !loading" class="table-footer">
+        <span>共 {{ accountPage.totalElements }} 个账户</span>
+        <div class="pagination">
+          <button type="button" :disabled="accountPage.page === 0" @click="loadAccounts(accountPage.page - 1)">上一页</button>
+          <span class="muted">第 {{ accountPage.page + 1 }} / {{ totalPages(accountPage) }} 页</span>
+          <button type="button" :disabled="accountPage.page + 1 >= totalPages(accountPage)" @click="loadAccounts(accountPage.page + 1)">下一页</button>
+        </div>
+      </div>
+    </section>
+
+    <section v-if="statusChange" class="panel admin-status-panel">
+      <h2>{{ statusChange.targetStatus === 'FROZEN' ? '冻结账户' : '恢复账户' }}</h2>
+      <label class="field-label">操作原因<textarea v-model="statusChange.reason" class="real-select" required maxlength="256" rows="3" /></label>
+      <button class="button button--primary" type="button" :disabled="statusSaving || !statusChange.reason.trim()" @click="submitStatusChange">
+        {{ statusSaving ? '正在保存…' : '确认变更' }}
+      </button>
+      <button class="button button--quiet" type="button" @click="statusChange = undefined">取消</button>
+    </section>
+  </template>
 </template>

@@ -68,6 +68,12 @@ class DoorPolicyServiceTest {
                     + "WHERE tenant_id = 'school-a' ORDER BY event_sequence", String.class))
                     .containsExactly("DOOR_ASSET_REGISTERED", "DOOR_ASSET_UPDATED", "POLICY_CREATED",
                             "POLICY_PUBLISHED", "POLICY_REVOKED");
+            var auditPage = context.service().listPolicyAuditEvents("school-a", 0, 2);
+            assertThat(auditPage.totalElements()).isEqualTo(5);
+            assertThat(auditPage.items()).extracting(record -> record.eventType())
+                    .containsExactly("POLICY_REVOKED", "POLICY_PUBLISHED");
+            assertThat(auditPage.items().getFirst().eventHash()).isNotBlank();
+            assertThat(auditPage.items().getFirst().eventPayload()).contains("policyVersion");
         } finally {
             context.dataSource().destroy();
         }

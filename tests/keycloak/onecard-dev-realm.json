@@ -50,6 +50,7 @@
   ],
   "roles": {
     "realm": [
+      { "name": "onecard-user", "description": "Uses the OneCard self-service portal" },
       { "name": "onecard-auditor", "description": "Reviews clearing reconciliation differences" },
       { "name": "onecard-admin", "description": "Approves clearing reconciliation dispositions" }
     ]
@@ -66,6 +67,44 @@
       "publicClient": true,
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false
+    },
+    {
+      "clientId": "onecard-account-provisioner",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "clientAuthenticatorType": "client-secret",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [],
+      "optionalClientScopes": [],
+      "scopeMappings": [
+        {
+          "client": "realm-management",
+          "roles": ["view-realm", "view-users", "query-users", "manage-users"]
+        }
+      ],
+      "protocolMappers": [
+        {
+          "name": "account-provisioner-management-roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "realm-management",
+            "multivalued": "true",
+            "claim.name": "resource_access.realm-management.roles",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true",
+            "lightweight.claim": "false"
+          }
+        }
+      ]
     },
     {
       "clientId": "onecard-transaction-to-account",
@@ -342,6 +381,17 @@
           }
         }
       ]
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-onecard-account-provisioner",
+      "enabled": true,
+      "serviceAccountClientId": "onecard-account-provisioner",
+      "realmRoles": ["onecard-user"],
+      "clientRoles": {
+        "realm-management": ["view-realm", "view-users", "query-users", "manage-users"]
+      }
     }
   ]
 }

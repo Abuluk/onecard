@@ -172,6 +172,23 @@ class AccountLedgerIntegrationTest {
     }
 
     @Test
+    void createsAnAccountWithTheKeycloakSubjectUuidAndKeepsTheIdentityOnRetry() {
+        UUID accountId = UUID.randomUUID();
+        CreateAccountDTO request = new CreateAccountDTO("account-provisioning-1", "LOCAL", "student-1001",
+                CurrencyCode.CNY);
+
+        var created = accountService.createAccount(accountId, request, "user:admin-1");
+        var retried = accountService.createAccount(accountId, request, "user:admin-1");
+
+        assertThat(created.accountId()).isEqualTo(accountId);
+        assertThat(retried).isEqualTo(created);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_record WHERE account_id = ?", Integer.class,
+                accountId.toString())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_audit WHERE operation_id = ?", Integer.class,
+                request.operationId())).isEqualTo(1);
+    }
+
+    @Test
     void rollsBackAndPreservesNonUniqueDatabaseConstraintFailures() {
         assertThatThrownBy(() -> accountService.createAccount(new CreateAccountDTO(
                 "invalid-subject-account", "campus-directory", null, CurrencyCode.CNY), "card-admin"))

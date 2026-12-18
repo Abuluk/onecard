@@ -193,8 +193,24 @@ public class GatewaySecurityConfiguration {
                     } else {
                         authorize.pathMatchers(HttpMethod.GET, "/api/account/v1/me/balance")
                                 .hasRole("ONECARD_USER")
+                                .pathMatchers(HttpMethod.GET,
+                                        "/api/account/v1/admin/accounts",
+                                        "/api/account/v1/admin/accounts/*",
+                                        "/api/account/v1/admin/summary",
+                                        "/api/account/v1/admin/identity-provisioning",
+                                        "/api/account/v1/admin/audit-records")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.POST, "/api/account/v1/admin/accounts")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.PATCH, "/api/account/v1/admin/accounts/*/status")
+                                .hasRole("ONECARD_ADMIN")
                                 .pathMatchers(HttpMethod.GET, "/api/transactions/v1/me/transactions")
                                 .hasRole("ONECARD_USER")
+                                .pathMatchers(HttpMethod.GET, "/api/transactions/v1/admin/transactions",
+                                        "/api/transactions/v1/admin/summary")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.POST, "/api/transactions/v1/admin/transactions/*/reversals")
+                                .hasRole("ONECARD_ADMIN")
                                 .pathMatchers(HttpMethod.GET,
                                         "/api/payments/v1/me/recharge-orders/options",
                                         "/api/payments/v1/me/recharge-orders/*")
@@ -207,7 +223,29 @@ public class GatewaySecurityConfiguration {
                                 .hasRole("ONECARD_USER")
                                 .pathMatchers(HttpMethod.GET, "/api/payments/v1/admin/channels")
                                 .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.GET,
+                                        "/api/payments/v1/admin/refunds",
+                                        "/api/payments/v1/admin/payments",
+                                        "/api/payments/v1/admin/summary",
+                                        "/api/payments/v1/admin/audit-records")
+                                .hasRole("ONECARD_ADMIN")
                                 .pathMatchers(HttpMethod.PUT, "/api/payments/v1/admin/channels/*")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.POST,
+                                        "/api/payments/v1/admin/refunds",
+                                        "/api/payments/v1/admin/refunds/*/refresh")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.GET,
+                                        "/api/access/management/v1/tenants/*/doors",
+                                        "/api/access/management/v1/tenants/*/door-policies",
+                                        "/api/access/management/v1/tenants/*/door-policy-audit-records")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.PUT,
+                                        "/api/access/management/v1/tenants/*/doors/*",
+                                        "/api/access/management/v1/tenants/*/door-policies/*/*/*/publication",
+                                        "/api/access/management/v1/tenants/*/door-policies/*/*/*/revocation")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.POST, "/api/access/management/v1/tenants/*/door-policies")
                                 .hasRole("ONECARD_ADMIN")
                                 .anyExchange().denyAll();
                     }

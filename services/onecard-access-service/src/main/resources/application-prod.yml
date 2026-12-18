@@ -39,6 +39,9 @@ onecard:
     door-policy:
       management:
         enabled: ${ACCESS_DOOR_POLICY_MANAGEMENT_ENABLED:false}
+      browser-admin:
+        enabled: ${ACCESS_DOOR_POLICY_BROWSER_ADMIN_ENABLED:false}
+        tenant-id: ${ACCESS_DOOR_POLICY_BROWSER_ADMIN_TENANT_ID:}
     audit:
       query:
         enabled: ${ACCESS_AUDIT_QUERY_ENABLED:false}

@@ -47,7 +47,8 @@ public class TransactionApiSecurityConfiguration {
             List<String> dlqReplayClients) throws Exception {
         var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-transaction-service", json);
         var denied = ServletSecurityErrorHandlers.accessDeniedHandler("onecard-transaction-service", json);
-        return http.securityMatcher("/api/transactions/internal/v1/**", "/api/transactions/v1/me/**")
+        return http.securityMatcher("/api/transactions/internal/v1/**", "/api/transactions/v1/me/**",
+                        "/api/transactions/v1/admin/**")
                 .csrf(AbstractHttpConfigurer::disable).formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable).logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -55,6 +56,13 @@ public class TransactionApiSecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/transactions/v1/me/transactions")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-user")))
+                        .requestMatchers(HttpMethod.GET, "/api/transactions/v1/admin/transactions",
+                                "/api/transactions/v1/admin/summary")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
+                        .requestMatchers(HttpMethod.POST, "/api/transactions/v1/admin/transactions/*/reversals")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
                         .requestMatchers(HttpMethod.POST, "/api/transactions/internal/v1/debits")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), debitClients, "onecard.transaction.debit")))

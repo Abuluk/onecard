@@ -3,6 +3,8 @@ package com.onecard.transaction.mapper;
 import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.account.api.dto.DebitFundsDTO;
 import com.onecard.transaction.entity.TransactionDebit;
+import com.onecard.transaction.vo.AdminTransactionVO;
+import com.onecard.transaction.vo.TransactionAdminSummaryVO;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -48,6 +50,51 @@ public class TransactionDebitMapper {
         Long count = jdbc.queryForObject("SELECT COUNT(*) FROM transaction_debit "
                 + "WHERE account_id = ? AND state = 'COMPLETED'", Long.class, accountId.toString());
         return count == null ? 0 : count;
+    }
+
+    public List<AdminTransactionVO> findCompletedForAdmin(String search, int limit, long offset) {
+        StringBuilder sql = new StringBuilder("SELECT operation_id, account_id, card_id, amount, currency, "
+                + "source_type, source_ref, occurred_at, state FROM transaction_debit WHERE state = 'COMPLETED'");
+        List<Object> parameters = new java.util.ArrayList<>();
+        if (search != null && !search.isBlank()) {
+            String pattern = "%" + search.trim() + "%";
+            sql.append(" AND (operation_id LIKE ? OR account_id LIKE ? OR source_type LIKE ? OR source_ref LIKE ?)");
+            parameters.add(pattern);
+            parameters.add(pattern);
+            parameters.add(pattern);
+            parameters.add(pattern);
+        }
+        sql.append(" ORDER BY occurred_at DESC, operation_id DESC LIMIT ? OFFSET ?");
+        parameters.add(limit);
+        parameters.add(offset);
+        return jdbc.query(sql.toString(), (rs, row) -> new AdminTransactionVO(rs.getString("operation_id"),
+                UUID.fromString(rs.getString("account_id")), UUID.fromString(rs.getString("card_id")),
+                rs.getBigDecimal("amount").toPlainString(), CurrencyCode.valueOf(rs.getString("currency")),
+                rs.getString("source_type"), rs.getString("source_ref"), rs.getTimestamp("occurred_at").toInstant(),
+                rs.getString("state")), parameters.toArray());
+    }
+
+    public long countCompletedForAdmin(String search) {
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM transaction_debit WHERE state = 'COMPLETED'");
+        List<Object> parameters = new java.util.ArrayList<>();
+        if (search != null && !search.isBlank()) {
+            String pattern = "%" + search.trim() + "%";
+            sql.append(" AND (operation_id LIKE ? OR account_id LIKE ? OR source_type LIKE ? OR source_ref LIKE ?)");
+            parameters.add(pattern);
+            parameters.add(pattern);
+            parameters.add(pattern);
+            parameters.add(pattern);
+        }
+        Long count = jdbc.queryForObject(sql.toString(), Long.class, parameters.toArray());
+        return count == null ? 0 : count;
+    }
+
+    public TransactionAdminSummaryVO completedSummary(Instant from, Instant to) {
+        return jdbc.queryForObject("SELECT COUNT(*) AS completed_count, COALESCE(SUM(amount), 0) AS completed_amount "
+                        + "FROM transaction_debit WHERE state = 'COMPLETED' AND occurred_at >= ? AND occurred_at < ?",
+                (rs, row) -> new TransactionAdminSummaryVO(rs.getLong("completed_count"),
+                        rs.getBigDecimal("completed_amount").setScale(2).toPlainString()),
+                Timestamp.from(from), Timestamp.from(to));
     }
 
     public List<TransactionDebit> pendingAfter(String operationId, int limit) {

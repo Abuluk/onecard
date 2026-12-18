@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ArrowLeft, ArrowRight, BadgeCheck, CircleHelp, Smartphone } from '@lucide/vue'
-import { computed, ref } from 'vue'
-import { onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 
 import PageHeading from '@/components/PageHeading.vue'
@@ -19,6 +18,7 @@ const fee = computed(() => 0)
 const options = ref<RechargeOption[]>([])
 const order = ref<RechargeOrder>()
 const loading = ref(true)
+const refreshingOrder = ref(false)
 const error = ref('')
 
 onMounted(async () => {
@@ -47,6 +47,20 @@ async function submitRealRequest(): Promise<void> {
     })
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '充值订单创建失败，请稍后重试。'
+  }
+}
+
+async function refreshRealOrder(): Promise<void> {
+  if (!order.value) return
+
+  error.value = ''
+  refreshingOrder.value = true
+  try {
+    order.value = await portalApi.getRechargeOrder(order.value.orderId)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '充值订单状态读取失败，请稍后重试。'
+  } finally {
+    refreshingOrder.value = false
   }
 }
 </script>
@@ -93,7 +107,7 @@ async function submitRealRequest(): Promise<void> {
     <section v-else-if="error && !order" class="panel error-state">{{ error }}</section>
     <section v-else class="panel real-recharge-card">
       <div v-if="!options.length" class="empty-state"><h2>当前没有已启用的充值渠道</h2><p>支付渠道配置完成后，这里会显示可用的充值方式。</p></div>
-      <template v-else><PageHeading eyebrow="账户服务" title="创建充值订单" description="充值金额由服务端校验，到账状态以支付渠道和账户账务结果为准。" /><label class="field-label" for="real-amount">充值金额</label><div class="money-input"><span>¥</span><input id="real-amount" v-model="amount" type="number" min="10" max="2000" step="10" /></div><label class="field-label" for="real-channel">支付渠道</label><select id="real-channel" v-model="channel" class="real-select"><option v-for="item in options" :key="item.channelId" :value="item.channelId">{{ item.provider }} · {{ item.environment }}</option></select><button class="button button--primary" type="button" :disabled="amountValue < 0.01" @click="submitRealRequest">创建充值订单</button><p v-if="error" class="error-inline">{{ error }}</p><div v-if="order" class="order-result"><span class="eyebrow">订单已创建</span><strong>{{ order.orderId }}</strong><p>渠道状态：{{ order.channelStatus }} · 账户状态：{{ order.accountStatus }}</p></div></template>
+      <template v-else><PageHeading eyebrow="账户服务" title="创建充值订单" description="充值金额由服务端校验，到账状态以支付渠道和账户账务结果为准。" /><label class="field-label" for="real-amount">充值金额</label><div class="money-input"><span>¥</span><input id="real-amount" v-model="amount" type="number" min="10" max="2000" step="10" /></div><label class="field-label" for="real-channel">支付渠道</label><select id="real-channel" v-model="channel" class="real-select"><option v-for="item in options" :key="item.channelId" :value="item.channelId">{{ item.provider }} · {{ item.environment }}</option></select><button class="button button--primary" type="button" :disabled="amountValue < 0.01" @click="submitRealRequest">创建充值订单</button><p v-if="error" class="error-inline">{{ error }}</p><div v-if="order" class="order-result"><span class="eyebrow">订单状态 · {{ order.status }}</span><strong>{{ order.orderId }}</strong><p>渠道状态：{{ order.channelStatus }} · 账户状态：{{ order.accountStatus }}</p><p v-if="order.paymentPayload">支付信息：{{ order.paymentPayload }}</p><button class="button button--quiet" type="button" :disabled="refreshingOrder" @click="refreshRealOrder">{{ refreshingOrder ? '正在刷新…' : '刷新订单状态' }}</button></div></template>
     </section>
   </template>
 </template>

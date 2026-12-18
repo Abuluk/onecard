@@ -541,6 +541,19 @@ class AccountServiceSecurityIntegrationTest {
     }
 
     @Test
+    void accountManagementCapabilitiesRequireAdministratorRole() throws Exception {
+        String admin = reviewUserToken("admin-user");
+        String user = portalRoleToken("cardholder", "onecard-user");
+        mockMvc.perform(get("/api/account/v1/admin/identity-provisioning")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountProvisioningEnabled").value(false));
+        mockMvc.perform(get("/api/account/v1/admin/identity-provisioning")
+                        .header("Authorization", "Bearer " + user))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void exposesOnlyApprovedLowCardinalityPlatformMetrics() throws Exception {
         jdbc.queryForObject("SELECT 1", Integer.class);
         mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
@@ -654,6 +667,14 @@ class AccountServiceSecurityIntegrationTest {
     }
 
     private static String reviewUserToken(String subject, String scope) {
+        return roleToken(subject, "onecard-admin", scope);
+    }
+
+    private static String portalRoleToken(String subject, String role) {
+        return roleToken(subject, role, "");
+    }
+
+    private static String roleToken(String subject, String role, String scope) {
         try {
             RSAKey signingJwk = new RSAKey.Builder((RSAPublicKey) SIGNING_KEY.getPublic())
                     .privateKey(SIGNING_KEY.getPrivate()).keyID(KEY_ID).build();
@@ -661,7 +682,7 @@ class AccountServiceSecurityIntegrationTest {
                     .issueTime(Date.from(Instant.now())).expirationTime(Date.from(Instant.now().plusSeconds(60)))
                     .claim("azp", "review-console").claim("sid", UUID.randomUUID().toString())
                     .claim("typ", "Bearer").claim("scope", scope)
-                    .claim("realm_access", Map.of("roles", List.of("onecard-admin"))).build();
+                    .claim("realm_access", Map.of("roles", List.of(role))).build();
             SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(KEY_ID).build(), claims);
             jwt.sign(new RSASSASigner(signingJwk));
             return jwt.serialize();

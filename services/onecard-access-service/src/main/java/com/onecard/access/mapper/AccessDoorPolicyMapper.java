@@ -115,6 +115,54 @@ public class AccessDoorPolicyMapper {
                 (resultSet, rowNumber) -> mapAsset(resultSet), tenantId);
     }
 
+    public List<DoorAsset> findAssetsForTenant(String tenantId) {
+        return jdbc.query("SELECT " + DOOR_ASSET_COLUMNS + " FROM access_door_asset WHERE tenant_id = ? "
+                        + "ORDER BY door_id",
+                (resultSet, rowNumber) -> mapAsset(resultSet), tenantId);
+    }
+
+    public List<DoorPolicy> findPoliciesForTenant(String tenantId, DoorType doorType, String securityZone,
+            int limit, long offset) {
+        StringBuilder sql = new StringBuilder("SELECT tenant_id, door_type, security_zone, policy_version, "
+                + "policy_status, fire_action, power_loss_behavior, fire_review_approved, fire_approval_reference, "
+                + "network_mode, offline_cache_capacity, offline_cache_ttl_seconds, revocation_sla_seconds, "
+                + "maximum_offline_window_seconds, expected_offline_events, offline_consumption_cap, "
+                + "approved_offline_consumption_ceiling, consumption_cap_evidence_reference, recovery_order_json, "
+                + "recovery_order_approved, permission_snapshot_ttl_seconds, credential_snapshot_ttl_seconds, "
+                + "consumption_snapshot_ttl_seconds, peak_people, capacity_factor FROM access_door_policy "
+                + "WHERE tenant_id = ?");
+        java.util.List<Object> parameters = new java.util.ArrayList<>();
+        parameters.add(tenantId);
+        if (doorType != null) {
+            sql.append(" AND door_type = ?");
+            parameters.add(doorType.name());
+        }
+        if (securityZone != null && !securityZone.isBlank()) {
+            sql.append(" AND security_zone = ?");
+            parameters.add(securityZone);
+        }
+        sql.append(" ORDER BY update_time DESC, door_type, security_zone, policy_version DESC LIMIT ? OFFSET ?");
+        parameters.add(limit);
+        parameters.add(offset);
+        return jdbc.query(sql.toString(), this::mapPolicy, parameters.toArray());
+    }
+
+    public long countPoliciesForTenant(String tenantId, DoorType doorType, String securityZone) {
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM access_door_policy WHERE tenant_id = ?");
+        java.util.List<Object> parameters = new java.util.ArrayList<>();
+        parameters.add(tenantId);
+        if (doorType != null) {
+            sql.append(" AND door_type = ?");
+            parameters.add(doorType.name());
+        }
+        if (securityZone != null && !securityZone.isBlank()) {
+            sql.append(" AND security_zone = ?");
+            parameters.add(securityZone);
+        }
+        Long count = jdbc.queryForObject(sql.toString(), Long.class, parameters.toArray());
+        return count == null ? 0 : count;
+    }
+
     public boolean hasPublishedPolicy(String tenantId, DoorType doorType, String securityZone) {
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM access_door_policy WHERE tenant_id = ? "
                         + "AND door_type = ? AND security_zone = ? AND policy_status = 'PUBLISHED'",
@@ -129,7 +177,8 @@ public class AccessDoorPolicyMapper {
     }
 
     public DoorPolicy findCurrentPublishedPolicy(String tenantId, DoorType doorType, String securityZone) {
-        return jdbc.query("SELECT policy_version, policy_status, fire_action, power_loss_behavior, "
+        return jdbc.query("SELECT tenant_id, door_type, security_zone, policy_version, policy_status, "
+                        + "fire_action, power_loss_behavior, "
                         + "fire_review_approved, fire_approval_reference, network_mode, offline_cache_capacity, "
                         + "offline_cache_ttl_seconds, revocation_sla_seconds, maximum_offline_window_seconds, "
                         + "expected_offline_events, offline_consumption_cap, approved_offline_consumption_ceiling, "
@@ -224,7 +273,8 @@ public class AccessDoorPolicyMapper {
     }
 
     public DoorPolicy findPolicyForUpdate(String tenantId, DoorType doorType, String securityZone, long version) {
-        return jdbc.query("SELECT policy_version, policy_status, fire_action, power_loss_behavior, "
+        return jdbc.query("SELECT tenant_id, door_type, security_zone, policy_version, policy_status, "
+                        + "fire_action, power_loss_behavior, "
                         + "fire_review_approved, fire_approval_reference, network_mode, offline_cache_capacity, "
                         + "offline_cache_ttl_seconds, revocation_sla_seconds, maximum_offline_window_seconds, "
                         + "expected_offline_events, offline_consumption_cap, approved_offline_consumption_ceiling, "
@@ -233,17 +283,18 @@ public class AccessDoorPolicyMapper {
                         + "consumption_snapshot_ttl_seconds, peak_people, capacity_factor "
                         + "FROM access_door_policy WHERE tenant_id = ? AND door_type = ? AND security_zone = ? "
                         + "AND policy_version = ? FOR UPDATE",
-                (resultSet, rowNumber) -> new DoorPolicy(tenantId, doorType, securityZone,
-                        resultSet.getLong("policy_version"), DoorPolicy.PolicyStatus.valueOf(
-                                resultSet.getString("policy_status")),
-                        mapFireReview(resultSet.getString("fire_action"),
-                                resultSet.getString("power_loss_behavior"),
-                                resultSet.getObject("fire_review_approved", Boolean.class),
-                                resultSet.getString("fire_approval_reference")),
-                        mapOfflineSettings(resultSet),
-                        mapSnapshotTtls(resultSet),
-                        mapCapacityPlan(resultSet)),
+                this::mapPolicy,
                 tenantId, doorType.name(), securityZone, version).stream().findFirst().orElse(null);
+    }
+
+    private DoorPolicy mapPolicy(java.sql.ResultSet resultSet, int rowNumber) throws java.sql.SQLException {
+        return new DoorPolicy(resultSet.getString("tenant_id"), DoorType.valueOf(resultSet.getString("door_type")),
+                resultSet.getString("security_zone"), resultSet.getLong("policy_version"),
+                DoorPolicy.PolicyStatus.valueOf(resultSet.getString("policy_status")),
+                mapFireReview(resultSet.getString("fire_action"), resultSet.getString("power_loss_behavior"),
+                        resultSet.getObject("fire_review_approved", Boolean.class),
+                        resultSet.getString("fire_approval_reference")),
+                mapOfflineSettings(resultSet), mapSnapshotTtls(resultSet), mapCapacityPlan(resultSet));
     }
 
     private DoorPolicy.FireReview mapFireReview(String fireAction, String powerLossBehavior, Boolean approved,
@@ -438,6 +489,27 @@ public class AccessDoorPolicyMapper {
         return jdbc.queryForObject("SELECT COUNT(*) FROM access_door_policy_audit_event "
                 + "WHERE tenant_id = ? AND door_type = ? AND security_zone = ?", Integer.class,
                 tenantId, doorType.name(), securityZone);
+    }
+
+    public List<DoorPolicyAuditEvent> findPolicyAuditEvents(String tenantId, int limit, long offset) {
+        return jdbc.query("SELECT event_id, tenant_id, door_type, security_zone, event_sequence, policy_version, "
+                        + "event_type, actor_id, occurred_at, payload_hash, previous_hash, event_hash, event_payload "
+                        + "FROM access_door_policy_audit_event WHERE tenant_id = ? "
+                        + "ORDER BY occurred_at DESC, event_sequence DESC, event_id ASC LIMIT ? OFFSET ?",
+                (resultSet, rowNumber) -> new DoorPolicyAuditEvent(
+                        UUID.fromString(resultSet.getString("event_id")), resultSet.getString("tenant_id"),
+                        DoorType.valueOf(resultSet.getString("door_type")), resultSet.getString("security_zone"),
+                        resultSet.getLong("event_sequence"), resultSet.getLong("policy_version"),
+                        resultSet.getString("event_type"), resultSet.getString("actor_id"),
+                        resultSet.getTimestamp("occurred_at").toInstant(), resultSet.getString("payload_hash"),
+                        resultSet.getString("previous_hash"), resultSet.getString("event_hash"),
+                        resultSet.getString("event_payload")), tenantId, limit, offset);
+    }
+
+    public long countPolicyAuditEvents(String tenantId) {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM access_door_policy_audit_event WHERE tenant_id = ?",
+                Long.class, tenantId);
+        return count == null ? 0 : count;
     }
 
     private static DoorAsset mapAsset(java.sql.ResultSet resultSet) throws java.sql.SQLException {

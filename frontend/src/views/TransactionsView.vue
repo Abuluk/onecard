@@ -8,22 +8,32 @@ import { useSessionStore } from '@/stores/session'
 import { portalApi, type TransactionPage } from '@/api/portal'
 
 const session = useSessionStore()
+const pageSize = 20
+const requestedPage = ref(0)
 const pageData = ref<TransactionPage>()
 const loading = ref(true)
 const error = ref('')
 const searchText = ref('')
 const selectedType = ref('全部类型')
 
-onMounted(async () => {
-  if (session.isDemo) return
+onMounted(() => {
+  if (!session.isDemo) void loadPage(0)
+})
+
+async function loadPage(page: number): Promise<void> {
+  requestedPage.value = page
+  loading.value = true
+  error.value = ''
   try {
-    pageData.value = await portalApi.getTransactions()
+    pageData.value = await portalApi.getTransactions(page, pageSize)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '消费记录读取失败，请稍后重试。'
   } finally {
     loading.value = false
   }
-})
+}
+
+const totalPages = (data: TransactionPage) => Math.max(1, Math.ceil(data.totalElements / data.size))
 
 const rows = [
   { date: '2026-12-17 12:06:32', merchant: '东区一食堂 · 一楼', type: '消费', card: '校园卡 ···· 2086', amount: '−18.50', balance: '286.50' },
@@ -74,10 +84,10 @@ const rows = [
   <template v-else>
     <PageHeading eyebrow="账户明细" title="消费记录" description="按时间查看校园卡已完成的消费记录。" />
     <section v-if="loading" class="panel loading-state">正在读取消费记录…</section>
-    <section v-else-if="error" class="panel error-state">{{ error }}</section>
+    <section v-else-if="error" class="panel error-state">{{ error }} <button class="button button--quiet" type="button" @click="loadPage(requestedPage)">重试</button></section>
     <section v-else-if="pageData" class="panel table-panel">
       <div class="table-scroll"><table class="data-table"><thead><tr><th>交易时间</th><th>来源</th><th>状态</th><th class="align-right">金额</th><th>币种</th></tr></thead><tbody><tr v-for="row in pageData.items" :key="row.operationId"><td class="muted">{{ row.occurredAt }}</td><td>{{ row.sourceType }}</td><td><span class="type-pill">{{ row.status }}</span></td><td class="align-right amount-cell">¥ {{ row.amount }}</td><td class="muted">{{ row.currency }}</td></tr></tbody></table></div>
-      <div class="table-footer"><span>共 {{ pageData.totalElements }} 条记录</span><span class="muted">第 {{ pageData.page + 1 }} 页</span></div>
+      <div class="table-footer"><span>共 {{ pageData.totalElements }} 条记录</span><div class="pagination"><button type="button" :disabled="pageData.page === 0" @click="loadPage(pageData.page - 1)">上一页</button><span class="muted">第 {{ pageData.page + 1 }} / {{ totalPages(pageData) }} 页</span><button type="button" :disabled="pageData.page + 1 >= totalPages(pageData)" @click="loadPage(pageData.page + 1)">下一页</button></div></div>
     </section>
     <ApiPendingState v-else />
   </template>

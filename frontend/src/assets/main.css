@@ -2091,6 +2091,154 @@
   font-size: 11px;
 }
 
+.admin-create-panel,
+.admin-status-panel {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding: 20px;
+}
+
+.admin-create-panel > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #426d50;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 650;
+  list-style: none;
+}
+
+.admin-create-panel > h2,
+.admin-status-panel > h2 {
+  margin: 0;
+  color: #30483a;
+  font-family: var(--font-display, inherit);
+  font-size: 16px;
+}
+
+.admin-create-panel > p,
+.admin-status-panel > p {
+  margin: 0;
+}
+
+.admin-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px 16px;
+}
+
+.admin-form-grid .field-label {
+  min-width: 0;
+  margin: 0;
+}
+
+.admin-form-grid .real-select {
+  margin: 7px 0 0;
+  font-size: 13px;
+}
+
+.admin-refund-payment-search {
+  max-width: 720px;
+}
+
+.audit-details {
+  margin-top: 6px;
+  color: #426d50;
+}
+
+.audit-details summary {
+  cursor: pointer;
+}
+
+.audit-details pre {
+  max-width: 32rem;
+  max-height: 18rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #34483b;
+  font-size: 11px;
+}
+
+.admin-form-actions {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-status-panel .field-label {
+  max-width: 520px;
+}
+
+.admin-status-panel textarea.real-select {
+  height: auto;
+  min-height: 84px;
+  padding: 10px 12px;
+  font-family: inherit;
+}
+
+.success-inline {
+  margin: 0 0 14px;
+  color: #287149;
+  font-size: 12px;
+}
+
+.door-tenant-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 12px 16px;
+  color: #718076;
+  font-size: 11px;
+}
+
+.door-tenant-bar strong {
+  color: #3c5e46;
+  font-size: 12px;
+}
+
+.door-form {
+  margin-bottom: 18px;
+  padding: 16px 0;
+  border-bottom: 1px solid #edf0ed;
+}
+
+.door-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  color: #66756a;
+  font-size: 11px;
+}
+
+.door-checks label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.door-checks input {
+  accent-color: #518267;
+}
+
+@media (max-width: 720px) {
+  .admin-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .door-tenant-bar {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 5px;
+  }
+}
+
 .real-recharge-card > .button {
   margin-top: 16px;
 }

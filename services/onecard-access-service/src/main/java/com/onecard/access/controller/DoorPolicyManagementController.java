@@ -6,22 +6,29 @@ import com.onecard.access.dto.DoorPolicyDTO;
 import com.onecard.access.entity.DoorType;
 import com.onecard.access.service.DoorPolicyService;
 import com.onecard.access.vo.DoorAssetVO;
+import com.onecard.access.vo.DoorPolicyPageVO;
+import com.onecard.access.vo.DoorPolicyAuditPageVO;
 import com.onecard.access.vo.DoorPolicyVO;
 import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -29,12 +36,15 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.List;
 
 @RestController
 @Tag(
         name = "门禁资产与策略",
-        description = "按租户维护门禁资产和门禁策略。典型顺序为保存门资产、创建策略草稿、核对策略版本后发布，策略停用时按版本撤销。")
+        description = "使用 Bearer Token 按租户维护门禁资产和策略。浏览器管理员需有 onecard-admin 角色且 tenantId 与本地配置租户一致。典型顺序为保存门资产、创建策略草稿、核对策略版本后发布，策略停用时按版本撤销。")
+@SecurityRequirement(name = "bearerAuth")
 @RequestMapping("/api/access/management/v1/tenants/{tenantId}")
 @ConditionalOnProperty(name = "onecard.access.door-policy.management.enabled", havingValue = "true")
 @Validated
@@ -44,6 +54,36 @@ public class DoorPolicyManagementController {
 
     public DoorPolicyManagementController(DoorPolicyService service) {
         this.service = service;
+    }
+
+    @GetMapping("/doors")
+    @Operation(summary = "查询门禁资产", description = "按租户返回门资产、控制器信息和审批状态。")
+    public Result<List<DoorAssetVO>> listDoors(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId) {
+        return Result.success(service.listAssets(tenantId));
+    }
+
+    @GetMapping("/door-policies")
+    @Operation(summary = "分页查询门禁策略", description = "按租户、门类型和安全区域查询各策略版本及发布状态。")
+    public Result<DoorPolicyPageVO> listPolicies(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @RequestParam(required = false) DoorType doorType,
+            @RequestParam(required = false) @Size(max = 128) String securityZone,
+            @RequestParam(defaultValue = "0") @Min(0) @Max(100_000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return Result.success(service.listPolicies(tenantId, doorType, securityZone, page, size));
+    }
+
+    @GetMapping("/door-policy-audit-records")
+    @Operation(summary = "分页查询门禁策略操作审计", description = "查询限定租户的门资产和策略修改记录，包含哈希链校验字段及操作载荷。")
+    public Result<DoorPolicyAuditPageVO> listPolicyAuditEvents(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @RequestParam(defaultValue = "0") @Min(0) @Max(100_000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return Result.success(service.listPolicyAuditEvents(tenantId, page, size));
     }
 
     @PutMapping("/doors/{doorId}")
@@ -62,10 +102,12 @@ public class DoorPolicyManagementController {
     }
 
     @PostMapping("/door-policies")
+    @ResponseStatus(HttpStatus.CREATED)
     @Operation(
             summary = "创建门禁策略草稿",
             description = "用途：创建未发布的门禁策略版本。使用：传 Idempotency-Key 和 DoorPolicyDTO，先保存草稿并检查响应中的策略版本，再调用发布接口。")
-    public ResponseEntity<Result<DoorPolicyVO>> saveDraft(
+    @ApiResponse(responseCode = "201", description = "门禁策略草稿已创建或幂等重放")
+    public Result<DoorPolicyVO> saveDraft(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
             @RequestHeader("Idempotency-Key") @NotBlank @Size(min = 8, max = 128)
@@ -74,7 +116,7 @@ public class DoorPolicyManagementController {
         var draft = AccessDoorPolicyConvert.toPolicy(tenantId, request);
         DoorPolicyVO response = AccessDoorPolicyConvert.toPolicyVO(
                 service.saveDraft(draft, idempotencyKey, actorId()));
-        return ResponseEntity.status(201).body(Result.success(response));
+        return Result.success(response);
     }
 
     @PutMapping("/door-policies/{doorType}/{securityZone}/{policyVersion}/publication")

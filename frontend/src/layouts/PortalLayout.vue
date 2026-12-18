@@ -7,6 +7,7 @@ import {
   CircleDollarSign,
   ClipboardList,
   CreditCard,
+  DoorOpen,
   House,
   LogOut,
   ReceiptText,
@@ -57,6 +58,7 @@ const adminNavigation: NavigationItem[] = [
   { label: '退款处理', to: '/admin/refunds', icon: ArrowRightLeft },
   { label: '操作记录', to: '/admin/audit', icon: ClipboardList },
   { label: '支付渠道', to: '/admin/channels', icon: Settings2 },
+  { label: '门禁配置', to: '/admin/doors', icon: DoorOpen },
 ]
 
 const navigation = computed(() => (isAdmin.value ? adminNavigation : userNavigation))

@@ -6,6 +6,11 @@ import com.onecard.access.entity.DoorPolicyAuditEvent;
 import com.onecard.access.entity.DoorType;
 import com.onecard.access.mapper.AccessDoorPolicyMapper;
 import com.onecard.access.mapper.AccessSnapshotRefreshMapper;
+import com.onecard.access.vo.DoorAssetVO;
+import com.onecard.access.vo.DoorPolicyPageVO;
+import com.onecard.access.vo.DoorPolicyAuditPageVO;
+import com.onecard.access.vo.DoorPolicyAuditRecordVO;
+import com.onecard.access.vo.DoorPolicyVO;
 import com.onecard.device.api.dto.ControllerAccessCapabilityVO;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,6 +66,24 @@ public class DoorPolicyService {
             refreshMapper.requestRefresh(asset.tenantId(), asset.securityZone(), changedAt);
         }
         return asset;
+    }
+
+    public List<DoorAssetVO> listAssets(String tenantId) {
+        return mapper.findAssetsForTenant(tenantId).stream().map(DoorAssetVO::from).toList();
+    }
+
+    public DoorPolicyPageVO listPolicies(String tenantId, DoorType doorType, String securityZone, int page, int size) {
+        long offset = (long) page * size;
+        return new DoorPolicyPageVO(mapper.findPoliciesForTenant(tenantId, doorType, securityZone, size, offset)
+                .stream().map(DoorPolicyVO::from).toList(), page, size,
+                mapper.countPoliciesForTenant(tenantId, doorType, securityZone));
+    }
+
+    public DoorPolicyAuditPageVO listPolicyAuditEvents(String tenantId, int page, int size) {
+        long offset = (long) page * size;
+        List<DoorPolicyAuditRecordVO> items = mapper.findPolicyAuditEvents(tenantId, size, offset)
+                .stream().map(DoorPolicyAuditRecordVO::from).toList();
+        return new DoorPolicyAuditPageVO(items, page, size, mapper.countPolicyAuditEvents(tenantId));
     }
 
     @Transactional
