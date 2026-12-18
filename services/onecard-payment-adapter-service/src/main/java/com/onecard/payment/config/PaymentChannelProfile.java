@@ -86,6 +86,12 @@ public record PaymentChannelProfile(
         }
     }
 
+    public PaymentChannelProfile withEnabled(boolean value) {
+        return new PaymentChannelProfile(channelId, provider, product, environment, endpointRef, merchantRef,
+                signingKeyRef, platformCertificateRef, callbackPath, queryPolicy, refundPolicy,
+                settlementRuleVersion, approvedTestAmount, callbackSecretRef, signatureMode, value, notifyUrl);
+    }
+
     private static void require(String value, String field) {
         if (value == null || value.isBlank()) throw new IllegalArgumentException(field + " is required for enabled channel");
     }

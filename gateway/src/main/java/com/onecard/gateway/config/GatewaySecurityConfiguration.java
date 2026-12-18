@@ -205,6 +205,10 @@ public class GatewaySecurityConfiguration {
                                 .hasRole("ONECARD_USER")
                                 .pathMatchers(HttpMethod.PUT, "/api/notifications/v1/me/preferences")
                                 .hasRole("ONECARD_USER")
+                                .pathMatchers(HttpMethod.GET, "/api/payments/v1/admin/channels")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.PUT, "/api/payments/v1/admin/channels/*")
+                                .hasRole("ONECARD_ADMIN")
                                 .anyExchange().denyAll();
                     }
                 })

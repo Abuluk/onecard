@@ -55,6 +55,43 @@ export interface NotificationPreferences {
   enabled: boolean
 }
 
+export interface PaymentChannelConfiguration {
+  channelId: string
+  provider: 'ALIPAY' | 'WECHAT_PAY' | 'UNIONPAY'
+  product: string
+  environment: 'SANDBOX' | 'TEST' | 'APPROVED_DEV'
+  endpointRef: string
+  merchantRef: string
+  callbackPath: string
+  notifyUrl: string
+  queryPolicy: string
+  refundPolicy: string
+  settlementRuleVersion: string
+  approvedTestAmount: string
+  enabled: boolean
+  adapterAvailable: boolean
+  credentialsConfigured: boolean
+  revision: number
+  createdBy: string | null
+  updatedBy: string | null
+  createTime: string | null
+  updateTime: string | null
+}
+
+export interface SavePaymentChannelConfiguration {
+  provider: 'ALIPAY'
+  product: 'ALIPAY_PRECREATE' | 'ALIPAY_BARCODE'
+  environment: 'SANDBOX'
+  endpointRef: string
+  merchantRef: string
+  notifyUrl: string
+  refundPolicy: string
+  settlementRuleVersion: string
+  approvedTestAmount: string
+  enabled: boolean
+  revision?: number
+}
+
 export const portalApi = {
   getBalance: () => request<BalanceSummary>('/account/v1/me/balance'),
   getTransactions: (page = 0, size = 20) =>
@@ -71,6 +108,12 @@ export const portalApi = {
     request<NotificationPreferences[]>('/notifications/v1/me/preferences'),
   saveNotificationPreference: (body: NotificationPreferences) =>
     request<NotificationPreferences>('/notifications/v1/me/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  getPaymentChannels: () => request<PaymentChannelConfiguration[]>('/payments/v1/admin/channels'),
+  savePaymentChannel: (channelId: string, body: SavePaymentChannelConfiguration) =>
+    request<PaymentChannelConfiguration>(`/payments/v1/admin/channels/${encodeURIComponent(channelId)}`, {
       method: 'PUT',
       body: JSON.stringify(body),
     }),

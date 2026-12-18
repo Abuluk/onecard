@@ -62,6 +62,15 @@ public class PaymentChannelProperties {
         }
     }
 
+    public boolean hasAlipayCredentials() {
+        return !isBlank(alipay.appId) && !isBlank(alipay.privateKey) && !isBlank(alipay.alipayPublicKey)
+                && !isBlank(alipay.sellerId);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
     public static class ChannelProfileProperties {
         private PaymentProvider provider;
         private String product;

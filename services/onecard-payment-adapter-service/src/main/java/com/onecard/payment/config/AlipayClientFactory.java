@@ -28,6 +28,10 @@ public class AlipayClientFactory {
         return clients.computeIfAbsent(profile.channelId(), ignored -> createClient(profile, alipay));
     }
 
+    public void invalidate(String channelId) {
+        clients.remove(channelId);
+    }
+
     private static AlipayClient createClient(PaymentChannelProfile profile,
             PaymentChannelProperties.AlipayProperties properties) {
         AlipayConfig config = new AlipayConfig();

@@ -63,6 +63,11 @@ const router = createRouter({
           component: () => import('@/views/AdminAuditView.vue'),
           meta: { role: 'onecard-admin' },
         },
+        {
+          path: 'channels',
+          component: () => import('@/views/AdminChannelsView.vue'),
+          meta: { role: 'onecard-admin' },
+        },
       ],
     },
     {

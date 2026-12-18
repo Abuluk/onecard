@@ -11,6 +11,7 @@ import {
   LogOut,
   ReceiptText,
   ShieldCheck,
+  Settings2,
   UsersRound,
 } from '@lucide/vue'
 import { computed, type Component } from 'vue'
@@ -55,6 +56,7 @@ const adminNavigation: NavigationItem[] = [
   { label: '账户管理', to: '/admin/accounts', icon: UsersRound },
   { label: '退款处理', to: '/admin/refunds', icon: ArrowRightLeft },
   { label: '操作记录', to: '/admin/audit', icon: ClipboardList },
+  { label: '支付渠道', to: '/admin/channels', icon: Settings2 },
 ]
 
 const navigation = computed(() => (isAdmin.value ? adminNavigation : userNavigation))

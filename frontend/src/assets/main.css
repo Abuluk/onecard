@@ -1651,6 +1651,272 @@
   background: #d8ad6d;
 }
 
+.channel-management-layout {
+  display: grid;
+  grid-template-columns: minmax(250px, .75fr) minmax(0, 1.35fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.channel-list-panel,
+.channel-editor-panel {
+  min-width: 0;
+  padding: 21px;
+}
+
+.channel-list-panel .section-title,
+.channel-editor-panel .section-title {
+  margin-bottom: 17px;
+}
+
+.channel-count {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 8px;
+  background: #f0f3f0;
+  color: #64746a;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.channel-list-item {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 11px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  padding: 12px 10px;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.channel-list-item:hover,
+.channel-list-item--selected {
+  border-color: #dbe8df;
+  background: #f5f8f5;
+}
+
+.channel-provider-mark {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid #dce9e2;
+  border-radius: 9px;
+  background: #edf5f0;
+  color: #317e57;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.channel-list-copy {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 4px;
+}
+
+.channel-list-copy strong {
+  overflow: hidden;
+  color: #2c3d32;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.channel-list-copy small,
+.channel-field-help,
+.channel-enable-row small {
+  color: #859087;
+  font-size: 9px;
+  line-height: 1.6;
+}
+
+.channel-list-item .status-pill {
+  flex: 0 0 auto;
+}
+
+.channel-security-note,
+.channel-credential-state,
+.channel-inline-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  border-radius: 9px;
+  background: #f5f7f5;
+  color: #66756b;
+  font-size: 10px;
+  line-height: 1.65;
+}
+
+.channel-security-note {
+  margin-top: 16px;
+  padding: 11px;
+}
+
+.channel-security-note svg,
+.channel-credential-state svg,
+.channel-inline-warning svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.channel-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.channel-form .field-label {
+  margin: 8px 0 0;
+}
+
+.channel-text-input,
+.channel-select {
+  width: 100%;
+  min-height: 39px;
+  border: 1px solid #e0e7e1;
+  border-radius: 8px;
+  outline: none;
+  background: #fff;
+  padding: 0 11px;
+  color: #34463a;
+  font: inherit;
+  font-size: 11px;
+}
+
+.channel-text-input:focus,
+.channel-select:focus,
+.channel-test-amount:focus-within {
+  border-color: #6ea883;
+  box-shadow: 0 0 0 3px rgb(89 153 111 / 12%);
+}
+
+.channel-text-input:read-only,
+.channel-select:disabled {
+  background: #f6f8f6;
+  color: #68776c;
+  cursor: not-allowed;
+}
+
+.channel-field-help {
+  margin-top: -4px;
+}
+
+.channel-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 13px;
+  margin-top: 6px;
+}
+
+.channel-form-grid > div {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.channel-test-amount {
+  display: flex;
+  min-height: 39px;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #e0e7e1;
+  border-radius: 8px;
+  padding: 0 11px;
+  color: #78857b;
+}
+
+.channel-test-amount input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  color: #34463a;
+  font: inherit;
+  font-size: 11px;
+}
+
+.channel-credential-state {
+  margin-top: 8px;
+  padding: 12px;
+}
+
+.channel-credential-state--ready {
+  background: #eff7f1;
+  color: #437453;
+}
+
+.channel-inline-warning {
+  margin-bottom: 14px;
+  background: #fff8e9;
+  color: #8b6a2a;
+  padding: 12px;
+}
+
+.channel-enable-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  border-top: 1px solid #edf0ed;
+  margin-top: 7px;
+  padding: 16px 0 5px;
+}
+
+.channel-enable-row > span:first-child {
+  display: grid;
+  gap: 4px;
+}
+
+.channel-enable-row strong {
+  color: #35463b;
+  font-size: 11px;
+}
+
+.channel-save-message {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  color: #417450;
+  font-size: 10px;
+}
+
+.channel-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid #edf0ed;
+  margin-top: 7px;
+  padding-top: 15px;
+}
+
+.channel-revision {
+  color: #89948b;
+  font-size: 9px;
+}
+
+.channel-empty,
+.channel-empty-state {
+  color: #89948b;
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.channel-empty-state {
+  display: grid;
+  min-height: 220px;
+  place-items: center;
+}
+
 .date-chip {
   gap: 7px;
   border: 1px solid #e7ece8;
@@ -1936,7 +2202,8 @@
 
   .overview-grid,
   .content-grid,
-  .admin-content-grid {
+  .admin-content-grid,
+  .channel-management-layout {
     grid-template-columns: 1fr;
   }
 
@@ -2188,6 +2455,16 @@
   .settings-panel {
     padding-right: 16px;
     padding-left: 16px;
+  }
+
+  .channel-list-panel,
+  .channel-editor-panel {
+    padding-right: 15px;
+    padding-left: 15px;
+  }
+
+  .channel-form-grid {
+    grid-template-columns: 1fr;
   }
 
   .admin-stat-grid {

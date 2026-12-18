@@ -46,7 +46,8 @@ public class PaymentAdapterSecurityConfiguration {
                     List<String> reconciliationClients) throws Exception {
         var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-payment-adapter-service", json);
         var denied = ServletSecurityErrorHandlers.accessDeniedHandler("onecard-payment-adapter-service", json);
-        return http.securityMatcher("/api/payment-adapter/internal/v1/**", "/api/payments/v1/me/recharge-orders/**")
+        return http.securityMatcher("/api/payment-adapter/internal/v1/**", "/api/payments/v1/me/recharge-orders/**",
+                        "/api/payments/v1/admin/channels/**")
                 .csrf(AbstractHttpConfigurer::disable).formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable).logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -59,6 +60,12 @@ public class PaymentAdapterSecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/payments/v1/me/recharge-orders")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-user")))
+                        .requestMatchers(HttpMethod.GET, "/api/payments/v1/admin/channels")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
+                        .requestMatchers(HttpMethod.PUT, "/api/payments/v1/admin/channels/*")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
                         .requestMatchers(HttpMethod.POST, "/api/payment-adapter/internal/v1/credits/confirmed")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), clients)))

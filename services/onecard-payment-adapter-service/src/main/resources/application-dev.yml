@@ -76,6 +76,8 @@ server:
   port: ${SERVER_PORT:8084}
 onecard:
   payment:
+    db:
+      enabled: ${PAYMENT_ADAPTER_DB_ENABLED:false}
     notification:
       outbox:
         enabled: ${PAYMENT_NOTIFICATION_OUTBOX_ENABLED:false}
@@ -88,6 +90,8 @@ onecard:
     api:
       enabled: ${PAYMENT_ADAPTER_API_ENABLED:false}
       allowed-clients: ${PAYMENT_ADAPTER_API_ALLOWED_CLIENTS:}
+    channel-management:
+      enabled: ${PAYMENT_CHANNEL_MANAGEMENT_ENABLED:false}
     reconciliation:
       allowed-clients: ${PAYMENT_ADAPTER_RECONCILIATION_ALLOWED_CLIENTS:onecard-clearing-to-payment-adapter}
     recovery:
