@@ -30,7 +30,8 @@ public class PaymentAdapterSecurityConfiguration {
             @Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwks) {
         var decoder = NimbusJwtDecoder.withJwkSetUri(jwks).build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(issuer),
-                jwt -> jwt.getAudience().contains("onecard-payment-adapter-service")
+                jwt -> (jwt.getAudience().contains("onecard-payment-adapter-service")
+                        || jwt.getAudience().contains("onecard-api"))
                         ? OAuth2TokenValidatorResult.success()
                         : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
                                 "Required audience is missing", null))));
@@ -45,11 +46,19 @@ public class PaymentAdapterSecurityConfiguration {
                     List<String> reconciliationClients) throws Exception {
         var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-payment-adapter-service", json);
         var denied = ServletSecurityErrorHandlers.accessDeniedHandler("onecard-payment-adapter-service", json);
-        return http.securityMatcher("/api/payment-adapter/internal/v1/**")
+        return http.securityMatcher("/api/payment-adapter/internal/v1/**", "/api/payments/v1/me/recharge-orders/**")
                 .csrf(AbstractHttpConfigurer::disable).formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable).logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/payments/v1/me/recharge-orders/options",
+                                "/api/payments/v1/me/recharge-orders/*")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-user")))
+                        .requestMatchers(HttpMethod.POST, "/api/payments/v1/me/recharge-orders")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-user")))
                         .requestMatchers(HttpMethod.POST, "/api/payment-adapter/internal/v1/credits/confirmed")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), clients)))
@@ -87,5 +96,14 @@ public class PaymentAdapterSecurityConfiguration {
         String client = token.getToken().getClaimAsString("azp");
         return client != null && !client.isBlank() && clients.contains(client) && token.getAuthorities().stream()
                 .anyMatch(authority -> ("SCOPE_" + requiredScope).equals(authority.getAuthority()));
+    }
+
+    private static boolean hasRealmRole(
+            org.springframework.security.core.Authentication authentication, String requiredRole) {
+        if (!(authentication instanceof JwtAuthenticationToken token)) return false;
+        Object realmAccessClaim = token.getToken().getClaims().get("realm_access");
+        if (!(realmAccessClaim instanceof java.util.Map<?, ?> realmAccess)) return false;
+        Object rolesClaim = realmAccess.get("roles");
+        return rolesClaim instanceof java.util.Collection<?> roles && roles.contains(requiredRole);
     }
 }

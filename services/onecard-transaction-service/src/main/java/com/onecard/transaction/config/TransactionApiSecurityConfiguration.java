@@ -30,7 +30,8 @@ public class TransactionApiSecurityConfiguration {
             @Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwks) {
         var decoder = NimbusJwtDecoder.withJwkSetUri(jwks).build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(issuer),
-                jwt -> jwt.getAudience().contains("onecard-transaction-service") ? OAuth2TokenValidatorResult.success()
+                jwt -> (jwt.getAudience().contains("onecard-transaction-service")
+                        || jwt.getAudience().contains("onecard-api")) ? OAuth2TokenValidatorResult.success()
                         : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Required audience is missing", null))));
         return decoder;
     }
@@ -46,11 +47,14 @@ public class TransactionApiSecurityConfiguration {
             List<String> dlqReplayClients) throws Exception {
         var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-transaction-service", json);
         var denied = ServletSecurityErrorHandlers.accessDeniedHandler("onecard-transaction-service", json);
-        return http.securityMatcher("/api/transactions/internal/v1/**")
+        return http.securityMatcher("/api/transactions/internal/v1/**", "/api/transactions/v1/me/**")
                 .csrf(AbstractHttpConfigurer::disable).formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable).logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
+                        .requestMatchers(HttpMethod.GET, "/api/transactions/v1/me/transactions")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-user")))
                         .requestMatchers(HttpMethod.POST, "/api/transactions/internal/v1/debits")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), debitClients, "onecard.transaction.debit")))
@@ -93,5 +97,14 @@ public class TransactionApiSecurityConfiguration {
         String client = token.getToken().getClaimAsString("azp");
         return client != null && !client.isBlank() && clients.contains(client) && token.getAuthorities().stream()
                 .anyMatch(authority -> ("SCOPE_" + requiredScope).equals(authority.getAuthority()));
+    }
+
+    private static boolean hasRealmRole(
+            org.springframework.security.core.Authentication authentication, String requiredRole) {
+        if (!(authentication instanceof JwtAuthenticationToken token)) return false;
+        Object realmAccessClaim = token.getToken().getClaims().get("realm_access");
+        if (!(realmAccessClaim instanceof java.util.Map<?, ?> realmAccess)) return false;
+        Object rolesClaim = realmAccess.get("roles");
+        return rolesClaim instanceof java.util.Collection<?> roles && roles.contains(requiredRole);
     }
 }

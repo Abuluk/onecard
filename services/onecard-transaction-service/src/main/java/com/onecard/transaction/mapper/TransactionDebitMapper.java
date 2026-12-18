@@ -37,6 +37,19 @@ public class TransactionDebitMapper {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
+    public List<TransactionDebit> findCompletedByAccount(UUID accountId, int limit, long offset) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM transaction_debit "
+                        + "WHERE account_id = ? AND state = 'COMPLETED' "
+                        + "ORDER BY occurred_at DESC, operation_id DESC LIMIT ? OFFSET ?",
+                TransactionDebitMapper::map, accountId.toString(), limit, offset);
+    }
+
+    public long countCompletedByAccount(UUID accountId) {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM transaction_debit "
+                + "WHERE account_id = ? AND state = 'COMPLETED'", Long.class, accountId.toString());
+        return count == null ? 0 : count;
+    }
+
     public List<TransactionDebit> pendingAfter(String operationId, int limit) {
         return jdbc.query("SELECT " + COLUMNS + " FROM transaction_debit WHERE state IN "
                         + "('RISK_PENDING', 'DEBIT_PENDING', 'DEBIT_UNKNOWN', 'POSTED_PENDING_CONFIRMATION', "

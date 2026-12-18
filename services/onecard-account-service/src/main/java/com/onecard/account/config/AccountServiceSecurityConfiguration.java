@@ -38,7 +38,8 @@ public class AccountServiceSecurityConfiguration {
             @Value("${onecard.security.audience}") String audience,
             @Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwkSetUri) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
-        OAuth2TokenValidator<Jwt> audienceValidator = jwt -> jwt.getAudience().contains(audience)
+        OAuth2TokenValidator<Jwt> audienceValidator = jwt ->
+                (jwt.getAudience().contains(audience) || jwt.getAudience().contains("onecard-api"))
                 ? OAuth2TokenValidatorResult.success()
                 : OAuth2TokenValidatorResult.failure(
                         new OAuth2Error("invalid_token", "Required audience is missing", null));
@@ -100,6 +101,9 @@ public class AccountServiceSecurityConfiguration {
                         authorize.requestMatchers(HttpMethod.GET, "/internal/dev/service-auth-probe")
                                 .access(servicePermission("onecard.account.balance.read", balanceReadCallers));
                     }
+                    authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/me/balance")
+                            .access((authentication, context) -> new AuthorizationDecision(
+                                    hasRealmRole(authentication.get(), "onecard-user")));
                     if (environment.acceptsProfiles(Profiles.of("test"))) {
                         authorize.requestMatchers("/test/**").hasAuthority("SCOPE_onecard.account.test");
                     }
@@ -165,5 +169,14 @@ public class AccountServiceSecurityConfiguration {
             boolean callerAllowed = caller != null && allowedCallers.contains(caller);
             return new AuthorizationDecision(hasScope && callerAllowed);
         };
+    }
+
+    private static boolean hasRealmRole(
+            org.springframework.security.core.Authentication authentication, String requiredRole) {
+        if (!(authentication instanceof JwtAuthenticationToken token)) return false;
+        Object realmAccessClaim = token.getToken().getClaims().get("realm_access");
+        if (!(realmAccessClaim instanceof java.util.Map<?, ?> realmAccess)) return false;
+        Object rolesClaim = realmAccess.get("roles");
+        return rolesClaim instanceof java.util.Collection<?> roles && roles.contains(requiredRole);
     }
 }

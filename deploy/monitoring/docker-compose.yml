@@ -220,6 +220,9 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: "8082"
       NACOS_SERVER_ADDR: nacos:8848
+      OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://127.0.0.1:18080/realms/onecard-dev}
+      OIDC_JWK_SET_URI: ${OIDC_JWK_SET_URI:-http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
+      ACCOUNT_CARD_MANAGE_CLIENTS: ${ACCOUNT_CARD_MANAGE_CLIENTS:-}
       ONECARD_DEV_CONFIG_PROBE_ENABLED: ${ONECARD_DEV_CONFIG_PROBE_ENABLED:-false}
       ACCOUNT_DB_ENABLED: ${ACCOUNT_DB_ENABLED:-true}
       ACCOUNT_DB_URL: ${ACCOUNT_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_account}
@@ -252,6 +255,8 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: "8083"
       NACOS_SERVER_ADDR: nacos:8848
+      OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://127.0.0.1:18080/realms/onecard-dev}
+      OIDC_JWK_SET_URI: ${OIDC_JWK_SET_URI:-http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
       TRANSACTION_DB_ENABLED: ${TRANSACTION_DB_ENABLED:-true}
       TRANSACTION_DB_URL: ${TRANSACTION_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_transaction}
       TRANSACTION_DB_USERNAME: ${TRANSACTION_DB_USERNAME:-onecard_transaction_app@onecard}
@@ -295,6 +300,8 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: "8084"
       NACOS_SERVER_ADDR: nacos:8848
+      OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://127.0.0.1:18080/realms/onecard-dev}
+      OIDC_JWK_SET_URI: ${OIDC_JWK_SET_URI:-http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
       PAYMENT_ADAPTER_DB_ENABLED: ${PAYMENT_ADAPTER_DB_ENABLED:-true}
       PAYMENT_ADAPTER_DB_URL: ${PAYMENT_ADAPTER_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_payment_adapter}
       PAYMENT_ADAPTER_DB_USERNAME: ${PAYMENT_ADAPTER_DB_USERNAME:-onecard_payment_adapter_app@onecard}
@@ -363,6 +370,8 @@ services:
       SPRING_PROFILES_ACTIVE: dev
       SERVER_PORT: "8086"
       NACOS_SERVER_ADDR: nacos:8848
+      OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://127.0.0.1:18080/realms/onecard-dev}
+      OIDC_JWK_SET_URI: ${OIDC_JWK_SET_URI:-http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
       NOTIFICATION_DB_ENABLED: ${NOTIFICATION_DB_ENABLED:-true}
       NOTIFICATION_DB_URL: ${NOTIFICATION_DB_URL:-jdbc:mysql://onecard-oceanbase:2881/onecard_notification}
       NOTIFICATION_DB_USERNAME: ${NOTIFICATION_DB_USERNAME:-onecard_notification_app@onecard}
@@ -488,10 +497,12 @@ services:
     build:
       context: ../../gateway
     environment:
-      SPRING_PROFILES_ACTIVE: dev
+      SPRING_PROFILES_ACTIVE: dev,compose
       SERVER_PORT: "8081"
       MANAGEMENT_SERVER_PORT: "9081"
       NACOS_SERVER_ADDR: nacos:8848
+      OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:-http://127.0.0.1:18080/realms/onecard-dev}
+      OIDC_JWK_SET_URI: ${OIDC_JWK_SET_URI:-http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
     depends_on:
       nacos:
         condition: service_healthy

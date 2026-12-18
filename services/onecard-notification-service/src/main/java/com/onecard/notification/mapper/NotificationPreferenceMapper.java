@@ -39,6 +39,16 @@ public class NotificationPreferenceMapper {
                         rs.getString("actor_ref")), tenantId, recipientRef, eventType.name());
     }
 
+    public List<NotificationPreferenceVO> listForRecipient(String tenantId, String recipientRef) {
+        return jdbc.query("SELECT tenant_id, recipient_ref, event_type, channel, enabled, actor_ref "
+                        + "FROM notification_preference WHERE tenant_id = ? AND recipient_ref = ? "
+                        + "ORDER BY event_type, channel", (rs, row) -> new NotificationPreferenceVO(
+                        rs.getString("tenant_id"), rs.getString("recipient_ref"),
+                        NotificationEventType.valueOf(rs.getString("event_type")),
+                        NotificationChannel.valueOf(rs.getString("channel")), rs.getBoolean("enabled"),
+                        rs.getString("actor_ref")), tenantId, recipientRef);
+    }
+
     public void upsert(String tenantId, String recipientRef, NotificationEventType eventType,
             NotificationChannel channel, boolean enabled, String actorRef, Instant now) {
         int updated = jdbc.update("UPDATE notification_preference SET enabled = ?, actor_ref = ?, update_time = ? "

@@ -1,0 +1,347 @@
+{
+  "realm": "onecard-dev",
+  "enabled": true,
+  "clientScopes": [
+    {
+      "name": "onecard.account.balance.read",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.account.card.manage",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.account.funds.credit",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.account.funds.debit",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.account.funds.reverse",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.account.reserve.manage",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.account.reconciliation.read",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.clearing.reconciliation.review",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.clearing.reconciliation.approve",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    }
+  ],
+  "roles": {
+    "realm": [
+      { "name": "onecard-auditor", "description": "Reviews clearing reconciliation differences" },
+      { "name": "onecard-admin", "description": "Approves clearing reconciliation dispositions" }
+    ]
+  },
+  "groups": [
+    { "name": "clearing-reviewers", "realmRoles": ["onecard-auditor"] },
+    { "name": "clearing-approvers", "realmRoles": ["onecard-admin"] }
+  ],
+  "clients": [
+    {
+      "clientId": "onecard-account-service",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    },
+    {
+      "clientId": "onecard-transaction-to-account",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "optionalClientScopes": [
+        "onecard.account.balance.read",
+        "onecard.account.funds.debit",
+        "onecard.account.funds.reverse",
+        "onecard.account.reserve.manage"
+      ],
+      "protocolMappers": [
+        {
+          "name": "onecard-account-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "onecard-account-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "onecard-payment-adapter-to-account",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "onecard-account-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "onecard-account-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "onecard-clearing-to-account",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "optionalClientScopes": ["onecard.account.reconciliation.read"],
+      "protocolMappers": [
+        {
+          "name": "onecard-account-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "onecard-account-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "onecard-risk-to-account",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "optionalClientScopes": ["onecard.account.balance.read"],
+      "protocolMappers": [
+        {
+          "name": "onecard-account-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "onecard-account-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "onecard-device-to-account",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "optionalClientScopes": ["onecard.account.reserve.manage"],
+      "protocolMappers": [
+        {
+          "name": "onecard-account-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "onecard-account-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "onecard-clearing-reviewer",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": ["http://localhost:8081/*"],
+      "webOrigins": ["http://localhost:8081"],
+      "defaultClientScopes": ["profile", "email", "roles"],
+      "optionalClientScopes": [
+        "onecard.clearing.reconciliation.read",
+        "onecard.clearing.reconciliation.review"
+      ],
+      "protocolMappers": [
+        {
+          "name": "onecard-clearing-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "onecard-clearing-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "onecard-clearing-approver",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": ["http://localhost:8081/*"],
+      "webOrigins": ["http://localhost:8081"],
+      "defaultClientScopes": ["profile", "email", "roles"],
+      "optionalClientScopes": [
+        "onecard.clearing.reconciliation.read",
+        "onecard.clearing.reconciliation.approve"
+      ],
+      "protocolMappers": [
+        {
+          "name": "onecard-clearing-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "onecard-clearing-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "onecard-web",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "http://127.0.0.1:5173/*",
+        "http://localhost:5173/*"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:5173",
+        "http://localhost:5173"
+      ],
+      "defaultClientScopes": [
+        "openid",
+        "profile",
+        "email",
+        "roles"
+      ],
+      "optionalClientScopes": ["onecard-api"],
+      "protocolMappers": [
+        {
+          "name": "onecard-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "",
+            "included.custom.audience": "onecard-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "onecard-sub",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "consentRequired": false,
+          "config": {
+            "access.token.claim": "true",
+            "lightweight.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "onecard-realm-roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "preferred-username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ]
+}

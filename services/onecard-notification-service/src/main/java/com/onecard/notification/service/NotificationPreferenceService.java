@@ -34,6 +34,11 @@ public class NotificationPreferenceService {
         return mapper.list(tenantId, recipientRef, eventType);
     }
 
+    public List<NotificationPreferenceVO> listForRecipient(String tenantId, String recipientRef) {
+        requireScope(tenantId, recipientRef);
+        return mapper.listForRecipient(tenantId, recipientRef);
+    }
+
     public NotificationPreferenceVO update(@Valid NotificationPreferenceDTO request) {
         requireScope(request.tenantId(), request.recipientRef());
         mapper.upsert(request.tenantId(), request.recipientRef(), request.eventType(), request.channel(),

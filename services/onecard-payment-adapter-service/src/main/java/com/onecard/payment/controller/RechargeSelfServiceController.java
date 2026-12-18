@@ -1,0 +1,110 @@
+package com.onecard.payment.controller;
+
+import com.onecard.common.exception.BizException;
+import com.onecard.common.result.Result;
+import com.onecard.payment.api.dto.PaymentCreditCurrency;
+import com.onecard.payment.api.dto.PaymentIntentDTO;
+import com.onecard.payment.config.PaymentChannelProfile;
+import com.onecard.payment.config.PaymentChannelRegistry;
+import com.onecard.payment.dto.CreateRechargeOrderDTO;
+import com.onecard.payment.entity.PaymentIntent;
+import com.onecard.payment.service.PaymentIntentService;
+import com.onecard.payment.vo.RechargeOptionVO;
+import com.onecard.payment.vo.RechargeOrderVO;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@Tag(name = "我的充值", description = "持卡人创建和查询绑定账户的充值订单。")
+@SecurityRequirement(name = "bearerAuth")
+@RequestMapping("/api/payments/v1/me/recharge-orders")
+public class RechargeSelfServiceController {
+    private static final String ALIPAY_PRECREATE_PRODUCT = "ALIPAY_PRECREATE";
+
+    private final PaymentIntentService payments;
+    private final PaymentChannelRegistry channels;
+    private final Clock clock;
+
+    @Autowired
+    public RechargeSelfServiceController(PaymentIntentService payments, PaymentChannelRegistry channels) {
+        this(payments, channels, Clock.systemUTC());
+    }
+
+    RechargeSelfServiceController(PaymentIntentService payments, PaymentChannelRegistry channels, Clock clock) {
+        this.payments = payments;
+        this.channels = channels;
+        this.clock = clock;
+    }
+
+    @GetMapping("/options")
+    @Operation(summary = "查询可用充值渠道", description = "只返回已启用且支持扫码预下单的支付渠道。")
+    public Result<List<RechargeOptionVO>> options() {
+        List<RechargeOptionVO> result = channels.profiles().values().stream()
+                .filter(PaymentChannelProfile::enabled)
+                .filter(profile -> ALIPAY_PRECREATE_PRODUCT.equals(profile.product()))
+                .map(profile -> new RechargeOptionVO(
+                        profile.channelId(), profile.provider().name(), profile.environment().name()))
+                .toList();
+        return Result.success(result);
+    }
+
+    @PostMapping
+    @Operation(
+            summary = "创建我的充值订单",
+            description = "账户从已验证 Access Token 的 sub 获取。operationId 在同一请求重试时必须保持不变。到账状态由渠道回调和服务端账务结果确认。")
+    public Result<RechargeOrderVO> create(
+            @Valid @RequestBody CreateRechargeOrderDTO request,
+            JwtAuthenticationToken authentication) {
+        UUID accountId = accountId(authentication);
+        PaymentChannelProfile profile = channels.requireEnabled(request.channelId());
+        if (!ALIPAY_PRECREATE_PRODUCT.equals(profile.product())) {
+            throw new BizException("RECHARGE_CHANNEL_UNSUPPORTED", "Selected channel does not support recharge pre-create");
+        }
+        var now = clock.instant();
+        PaymentIntent payment = payments.create(new PaymentIntentDTO(
+                request.operationId(), accountId, request.amount(), PaymentCreditCurrency.CNY,
+                profile.channelId(), request.operationId(), now.plus(Duration.ofMinutes(15))));
+        return Result.success(toView(payment));
+    }
+
+    @GetMapping("/{orderId}")
+    @Operation(summary = "查询我的充值订单", description = "只返回 sub 所属账户创建的订单状态。")
+    public Result<RechargeOrderVO> get(
+            @PathVariable UUID orderId,
+            JwtAuthenticationToken authentication) {
+        UUID accountId = accountId(authentication);
+        PaymentIntent payment = payments.get(orderId);
+        if (!accountId.equals(payment.accountId())) {
+            throw new BizException("NOT_FOUND", "Recharge order was not found");
+        }
+        return Result.success(toView(payment));
+    }
+
+    private static UUID accountId(JwtAuthenticationToken authentication) {
+        try {
+            return UUID.fromString(authentication.getToken().getSubject());
+        } catch (IllegalArgumentException exception) {
+            throw new BizException("INVALID_ACCOUNT_SUBJECT", "Authenticated subject is not a valid account identifier");
+        }
+    }
+
+    private static RechargeOrderVO toView(PaymentIntent payment) {
+        return new RechargeOrderVO(payment.paymentId(), payment.operationId(), payment.amount().toPlainString(),
+                payment.currency().name(), payment.channelId(), payment.platformStatus(), payment.channelStatus(),
+                payment.accountStatus(), payment.paymentPayload(), payment.expiresAt(), payment.updatedAt());
+    }
+}

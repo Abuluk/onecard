@@ -1,0 +1,74 @@
+<script setup lang="ts">
+import { BellRing, Check, Mail, MessageSquareText, Smartphone } from '@lucide/vue'
+import { onMounted, reactive, ref } from 'vue'
+
+import PageHeading from '@/components/PageHeading.vue'
+import { useFeedbackStore } from '@/stores/feedback'
+import { useSessionStore } from '@/stores/session'
+import { portalApi, type NotificationPreferences } from '@/api/portal'
+
+const session = useSessionStore()
+const feedback = useFeedbackStore()
+const preferences = reactive({ lowBalance: true, recharge: true, consumption: false })
+const realPreferences = ref<NotificationPreferences[]>([])
+const loading = ref(true)
+const error = ref('')
+
+onMounted(async () => {
+  if (session.isDemo) return
+  try {
+    realPreferences.value = await portalApi.getNotificationPreferences()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '通知偏好读取失败，请稍后重试。'
+  } finally {
+    loading.value = false
+  }
+})
+
+function savePreferences(): void {
+  feedback.showMessage('演示模式下，通知偏好只在当前页面生效。')
+}
+
+async function saveRealPreference(preference: NotificationPreferences): Promise<void> {
+  try {
+    const saved = await portalApi.saveNotificationPreference(preference)
+    const index = realPreferences.value.findIndex((item) => item.eventType === saved.eventType && item.channel === saved.channel)
+    if (index >= 0) realPreferences.value[index] = saved
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '通知偏好保存失败，请稍后重试。'
+  }
+}
+</script>
+
+<template>
+  <template v-if="session.isDemo">
+    <PageHeading eyebrow="消息管理" title="通知偏好" description="管理账户提醒的接收方式，及时了解卡片动态。">
+      <button class="button button--primary" type="button" @click="savePreferences"><Check :size="16" /> 保存设置</button>
+    </PageHeading>
+
+    <div class="settings-layout">
+      <section class="panel settings-panel">
+        <div class="settings-section-head"><span class="settings-icon settings-icon--violet"><BellRing :size="19" /></span><div><h2>提醒类型</h2><p>选择需要接收的校园卡通知</p></div></div>
+        <label class="setting-row"><span><strong>余额不足提醒</strong><small>余额低于 ¥50 时提醒我</small></span><span class="switch"><input v-model="preferences.lowBalance" type="checkbox" /><i /></span></label>
+        <label class="setting-row"><span><strong>充值到账通知</strong><small>充值成功或退款到账时提醒我</small></span><span class="switch"><input v-model="preferences.recharge" type="checkbox" /><i /></span></label>
+        <label class="setting-row"><span><strong>每笔消费提醒</strong><small>校园卡发生消费时发送通知</small></span><span class="switch"><input v-model="preferences.consumption" type="checkbox" /><i /></span></label>
+      </section>
+
+      <section class="panel settings-panel">
+        <div class="settings-section-head"><span class="settings-icon settings-icon--blue"><MessageSquareText :size="19" /></span><div><h2>接收渠道</h2><p>通知偏好与学校实际开通渠道有关</p></div></div>
+        <div class="channel-list">
+          <label class="channel-row channel-row--selected"><span class="channel-row__icon"><Smartphone :size="18" /></span><span><strong>站内通知</strong><small>登录服务平台后查看</small></span><span class="channel-selected"><Check :size="14" /></span></label>
+          <label class="channel-row"><span class="channel-row__icon"><MessageSquareText :size="18" /></span><span><strong>短信</strong><small>发送至 138****2086</small></span><input type="checkbox" checked /></label>
+          <label class="channel-row"><span class="channel-row__icon"><Mail :size="18" /></span><span><strong>电子邮件</strong><small>发送至 l***@campus.edu.cn</small></span><input type="checkbox" /></label>
+        </div>
+      </section>
+    </div>
+    <p class="privacy-note">通知中不会包含完整卡号、密码或其他敏感凭据。</p>
+  </template>
+  <template v-else>
+    <PageHeading eyebrow="消息管理" title="通知偏好" description="管理与当前账户绑定的通知设置。" />
+    <section v-if="loading" class="panel loading-state">正在读取通知偏好…</section>
+    <section v-else-if="error && !realPreferences.length" class="panel error-state">{{ error }}</section>
+    <section v-else class="panel real-preferences"><div v-for="item in realPreferences" :key="item.eventType + item.channel" class="real-preference-row"><div><strong>{{ item.eventType }}</strong><small>{{ item.channel }}</small></div><button class="button button--quiet" type="button" @click="saveRealPreference({ ...item, enabled: !item.enabled })">{{ item.enabled ? '已启用' : '已关闭' }}</button></div><p v-if="!realPreferences.length" class="muted">当前还没有保存的偏好。</p><p v-if="error" class="error-inline">{{ error }}</p></section>
+  </template>
+</template>

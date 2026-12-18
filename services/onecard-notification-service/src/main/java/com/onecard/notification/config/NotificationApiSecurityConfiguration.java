@@ -34,7 +34,8 @@ public class NotificationApiSecurityConfiguration {
             @Value("${onecard.security.audience:onecard-notification-service}") String audience) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwks).build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(issuer), jwt ->
-                jwt.getAudience().contains(audience) ? OAuth2TokenValidatorResult.success()
+                (jwt.getAudience().contains(audience) || jwt.getAudience().contains("onecard-api"))
+                        ? OAuth2TokenValidatorResult.success()
                         : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token",
                                 "Required audience is missing", null))));
         return decoder;
@@ -55,6 +56,12 @@ public class NotificationApiSecurityConfiguration {
                 .httpBasic(AbstractHttpConfigurer::disable).logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
+                        .requestMatchers(HttpMethod.GET, "/api/notifications/v1/me/preferences")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-user")))
+                        .requestMatchers(HttpMethod.PUT, "/api/notifications/v1/me/preferences")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-user")))
                         .requestMatchers(HttpMethod.GET, "/api/notifications/internal/v1/notifications/**")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), clients, queryScope)))
@@ -107,5 +114,14 @@ public class NotificationApiSecurityConfiguration {
         return client != null && clients.stream().map(String::trim).anyMatch(client::equals)
                 && token.getAuthorities().stream().anyMatch(authority -> ("SCOPE_" + scope)
                         .equals(authority.getAuthority()));
+    }
+
+    private static boolean hasRealmRole(
+            org.springframework.security.core.Authentication authentication, String requiredRole) {
+        if (!(authentication instanceof JwtAuthenticationToken token)) return false;
+        Object realmAccessClaim = token.getToken().getClaims().get("realm_access");
+        if (!(realmAccessClaim instanceof java.util.Map<?, ?> realmAccess)) return false;
+        Object rolesClaim = realmAccess.get("roles");
+        return rolesClaim instanceof java.util.Collection<?> roles && roles.contains(requiredRole);
     }
 }

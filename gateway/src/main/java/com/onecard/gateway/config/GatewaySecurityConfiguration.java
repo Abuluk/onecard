@@ -191,7 +191,21 @@ public class GatewaySecurityConfiguration {
                                 .pathMatchers(HttpMethod.POST, "/api/clearing/**").hasRole("ONECARD_ADMIN")
                                 .anyExchange().denyAll();
                     } else {
-                        authorize.anyExchange().denyAll();
+                        authorize.pathMatchers(HttpMethod.GET, "/api/account/v1/me/balance")
+                                .hasRole("ONECARD_USER")
+                                .pathMatchers(HttpMethod.GET, "/api/transactions/v1/me/transactions")
+                                .hasRole("ONECARD_USER")
+                                .pathMatchers(HttpMethod.GET,
+                                        "/api/payments/v1/me/recharge-orders/options",
+                                        "/api/payments/v1/me/recharge-orders/*")
+                                .hasRole("ONECARD_USER")
+                                .pathMatchers(HttpMethod.POST, "/api/payments/v1/me/recharge-orders")
+                                .hasRole("ONECARD_USER")
+                                .pathMatchers(HttpMethod.GET, "/api/notifications/v1/me/preferences")
+                                .hasRole("ONECARD_USER")
+                                .pathMatchers(HttpMethod.PUT, "/api/notifications/v1/me/preferences")
+                                .hasRole("ONECARD_USER")
+                                .anyExchange().denyAll();
                     }
                 })
                 .oauth2ResourceServer(resourceServer -> resourceServer

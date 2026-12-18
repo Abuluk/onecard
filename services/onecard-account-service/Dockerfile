@@ -3,5 +3,5 @@ FROM eclipse-temurin:25-jre-alpine@sha256:e1898fd6a11fc965a994d8ace186fd3585aeb6
 RUN apk add --no-cache 'expat=2.11.0-r0'
 
 WORKDIR /app
-COPY target/*.jar app.jar
+COPY target/*-SNAPSHOT.jar app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
