@@ -295,6 +295,14 @@ public class PaymentIntentService {
         return value;
     }
 
+    public List<PaymentIntent> listByAccountId(UUID accountId, int page, int size) {
+        return mapper.findByAccountId(accountId, page, size);
+    }
+
+    public long countByAccountId(UUID accountId) {
+        return mapper.countByAccountId(accountId);
+    }
+
     public PaymentIntent getByOperationId(String operationId) {
         PaymentIntent value = mapper.findByOperationId(operationId);
         if (value == null) throw new BizException("NOT_FOUND", "Payment intent was not found");

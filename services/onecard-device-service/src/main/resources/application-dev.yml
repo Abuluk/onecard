@@ -50,8 +50,8 @@ spring:
           jwk-set-uri: ${OIDC_JWK_SET_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
 onecard:
   security:
-    issuer-uri: ${OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
-    audience: ${OIDC_AUDIENCE:onecard-device-service}
+    issuer-uri: ${OIDC_ISSUER_URI:http://127.0.0.1:18080/realms/onecard-dev}
+    audience: ${OIDC_AUDIENCE:onecard-api}
     callers:
       registry-manage: ${DEVICE_REGISTRY_MANAGE_CLIENTS:}
       capability-manage: ${DEVICE_CAPABILITY_MANAGE_CLIENTS:}
@@ -61,6 +61,8 @@ onecard:
   device:
     registry:
       enabled: ${ONECARD_DEVICE_REGISTRY_ENABLED:false}
+      browser-admin:
+        tenant-id: ${DEVICE_REGISTRY_BROWSER_ADMIN_TENANT_ID:}
     internal:
       registry-read:
         enabled: ${ONECARD_DEVICE_INTERNAL_REGISTRY_READ_ENABLED:false}

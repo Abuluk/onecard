@@ -49,6 +49,13 @@ export interface RechargeOrder {
   updatedAt: string
 }
 
+export interface RechargeOrderPage {
+  items: RechargeOrder[]
+  page: number
+  size: number
+  totalElements: number
+}
+
 export interface NotificationPreferences {
   eventType: 'CONSUMPTION_RECEIPT' | 'RISK_REVIEW_RESULT' | 'PAYMENT_STATUS'
   channel: 'SMS' | 'PUSH' | 'TEMPLATE'
@@ -105,6 +112,24 @@ export interface AdminAccount {
   reservedBalance: string
   cardCount: number
   createdAt: string
+}
+
+export interface AdminCard {
+  cardId: string
+  issuer: string
+  status: string
+}
+
+export interface AdminReservation {
+  reservationId: string
+  accountId: string
+  cardId: string
+  terminalId: string
+  amount: string
+  remainingAmount: string
+  status: string
+  tokenVersion: number
+  expiresAt: string
 }
 
 export interface AdminAccountPage {
@@ -383,11 +408,179 @@ export interface DoorPolicyRequest {
   capacityFactor: number | null
 }
 
+export type DeviceType = 'CONSUMPTION' | 'ACCESS' | 'VERIFICATION'
+export type DeviceProtocol = 'HTTP_JSON' | 'VENDOR_GATEWAY'
+export type DeviceStatus = 'REGISTERED' | 'ACTIVE' | 'SUSPENDED' | 'REVOKED'
+export type DeviceManagementReason = 'MAINTENANCE' | 'SECURITY_CONCERN' | 'DEVICE_REPORTED_LOST' | 'DECOMMISSIONED' | 'OTHER'
+
+export interface DeviceManagement {
+  tenantId: string
+  terminalId: string
+  deviceType: DeviceType
+  protocol: DeviceProtocol
+  certificateFingerprint: string
+  status: DeviceStatus
+  registeredAt: string
+  updatedAt: string
+}
+
+export interface DeviceConnection {
+  tenantId: string
+  terminalId: string
+  deviceStatus: DeviceStatus
+  connectionStatus: 'UNKNOWN' | 'ONLINE' | 'OFFLINE'
+  protocolVersion: string | null
+  firmwareVersion: string | null
+  lastLocalSeqNo: number
+  lastHeartbeatAt: string | null
+  checkedAt: string
+}
+
+export interface DeviceShadow {
+  tenantId: string
+  terminalId: string
+  desiredVersion: number
+  desiredState: Record<string, unknown> | null
+  desiredDigest: string | null
+  desiredUpdatedAt: string | null
+  reportedVersion: number
+  reportedState: Record<string, unknown> | null
+  reportedDigest: string | null
+  reportedUpdatedAt: string | null
+}
+
+export interface DeviceCommand {
+  commandId: string
+  tenantId: string
+  terminalId: string
+  commandType: string
+  commandVersion: number
+  expectedShadowVersion: number | null
+  expiresAt: string
+  payloadDigest: string
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DeviceCommandStatus {
+  commandId: string
+  tenantId: string
+  terminalId: string
+  commandType: string
+  commandVersion: number
+  status: string
+  deliveryAttempts: number
+  expiresAt: string
+  updatedAt: string
+}
+
+export interface DeviceCommandDelivery {
+  attemptNumber: number
+  deliveryStatus: string
+  leaseUntil: string | null
+  responseDigest: string | null
+  failureType: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DeviceAuditEvent {
+  auditEventId: string
+  tenantId: string
+  terminalId: string
+  actorClientId: string | null
+  action: string
+  outcome: string
+  traceId: string | null
+  referenceType: string | null
+  referenceId: string | null
+  reasonCode: string | null
+  localSeqNo: number | null
+  createdAt: string
+}
+
+export interface DeviceAuditPage {
+  items: DeviceAuditEvent[]
+  page: number
+  size: number
+  total: number
+}
+
+export interface RegisterDeviceRequest {
+  terminalId: string
+  deviceType: DeviceType
+  protocol: DeviceProtocol
+  certificateFingerprint: string
+  certificateSerialNumber: string
+  certificateNotAfter: string
+}
+
+export interface DeviceOfflinePolicyRequest {
+  accountId: string
+  reservationId: string
+  policyVersion: number
+  maxTransactionAmount: string
+  freezeEntries: Record<string, unknown>[]
+}
+
+export interface DeviceOfflinePolicyConfiguration {
+  accountId: string
+  cardId: string
+  reservationId: string
+  policyVersion: number
+  reservationStatus: string
+  remainingAmount: string
+}
+
+export interface DeviceCapabilityRequest {
+  controllerModel: string
+  firmwareVersion: string
+  protocol: string
+  commMethod: string
+  readerProtocol: string
+  localCapacity: number
+  offlineEventCapacity: number
+  maxOfflineCacheTtlSeconds: number
+  supportedPowerLossModes: ('POWER_FAILS_OPEN' | 'POWER_FAILS_SECURE')[]
+  supportedFireInterfaces: ('DRY_CONTACT' | 'FIRE_SIGNAL_INPUT' | 'NONE')[]
+  masterSlaveGroupId: string | null
+  controllerLinkProtection: string
+  osdpSecureChannelCipher: string
+  capabilityEvidenceReference: string
+  verificationProfileReference: string
+  osdpSecureChannelSupported: boolean
+  osdpSecureChannelEnforced: boolean
+  controllerLinkProtectionVerified: boolean
+  firmwareAttested: boolean
+  firmwareConsistentAcrossMasterSlave: boolean
+  deviceWhiteListed: boolean
+  nationalCryptoCredentialChainVerified: boolean
+  verified: boolean
+}
+
+export interface AccessSnapshotDelivery {
+  deliveryId: string
+  doorId: string
+  snapshotId: string
+  snapshotVersion: number
+  snapshotDigest: string
+  status: string
+  deviceCommandId: string | null
+  deviceCommandVersion: number | null
+  deliveryAttempts: number
+  expiresAt: string
+  updatedAt: string
+  lastErrorCode: string | null
+}
+
 export const portalApi = {
   getBalance: () => request<BalanceSummary>('/account/v1/me/balance'),
   getTransactions: (page = 0, size = 20) =>
     request<TransactionPage>(`/transactions/v1/me/transactions?page=${page}&size=${size}`),
   getRechargeOptions: () => request<RechargeOption[]>('/payments/v1/me/recharge-orders/options'),
+  getRechargeOrders: (page = 0, size = 20) =>
+    request<RechargeOrderPage>(`/payments/v1/me/recharge-orders?page=${page}&size=${size}`),
   requestRecharge: (body: RechargeRequest) =>
     request<RechargeOrder>('/payments/v1/me/recharge-orders', {
       method: 'POST',
@@ -418,6 +611,30 @@ export const portalApi = {
     if (status) query.set('status', status)
     return request<AdminAccountPage>(`/account/v1/admin/accounts?${query.toString()}`)
   },
+  getAdminAccountCards: (accountId: string) =>
+    request<AdminCard[]>(`/account/v1/admin/accounts/${encodeURIComponent(accountId)}/cards`),
+  issueAdminCard: (accountId: string, operationId: string, issuer: string, opaqueToken: string) =>
+    request<AdminCard>(`/account/v1/admin/accounts/${encodeURIComponent(accountId)}/cards`, {
+      method: 'POST',
+      body: JSON.stringify({ operationId, issuer, opaqueToken }),
+    }),
+  createAdminReservation: (accountId: string, body: {
+    operationId: string
+    cardId: string
+    terminalId: string
+    amount: string
+    expiresAt: string
+    tokenVersion: number
+  }) =>
+    request<AdminReservation>(`/account/v1/admin/accounts/${encodeURIComponent(accountId)}/reservations`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  releaseAdminReservation: (reservationId: string, body: { operationId: string; amount: string; reason: string }) =>
+    request<AdminReservation>(`/account/v1/admin/reservations/${encodeURIComponent(reservationId)}/releases`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   getAdminAccountSummary: () => request<AdminAccountSummary>('/account/v1/admin/summary'),
   getAdminIdentityCapabilities: () => request<AdminIdentityCapabilities>('/account/v1/admin/identity-provisioning'),
   createAdminAccount: (body: AdminAccountCreateRequest) =>
@@ -478,4 +695,131 @@ export const portalApi = {
     request<DoorPolicy>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-policies/${policy.doorType}/${encodeURIComponent(policy.securityZone)}/${policy.policyVersion}/publication`, { method: 'PUT' }),
   revokeDoorPolicy: (tenantId: string, policy: DoorPolicy) =>
     request<void>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-policies/${policy.doorType}/${encodeURIComponent(policy.securityZone)}/${policy.policyVersion}/revocation`, { method: 'PUT' }),
+  queueDoorAccessSnapshot: (tenantId: string, doorId: string, idempotencyKey: string) =>
+    request<AccessSnapshotDelivery>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/doors/${encodeURIComponent(doorId)}/access-snapshot`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+    }),
+  getDoorAccessSnapshotDelivery: (tenantId: string, deliveryId: string) =>
+    request<AccessSnapshotDelivery>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/access-snapshot-deliveries/${encodeURIComponent(deliveryId)}`),
+  registerDevice: (tenantId: string, body: RegisterDeviceRequest) =>
+    request<DeviceManagement>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getDevice: (tenantId: string, terminalId: string) =>
+    request<DeviceManagement>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}`),
+  getDeviceConnection: (tenantId: string, terminalId: string) =>
+    request<DeviceConnection>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/connection`),
+  getDeviceShadow: (tenantId: string, terminalId: string) =>
+    request<DeviceShadow>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/shadow`),
+  updateDeviceShadow: (tenantId: string, terminalId: string, expectedVersion: number, desiredState: Record<string, unknown>, idempotencyKey: string) =>
+    request<{ desiredVersion: number; desiredState: Record<string, unknown>; desiredDigest: string; updatedAt: string }>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/shadow/desired`, {
+      method: 'PUT',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ expectedVersion, desiredState }),
+    }),
+  getDeviceAudit: (tenantId: string, terminalId: string, page = 0, size = 50) =>
+    request<DeviceAuditPage>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/audit-events?page=${page}&size=${size}`),
+  setDeviceAccessCapability: (tenantId: string, terminalId: string, body: DeviceCapabilityRequest) =>
+    request<Record<string, unknown>>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/access-capability`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  setDeviceOfflinePolicy: (tenantId: string, terminalId: string, cardId: string, body: DeviceOfflinePolicyRequest) =>
+    request<Record<string, unknown>>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/cards/${encodeURIComponent(cardId)}/offline-policy`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  getDeviceOfflinePolicyConfiguration: (tenantId: string, terminalId: string, cardId: string) =>
+    request<DeviceOfflinePolicyConfiguration>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/cards/${encodeURIComponent(cardId)}/offline-policy`),
+  createDeviceCommand: (tenantId: string, terminalId: string, idempotencyKey: string, commandType: string, payload: Record<string, unknown>, expiresAt: string, expectedShadowVersion: number | null = null) =>
+    request<DeviceCommand>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/commands`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify({ commandType, expectedShadowVersion, expiresAt, payload }),
+    }),
+  getDeviceCommand: (tenantId: string, terminalId: string, commandId: string) =>
+    request<DeviceCommandStatus>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/commands/${encodeURIComponent(commandId)}`),
+  getDeviceCommandDeliveries: (tenantId: string, terminalId: string, commandId: string) =>
+    request<DeviceCommandDelivery[]>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/commands/${encodeURIComponent(commandId)}/deliveries`),
+  cancelDeviceCommand: (tenantId: string, terminalId: string, commandId: string) =>
+    request<DeviceCommand>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/commands/${encodeURIComponent(commandId)}/cancel`, { method: 'POST' }),
+  changeDeviceLifecycle: (tenantId: string, terminalId: string, action: 'suspend' | 'resume' | 'revoke', reasonCode: DeviceManagementReason) =>
+    request<DeviceManagement>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/${action}`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      body: JSON.stringify({ reasonCode }),
+    }),
+  getDeviceSimulatorStatus: () =>
+    fetch('/__local/device-simulator/status').then(readLocalSimulatorResponse<DeviceSimulatorStatus>),
+  activateSimulatedDevice: (body: DeviceSimulatorIdentity) =>
+    fetch('/__local/device-simulator/activation', localSimulatorPost(body)).then(readLocalSimulatorResponse<Record<string, unknown>>),
+  sendSimulatedHeartbeat: (body: DeviceSimulatorIdentity) =>
+    fetch('/__local/device-simulator/heartbeat', localSimulatorPost(body)).then(readLocalSimulatorResponse<Record<string, unknown>>),
+  submitSimulatedDebit: (body: DeviceSimulatorIdentity & { accountId: string; cardId: string; amount: string }) =>
+    fetch('/__local/device-simulator/debit', localSimulatorPost(body)).then(readLocalSimulatorResponse<DeviceSimulatorDebitResult>),
+  getSimulatedOfflinePolicy: (body: DeviceSimulatorIdentity & { cardId: string }) =>
+    fetch(`/__local/device-simulator/offline-policy?${new URLSearchParams({ tenantId: body.tenantId, terminalId: body.terminalId, cardId: body.cardId, deviceType: body.deviceType ?? 'CONSUMPTION' })}`).then(readLocalSimulatorResponse<Record<string, unknown>>),
+  sendSimulatedEvent: (body: DeviceSimulatorIdentity & { eventType: 'ACCESS' | 'VERIFICATION'; payload: Record<string, unknown> }) =>
+    fetch('/__local/device-simulator/events', localSimulatorPost(body)).then(readLocalSimulatorResponse<Record<string, unknown>>),
+  reportSimulatedShadow: (body: DeviceSimulatorIdentity & { reportedVersion: number; reportedState: Record<string, unknown> }) =>
+    fetch('/__local/device-simulator/shadow', localSimulatorPost(body)).then(readLocalSimulatorResponse<Record<string, unknown>>),
+  pollSimulatedDeviceCommands: (body: DeviceSimulatorIdentity & { afterVersion: number; limit?: number }) =>
+    fetch('/__local/device-simulator/commands/poll', localSimulatorPost(body)).then(readLocalSimulatorResponse<DeviceSimulatorCommandBatch>),
+  listSimulatedDeviceCommands: (body: DeviceSimulatorIdentity & { afterVersion: number; limit?: number }) =>
+    fetch(`/__local/device-simulator/commands/list?${new URLSearchParams({ tenantId: body.tenantId, terminalId: body.terminalId, afterVersion: `${body.afterVersion}`, limit: `${body.limit ?? 50}`, deviceType: body.deviceType ?? 'CONSUMPTION' })}`).then(readLocalSimulatorResponse<DeviceSimulatorCommandBatch>),
+  getSimulatedDeviceDebitStatus: (body: DeviceSimulatorIdentity & { messageId: string; localSeqNo: number }) =>
+    fetch('/__local/device-simulator/transactions/status', localSimulatorPost(body)).then(readLocalSimulatorResponse<Record<string, unknown>>),
+  acknowledgeSimulatedCommand: (commandId: string, body: DeviceSimulatorIdentity & { commandVersion: number; result: 'APPLIED' | 'REJECTED'; resultPayload?: Record<string, unknown> }) =>
+    fetch(`/__local/device-simulator/commands/${encodeURIComponent(commandId)}/acknowledge`, localSimulatorPost(body)).then(readLocalSimulatorResponse<Record<string, unknown>>),
+}
+
+export interface DeviceSimulatorIdentity {
+  tenantId: string
+  terminalId: string
+  deviceType?: 'CONSUMPTION' | 'ACCESS' | 'VERIFICATION'
+}
+
+export interface DeviceSimulatorStatus {
+  enabled: boolean
+  ready: boolean
+  consumptionCertificate: DeviceSimulatorCertificate | null
+  accessCertificate: DeviceSimulatorCertificate | null
+  error: string | null
+}
+
+export interface DeviceSimulatorCertificate {
+  fingerprint: string
+  serialNumber: string
+  notAfter: string
+}
+
+export interface DeviceSimulatorCommandBatch {
+  commands: Array<{
+    commandId: string
+    commandType: string
+    commandVersion: number
+    expiresAt: string
+    payloadDigest: string
+    payload: Record<string, unknown>
+  }>
+  nextCommandVersion: number
+  hasMore: boolean
+}
+
+export interface DeviceSimulatorDebitResult {
+  charge: { state: string; operationId?: string; localSeqNo?: number; reason?: string }
+  recovery: { state: string } | null
+  terminal: { mode: string; transactions: Array<Record<string, unknown>>; batches: Array<Record<string, unknown>> }
+}
+
+function localSimulatorPost(body: unknown): RequestInit {
+  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+}
+
+async function readLocalSimulatorResponse<T>(response: Response): Promise<T> {
+  const result = await response.json() as { code?: string; message?: string } & T
+  if (!response.ok) throw new Error(result.message ?? '本机设备模拟器请求失败。')
+  return result as T
 }

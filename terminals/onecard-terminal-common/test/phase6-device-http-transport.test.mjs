@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
+  createPhase6DeviceHttpTransport,
   createPhase6DeviceTerminal,
   policyFromResponse
 } from '../tools/phase6-device-http-transport.mjs';
@@ -166,4 +167,64 @@ test('device policy response maps into the terminal policy contract', () => {
     },
     freezeEntries: []
   });
+});
+
+test('signed device transport connects activation, heartbeat, events, shadow, polling, and acknowledgements', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'onecard-device-protocol-'));
+  const keys = generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  });
+  const certificatePath = join(directory, 'device.pem');
+  const privateKeyPath = join(directory, 'device-key.pem');
+  const authorityPath = join(directory, 'server-ca.pem');
+  await Promise.all([
+    writeFile(certificatePath, 'test certificate'),
+    writeFile(privateKeyPath, keys.privateKey),
+    writeFile(authorityPath, 'test authority')
+  ]);
+
+  const requests = [];
+  const transport = await createPhase6DeviceHttpTransport({
+    baseUrl: 'https://device.example.test',
+    tenantId: 'school-a',
+    terminalId: 'door-1',
+    certificatePath,
+    privateKeyPath,
+    certificateAuthorityPath: authorityPath,
+    requestTimeoutMs: 2000,
+    request: async request => {
+      const [encodedHeader, encodedClaims, encodedSignature] = request.headers['X-Device-Signature'].split('.');
+      const claims = JSON.parse(Buffer.from(encodedClaims, 'base64url').toString('utf8'));
+      const signingInput = encodedHeader + '.' + encodedClaims;
+      assert.equal(cryptoVerify('sha256', Buffer.from(signingInput), {
+        key: keys.publicKey,
+        dsaEncoding: 'ieee-p1363'
+      }, Buffer.from(encodedSignature, 'base64url')), true);
+      assert.equal(claims.path, request.url.pathname + request.url.search);
+      assert.equal(claims.bodyDigest, createHash('sha256').update(request.body, 'utf8').digest('hex'));
+      requests.push({ ...request, claims });
+      return { status: 200, body: { code: 'SUCCESS', data: { receiptStatus: 'ACCEPTED', commands: [] } } };
+    }
+  });
+
+  try {
+    await transport.activate();
+    await transport.heartbeat();
+    await transport.submitDeviceEvent('ACCESS', { doorId: 'door-1', result: 'ALLOWED' });
+    await transport.reportShadow(1, { lockState: 'SECURED' });
+    await transport.pollCommands(0, 10);
+    await transport.acknowledgeCommand({
+      commandId: '11111111-1111-4111-8111-111111111111', commandVersion: 1
+    });
+
+    assert.deepEqual(requests.map(request => request.url.pathname.split('/').at(-1)), [
+      'activation', 'heartbeat', 'events', 'reports', 'poll', 'acknowledgements'
+    ]);
+    assert.deepEqual(requests.map(request => request.claims.localSeqNo), [1, 2, 3, 4, 5, 6]);
+  } finally {
+    transport.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

@@ -2317,6 +2317,84 @@
   flex: 1 1 260px;
 }
 
+.recharge-order-history {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 20px 22px;
+}
+
+.recharge-order-history__heading,
+.recharge-order-history__item,
+.recharge-order-history__pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.recharge-order-history__heading h2,
+.recharge-order-history__heading p {
+  margin: 0;
+}
+
+.recharge-order-history__heading h2 {
+  font-size: 16px;
+}
+
+.recharge-order-history__heading p,
+.recharge-order-history__pagination span {
+  color: #758278;
+  font-size: 12px;
+}
+
+.recharge-order-history__list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recharge-order-history__item {
+  border-top: 1px solid #edf0ed;
+  padding: 12px 0;
+}
+
+.recharge-order-history__details {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.recharge-order-history__details strong {
+  color: #314d3a;
+  font-size: 15px;
+}
+
+.recharge-order-history__details span,
+.recharge-order-history__details small {
+  overflow-wrap: anywhere;
+  color: #758278;
+  font-size: 11px;
+}
+
+.recharge-order-history__pagination {
+  justify-content: flex-end;
+  border-top: 1px solid #edf0ed;
+  padding-top: 12px;
+}
+
+@media (max-width: 600px) {
+  .recharge-order-history {
+    padding: 16px;
+  }
+
+  .recharge-order-history__item {
+    align-items: flex-start;
+  }
+}
+
 .real-preferences {
   display: grid;
   gap: 12px;

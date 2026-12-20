@@ -10,25 +10,31 @@ import com.onecard.payment.dto.CreateRechargeOrderDTO;
 import com.onecard.payment.entity.PaymentIntent;
 import com.onecard.payment.service.PaymentIntentService;
 import com.onecard.payment.vo.RechargeOptionVO;
+import com.onecard.payment.vo.RechargeOrderPageVO;
 import com.onecard.payment.vo.RechargeOrderVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@Validated
 @Tag(name = "我的充值", description = "持卡人创建和查询绑定账户的充值订单。")
 @SecurityRequirement(name = "bearerAuth")
 @RequestMapping("/api/payments/v1/me/recharge-orders")
@@ -92,6 +98,19 @@ public class RechargeSelfServiceController {
             throw new BizException("NOT_FOUND", "Recharge order was not found");
         }
         return Result.success(toView(payment));
+    }
+
+    @GetMapping
+    @Operation(summary = "分页查询我的充值订单", description = "按 Access Token 的 sub 只返回所属账户的充值订单，包括待支付和失败订单。")
+    public Result<RechargeOrderPageVO> list(
+            @RequestParam(defaultValue = "0") @Min(0) @Max(100_000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+            JwtAuthenticationToken authentication) {
+        UUID accountId = accountId(authentication);
+        List<RechargeOrderVO> items = payments.listByAccountId(accountId, page, size).stream()
+                .map(RechargeSelfServiceController::toView)
+                .toList();
+        return Result.success(new RechargeOrderPageVO(items, page, size, payments.countByAccountId(accountId)));
     }
 
     @PostMapping("/{orderId}/refresh")

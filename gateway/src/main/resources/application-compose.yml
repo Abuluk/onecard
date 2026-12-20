@@ -30,3 +30,7 @@ spring:
               uri: http://onecard-access-service:8088
               predicates:
                 - Path=/api/access/**
+            - id: device-management-service
+              uri: http://onecard-device-service:8089
+              predicates:
+                - Path=/api/device/management/**

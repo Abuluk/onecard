@@ -26,6 +26,14 @@ const normalizedAmount = computed(() => {
 const fee = computed(() => 0)
 const options = ref<RechargeOption[]>([])
 const order = ref<RechargeOrder>()
+const orderHistory = ref<RechargeOrder[]>([])
+const orderHistoryPage = ref(0)
+const orderHistoryTotal = ref(0)
+const orderHistoryLoading = ref(false)
+const orderHistoryError = ref('')
+const orderHistoryPageSize = 20
+const hasPreviousOrdersPage = computed(() => orderHistoryPage.value > 0)
+const hasNextOrdersPage = computed(() => (orderHistoryPage.value + 1) * orderHistoryPageSize < orderHistoryTotal.value)
 const loading = ref(true)
 const refreshingOrder = ref(false)
 const recoveringQr = ref(false)
@@ -37,6 +45,7 @@ const pendingOperationId = ref<string>()
 
 onMounted(async () => {
   if (session.isDemo) return
+  void loadOrderHistory(0)
   try {
     options.value = await portalApi.getRechargeOptions()
     if (options.value[0]) channel.value = options.value[0].channelId
@@ -67,6 +76,7 @@ async function submitRealRequest(): Promise<void> {
     })
     pendingOperationId.value = undefined
     await showOrder(created)
+    await loadOrderHistory(0)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '充值订单创建失败，请稍后重试。'
     if (cause instanceof ApiError && cause.status < 500) pendingOperationId.value = undefined
@@ -106,18 +116,44 @@ async function recoverRealQrCode(): Promise<void> {
 async function loadExistingOrder(): Promise<void> {
   error.value = ''
   try {
-    await showOrder(await portalApi.getRechargeOrder(existingOrderId.value.trim()))
+    await showOrder(await portalApi.getRechargeOrder(existingOrderId.value.trim()), false)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '充值订单读取失败。请确认订单号属于当前登录账户。'
   }
 }
 
-async function showOrder(value: RechargeOrder): Promise<void> {
+async function openHistoryOrder(orderId: string): Promise<void> {
+  error.value = ''
+  try {
+    await showOrder(await portalApi.getRechargeOrder(orderId), false)
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '充值订单读取失败。'
+  }
+}
+
+async function loadOrderHistory(page = orderHistoryPage.value): Promise<void> {
+  orderHistoryLoading.value = true
+  orderHistoryError.value = ''
+  try {
+    const result = await portalApi.getRechargeOrders(page, orderHistoryPageSize)
+    orderHistory.value = result.items
+    orderHistoryPage.value = result.page
+    orderHistoryTotal.value = result.totalElements
+  } catch (cause) {
+    orderHistoryError.value = cause instanceof Error ? cause.message : '充值记录读取失败，请稍后重试。'
+  } finally {
+    orderHistoryLoading.value = false
+  }
+}
+
+async function showOrder(value: RechargeOrder, openPaymentPayload = true): Promise<void> {
   order.value = value
+  const existingIndex = orderHistory.value.findIndex(item => item.orderId === value.orderId)
+  if (existingIndex >= 0) orderHistory.value[existingIndex] = value
   qrImage.value = value.paymentPayload
     ? await QRCode.toDataURL(value.paymentPayload, { errorCorrectionLevel: 'M', margin: 2, width: 280 })
     : ''
-  showQrDialog.value = Boolean(qrImage.value)
+  showQrDialog.value = openPaymentPayload && Boolean(qrImage.value)
 }
 </script>
 
@@ -159,8 +195,36 @@ async function showOrder(value: RechargeOrder): Promise<void> {
   </template>
   <template v-else>
     <PageHeading eyebrow="账户服务" title="申请充值" description="从已启用的支付渠道创建充值订单。" />
+    <section class="panel recharge-order-history" aria-labelledby="recharge-history-title">
+      <div class="recharge-order-history__heading">
+        <div>
+          <h2 id="recharge-history-title">充值记录</h2>
+          <p>{{ orderHistoryTotal }} 笔订单</p>
+        </div>
+        <button class="button button--quiet" type="button" :disabled="orderHistoryLoading" @click="loadOrderHistory(orderHistoryPage)">
+          {{ orderHistoryLoading ? '正在读取…' : '刷新记录' }}
+        </button>
+      </div>
+      <p v-if="orderHistoryError" class="error-inline">{{ orderHistoryError }}</p>
+      <p v-else-if="orderHistoryLoading && !orderHistory.length" class="muted">正在读取充值记录…</p>
+      <p v-else-if="!orderHistory.length" class="muted">还没有充值订单。</p>
+      <ul v-else class="recharge-order-history__list">
+        <li v-for="item in orderHistory" :key="item.orderId" class="recharge-order-history__item">
+          <div class="recharge-order-history__details">
+            <strong>¥ {{ item.amount }}</strong>
+            <span>{{ item.channelId }} · {{ item.status }} · 账户 {{ item.accountStatus }}</span>
+            <small>{{ item.orderId }}</small>
+          </div>
+          <button class="button button--quiet" type="button" @click="openHistoryOrder(item.orderId)">查看订单</button>
+        </li>
+      </ul>
+      <div v-if="orderHistoryTotal > orderHistoryPageSize" class="recharge-order-history__pagination">
+        <button class="button button--quiet" type="button" :disabled="!hasPreviousOrdersPage || orderHistoryLoading" @click="loadOrderHistory(orderHistoryPage - 1)">上一页</button>
+        <span>第 {{ orderHistoryPage + 1 }} 页</span>
+        <button class="button button--quiet" type="button" :disabled="!hasNextOrdersPage || orderHistoryLoading" @click="loadOrderHistory(orderHistoryPage + 1)">下一页</button>
+      </div>
+    </section>
     <section v-if="loading" class="panel loading-state">正在读取充值渠道…</section>
-    <section v-else-if="error && !order" class="panel error-state">{{ error }}</section>
     <section v-else class="panel real-recharge-card">
       <div v-if="!options.length" class="empty-state"><h2>当前没有已启用的充值渠道</h2><p>支付渠道配置完成后，这里会显示可用的充值方式。</p></div>
       <template v-else>

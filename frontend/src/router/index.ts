@@ -73,6 +73,11 @@ const router = createRouter({
           component: () => import('@/views/AdminDoorsView.vue'),
           meta: { role: 'onecard-admin' },
         },
+        {
+          path: 'devices',
+          component: () => import('@/views/DeviceSimulatorView.vue'),
+          meta: { role: 'onecard-admin' },
+        },
       ],
     },
     {

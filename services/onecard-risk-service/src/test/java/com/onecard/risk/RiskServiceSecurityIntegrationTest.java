@@ -53,6 +53,8 @@ class RiskServiceSecurityIntegrationTest {
         registry.add("onecard.security.issuer-uri", () -> ISSUER);
         registry.add("onecard.security.audience", () -> AUDIENCE);
         registry.add("onecard.security.required-scope", () -> SCOPE);
+        registry.add("onecard.risk.api.enabled", () -> true);
+        registry.add("onecard.security.callers.rules-publish", () -> "test-risk-publisher");
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", JWKS_SERVER::uri);
     }
 
@@ -97,7 +99,7 @@ class RiskServiceSecurityIntegrationTest {
         mockMvc.perform(post("/api/risk/internal/v1/decisions").contentType("application/json").content(body)
                         .header("Authorization", "Bearer " + token(AUDIENCE, "onecard.risk.evaluate", "test-client",
                                 Instant.now().plusSeconds(60))))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -108,6 +110,24 @@ class RiskServiceSecurityIntegrationTest {
                                 Instant.now().plusSeconds(60)))
                         .contentType("application/json").content("{}"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void riskRulePublisherIsAuthorizedBeforeTheInternalApiFallbackDenyRule() throws Exception {
+        mockMvc.perform(post("/api/risk/internal/v1/rules").contentType("application/json").content("{}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/risk/internal/v1/rules").contentType("application/json").content("{}")
+                        .header("Authorization", "Bearer " + token(AUDIENCE, "onecard.risk.rules.manage",
+                                "other-client", Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/risk/internal/v1/rules").contentType("application/json").content("{}")
+                        .header("Authorization", "Bearer " + token(AUDIENCE, "onecard.risk.evaluate",
+                                "test-risk-publisher", Instant.now().plusSeconds(60))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/risk/internal/v1/rules").contentType("application/json").content("{}")
+                        .header("Authorization", "Bearer " + token(AUDIENCE, "onecard.risk.rules.manage",
+                                "test-risk-publisher", Instant.now().plusSeconds(60))))
+                .andExpect(status().isBadRequest());
     }
 
     private org.springframework.test.web.servlet.ResultActions requestWithToken(String token) throws Exception {

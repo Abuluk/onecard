@@ -107,12 +107,21 @@ public class AccountServiceSecurityConfiguration {
                     authorize.requestMatchers(HttpMethod.GET,
                                     "/api/account/v1/admin/accounts",
                                     "/api/account/v1/admin/accounts/*",
+                                    "/api/account/v1/admin/accounts/*/cards",
                                     "/api/account/v1/admin/summary",
                                     "/api/account/v1/admin/identity-provisioning",
                                     "/api/account/v1/admin/audit-records")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     hasRealmRole(authentication.get(), "onecard-admin")));
                     authorize.requestMatchers(HttpMethod.POST, "/api/account/v1/admin/accounts")
+                            .access((authentication, context) -> new AuthorizationDecision(
+                                    hasRealmRole(authentication.get(), "onecard-admin")));
+                    authorize.requestMatchers(HttpMethod.POST, "/api/account/v1/admin/accounts/*/cards")
+                            .access((authentication, context) -> new AuthorizationDecision(
+                                    hasRealmRole(authentication.get(), "onecard-admin")));
+                    authorize.requestMatchers(HttpMethod.POST,
+                                    "/api/account/v1/admin/accounts/*/reservations",
+                                    "/api/account/v1/admin/reservations/*/releases")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     hasRealmRole(authentication.get(), "onecard-admin")));
                     authorize.requestMatchers(HttpMethod.PATCH, "/api/account/v1/admin/accounts/*/status")

@@ -554,6 +554,121 @@ class AccountServiceSecurityIntegrationTest {
     }
 
     @Test
+    void administratorCanReadOnlyTheCardDetailsNeededByTheDeviceSimulator() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        var account = accountService.createAccount(new CreateAccountDTO("simulator-account-" + suffix,
+                "test-directory", suffix, CurrencyCode.CNY), "fixture");
+        var card = accountService.registerCard(new RegisterCardDTO("simulator-card-" + suffix,
+                "test-issuer", "opaque-card-" + suffix), "fixture");
+        accountService.bindCard(account.accountId(), card.cardId(), new BindCardDTO("simulator-bind-" + suffix,
+                "fixture"), "fixture");
+
+        mockMvc.perform(get("/api/account/v1/admin/accounts/" + account.accountId() + "/cards")
+                        .header("Authorization", "Bearer " + reviewUserToken("simulator-admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].cardId").value(card.cardId().toString()))
+                .andExpect(jsonPath("$.data[0].status").value("ACTIVE"));
+        mockMvc.perform(get("/api/account/v1/admin/accounts/" + account.accountId() + "/cards")
+                        .header("Authorization", "Bearer " + portalRoleToken("cardholder", "onecard-user")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void administratorCanIssueAndBindACardForTheDeviceSimulator() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        var account = accountService.createAccount(new CreateAccountDTO("simulator-issue-card-" + suffix,
+                "test-directory", suffix, CurrencyCode.CNY), "fixture");
+        String path = "/api/account/v1/admin/accounts/" + account.accountId() + "/cards";
+        String body = "{\"operationId\":\"simulator-card-" + suffix + "\","
+                + "\"issuer\":\"local-simulator\",\"opaqueToken\":\"opaque-local-card-" + suffix + "\"}";
+        mockMvc.perform(post(path).header("Authorization", "Bearer "
+                        + portalRoleToken("cardholder", "onecard-user"))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post(path).header("Authorization", "Bearer " + reviewUserToken("simulator-card-admin"))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.cardId").isNotEmpty());
+        mockMvc.perform(get("/api/account/v1/admin/accounts/" + account.accountId() + "/cards")
+                        .header("Authorization", "Bearer " + reviewUserToken("simulator-card-admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+        assertThat(mockMvc.perform(get("/api/account/internal/v1/cards/" + UUID.randomUUID())
+                        .header("Authorization", "Bearer " + portalRoleToken("cardholder", "onecard-user")))
+                .andReturn().getResponse().getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    void administratorCanCreateAndReleaseAnIdempotentTerminalReservation() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        var account = accountService.createAccount(new CreateAccountDTO("simulator-reservation-" + suffix,
+                "test-directory", suffix, CurrencyCode.CNY), "fixture");
+        var card = accountService.registerCard(new RegisterCardDTO("simulator-reservation-card-" + suffix,
+                "test-issuer", "opaque-reservation-card-" + suffix), "fixture");
+        accountService.bindCard(account.accountId(), card.cardId(), new BindCardDTO("simulator-reservation-bind-" + suffix,
+                "fixture"), "fixture");
+        accountService.credit(new CreditFundsDTO("simulator-reservation-credit-" + suffix, account.accountId(),
+                "10.00", CurrencyCode.CNY, "TOP_UP", "simulator-reservation-source-" + suffix), "fixture");
+
+        String operationId = "simulator-reserve-" + suffix;
+        String createPath = "/api/account/v1/admin/accounts/" + account.accountId() + "/reservations";
+        String createBody = "{\"operationId\":\"" + operationId + "\",\"cardId\":\"" + card.cardId()
+                + "\",\"terminalId\":\"sim-reader-01\",\"amount\":\"5.00\","
+                + "\"expiresAt\":\"" + Instant.now().plusSeconds(3600) + "\",\"tokenVersion\":1}";
+        mockMvc.perform(post(createPath).header("Authorization", "Bearer "
+                        + portalRoleToken("cardholder", "onecard-user"))
+                        .contentType(MediaType.APPLICATION_JSON).content(createBody))
+                .andExpect(status().isForbidden());
+
+        String admin = "Bearer " + reviewUserToken("simulator-admin-" + suffix);
+        var created = mockMvc.perform(post(createPath).header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON).content(createBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.remainingAmount").value("5.00"))
+                .andReturn();
+        String body = tools.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(created.getResponse().getContentAsString()).path("data").path("reservationId").asText();
+        UUID reservationId = UUID.fromString(body);
+        assertThat(new java.math.BigDecimal(accountService.getBalance(account.accountId()).availableBalance()))
+                .isEqualByComparingTo("5.00");
+        assertThat(new java.math.BigDecimal(accountService.getBalance(account.accountId()).reservedBalance()))
+                .isEqualByComparingTo("5.00");
+
+        String releasePath = "/api/account/v1/admin/reservations/" + reservationId + "/releases";
+        String releaseBody = "{\"operationId\":\"simulator-release-" + suffix
+                + "\",\"amount\":\"5.00\",\"reason\":\"Local simulator cleanup\"}";
+        mockMvc.perform(post(releasePath).header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON).content(releaseBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("RELEASED"));
+        assertThat(new java.math.BigDecimal(accountService.getBalance(account.accountId()).availableBalance()))
+                .isEqualByComparingTo("10.00");
+        assertThat(new java.math.BigDecimal(accountService.getBalance(account.accountId()).reservedBalance()))
+                .isEqualByComparingTo("0.00");
+    }
+
+    @Test
+    void generatedApiDocumentationDescribesTheAccountCardLookup() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/account/v1/admin/accounts/{accountId}/cards'].get.summary")
+                        .value("查询账户关联卡片"));
+    }
+
+    @Test
+    void generatedApiDocumentationDescribesAdminReservationManagement() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/account/v1/admin/accounts/{accountId}/reservations'].post.summary")
+                        .value("为终端创建资金预留"))
+                .andExpect(jsonPath("$.paths['/api/account/v1/admin/reservations/{reservationId}/releases'].post.summary")
+                        .value("释放终端资金预留"));
+    }
+
+    @Test
     void exposesOnlyApprovedLowCardinalityPlatformMetrics() throws Exception {
         jdbc.queryForObject("SELECT 1", Integer.class);
         mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());

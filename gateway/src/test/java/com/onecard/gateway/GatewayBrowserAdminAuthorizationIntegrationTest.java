@@ -59,7 +59,8 @@ class GatewayBrowserAdminAuthorizationIntegrationTest {
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri",
                 () -> "http://127.0.0.1:" + JWKS_SERVER.getAddress().getPort() + "/jwks");
         String upstream = "http://127.0.0.1:" + UPSTREAM_SERVER.getAddress().getPort();
-        String[] paths = {"/api/account/**", "/api/transactions/**", "/api/payments/**", "/api/access/**"};
+        String[] paths = {"/api/account/**", "/api/transactions/**", "/api/payments/**", "/api/access/**",
+                "/api/device/management/**"};
         for (int index = 0; index < paths.length; index++) {
             int routeIndex = index;
             registry.add("spring.cloud.gateway.server.webflux.routes[" + routeIndex + "].id",
@@ -87,6 +88,14 @@ class GatewayBrowserAdminAuthorizationIntegrationTest {
         assertThat(environment.acceptsProfiles(org.springframework.core.env.Profiles.of("dev"))).isTrue();
         client.get().uri("/api/account/v1/admin/accounts").headers(headers -> headers.setBearerAuth(admin))
                 .exchange().expectStatus().isOk();
+        client.get().uri("/api/account/v1/admin/accounts/11111111-1111-4111-8111-111111111111/cards")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
+        client.post().uri("/api/account/v1/admin/accounts/11111111-1111-4111-8111-111111111111/cards")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
+        client.post().uri("/api/account/v1/admin/accounts/11111111-1111-4111-8111-111111111111/reservations")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
+        client.post().uri("/api/account/v1/admin/reservations/11111111-1111-4111-8111-111111111111/releases")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
         client.get().uri("/api/payments/v1/admin/refunds").headers(headers -> headers.setBearerAuth(admin))
                 .exchange().expectStatus().isOk();
         client.get().uri("/api/payments/v1/admin/payments").headers(headers -> headers.setBearerAuth(admin))
@@ -97,9 +106,22 @@ class GatewayBrowserAdminAuthorizationIntegrationTest {
                 .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
         client.get().uri("/api/access/management/v1/tenants/default/door-policy-audit-records")
                 .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
+        client.get().uri("/api/device/management/v1/tenants/default/devices/terminal-1")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
+        client.get().uri("/api/device/management/v1/tenants/default/devices/terminal-1/cards/"
+                        + "22222222-2222-4222-8222-222222222222/offline-policy")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
 
         client.get().uri("/api/account/v1/admin/accounts").headers(headers -> headers.setBearerAuth(user))
                 .exchange().expectStatus().isForbidden();
+        client.get().uri("/api/account/v1/admin/accounts/11111111-1111-4111-8111-111111111111/cards")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
+        client.post().uri("/api/account/v1/admin/accounts/11111111-1111-4111-8111-111111111111/cards")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
+        client.post().uri("/api/account/v1/admin/accounts/11111111-1111-4111-8111-111111111111/reservations")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
+        client.post().uri("/api/account/v1/admin/reservations/11111111-1111-4111-8111-111111111111/releases")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
         client.get().uri("/api/payments/v1/admin/refunds").headers(headers -> headers.setBearerAuth(user))
                 .exchange().expectStatus().isForbidden();
         client.get().uri("/api/payments/v1/admin/payments").headers(headers -> headers.setBearerAuth(user))
@@ -109,6 +131,11 @@ class GatewayBrowserAdminAuthorizationIntegrationTest {
         client.get().uri("/api/access/management/v1/tenants/default/doors")
                 .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
         client.get().uri("/api/access/management/v1/tenants/default/door-policy-audit-records")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
+        client.get().uri("/api/device/management/v1/tenants/default/devices/terminal-1")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
+        client.get().uri("/api/device/management/v1/tenants/default/devices/terminal-1/cards/"
+                        + "22222222-2222-4222-8222-222222222222/offline-policy")
                 .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
         client.get().uri("/api/account/internal/v1/accounts")
                 .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isForbidden();

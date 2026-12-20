@@ -46,6 +46,8 @@ class Phase6Terminal {
     this.transport = options.transport;
     this.clock = options.clock ?? (() => new Date());
     this.idFactory = options.idFactory ?? randomUUID;
+    this.sequenceFactory = options.sequenceFactory;
+    this.initialSequence = options.initialSequence ?? 1;
     this.journal = journal;
     this.transactions = new Map();
     this.batches = [];
@@ -59,7 +61,7 @@ class Phase6Terminal {
     this.closed = false;
 
     for (const record of records) this.applyRecord(record);
-    this.nextSequence = Math.max(1, ...Array.from(this.transactions.values())
+    this.nextSequence = Math.max(this.initialSequence, ...Array.from(this.transactions.values())
       .map(transaction => transaction.localSeqNo + 1));
     if (Array.from(this.transactions.values()).some(transaction =>
       ['ONLINE_PENDING', 'PENDING_CONFIRMATION'].includes(transaction.state))) {
@@ -118,7 +120,10 @@ class Phase6Terminal {
     const startedOnline = this.mode === 'ONLINE';
     const transaction = await this.exclusive(async () => {
       const messageId = this.idFactory();
-      const localSeqNo = this.nextSequence;
+      const localSeqNo = this.sequenceFactory ? await this.sequenceFactory() : this.nextSequence;
+      if (!Number.isSafeInteger(localSeqNo) || localSeqNo < this.nextSequence) {
+        throw new Error('Generated device sequence is invalid or moved backwards');
+      }
       const operationId = this.tenantId + ':' + this.terminalId + ':' + messageId;
       if (operationId.length > 128) throw new Error('Generated operationId exceeds 128 characters');
 
@@ -157,7 +162,7 @@ class Phase6Terminal {
         updatedAt: this.clock().toISOString()
       };
 
-      this.nextSequence += 1;
+      this.nextSequence = Math.max(this.nextSequence, localSeqNo + 1);
       await this.writeRecord({ type: 'transaction', transaction: created });
       return created;
     });
@@ -671,6 +676,13 @@ function validateOptions(options) {
   }
   if (!Number.isSafeInteger(options.maxOfflineTransactions) || options.maxOfflineTransactions < 1) {
     throw new Error('maxOfflineTransactions must be a positive integer');
+  }
+  if (options.initialSequence !== undefined
+      && (!Number.isSafeInteger(options.initialSequence) || options.initialSequence < 1)) {
+    throw new Error('initialSequence must be a positive integer');
+  }
+  if (options.sequenceFactory !== undefined && typeof options.sequenceFactory !== 'function') {
+    throw new Error('sequenceFactory must be a function');
   }
   if (!options.transport || typeof options.transport.submitOnlineDebit !== 'function'
       || typeof options.transport.submitConsumptionEvent !== 'function'

@@ -6,6 +6,7 @@ import {
   ChartNoAxesCombined,
   CircleDollarSign,
   ClipboardList,
+  Cpu,
   CreditCard,
   DoorOpen,
   House,
@@ -59,6 +60,7 @@ const adminNavigation: NavigationItem[] = [
   { label: '操作记录', to: '/admin/audit', icon: ClipboardList },
   { label: '支付渠道', to: '/admin/channels', icon: Settings2 },
   { label: '门禁配置', to: '/admin/doors', icon: DoorOpen },
+  { label: '设备模拟器', to: '/admin/devices', icon: Cpu },
 ]
 
 const navigation = computed(() => (isAdmin.value ? adminNavigation : userNavigation))

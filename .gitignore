@@ -36,6 +36,8 @@ build/
 .env
 .env.*
 !.env.example
+.tmp-device-simulator/
+.tmp-rocketmq-secure/
 node_modules/
 /artifacts/
 /data/

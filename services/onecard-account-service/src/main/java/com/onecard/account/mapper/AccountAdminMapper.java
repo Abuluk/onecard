@@ -5,6 +5,7 @@ import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.account.vo.AdminAccountSummaryVO;
 import com.onecard.account.vo.AdminAccountVO;
 import com.onecard.account.vo.AdminAuditRecordVO;
+import com.onecard.account.vo.AdminCardVO;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,6 +46,14 @@ public class AccountAdminMapper {
         List<Object> parameters = accountFilters(sql, search, status);
         Long count = jdbc.queryForObject(sql.toString(), Long.class, parameters.toArray());
         return count == null ? 0 : count;
+    }
+
+    public List<AdminCardVO> findCards(UUID accountId) {
+        return jdbc.query("SELECT c.card_id, c.issuer, c.status FROM card_record c "
+                        + "JOIN account_card ac ON ac.card_id = c.card_id WHERE ac.account_id = ? "
+                        + "ORDER BY c.card_id",
+                (rs, row) -> new AdminCardVO(UUID.fromString(rs.getString("card_id")), rs.getString("issuer"),
+                        rs.getString("status")), accountId.toString());
     }
 
     public AdminAccountSummaryVO summary() {

@@ -62,7 +62,7 @@ onecard:
       state-poll-delay-ms: ${DEVICE_OUTBOX_STATE_POLL_DELAY_MS:250}
       command-poll-delay-ms: ${DEVICE_OUTBOX_COMMAND_POLL_DELAY_MS:100}
     protocol:
-      enabled: false
+      enabled: ${ONECARD_DEVICE_PROTOCOL_ENABLED:false}
       clock-skew-seconds: 120
       listener:
         enabled: ${DEVICE_PROTOCOL_LISTENER_ENABLED:false}

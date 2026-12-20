@@ -33,6 +33,41 @@
       "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
     },
     {
+      "name": "onecard.transaction.credit",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.transaction.debit",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.risk.evaluate",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.risk.outcome",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.risk.rules.manage",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.device.registry.read",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
+      "name": "onecard.device.access-snapshot.manage",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
       "name": "onecard.account.reconciliation.read",
       "protocol": "openid-connect",
       "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
@@ -107,6 +142,33 @@
       ]
     },
     {
+      "clientId": "onecard-payment-adapter-to-transaction",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "optionalClientScopes": ["onecard.transaction.credit"],
+      "protocolMappers": [
+        {
+          "name": "onecard-transaction-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "",
+            "included.custom.audience": "onecard-transaction-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
       "clientId": "onecard-transaction-to-account",
       "enabled": true,
       "clientAuthenticatorType": "client-secret",
@@ -137,6 +199,33 @@
       ]
     },
     {
+      "clientId": "onecard-transaction-to-risk",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "optionalClientScopes": ["onecard.risk.evaluate", "onecard.risk.outcome"],
+      "protocolMappers": [
+        {
+          "name": "onecard-risk-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "",
+            "included.custom.audience": "onecard-risk-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
       "clientId": "onecard-payment-adapter-to-account",
       "enabled": true,
       "clientAuthenticatorType": "client-secret",
@@ -144,7 +233,11 @@
       "standardFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "protocol": "openid-connect",
-      "optionalClientScopes": [],
+      "optionalClientScopes": [
+        "onecard.account.balance.read",
+        "onecard.account.funds.credit",
+        "onecard.account.funds.reverse"
+      ],
       "protocolMappers": [
         {
           "name": "onecard-account-service-audience",
@@ -228,6 +321,63 @@
           "consentRequired": false,
           "config": {
             "included.client.audience": "onecard-account-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "onecard-device-to-transaction",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "optionalClientScopes": ["onecard.transaction.debit"],
+      "protocolMappers": [
+        {
+          "name": "onecard-transaction-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "",
+            "included.custom.audience": "onecard-transaction-service",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "onecard-access-to-device",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "optionalClientScopes": [
+        "onecard.device.registry.read",
+        "onecard.device.access-snapshot.manage"
+      ],
+      "protocolMappers": [
+        {
+          "name": "onecard-device-service-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.client.audience": "",
+            "included.custom.audience": "onecard-device-service",
             "id.token.claim": "false",
             "access.token.claim": "true",
             "userinfo.token.claim": "false",

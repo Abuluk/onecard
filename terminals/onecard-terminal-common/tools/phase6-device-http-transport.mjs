@@ -20,6 +20,8 @@ export async function createPhase6DeviceHttpTransport(options) {
       rejectUnauthorized: true
     });
   const signingKey = privateKey;
+  let nextSequence = options.initialSequence ?? 1;
+  const allocateSequence = options.sequenceFactory ?? (() => nextSequence++);
   const identity = {
     baseUrl: new URL(options.baseUrl),
     tenantId: options.tenantId,
@@ -31,9 +33,88 @@ export async function createPhase6DeviceHttpTransport(options) {
   };
 
   return {
+    nextLocalSeqNo: allocateSequence,
+    get nextSequenceValue() { return options.peekSequence?.() ?? nextSequence; },
+    async activate() {
+      const activation = { messageId: randomUUID(), localSeqNo: allocateSequence() };
+      const body = JSON.stringify(activation);
+      const path = devicePath(identity) + '/activation';
+      const response = await sendSigned(identity, 'POST', path, body,
+        activation.messageId, activation.localSeqNo);
+      return requireSuccess(response, 'Device activation was rejected').data;
+    },
+    async heartbeat() {
+      const heartbeat = {
+        messageId: randomUUID(), schemaVersion: 1, localSeqNo: allocateSequence(),
+        protocolVersion: 'HTTP_JSON_V1', firmwareVersion: 'onecard-local-simulator'
+      };
+      const path = devicePath(identity) + '/heartbeat';
+      const body = JSON.stringify(heartbeat);
+      const response = await sendSigned(identity, 'POST', path, body, heartbeat.messageId, heartbeat.localSeqNo);
+      return requireSuccess(response, 'Device heartbeat was rejected').data;
+    },
+    async submitDeviceEvent(eventType, payload) {
+      if (!['ACCESS', 'VERIFICATION'].includes(eventType)) {
+        throw new Error('The simulator accepts ACCESS or VERIFICATION device events');
+      }
+      const event = {
+        messageId: randomUUID(), schemaVersion: 1, localSeqNo: allocateSequence(),
+        issuedAt: new Date().toISOString(), occurredAt: new Date().toISOString(), eventType,
+        payloadDigest: createHash('sha256').update(canonicalJson(payload)).digest('hex'), payload
+      };
+      const path = devicePath(identity) + '/events';
+      const body = JSON.stringify(event);
+      const response = await sendSigned(identity, 'POST', path, body, event.messageId, event.localSeqNo);
+      return requireSuccess(response, 'Device event was rejected').data;
+    },
+    async reportShadow(reportedVersion, reportedState) {
+      const report = {
+        messageId: randomUUID(), schemaVersion: 1, localSeqNo: allocateSequence(),
+        reportedVersion, reportedState
+      };
+      const path = devicePath(identity) + '/shadow/reports';
+      const body = JSON.stringify(report);
+      const response = await sendSigned(identity, 'POST', path, body, report.messageId, report.localSeqNo);
+      return requireSuccess(response, 'Device shadow report was rejected').data;
+    },
+    async pollCommands(afterVersion = 0, limit = 50) {
+      const poll = { afterVersion, limit };
+      const body = JSON.stringify(poll);
+      const path = devicePath(identity) + '/commands/poll';
+      const response = await sendSigned(identity, 'POST', path, body, randomUUID(), allocateSequence());
+      return requireSuccess(response, 'Device command poll was rejected').data;
+    },
+    async acknowledgeCommand(command, result = 'APPLIED', resultPayload = { simulator: true, applied: true }) {
+      if (!['APPLIED', 'REJECTED'].includes(result)) throw new Error('Command result must be APPLIED or REJECTED');
+      const acknowledgement = {
+        commandVersion: command.commandVersion,
+        result,
+        resultDigest: createHash('sha256').update(canonicalJson(resultPayload)).digest('hex'),
+        resultPayload,
+        deviceReportedAt: new Date().toISOString()
+      };
+      const path = devicePath(identity) + '/commands/' + encodeURIComponent(command.commandId)
+        + '/acknowledgements';
+      const body = JSON.stringify(acknowledgement);
+      const response = await sendSigned(identity, 'POST', path, body, randomUUID(), allocateSequence());
+      return requireSuccess(response, 'Device command acknowledgement was rejected').data;
+    },
+    async listCommands(afterVersion = 0, limit = 50) {
+      const path = devicePath(identity) + '/commands?afterVersion=' + encodeURIComponent(String(afterVersion))
+        + '&limit=' + encodeURIComponent(String(limit));
+      const response = await sendSigned(identity, 'GET', path, '', randomUUID(), allocateSequence());
+      return requireSuccess(response, 'Device command list could not be read').data;
+    },
+    async getDeviceDebitStatus(messageId, localSeqNo) {
+      const path = devicePath(identity) + '/transactions/' + encodeURIComponent(messageId)
+        + '/status?localSeqNo=' + encodeURIComponent(String(localSeqNo));
+      const response = await sendSigned(identity, 'GET', path, '', messageId, localSeqNo);
+      if (response.status === 404) return { state: 'NOT_FOUND' };
+      return requireSuccess(response, 'Device debit status could not be read').data;
+    },
     async getOfflinePolicy(cardId) {
       const path = devicePath(identity) + '/cards/' + encodeURIComponent(cardId) + '/offline-policy';
-      const response = await sendSigned(identity, 'GET', path, '', randomUUID(), 1);
+      const response = await sendSigned(identity, 'GET', path, '', randomUUID(), allocateSequence());
       const body = requireSuccess(response, 'Offline policy could not be read');
       return policyFromResponse(body.data);
     },
@@ -96,7 +177,13 @@ export async function createPhase6DeviceTerminal(options) {
   const transport = await createPhase6DeviceHttpTransport(options);
   try {
     const policy = await transport.getOfflinePolicy(options.cardId);
-    const terminal = await createPhase6Terminal({ ...options, policy, transport });
+    const terminal = await createPhase6Terminal({
+      ...options,
+      initialSequence: transport.nextSequenceValue,
+      sequenceFactory: transport.nextLocalSeqNo,
+      policy,
+      transport
+    });
     const close = terminal.close.bind(terminal);
     terminal.close = async () => {
       try {
@@ -285,6 +372,14 @@ function messageIdFromOperation(operationId, identity) {
 
 function base64url(value) {
   return Buffer.from(value).toString('base64url');
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonicalJson(value[key])).join(',') + '}';
+  }
+  return JSON.stringify(value);
 }
 
 function validateOptions(options) {

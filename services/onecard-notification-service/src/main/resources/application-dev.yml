@@ -33,7 +33,7 @@ springdoc:
     enabled: true
 onecard:
   security:
-    issuer-uri: ${OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
+    issuer-uri: ${OIDC_ISSUER_URI:http://127.0.0.1:18080/realms/onecard-dev}
     audience: ${OIDC_AUDIENCE:onecard-notification-service}
   notification:
     fake-provider:

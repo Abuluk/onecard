@@ -51,6 +51,7 @@ public class DeviceServiceSecurityConfiguration {
             HttpSecurity http,
             JsonMapper jsonMapper,
             @Value("${onecard.device.registry.enabled:false}") boolean registryEnabled,
+            @Value("${onecard.device.registry.browser-admin.tenant-id:}") String browserAdminTenantId,
             @Value("${onecard.device.outbox.enabled:false}") boolean outboxEnabled,
             @Value("${onecard.device.internal.registry-read.enabled:false}") boolean internalReadEnabled,
             @Value("${onecard.device.access-capability.management-enabled:false}") boolean capabilityManagementEnabled,
@@ -85,42 +86,52 @@ public class DeviceServiceSecurityConfiguration {
                     if (registryEnabled && capabilityManagementEnabled) {
                         authorize.requestMatchers(HttpMethod.PUT,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/access-capability")
-                                .access(servicePermission("onecard.device.access-capability.manage", capabilityManagers));
+                                .access(deviceManagerPermission("onecard.device.access-capability.manage",
+                                        capabilityManagers, browserAdminTenantId));
                     }
                     if (registryEnabled) {
                         authorize.requestMatchers(HttpMethod.GET,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/deliveries")
-                                .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                                .access(deviceManagerPermission("onecard.device.registry.manage", registryManagers,
+                                        browserAdminTenantId));
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/device/management/v1/tenants/{tenantId}/devices")
-                                .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                                .access(deviceManagerPermission("onecard.device.registry.manage", registryManagers,
+                                        browserAdminTenantId));
                         authorize.requestMatchers(HttpMethod.GET,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/connection",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/audit-events",
-                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/shadow")
-                                .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/shadow",
+                                        "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/cards/{cardId}/offline-policy")
+                                .access(deviceManagerPermission("onecard.device.registry.manage", registryManagers,
+                                        browserAdminTenantId));
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/suspend",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/resume",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/revoke",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/certificate-rotation",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/cancel")
-                                .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                                .access(deviceManagerPermission("onecard.device.registry.manage", registryManagers,
+                                        browserAdminTenantId));
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands")
-                                .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                                .access(deviceManagerPermission("onecard.device.registry.manage", registryManagers,
+                                        browserAdminTenantId));
                         authorize.requestMatchers(HttpMethod.PUT,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/shadow/desired")
-                                .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                                .access(deviceManagerPermission("onecard.device.registry.manage", registryManagers,
+                                        browserAdminTenantId));
                         authorize.requestMatchers(HttpMethod.PUT,
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/cards/{cardId}/offline-policy")
-                                .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                                .access(deviceManagerPermission("onecard.device.registry.manage", registryManagers,
+                                        browserAdminTenantId));
                         if (outboxEnabled) {
                             authorize.requestMatchers(HttpMethod.POST,
                                             "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/outbox/{eventId}/replays")
-                                    .access(servicePermission("onecard.device.registry.manage", registryManagers));
+                                    .access(deviceManagerPermission("onecard.device.registry.manage", registryManagers,
+                                            browserAdminTenantId));
                         }
                     }
                     if (internalReadEnabled) {
@@ -188,5 +199,35 @@ public class DeviceServiceSecurityConfiguration {
             boolean tenantAllowed = requestedTenant != null && requestedTenant.equals(tokenTenant);
             return new AuthorizationDecision(hasScope && callerAllowed && tenantAllowed);
         };
+    }
+
+    private static AuthorizationManager<RequestAuthorizationContext> deviceManagerPermission(
+            String requiredScope, List<String> allowedCallers, String browserAdminTenantId) {
+        return (authentication, context) -> {
+            var current = authentication.get();
+            String requestedTenant = context.getVariables().get("tenantId");
+            boolean browserAdmin = browserAdminTenantId != null && !browserAdminTenantId.isBlank()
+                    && browserAdminTenantId.equals(requestedTenant) && hasRealmRole(current, "onecard-admin");
+            if (browserAdmin) return new AuthorizationDecision(true);
+            if (!(current instanceof JwtAuthenticationToken jwtAuthentication)) {
+                return new AuthorizationDecision(false);
+            }
+            boolean hasScope = current.getAuthorities().stream()
+                    .anyMatch(authority -> authority.getAuthority().equals("SCOPE_" + requiredScope));
+            String caller = jwtAuthentication.getToken().getClaimAsString("azp");
+            String tokenTenant = jwtAuthentication.getToken().getClaimAsString("tenant_id");
+            boolean callerAllowed = caller != null && allowedCallers.contains(caller);
+            return new AuthorizationDecision(hasScope && callerAllowed && requestedTenant != null
+                    && requestedTenant.equals(tokenTenant));
+        };
+    }
+
+    private static boolean hasRealmRole(org.springframework.security.core.Authentication authentication,
+            String requiredRole) {
+        if (!(authentication instanceof JwtAuthenticationToken token)) return false;
+        Object realmAccessClaim = token.getToken().getClaims().get("realm_access");
+        if (!(realmAccessClaim instanceof java.util.Map<?, ?> realmAccess)) return false;
+        Object rolesClaim = realmAccess.get("roles");
+        return rolesClaim instanceof java.util.Collection<?> roles && roles.contains(requiredRole);
     }
 }

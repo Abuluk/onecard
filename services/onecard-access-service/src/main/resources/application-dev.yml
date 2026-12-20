@@ -24,17 +24,10 @@ spring:
         jwt:
           jwk-set-uri: ${ACCESS_OIDC_JWK_SET_URI:http://keycloak:8080/realms/onecard-dev/protocol/openid-connect/certs}
 onecard:
-  security:
-    issuer-uri: ${ACCESS_OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
-    audience: ${ACCESS_OIDC_AUDIENCE:onecard-api}
-    callers:
-      door-policy-manage: ${ACCESS_DOOR_POLICY_MANAGE_CLIENTS:}
-      access-audit-read: ${ACCESS_AUDIT_READ_CLIENTS:}
-      audit-archive-manage: ${ACCESS_AUDIT_ARCHIVE_MANAGE_CLIENTS:}
-      access-snapshot-manage: ${ACCESS_SNAPSHOT_MANAGE_CLIENTS:}
-      personnel-sync-write: ${ACCESS_PERSONNEL_SYNC_CLIENTS:}
-      signing-key-rotation-manage: ${ACCESS_SIGNING_KEY_ROTATION_MANAGE_CLIENTS:}
   access:
+    device-registry:
+      client-registration-by-tenant:
+        default: onecard-device-service
     signing-key-rotation:
       enabled: ${ACCESS_SIGNING_KEY_ROTATION_ENABLED:false}
     door-policy:
@@ -66,3 +59,13 @@ onecard:
         allow-ephemeral-key: false
     personnel-sync:
       enabled: ${ACCESS_PERSONNEL_SYNC_ENABLED:false}
+  security:
+    issuer-uri: ${ACCESS_OIDC_ISSUER_URI:http://127.0.0.1:18080/realms/onecard-dev}
+    audience: ${ACCESS_OIDC_AUDIENCE:onecard-api}
+    callers:
+      door-policy-manage: ${ACCESS_DOOR_POLICY_MANAGE_CLIENTS:}
+      access-audit-read: ${ACCESS_AUDIT_READ_CLIENTS:}
+      audit-archive-manage: ${ACCESS_AUDIT_ARCHIVE_MANAGE_CLIENTS:}
+      access-snapshot-manage: ${ACCESS_SNAPSHOT_MANAGE_CLIENTS:}
+      personnel-sync-write: ${ACCESS_PERSONNEL_SYNC_CLIENTS:}
+      signing-key-rotation-manage: ${ACCESS_SIGNING_KEY_ROTATION_MANAGE_CLIENTS:}

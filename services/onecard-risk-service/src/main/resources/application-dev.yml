@@ -42,7 +42,7 @@ management:
       enabled: ${RISK_DB_ENABLED:false}
 onecard:
   security:
-    issuer-uri: ${OIDC_ISSUER_URI:http://keycloak:8080/realms/onecard-dev}
+    issuer-uri: ${OIDC_ISSUER_URI:http://127.0.0.1:18080/realms/onecard-dev}
     audience: ${OIDC_AUDIENCE:onecard-risk-service}
     required-scope: onecard.risk.invoke
     callers:
@@ -50,4 +50,6 @@ onecard:
       outcome: ${RISK_OUTCOME_CLIENTS:onecard-transaction-to-risk,onecard-device-to-risk}
       rules-publish: ${RISK_RULES_PUBLISH_CLIENTS:}
   risk:
+    api:
+      enabled: ${RISK_API_ENABLED:false}
     database-enabled: ${RISK_DB_ENABLED:false}

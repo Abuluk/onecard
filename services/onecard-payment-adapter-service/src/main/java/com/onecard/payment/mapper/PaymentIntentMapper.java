@@ -47,6 +47,18 @@ public class PaymentIntentMapper {
         return find("WHERE payment_id = ?", paymentId.toString());
     }
 
+    public List<PaymentIntent> findByAccountId(UUID accountId, int page, int size) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM payment_intent WHERE account_id = ? "
+                        + "ORDER BY create_time DESC, payment_id DESC LIMIT ? OFFSET ?",
+                PaymentIntentMapper::map, accountId.toString(), size, (long) page * size);
+    }
+
+    public long countByAccountId(UUID accountId) {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM payment_intent WHERE account_id = ?", Long.class,
+                accountId.toString());
+        return count == null ? 0L : count;
+    }
+
     public PaymentIntent findByChannelOrderNo(String channelId, String channelOrderNo) {
         List<PaymentIntent> rows = jdbc.query("SELECT " + COLUMNS + " FROM payment_intent "
                         + "WHERE channel_id = ? AND (channel_order_no = ? OR merchant_order_no = ?)",

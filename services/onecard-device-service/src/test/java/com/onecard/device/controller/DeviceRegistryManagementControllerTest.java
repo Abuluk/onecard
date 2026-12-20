@@ -10,6 +10,7 @@ import com.onecard.device.dto.SetDeviceOfflinePolicyDTO;
 import com.onecard.device.service.DeviceOfflinePolicyService;
 import com.onecard.device.service.DeviceRegistryService;
 import com.onecard.device.vo.DeviceOfflinePolicyVO;
+import com.onecard.device.vo.DeviceOfflinePolicyConfigurationVO;
 import com.onecard.device.vo.DeviceManagementVO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,6 +40,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -124,5 +126,24 @@ class DeviceRegistryManagementControllerTest {
                 eq("device-provisioner"));
         assertThat(request.getValue().policyVersion()).isEqualTo(1);
         assertThat(request.getValue().maxTransactionAmount()).isEqualTo("5.00");
+    }
+
+    @Test
+    void readsOfflinePolicyConfigurationEvenWhenItsReservationIsClosed() throws Exception {
+        UUID cardId = UUID.fromString("22222222-2222-4222-8222-222222222222");
+        UUID accountId = UUID.fromString("11111111-1111-4111-8111-111111111111");
+        UUID reservationId = UUID.fromString("33333333-3333-4333-8333-333333333333");
+        when(offlinePolicies.getConfiguration("school-a", "terminal-a", cardId))
+                .thenReturn(new DeviceOfflinePolicyConfigurationVO(accountId, cardId, reservationId, 4,
+                        com.onecard.account.api.dto.ReservationStatus.RELEASED, "0.00"));
+
+        mockMvc.perform(get("/api/device/management/v1/tenants/school-a/devices/terminal-a/cards/" + cardId
+                        + "/offline-policy"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.policyVersion").value(4))
+                .andExpect(jsonPath("$.data.reservationStatus").value("RELEASED"))
+                .andExpect(jsonPath("$.data.remainingAmount").value("0.00"));
+
+        verify(offlinePolicies).getConfiguration("school-a", "terminal-a", cardId);
     }
 }

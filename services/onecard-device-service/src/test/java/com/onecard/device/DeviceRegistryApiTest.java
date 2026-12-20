@@ -81,6 +81,7 @@ class DeviceRegistryApiTest {
         registry.add("spring.flyway.enabled", () -> true);
         registry.add("spring.flyway.locations", () -> "classpath:db/migration");
         registry.add("onecard.device.registry.enabled", () -> true);
+        registry.add("onecard.device.registry.browser-admin.tenant-id", () -> "default");
         registry.add("onecard.device.internal.registry-read.enabled", () -> true);
         registry.add("onecard.device.access-capability.management-enabled", () -> true);
     }
@@ -126,6 +127,19 @@ class DeviceRegistryApiTest {
         mockMvc.perform(post(path).header("Authorization", bearer(token("school-a", "device-provisioner",
                         "onecard.device.registry.read")))
                         .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void browserAdministratorsCanManageOnlyTheConfiguredTenant() throws Exception {
+        String defaultTenantPath = "/api/device/management/v1/tenants/default/devices/missing-device";
+        mockMvc.perform(get(defaultTenantPath).header("Authorization", bearer(browserAdminToken("default"))))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get(defaultTenantPath).header("Authorization",
+                        bearer(token("default", "local-test-user", ""))))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/device/management/v1/tenants/school-a/devices/missing-device")
+                        .header("Authorization", bearer(browserAdminToken("school-a"))))
                 .andExpect(status().isForbidden());
     }
 
@@ -1002,6 +1016,23 @@ class DeviceRegistryApiTest {
             return jwt.serialize();
         } catch (JOSEException exception) {
             throw new IllegalStateException("Unable to sign device registry test token", exception);
+        }
+    }
+
+    private static String browserAdminToken(String tenantId) {
+        try {
+            RSAKey signingJwk = new RSAKey.Builder((RSAPublicKey) SIGNING_KEY.getPublic())
+                    .privateKey(SIGNING_KEY.getPrivate()).keyID(KEY_ID).build();
+            Instant now = Instant.now();
+            JWTClaimsSet claims = new JWTClaimsSet.Builder().issuer(ISSUER).subject("local-admin")
+                    .audience(AUDIENCE).issueTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(60)))
+                    .claim("azp", "onecard-browser").claim("tenant_id", tenantId)
+                    .claim("realm_access", java.util.Map.of("roles", List.of("onecard-admin"))).build();
+            SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(KEY_ID).build(), claims);
+            jwt.sign(new RSASSASigner(signingJwk));
+            return jwt.serialize();
+        } catch (JOSEException exception) {
+            throw new IllegalStateException("Unable to sign browser-admin device test token", exception);
         }
     }
 

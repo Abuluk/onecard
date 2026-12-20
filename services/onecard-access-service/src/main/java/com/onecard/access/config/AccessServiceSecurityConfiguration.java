@@ -104,10 +104,12 @@ public class AccessServiceSecurityConfiguration {
                     if (snapshotManagementEnabled) {
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/access/management/v1/tenants/{tenantId}/doors/{doorId}/access-snapshot")
-                                .access(servicePermission("onecard.access.snapshot.manage", snapshotManagers));
+                                .access(browserAdminOrServicePermission("onecard.access.snapshot.manage",
+                                        snapshotManagers, browserAdminEnabled, browserAdminTenantId));
                         authorize.requestMatchers(HttpMethod.GET,
                                         "/api/access/management/v1/tenants/{tenantId}/access-snapshot-deliveries/{deliveryId}")
-                                .access(servicePermission("onecard.access.snapshot.manage", snapshotManagers));
+                                .access(browserAdminOrServicePermission("onecard.access.snapshot.manage",
+                                        snapshotManagers, browserAdminEnabled, browserAdminTenantId));
                     }
                     if (personnelSyncEnabled) {
                         authorize.requestMatchers(HttpMethod.POST,
@@ -182,6 +184,26 @@ public class AccessServiceSecurityConfiguration {
             boolean callerAllowed = caller != null && allowedCallers.contains(caller);
             boolean tenantMatches = pathTenant != null && pathTenant.equals(tokenTenant);
             return new AuthorizationDecision(hasScope && callerAllowed && tenantMatches);
+        };
+    }
+
+    private static AuthorizationManager<RequestAuthorizationContext> browserAdminOrServicePermission(
+            String requiredScope, List<String> allowedCallers, boolean browserAdminEnabled,
+            String browserAdminTenantId) {
+        return (authentication, context) -> {
+            var current = authentication.get();
+            String pathTenant = context.getVariables().get("tenantId");
+            boolean browserAdmin = browserAdminEnabled && browserAdminTenantId != null
+                    && browserAdminTenantId.equals(pathTenant) && hasRealmRole(current, "onecard-admin");
+            if (browserAdmin) return new AuthorizationDecision(true);
+            if (!(current instanceof JwtAuthenticationToken token)) return new AuthorizationDecision(false);
+            boolean hasScope = current.getAuthorities().stream()
+                    .anyMatch(authority -> authority.getAuthority().equals("SCOPE_" + requiredScope));
+            String caller = token.getToken().getClaimAsString("azp");
+            String tokenTenant = token.getToken().getClaimAsString("tenant_id");
+            boolean callerAllowed = caller != null && allowedCallers.contains(caller);
+            return new AuthorizationDecision(hasScope && callerAllowed && pathTenant != null
+                    && pathTenant.equals(tokenTenant));
         };
     }
 

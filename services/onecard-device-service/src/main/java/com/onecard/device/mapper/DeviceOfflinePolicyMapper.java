@@ -44,10 +44,11 @@ public class DeviceOfflinePolicyMapper {
     }
 
     public void update(DeviceOfflinePolicyRecord policy, Instant now) {
-        jdbc.update("UPDATE device_offline_policy SET policy_version = ?, max_transaction_amount = ?, "
-                        + "freeze_entries_json = ?, update_time = ? WHERE tenant_id = ? AND terminal_id = ? "
-                        + "AND card_id = ?",
-                policy.policyVersion(), policy.maxTransactionAmount(), policy.freezeEntriesJson(),
-                Timestamp.from(now), policy.tenantId(), policy.terminalId(), policy.cardId().toString());
+        jdbc.update("UPDATE device_offline_policy SET account_id = ?, reservation_id = ?, policy_version = ?, "
+                        + "max_transaction_amount = ?, freeze_entries_json = ?, update_time = ? "
+                        + "WHERE tenant_id = ? AND terminal_id = ? AND card_id = ?",
+                policy.accountId().toString(), policy.reservationId().toString(), policy.policyVersion(),
+                policy.maxTransactionAmount(), policy.freezeEntriesJson(), Timestamp.from(now), policy.tenantId(),
+                policy.terminalId(), policy.cardId().toString());
     }
 }

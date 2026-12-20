@@ -10,6 +10,7 @@ import com.onecard.device.service.DeviceRegistrationOutcome;
 import com.onecard.device.service.DeviceRegistryService;
 import com.onecard.device.service.DeviceOfflinePolicyService;
 import com.onecard.device.vo.DeviceManagementVO;
+import com.onecard.device.vo.DeviceOfflinePolicyConfigurationVO;
 import com.onecard.device.vo.DeviceOfflinePolicyVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -82,6 +83,18 @@ public class DeviceRegistryManagementController {
             @PathVariable java.util.UUID cardId,
             @Valid @RequestBody SetDeviceOfflinePolicyDTO request) {
         return Result.success(offlinePolicies.set(tenantId, terminalId, cardId, request, callerClientId()));
+    }
+
+    @GetMapping("/{terminalId}/cards/{cardId}/offline-policy")
+    @Operation(summary = "查询离线策略管理状态",
+            description = "用途：读取卡片策略版本及资金预留状态，供管理员安全轮换策略。使用：传租户、终端和卡片 UUID；切换预留前需先结清或释放旧预留。")
+    public Result<DeviceOfflinePolicyConfigurationVO> getOfflinePolicyConfiguration(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @PathVariable java.util.UUID cardId) {
+        return Result.success(offlinePolicies.getConfiguration(tenantId, terminalId, cardId));
     }
 
     @PostMapping("/{terminalId}/suspend")

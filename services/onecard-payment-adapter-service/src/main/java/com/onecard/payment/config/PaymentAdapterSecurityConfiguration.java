@@ -53,6 +53,7 @@ public class PaymentAdapterSecurityConfiguration {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.GET,
+                                "/api/payments/v1/me/recharge-orders",
                                 "/api/payments/v1/me/recharge-orders/options",
                                 "/api/payments/v1/me/recharge-orders/*")
                         .access((authentication, context) -> new AuthorizationDecision(

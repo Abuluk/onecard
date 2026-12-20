@@ -12,6 +12,7 @@ import com.onecard.device.entity.DeviceRecord;
 import com.onecard.device.mapper.DeviceAuditMapper;
 import com.onecard.device.mapper.DeviceOfflinePolicyMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
+import com.onecard.device.vo.DeviceOfflinePolicyConfigurationVO;
 import com.onecard.device.vo.DeviceOfflinePolicyVO;
 import org.slf4j.MDC;
 import org.springframework.dao.DuplicateKeyException;
@@ -109,10 +110,27 @@ public class DeviceOfflinePolicyService {
         return toVO(policy, result.data());
     }
 
+    public DeviceOfflinePolicyConfigurationVO getConfiguration(String tenantId, String terminalId, UUID cardId) {
+        DeviceOfflinePolicyRecord policy = policyMapper.find(tenantId, terminalId, cardId, false);
+        if (policy == null) throw new BizException("NOT_FOUND", "Offline policy was not found");
+        Result<ReservationVO> result = account.getReservation(policy.reservationId());
+        requireAccountResponse(result);
+        if (result == null || !"SUCCESS".equals(result.code()) || result.data() == null
+                || !matchesReservationIdentity(policy, result.data()) || result.data().status() == null
+                || result.data().remainingAmount() == null) {
+            throw unavailableReservation();
+        }
+        return new DeviceOfflinePolicyConfigurationVO(policy.accountId(), policy.cardId(), policy.reservationId(),
+                policy.policyVersion(), result.data().status(), result.data().remainingAmount());
+    }
+
     private DeviceOfflinePolicyRecord updateOrReplay(DeviceOfflinePolicyRecord existing,
             DeviceOfflinePolicyRecord candidate, Instant now) {
-        if (!existing.accountId().equals(candidate.accountId()) || !existing.reservationId().equals(candidate.reservationId())) {
-            throw new BizException("DEVICE_EVENT_CONFLICT", "Offline policy cannot change its account reservation");
+        if (!existing.accountId().equals(candidate.accountId())) {
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Offline policy cannot change its account");
+        }
+        if (!existing.reservationId().equals(candidate.reservationId())) {
+            requirePreviousReservationDepleted(existing);
         }
         if (candidate.policyVersion() < existing.policyVersion()) {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Offline policy version cannot move backwards");
@@ -124,8 +142,38 @@ public class DeviceOfflinePolicyService {
             }
             return existing;
         }
-        policyMapper.update(candidate, now);
+        try {
+            policyMapper.update(candidate, now);
+        } catch (DuplicateKeyException conflict) {
+            throw new BizException("DEVICE_EVENT_CONFLICT",
+                    "Account reservation is already assigned to another offline policy");
+        }
         return candidate;
+    }
+
+    private void requirePreviousReservationDepleted(DeviceOfflinePolicyRecord existing) {
+        Result<ReservationVO> result = account.getReservation(existing.reservationId());
+        requireAccountResponse(result);
+        if (result == null || !"SUCCESS".equals(result.code()) || result.data() == null
+                || !matchesReservationIdentity(existing, result.data())
+                || result.data().status() == ReservationStatus.NEED_REVIEW) {
+            throw new BizException("DEVICE_EVENT_CONFLICT",
+                    "Offline policy can change reservations only after the previous reservation is resolved");
+        }
+        try {
+            if (new BigDecimal(result.data().remainingAmount()).signum() != 0) {
+                throw new BizException("DEVICE_EVENT_CONFLICT",
+                        "Offline policy can change reservations only after the previous reservation is depleted");
+            }
+        } catch (NumberFormatException invalidAmount) {
+            throw unavailableReservation();
+        }
+    }
+
+    private static boolean matchesReservationIdentity(DeviceOfflinePolicyRecord policy, ReservationVO reservation) {
+        return policy.reservationId().equals(reservation.reservationId())
+                && policy.accountId().equals(reservation.accountId()) && policy.cardId().equals(reservation.cardId())
+                && policy.terminalId().equals(reservation.deviceId()) && reservation.currency() == CurrencyCode.CNY;
     }
 
     private boolean isUsableReservation(Result<ReservationVO> result, String terminalId, UUID accountId, UUID cardId,

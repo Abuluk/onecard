@@ -22,6 +22,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -38,6 +39,23 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PaymentIntentServiceTest {
+    @Test
+    void listsAndCountsOrdersForTheRequestedAccount() {
+        PaymentIntentMapper mapper = mock(PaymentIntentMapper.class);
+        UUID accountId = UUID.randomUUID();
+        List<PaymentIntent> expected = List.of(intent());
+        when(mapper.findByAccountId(accountId, 2, 20)).thenReturn(expected);
+        when(mapper.countByAccountId(accountId)).thenReturn(41L);
+        PaymentIntentService service = new PaymentIntentService(mapper, mock(PaymentChannelRegistry.class),
+                mock(PaymentChannelAttemptMapper.class), mock(PaymentCreditService.class), null,
+                Clock.fixed(Instant.parse("2026-12-11T00:00:00Z"), ZoneOffset.UTC));
+
+        assertThat(service.listByAccountId(accountId, 2, 20)).containsExactlyElementsOf(expected);
+        assertThat(service.countByAccountId(accountId)).isEqualTo(41L);
+        verify(mapper).findByAccountId(accountId, 2, 20);
+        verify(mapper).countByAccountId(accountId);
+    }
+
     @Test
     void submitsSandboxRechargeAtTheRequestedAmount() {
         PaymentIntentMapper mapper = mock(PaymentIntentMapper.class);

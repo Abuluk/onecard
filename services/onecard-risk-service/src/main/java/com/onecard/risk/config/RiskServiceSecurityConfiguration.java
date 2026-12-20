@@ -88,6 +88,9 @@ public class RiskServiceSecurityConfiguration {
                         authorize.requestMatchers(HttpMethod.POST, "/api/risk/internal/v1/decisions/*/outcome")
                                 .access(servicePermission("onecard.risk.outcome", outcomeCallers));
                     }
+                    authorize.requestMatchers(HttpMethod.POST, "/api/risk/internal/v1/rules/**",
+                                    "/api/risk/internal/v1/blacklist/**", "/api/risk/internal/v1/blacklist")
+                            .access(servicePermission("onecard.risk.rules.manage", rulesCallers));
                     authorize
                         .requestMatchers(HttpMethod.GET,
                                 "/actuator/health", "/actuator/health/**", "/actuator/info", "/actuator/prometheus")
@@ -105,9 +108,6 @@ public class RiskServiceSecurityConfiguration {
                         .access(servicePermission("onecard.risk.evaluate", evaluateCallers))
                         .requestMatchers(HttpMethod.POST, "/api/risk/internal/v1/decisions/*/outcome")
                         .access(servicePermission("onecard.risk.outcome", outcomeCallers))
-                        .requestMatchers(HttpMethod.POST, "/api/risk/internal/v1/rules/**",
-                                "/api/risk/internal/v1/blacklist/**", "/api/risk/internal/v1/blacklist")
-                        .access(servicePermission("onecard.risk.rules.manage", rulesCallers))
                         .anyRequest()
                         .denyAll();
                 })

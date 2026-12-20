@@ -196,11 +196,18 @@ public class GatewaySecurityConfiguration {
                                 .pathMatchers(HttpMethod.GET,
                                         "/api/account/v1/admin/accounts",
                                         "/api/account/v1/admin/accounts/*",
+                                        "/api/account/v1/admin/accounts/*/cards",
                                         "/api/account/v1/admin/summary",
                                         "/api/account/v1/admin/identity-provisioning",
                                         "/api/account/v1/admin/audit-records")
                                 .hasRole("ONECARD_ADMIN")
                                 .pathMatchers(HttpMethod.POST, "/api/account/v1/admin/accounts")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.POST, "/api/account/v1/admin/accounts/*/cards")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.POST,
+                                        "/api/account/v1/admin/accounts/*/reservations",
+                                        "/api/account/v1/admin/reservations/*/releases")
                                 .hasRole("ONECARD_ADMIN")
                                 .pathMatchers(HttpMethod.PATCH, "/api/account/v1/admin/accounts/*/status")
                                 .hasRole("ONECARD_ADMIN")
@@ -212,6 +219,7 @@ public class GatewaySecurityConfiguration {
                                 .pathMatchers(HttpMethod.POST, "/api/transactions/v1/admin/transactions/*/reversals")
                                 .hasRole("ONECARD_ADMIN")
                                 .pathMatchers(HttpMethod.GET,
+                                        "/api/payments/v1/me/recharge-orders",
                                         "/api/payments/v1/me/recharge-orders/options",
                                         "/api/payments/v1/me/recharge-orders/*")
                                 .hasRole("ONECARD_USER")
@@ -250,6 +258,37 @@ public class GatewaySecurityConfiguration {
                                         "/api/access/management/v1/tenants/*/door-policies/*/*/*/revocation")
                                 .hasRole("ONECARD_ADMIN")
                                 .pathMatchers(HttpMethod.POST, "/api/access/management/v1/tenants/*/door-policies")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.POST,
+                                        "/api/access/management/v1/tenants/*/doors/*/access-snapshot")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.GET,
+                                        "/api/access/management/v1/tenants/*/access-snapshot-deliveries/*")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.POST,
+                                        "/api/device/management/v1/tenants/*/devices")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.GET,
+                                        "/api/device/management/v1/tenants/*/devices/*",
+                                        "/api/device/management/v1/tenants/*/devices/*/connection",
+                                        "/api/device/management/v1/tenants/*/devices/*/audit-events",
+                                        "/api/device/management/v1/tenants/*/devices/*/shadow",
+                                        "/api/device/management/v1/tenants/*/devices/*/cards/*/offline-policy",
+                                        "/api/device/management/v1/tenants/*/devices/*/commands/*",
+                                        "/api/device/management/v1/tenants/*/devices/*/commands/*/deliveries")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.PUT,
+                                        "/api/device/management/v1/tenants/*/devices/*/access-capability",
+                                        "/api/device/management/v1/tenants/*/devices/*/shadow/desired",
+                                        "/api/device/management/v1/tenants/*/devices/*/cards/*/offline-policy")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.POST,
+                                        "/api/device/management/v1/tenants/*/devices/*/suspend",
+                                        "/api/device/management/v1/tenants/*/devices/*/resume",
+                                        "/api/device/management/v1/tenants/*/devices/*/revoke",
+                                        "/api/device/management/v1/tenants/*/devices/*/certificate-rotation",
+                                        "/api/device/management/v1/tenants/*/devices/*/commands",
+                                        "/api/device/management/v1/tenants/*/devices/*/commands/*/cancel")
                                 .hasRole("ONECARD_ADMIN")
                                 .anyExchange().denyAll();
                     }

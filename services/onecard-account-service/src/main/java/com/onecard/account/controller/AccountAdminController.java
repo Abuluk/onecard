@@ -3,12 +3,17 @@ package com.onecard.account.controller;
 import com.onecard.account.dto.AdminAccountQuery;
 import com.onecard.account.dto.AdminCreateAccountDTO;
 import com.onecard.account.dto.ChangeAdminAccountStatusDTO;
+import com.onecard.account.dto.CreateAdminReservationDTO;
+import com.onecard.account.dto.ReleaseAdminReservationDTO;
+import com.onecard.account.dto.IssueAdminCardDTO;
 import com.onecard.account.service.AccountAdminService;
 import com.onecard.account.vo.AdminAccountPageVO;
 import com.onecard.account.vo.AdminAccountSummaryVO;
 import com.onecard.account.vo.AdminAccountVO;
 import com.onecard.account.vo.AdminAuditPageVO;
+import com.onecard.account.vo.AdminCardVO;
 import com.onecard.account.vo.AdminIdentityCapabilitiesVO;
+import com.onecard.account.vo.AdminReservationVO;
 import com.onecard.common.result.Result;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -17,6 +22,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.util.UUID;
+import java.util.List;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -54,6 +60,35 @@ public class AccountAdminController {
     @Operation(summary = "查询账户详情", description = "按账户 UUID 返回账户余额、状态和关联卡片数量。")
     public Result<AdminAccountVO> get(@PathVariable UUID accountId) {
         return Result.success(service.get(accountId));
+    }
+
+    @GetMapping("/accounts/{accountId}/cards")
+    @Operation(summary = "查询账户关联卡片", description = "为管理员核对账户卡片标识和状态。返回卡片 UUID、发卡方及状态，不返回凭证或卡片密钥。")
+    public Result<List<AdminCardVO>> cards(@PathVariable UUID accountId) {
+        return Result.success(service.cards(accountId));
+    }
+
+    @PostMapping("/accounts/{accountId}/cards")
+    @Operation(summary = "为账户发放卡片", description = "登记一张卡并绑定到指定账户。opaqueToken 只用于建立服务端卡介质记录，不在响应中返回。网络重试时沿用 operationId 和 opaqueToken。")
+    public ResponseEntity<Result<AdminCardVO>> issueCard(@PathVariable UUID accountId,
+            @Valid @RequestBody IssueAdminCardDTO request, JwtAuthenticationToken authentication) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(Result.success(service.issueCard(accountId, request, actor(authentication))));
+    }
+
+    @PostMapping("/accounts/{accountId}/reservations")
+    @Operation(summary = "为终端创建资金预留", description = "为指定账户卡片和终端预留离线消费额度。预留会降低可用余额并增加预留余额，使用稳定 operationId 保证重试幂等。")
+    public ResponseEntity<Result<AdminReservationVO>> createReservation(@PathVariable UUID accountId,
+            @Valid @RequestBody CreateAdminReservationDTO request, JwtAuthenticationToken authentication) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(Result.success(service.createReservation(accountId, request, actor(authentication))));
+    }
+
+    @PostMapping("/reservations/{reservationId}/releases")
+    @Operation(summary = "释放终端资金预留", description = "释放指定预留的金额并恢复可用余额。请求中的 operationId 应在网络重试时保持不变，reason 用于审计。")
+    public Result<AdminReservationVO> releaseReservation(@PathVariable UUID reservationId,
+            @Valid @RequestBody ReleaseAdminReservationDTO request, JwtAuthenticationToken authentication) {
+        return Result.success(service.releaseReservation(reservationId, request, actor(authentication)));
     }
 
     @GetMapping("/summary")

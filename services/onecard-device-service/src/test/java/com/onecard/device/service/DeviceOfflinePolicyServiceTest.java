@@ -15,6 +15,7 @@ import com.onecard.device.mapper.DeviceAuditMapper;
 import com.onecard.device.mapper.DeviceOfflinePolicyMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
 import com.onecard.device.vo.DeviceOfflinePolicyVO;
+import com.onecard.device.vo.DeviceOfflinePolicyConfigurationVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -111,9 +112,73 @@ class DeviceOfflinePolicyServiceTest {
         assertThat(policy.policyVersion()).isEqualTo(2);
     }
 
+    @Test
+    void permitsReservationRotationOnlyAfterThePreviousPoolIsDepleted() throws Exception {
+        UUID nextReservationId = UUID.fromString("44444444-4444-4444-8444-444444444444");
+        DeviceOfflinePolicyRecord existing = new DeviceOfflinePolicyRecord(TENANT_ID, TERMINAL_ID, ACCOUNT_ID,
+                CARD_ID, RESERVATION_ID, 1, new BigDecimal("5.00"), "[]");
+        when(devices.findForUpdate(TENANT_ID, TERMINAL_ID)).thenReturn(activeDevice());
+        when(policies.find(TENANT_ID, TERMINAL_ID, CARD_ID, true)).thenReturn(existing);
+        when(account.getReservation(nextReservationId)).thenReturn(Result.success(reservation(nextReservationId,
+                "8.00", "8.00", ReservationStatus.ACTIVE, NOW.plusSeconds(3600))));
+        when(account.getReservation(RESERVATION_ID)).thenReturn(Result.success(reservation(RESERVATION_ID,
+                "8.00", "0.00", ReservationStatus.RELEASED, NOW.plusSeconds(3600))));
+        when(codec.canonicalJson(any())).thenReturn("[]");
+
+        DeviceOfflinePolicyVO policy = service.set(TENANT_ID, TERMINAL_ID, CARD_ID,
+                policyRequest(2, "5.00", nextReservationId), "ops-client");
+
+        assertThat(policy.policyVersion()).isEqualTo(2);
+        assertThat(policy.reservationId()).isEqualTo(nextReservationId);
+        verify(policies).update(eq(new DeviceOfflinePolicyRecord(TENANT_ID, TERMINAL_ID, ACCOUNT_ID, CARD_ID,
+                nextReservationId, 2, new BigDecimal("5.00"), "[]")), eq(NOW));
+    }
+
+    @Test
+    void refusesReservationRotationWhileThePreviousPoolStillHasFunds() throws Exception {
+        UUID nextReservationId = UUID.fromString("44444444-4444-4444-8444-444444444444");
+        DeviceOfflinePolicyRecord existing = new DeviceOfflinePolicyRecord(TENANT_ID, TERMINAL_ID, ACCOUNT_ID,
+                CARD_ID, RESERVATION_ID, 1, new BigDecimal("5.00"), "[]");
+        when(devices.findForUpdate(TENANT_ID, TERMINAL_ID)).thenReturn(activeDevice());
+        when(policies.find(TENANT_ID, TERMINAL_ID, CARD_ID, true)).thenReturn(existing);
+        when(account.getReservation(nextReservationId)).thenReturn(Result.success(reservation(nextReservationId,
+                "8.00", "8.00", ReservationStatus.ACTIVE, NOW.plusSeconds(3600))));
+        when(account.getReservation(RESERVATION_ID)).thenReturn(Result.success(reservation(RESERVATION_ID,
+                "8.00", "1.00", ReservationStatus.PARTIALLY_CLOSED, NOW.plusSeconds(3600))));
+        when(codec.canonicalJson(any())).thenReturn("[]");
+
+        assertThatThrownBy(() -> service.set(TENANT_ID, TERMINAL_ID, CARD_ID,
+                policyRequest(2, "5.00", nextReservationId), "ops-client"))
+                .isInstanceOf(com.onecard.common.exception.BizException.class)
+                .hasMessageContaining("depleted");
+
+        verify(policies, never()).update(any(), any());
+    }
+
+    @Test
+    void returnsConfigurationVersionAndReservationStatusForAdministrators() {
+        DeviceOfflinePolicyRecord existing = new DeviceOfflinePolicyRecord(TENANT_ID, TERMINAL_ID, ACCOUNT_ID,
+                CARD_ID, RESERVATION_ID, 4, new BigDecimal("5.00"), "[]");
+        when(policies.find(TENANT_ID, TERMINAL_ID, CARD_ID, false)).thenReturn(existing);
+        when(account.getReservation(RESERVATION_ID)).thenReturn(Result.success(reservation(RESERVATION_ID,
+                "8.00", "0.00", ReservationStatus.RELEASED, NOW.plusSeconds(3600))));
+
+        DeviceOfflinePolicyConfigurationVO configuration = service.getConfiguration(TENANT_ID, TERMINAL_ID, CARD_ID);
+
+        assertThat(configuration.policyVersion()).isEqualTo(4);
+        assertThat(configuration.reservationId()).isEqualTo(RESERVATION_ID);
+        assertThat(configuration.reservationStatus()).isEqualTo(ReservationStatus.RELEASED);
+        assertThat(configuration.remainingAmount()).isEqualTo("0.00");
+    }
+
     private static SetDeviceOfflinePolicyDTO policyRequest(long version, String maximum) throws Exception {
+        return policyRequest(version, maximum, RESERVATION_ID);
+    }
+
+    private static SetDeviceOfflinePolicyDTO policyRequest(long version, String maximum, UUID reservationId)
+            throws Exception {
         JsonMapper mapper = JsonMapper.builder().build();
-        return new SetDeviceOfflinePolicyDTO(ACCOUNT_ID, RESERVATION_ID, version, maximum,
+        return new SetDeviceOfflinePolicyDTO(ACCOUNT_ID, reservationId, version, maximum,
                 mapper.readTree("[{\"cardId\":\"" + CARD_ID + "\",\"reason\":\"LOSS_REPORT\",\"mode\":3}]"));
     }
 
@@ -125,6 +190,12 @@ class DeviceOfflinePolicyServiceTest {
     private static ReservationVO reservation(String amount, ReservationStatus status, String remaining,
             Instant expiresAt) {
         return new ReservationVO(RESERVATION_ID, ACCOUNT_ID, CARD_ID, TERMINAL_ID, amount, remaining,
+                CurrencyCode.CNY, 3, expiresAt, status);
+    }
+
+    private static ReservationVO reservation(UUID reservationId, String amount, String remaining,
+            ReservationStatus status, Instant expiresAt) {
+        return new ReservationVO(reservationId, ACCOUNT_ID, CARD_ID, TERMINAL_ID, amount, remaining,
                 CurrencyCode.CNY, 3, expiresAt, status);
     }
 
