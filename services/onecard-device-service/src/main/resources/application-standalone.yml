@@ -1,0 +1,35 @@
+spring:
+  datasource:
+    url: ${DEVICE_DB_URL}
+    username: ${DEVICE_DB_USERNAME}
+    password: ${DEVICE_DB_PASSWORD}
+    hikari:
+      initialization-fail-timeout: -1
+  flyway:
+    enabled: false
+  cloud:
+    nacos:
+      config:
+        enabled: false
+      discovery:
+        enabled: false
+    openfeign:
+      oauth2:
+        enabled: false
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${OIDC_JWK_SET_URI}
+onecard:
+  device:
+    registry:
+      enabled: ${ONECARD_DEVICE_REGISTRY_ENABLED:true}
+      browser-admin:
+        tenant-id: ${DEVICE_REGISTRY_BROWSER_ADMIN_TENANT_ID:default}
+    access-snapshot:
+      enabled: ${ONECARD_DEVICE_ACCESS_SNAPSHOT_ENABLED:true}
+  security:
+    issuer-uri: ${OIDC_ISSUER_URI}
+flydb:
+  enabled: true

@@ -1,6 +1,7 @@
 package com.onecard.access.mapper;
 
 import com.onecard.access.entity.AccessSnapshotDeliveryAuditEvent;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -19,10 +20,21 @@ public class AccessSnapshotDeliveryAuditMapper {
     }
 
     public AuditHead lockHead(String tenantId, String doorId, Instant changedAt) {
-        jdbc.update("INSERT INTO access_snapshot_delivery_audit_head (tenant_id, door_id, last_sequence, "
-                        + "last_event_hash, create_time, update_time) VALUES (?, ?, 0, NULL, ?, ?) "
-                        + "ON DUPLICATE KEY UPDATE tenant_id = VALUES(tenant_id)",
-                tenantId, doorId, Timestamp.from(changedAt), Timestamp.from(changedAt));
+        boolean postgres = jdbc.execute((ConnectionCallback<Boolean>) connection -> {
+            String productName = connection.getMetaData().getDatabaseProductName();
+            return productName.toLowerCase().contains("postgres") || productName.toLowerCase().contains("opengauss");
+        });
+        if (postgres) {
+            jdbc.update("INSERT INTO access_snapshot_delivery_audit_head (tenant_id, door_id, last_sequence, "
+                            + "last_event_hash, create_time, update_time) VALUES (?, ?, 0, NULL, ?, ?) "
+                            + "ON CONFLICT (tenant_id, door_id) DO NOTHING",
+                    tenantId, doorId, Timestamp.from(changedAt), Timestamp.from(changedAt));
+        } else {
+            jdbc.update("INSERT INTO access_snapshot_delivery_audit_head (tenant_id, door_id, last_sequence, "
+                            + "last_event_hash, create_time, update_time) VALUES (?, ?, 0, NULL, ?, ?) "
+                            + "ON DUPLICATE KEY UPDATE tenant_id = VALUES(tenant_id)",
+                    tenantId, doorId, Timestamp.from(changedAt), Timestamp.from(changedAt));
+        }
         return jdbc.queryForObject("SELECT last_sequence, last_event_hash FROM access_snapshot_delivery_audit_head "
                         + "WHERE tenant_id = ? AND door_id = ? FOR UPDATE",
                 (resultSet, rowNumber) -> new AuditHead(resultSet.getLong("last_sequence"),

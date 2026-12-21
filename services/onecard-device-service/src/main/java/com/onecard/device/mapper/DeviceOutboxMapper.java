@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -137,9 +138,10 @@ public class DeviceOutboxMapper {
     }
 
     public long oldestPendingAgeSeconds() {
-        Long ageSeconds = jdbc.queryForObject("SELECT TIMESTAMPDIFF(SECOND, MIN(create_time), CURRENT_TIMESTAMP(6)) "
-                + "FROM device_outbox WHERE delivery_status = 'PENDING'", Long.class);
-        return ageSeconds == null ? 0 : Math.max(0, ageSeconds);
+        Timestamp oldestPendingTime = jdbc.queryForObject("SELECT MIN(create_time) FROM device_outbox "
+                + "WHERE delivery_status = 'PENDING'", Timestamp.class);
+        return oldestPendingTime == null ? 0 : Math.max(0, Duration.between(oldestPendingTime.toInstant(),
+                Instant.now()).getSeconds());
     }
 
     public boolean claim(Pending pending, Instant now, int claimSeconds) {

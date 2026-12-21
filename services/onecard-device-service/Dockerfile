@@ -4,5 +4,5 @@ RUN sed -i 's#https://dl-cdn.alpinelinux.org/alpine#https://mirrors.aliyun.com/a
     && apk add --no-cache 'expat=2.11.0-r0'
 
 WORKDIR /app
-COPY target/*.jar app.jar
+COPY target/onecard-device-service-*-SNAPSHOT.jar app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

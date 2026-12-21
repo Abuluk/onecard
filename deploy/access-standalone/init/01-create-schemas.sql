@@ -1,0 +1,2 @@
+CREATE SCHEMA IF NOT EXISTS onecard_access;
+CREATE SCHEMA IF NOT EXISTS onecard_device;

@@ -1,0 +1,50 @@
+spring:
+  cloud:
+    nacos:
+      config:
+        enabled: false
+      discovery:
+        enabled: false
+    openfeign:
+      client:
+        config:
+          onecard-device-service:
+            url: ${ACCESS_DEVICE_SERVICE_URL:http://onecard-device-service:8089}
+            connectTimeout: 2000
+            readTimeout: 5000
+  flyway:
+    enabled: false
+  security:
+    oauth2:
+      client:
+        registration:
+          onecard-device-service:
+            provider: service-identity
+            client-id: ${ACCESS_DEVICE_CLIENT_ID:onecard-access-to-device}
+            client-secret: ${ACCESS_DEVICE_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
+            scope:
+              - onecard.device.registry.read
+              - onecard.device.access-snapshot.manage
+        provider:
+          service-identity:
+            token-uri: ${ACCESS_OIDC_TOKEN_URI}
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${ACCESS_OIDC_JWK_SET_URI}
+onecard:
+  security:
+    issuer-uri: ${ACCESS_OIDC_ISSUER_URI}
+    audience: ${ACCESS_OIDC_AUDIENCE:onecard-api}
+  access:
+    door-policy:
+      management:
+        enabled: ${ACCESS_DOOR_POLICY_MANAGEMENT_ENABLED:true}
+      browser-admin:
+        enabled: ${ACCESS_DOOR_POLICY_BROWSER_ADMIN_ENABLED:true}
+        tenant-id: ${ACCESS_DOOR_POLICY_BROWSER_ADMIN_TENANT_ID:default}
+    audit:
+      archive:
+        region: ${AWS_REGION:us-east-1}
+flydb:
+  enabled: true
