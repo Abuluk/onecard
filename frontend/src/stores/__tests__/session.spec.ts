@@ -23,5 +23,19 @@ describe('session workspace access', () => {
 
     expect(session.canAccess('onecard-user')).toBe(false)
     expect(session.canAccess('onecard-admin')).toBe(true)
+
+    session.setDemoRole('onecard-access-admin')
+
+    expect(session.canAccess('onecard-admin')).toBe(false)
+    expect(session.canAccess('onecard-access-admin')).toBe(true)
+    expect(session.displayName).toBe('门禁管理员')
+  })
+
+  it('cycles through all three demo workspaces', () => {
+    const session = useSessionStore()
+
+    expect(session.switchDemoRole()).toBe('onecard-admin')
+    expect(session.switchDemoRole()).toBe('onecard-access-admin')
+    expect(session.switchDemoRole()).toBe('onecard-user')
   })
 })

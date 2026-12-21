@@ -111,8 +111,9 @@ watch(() => [form.accountId, form.cardId], () => {
 })
 
 onMounted(async () => {
+  if (session.isDemo) return
   await refreshSimulatorStatus()
-  if (!session.isDemo) await refreshDevice()
+  await refreshDevice()
 })
 
 async function runAction(action: () => Promise<void>): Promise<void> {

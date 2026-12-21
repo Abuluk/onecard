@@ -31,12 +31,12 @@
 }
 
 html {
-  min-width: 360px;
+  min-width: 320px;
   min-height: 100%;
 }
 
 body {
-  min-width: 360px;
+  min-width: 320px;
   min-height: 100vh;
   margin: 0;
 }

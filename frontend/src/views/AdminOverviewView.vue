@@ -15,6 +15,7 @@ const transactionSummary = ref<AdminTransactionSummary>()
 const recentRefunds = ref<AdminPaymentRefund[]>([])
 const loading = ref(true)
 const error = ref('')
+const currentDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())
 const pendingRows = [
   { name: '陈同学', id: '2024100862', reason: '重复扣款', amount: '¥ 18.00', time: '12:32' },
   { name: '周同学', id: '2023100241', reason: '支付后未到账', amount: '¥ 50.00', time: '11:48' },
@@ -52,7 +53,7 @@ async function loadOverview(): Promise<void> {
 <template>
   <template v-if="session.isDemo">
     <PageHeading eyebrow="管理工作台" title="运营总览" description="查看账户运营情况和待处理事项。">
-      <span class="date-chip"><Clock3 :size="15" /> 2026年12月17日</span>
+      <span class="date-chip"><Clock3 :size="15" /> {{ currentDate }}</span>
     </PageHeading>
 
     <section class="admin-stat-grid">
@@ -75,7 +76,9 @@ async function loadOverview(): Promise<void> {
       <article class="panel admin-shortcuts">
         <div class="section-title"><div><span class="eyebrow">快捷入口</span><h2>管理功能</h2></div></div>
         <RouterLink to="/admin/accounts" class="shortcut-link"><span class="shortcut-icon shortcut-icon--green"><UsersRound :size="17" /></span><span><strong>账户管理</strong><small>查询账户和卡片状态</small></span><ArrowRight :size="16" /></RouterLink>
+        <RouterLink to="/admin/vouchers" class="shortcut-link"><span class="shortcut-icon shortcut-icon--amber"><CircleDollarSign :size="17" /></span><span><strong>餐券管理</strong><small>发放、审批、核销与结算</small></span><ArrowRight :size="16" /></RouterLink>
         <RouterLink to="/admin/refunds" class="shortcut-link"><span class="shortcut-icon shortcut-icon--amber"><CircleDollarSign :size="17" /></span><span><strong>退款处理</strong><small>核对并处理退款申请</small></span><ArrowRight :size="16" /></RouterLink>
+        <RouterLink to="/admin/operations" class="shortcut-link"><span class="shortcut-icon shortcut-icon--green"><UsersRound :size="17" /></span><span><strong>业务与平台</strong><small>商户、补助、清算和授权</small></span><ArrowRight :size="16" /></RouterLink>
       </article>
     </section>
     <p class="admin-safety-note"><span /> 退款处理需核对原支付订单，并记录操作原因。</p>

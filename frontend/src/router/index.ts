@@ -27,6 +27,16 @@ const router = createRouter({
           meta: { role: 'onecard-user' },
         },
         {
+          path: 'cards',
+          component: () => import('@/views/UserCardView.vue'),
+          meta: { role: 'onecard-user' },
+        },
+        {
+          path: 'services',
+          component: () => import('@/views/UserServicesView.vue'),
+          meta: { role: 'onecard-user' },
+        },
+        {
           path: 'recharge',
           component: () => import('@/views/RechargeView.vue'),
           meta: { role: 'onecard-user' },
@@ -54,6 +64,16 @@ const router = createRouter({
           meta: { role: 'onecard-admin' },
         },
         {
+          path: 'vouchers',
+          component: () => import('@/views/AdminVouchersView.vue'),
+          meta: { role: 'onecard-admin' },
+        },
+        {
+          path: 'operations',
+          component: () => import('@/views/AdminOperationsView.vue'),
+          meta: { role: 'onecard-admin' },
+        },
+        {
           path: 'refunds',
           component: () => import('@/views/AdminRefundsView.vue'),
           meta: { role: 'onecard-admin' },
@@ -70,8 +90,38 @@ const router = createRouter({
         },
         {
           path: 'doors',
-          component: () => import('@/views/AdminDoorsView.vue'),
+          redirect: '/access/doors',
+        },
+        {
+          path: 'devices',
+          redirect: '/access/devices',
+        },
+      ],
+    },
+    {
+      path: '/access',
+      component: PortalLayout,
+      children: [
+        { path: '', redirect: '/access/overview' },
+        {
+          path: 'overview',
+          component: () => import('@/views/AccessOverviewView.vue'),
           meta: { role: 'onecard-admin' },
+        },
+        {
+          path: 'groups',
+          component: () => import('@/views/AccessGroupsView.vue'),
+          meta: { role: 'onecard-admin' },
+        },
+        {
+          path: 'doors',
+          component: () => import('@/views/AccessDoorsView.vue'),
+          meta: { role: 'onecard-admin' },
+        },
+        {
+          path: 'events',
+          component: () => import('@/views/AccessOperationsView.vue'),
+          meta: { role: 'onecard-admin', section: 'events' },
         },
         {
           path: 'devices',
@@ -96,7 +146,12 @@ router.beforeEach(async (to) => {
   if (!requiredRole) return true
 
   const session = useSessionStore()
-  if (!session.isDemo && !isAuthenticated()) {
+  if (session.isDemo) {
+    session.setDemoRole(to.path.startsWith('/access') ? 'onecard-access-admin' : requiredRole)
+    return true
+  }
+
+  if (!isAuthenticated()) {
     await login()
     return false
   }
@@ -107,6 +162,10 @@ router.beforeEach(async (to) => {
     session.canAccess('onecard-admin')
   ) {
     return '/admin/overview'
+  }
+
+  if (to.path === '/me/overview' && !session.canAccess('onecard-user') && session.canAccess('onecard-access-admin')) {
+    return '/access/overview'
   }
 
   return session.canAccess(requiredRole) ? true : '/forbidden'

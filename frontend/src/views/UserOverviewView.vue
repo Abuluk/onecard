@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, CircleHelp, Clock3, CreditCard, Plus, WalletCards } from '@lucide/vue'
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, CircleHelp, ClipboardList, Clock3, CreditCard, Plus, WalletCards } from '@lucide/vue'
 import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 
@@ -66,6 +66,16 @@ const weekDays = ['周一', '周二', '周三', '周四', '周五', '周六', '�
           <RouterLink class="quick-action" to="/me/transactions">
             <span class="quick-action__icon quick-action__icon--blue"><CreditCard :size="19" /></span>
             <span><strong>消费记录</strong><small>查看每一笔账户变动</small></span>
+            <ArrowRight :size="16" />
+          </RouterLink>
+          <RouterLink class="quick-action" to="/me/cards">
+            <span class="quick-action__icon quick-action__icon--blue"><WalletCards :size="19" /></span>
+            <span><strong>卡片服务</strong><small>查询状态、挂失或申请补办</small></span>
+            <ArrowRight :size="16" />
+          </RouterLink>
+          <RouterLink class="quick-action" to="/me/services">
+            <span class="quick-action__icon quick-action__icon--green"><ClipboardList :size="19" /></span>
+            <span><strong>办事服务</strong><small>预约领卡与自助业务办理</small></span>
             <ArrowRight :size="16" />
           </RouterLink>
         </div>

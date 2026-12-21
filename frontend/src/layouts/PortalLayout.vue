@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ArrowRightLeft,
+  Activity,
   Bell,
   Building2,
   ChartNoAxesCombined,
@@ -17,7 +18,7 @@ import {
   UsersRound,
 } from '@lucide/vue'
 import { computed, type Component } from 'vue'
-import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
+import { RouterLink, RouterView, useRoute } from 'vue-router'
 
 import DemoBanner from '@/components/DemoBanner.vue'
 import { logout } from '@/auth/keycloak'
@@ -25,20 +26,18 @@ import { useFeedbackStore } from '@/stores/feedback'
 import { useSessionStore } from '@/stores/session'
 
 const route = useRoute()
-const router = useRouter()
 const session = useSessionStore()
 const feedback = useFeedbackStore()
-const isAdmin = computed(() => route.path.startsWith('/admin'))
-const canSwitchWorkspace = computed(
-  () => session.canAccess('onecard-user') && session.canAccess('onecard-admin'),
-)
-const workspaceActionLabel = computed(() => {
-  if (session.isDemo || canSwitchWorkspace.value) {
-    return isAdmin.value ? '用户视图' : '管理员视图'
-  }
-
-  return '退出登录'
-})
+const workspace = computed(() => route.path.startsWith('/access') ? 'access' : route.path.startsWith('/admin') ? 'admin' : 'user')
+const isAdmin = computed(() => workspace.value !== 'user')
+const workspaces = [
+  { role: 'onecard-user' as const, label: '个人服务', path: '/me/overview' },
+  { role: 'onecard-admin' as const, label: '综合管理', path: '/admin/overview' },
+  { role: 'onecard-access-admin' as const, label: '门禁管理', path: '/access/overview' },
+]
+const availableWorkspaces = computed(() => workspaces.filter((item) =>
+  session.isDemo || session.canAccess(item.role) || (item.role === 'onecard-access-admin' && session.canAccess('onecard-admin')),
+))
 
 interface NavigationItem {
   label: string
@@ -48,6 +47,8 @@ interface NavigationItem {
 
 const userNavigation: NavigationItem[] = [
   { label: '服务总览', to: '/me/overview', icon: House },
+  { label: '卡片服务', to: '/me/cards', icon: CreditCard },
+  { label: '办事服务', to: '/me/services', icon: ClipboardList },
   { label: '消费记录', to: '/me/transactions', icon: ReceiptText },
   { label: '申请充值', to: '/me/recharge', icon: CircleDollarSign },
   { label: '通知偏好', to: '/me/notifications', icon: Bell },
@@ -56,53 +57,57 @@ const userNavigation: NavigationItem[] = [
 const adminNavigation: NavigationItem[] = [
   { label: '运营总览', to: '/admin/overview', icon: ChartNoAxesCombined },
   { label: '账户管理', to: '/admin/accounts', icon: UsersRound },
+  { label: '餐券管理', to: '/admin/vouchers', icon: CircleDollarSign },
+  { label: '业务与平台', to: '/admin/operations', icon: Settings2 },
   { label: '退款处理', to: '/admin/refunds', icon: ArrowRightLeft },
   { label: '操作记录', to: '/admin/audit', icon: ClipboardList },
   { label: '支付渠道', to: '/admin/channels', icon: Settings2 },
-  { label: '门禁配置', to: '/admin/doors', icon: DoorOpen },
-  { label: '设备模拟器', to: '/admin/devices', icon: Cpu },
 ]
 
-const navigation = computed(() => (isAdmin.value ? adminNavigation : userNavigation))
+const accessNavigation: NavigationItem[] = [
+  { label: '通行概览', to: '/access/overview', icon: Activity },
+  { label: '门组授权', to: '/access/groups', icon: UsersRound },
+  { label: '门与控制器', to: '/access/doors', icon: DoorOpen },
+  { label: '通行记录', to: '/access/events', icon: ClipboardList },
+  { label: '设备模拟器', to: '/access/devices', icon: Cpu },
+]
+const navigation = computed(() => workspace.value === 'access' ? accessNavigation : workspace.value === 'admin' ? adminNavigation : userNavigation)
 
-async function switchWorkspace(): Promise<void> {
-  if (session.isDemo) {
-    const role = session.switchDemoRole()
-    await router.push(role === 'onecard-admin' ? '/admin/overview' : '/me/overview')
-    return
-  }
+function activateWorkspace(role: (typeof workspaces)[number]['role']): void {
+  if (session.isDemo) session.setDemoRole(role)
+}
 
-  if (canSwitchWorkspace.value) {
-    await router.push(isAdmin.value ? '/me/overview' : '/admin/overview')
-    return
-  }
-
-  await logout()
+function workspaceLabel(role: (typeof workspaces)[number]['role']): string {
+  return role === 'onecard-user' ? '持卡人' : role === 'onecard-admin' ? '综合管理员' : '门禁管理员'
 }
 </script>
 
 <template>
   <div class="app-shell">
     <header class="topbar">
-      <RouterLink class="brand" :to="isAdmin ? '/admin/overview' : '/me/overview'" aria-label="一卡通首页">
+      <RouterLink class="brand" :to="workspace === 'access' ? '/access/overview' : isAdmin ? '/admin/overview' : '/me/overview'" aria-label="一卡通首页">
         <span class="brand-mark">1</span>
         <span class="brand-name">一卡通<span>服务平台</span></span>
       </RouterLink>
 
       <div class="topbar__right">
-        <span class="workspace-label">
-          <component :is="isAdmin ? Building2 : CreditCard" :size="16" />
-          {{ isAdmin ? '管理工作台' : '个人服务' }}
-        </span>
+        <nav class="workspace-tabs" aria-label="工作台切换">
+          <RouterLink
+            v-for="item in availableWorkspaces"
+            :key="item.role"
+            :to="item.path"
+            :class="['workspace-tab', { 'workspace-tab--active': (workspace === 'user' && item.role === 'onecard-user') || (workspace === 'admin' && item.role === 'onecard-admin') || (workspace === 'access' && item.role === 'onecard-access-admin') }]"
+            @click="activateWorkspace(item.role)"
+          >{{ item.label }}</RouterLink>
+        </nav>
         <span class="topbar__divider" />
         <div class="profile-chip">
-          <span class="avatar">{{ isAdmin ? '管' : '林' }}</span>
+          <span class="avatar">{{ workspace === 'user' ? '林' : workspace === 'access' ? '门' : '管' }}</span>
           <span class="profile-chip__name">{{ session.displayName }}</span>
-          <span class="profile-chip__role">{{ isAdmin ? '管理员' : '持卡人' }}</span>
+          <span class="profile-chip__role">{{ workspaceLabel(workspace === 'user' ? 'onecard-user' : workspace === 'access' ? 'onecard-access-admin' : 'onecard-admin') }}</span>
         </div>
-        <button class="icon-button topbar__logout" type="button" title="切换工作台" @click="switchWorkspace">
-          <LogOut :size="17" />
-          <span>{{ workspaceActionLabel }}</span>
+        <button v-if="!session.isDemo" class="icon-button topbar__logout" type="button" title="退出登录" @click="logout">
+          <LogOut :size="17" /><span>退出</span>
         </button>
       </div>
     </header>
@@ -110,11 +115,11 @@ async function switchWorkspace(): Promise<void> {
     <div class="shell-body">
       <aside class="sidebar">
         <div class="sidebar__intro">
-          <span class="sidebar__eyebrow">{{ isAdmin ? '运营管理' : '校园生活' }}</span>
-          <p>{{ isAdmin ? '业务管理' : '你好，' + session.displayName }}</p>
+          <span class="sidebar__eyebrow">{{ workspace === 'access' ? '校园通行' : isAdmin ? '运营管理' : '校园生活' }}</span>
+          <p>{{ workspace === 'access' ? '安全与通行' : isAdmin ? '业务管理' : '你好，' + session.displayName }}</p>
         </div>
 
-        <nav class="side-nav" :aria-label="isAdmin ? '管理导航' : '用户服务导航'">
+        <nav class="side-nav" :aria-label="workspace === 'access' ? '门禁管理导航' : isAdmin ? '管理导航' : '用户服务导航'">
           <RouterLink
             v-for="item in navigation"
             :key="item.to"

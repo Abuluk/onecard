@@ -4,7 +4,9 @@ import { computed, onMounted, reactive, ref } from 'vue'
 
 import PageHeading from '@/components/PageHeading.vue'
 import { portalApi, type PaymentChannelConfiguration, type SavePaymentChannelConfiguration } from '@/api/portal'
+import { useSessionStore } from '@/stores/session'
 
+const session = useSessionStore()
 const channels = ref<PaymentChannelConfiguration[]>([])
 const selectedChannelId = ref<string>()
 const loading = ref(true)
@@ -35,7 +37,9 @@ const alipayCredentialsConfigured = computed(
   () => channels.value.some((channel) => channel.provider === 'ALIPAY' && channel.credentialsConfigured),
 )
 
-onMounted(() => void loadChannels())
+onMounted(() => {
+  if (!session.isDemo) void loadChannels()
+})
 
 async function loadChannels(preferredChannelId?: string): Promise<void> {
   loading.value = true
@@ -132,6 +136,26 @@ async function saveChannel(): Promise<void> {
 </script>
 
 <template>
+  <template v-if="session.isDemo">
+    <PageHeading eyebrow="支付设置 / 运营管理" title="支付渠道" description="查看当前接入渠道与日常运行情况。">
+      <span class="demo-state-pill"><i /> 演示配置</span>
+    </PageHeading>
+    <section class="channel-demo-summary">
+      <article class="panel"><span>渠道总数</span><strong>3</strong><small>扫码、校园卡与线下窗口</small></article>
+      <article class="panel"><span>正常运行</span><strong>2</strong><small>最近检查 12:40</small></article>
+      <article class="panel"><span>今日充值</span><strong>¥ 24,680.00</strong><small>146 笔已确认到账</small></article>
+    </section>
+    <section class="panel table-panel">
+      <div class="section-title"><div><span class="eyebrow">接入目录</span><h2>渠道状态</h2></div><span class="muted">样例数据</span></div>
+      <div class="table-scroll"><table class="data-table"><thead><tr><th>渠道</th><th>支付产品</th><th>运行环境</th><th>今日订单</th><th>运行状态</th><th>更新时间</th></tr></thead><tbody>
+        <tr><td><strong>校园码 · 主渠道</strong><small class="cell-subtext">CAMPUS_QR</small></td><td>扫码预下单</td><td>生产环境</td><td>146 笔</td><td><span class="access-result access-result--ok"><i />运行正常</span></td><td>12:40</td></tr>
+        <tr><td><strong>支付宝 · 测试</strong><small class="cell-subtext">ALIPAY_SANDBOX</small></td><td>扫码预下单</td><td>沙箱环境</td><td>8 笔</td><td><span class="access-result access-result--ok"><i />运行正常</span></td><td>12:38</td></tr>
+        <tr><td><strong>微信支付</strong><small class="cell-subtext">WECHAT_PAY</small></td><td>扫码预下单</td><td>未配置</td><td>—</td><td><span class="access-result access-result--muted"><i />待接入</span></td><td>—</td></tr>
+      </tbody></table></div>
+    </section>
+    <p class="demo-data-note">演示环境中的渠道参数不具备支付能力。正式环境的密钥与商户凭据仅由服务端配置管理。</p>
+  </template>
+  <template v-else>
   <PageHeading
     eyebrow="支付设置"
     title="支付渠道"
@@ -284,4 +308,5 @@ async function saveChannel(): Promise<void> {
       <div v-else class="channel-empty-state"><p>选择一个支付渠道查看或编辑配置。</p></div>
     </section>
   </div>
+  </template>
 </template>
