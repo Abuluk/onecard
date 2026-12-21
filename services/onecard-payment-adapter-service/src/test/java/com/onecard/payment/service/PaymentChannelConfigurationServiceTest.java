@@ -14,6 +14,7 @@ import com.onecard.common.exception.BizException;
 import com.onecard.payment.api.dto.PaymentEnvironment;
 import com.onecard.payment.api.dto.PaymentProvider;
 import com.onecard.payment.config.AlipayClientFactory;
+import com.onecard.payment.config.PaymentChannelProfile;
 import com.onecard.payment.config.PaymentChannelProperties;
 import com.onecard.payment.config.PaymentChannelRegistry;
 import com.onecard.payment.dto.PaymentChannelConfigurationDTO;
@@ -23,6 +24,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -94,6 +96,40 @@ class PaymentChannelConfigurationServiceTest {
                 .hasMessageContaining("changed");
 
         verify(mapper).update(any(), eq("admin-2"), eq(3L), eq(NOW));
+    }
+
+    @Test
+    void listsRuntimeChannelsWithoutQueryingDatabaseWhenDatabaseIsDisabled() {
+        PaymentChannelProfile runtimeProfile = new PaymentChannelProfile("ALIPAY_PRECREATE_DEV",
+                PaymentProvider.ALIPAY, "ALIPAY_PRECREATE", PaymentEnvironment.SANDBOX,
+                "https://openapi-sandbox.dl.alipaydev.com/gateway.do", "", "env:ALIPAY_APP_PRIVATE_KEY",
+                "env:ALIPAY_PUBLIC_KEY", "/api/payment-adapter/channel/v1/ALIPAY_PRECREATE_DEV/callbacks",
+                "QUERY_BY_ORDER_NO", "REFUND_BY_REQUEST_NO", "alipay-sandbox-v1", "0.01",
+                "env:ALIPAY_PUBLIC_KEY", "PROVIDER", false, null);
+        when(channels.profiles()).thenReturn(Map.of(runtimeProfile.channelId(), runtimeProfile));
+        PaymentChannelConfigurationService statelessService = new PaymentChannelConfigurationService(mapper, channels,
+                properties, alipayClients, Clock.fixed(NOW, ZoneOffset.UTC), false);
+
+        var result = statelessService.list();
+
+        assertThat(result).singleElement().satisfies(channel -> {
+            assertThat(channel.channelId()).isEqualTo("ALIPAY_PRECREATE_DEV");
+            assertThat(channel.revision()).isZero();
+        });
+        verify(mapper, never()).list();
+    }
+
+    @Test
+    void refusesToSaveChannelConfigurationWhenDatabaseIsDisabled() {
+        PaymentChannelConfigurationService statelessService = new PaymentChannelConfigurationService(mapper, channels,
+                properties, alipayClients, Clock.fixed(NOW, ZoneOffset.UTC), false);
+
+        assertThatThrownBy(() -> statelessService.save("ALIPAY_PRECREATE_CAMPUS", request(false, null), "admin-1"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("require the payment database");
+
+        verify(mapper, never()).insert(any(), any(), any());
+        verify(mapper, never()).update(any(), any(), anyLong(), any());
     }
 
     private static PaymentChannelConfigurationDTO request(boolean enabled, Long revision) {

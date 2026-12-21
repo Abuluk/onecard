@@ -1,0 +1,27 @@
+services:
+  onecard-account-service:
+    environment:
+      ACCOUNT_OUTBOX_ENABLED: "false"
+
+  onecard-transaction-service:
+    environment:
+      TRANSACTION_NOTIFICATION_OUTBOX_ENABLED: "false"
+      TRANSACTION_DEVICE_CONSUMER_ENABLED: "false"
+      TRANSACTION_DEVICE_DLQ_REPLAY_ENABLED: "false"
+
+  onecard-payment-adapter-service:
+    environment:
+      PAYMENT_NOTIFICATION_OUTBOX_ENABLED: "false"
+
+  onecard-notification-service:
+    environment:
+      NOTIFICATION_CONSUMER_ENABLED: "false"
+
+  onecard-access-service:
+    environment:
+      ACCESS_DEVICE_ACCESS_CONSUMER_ENABLED: "false"
+      ACCESS_DEVICE_VERIFICATION_CONSUMER_ENABLED: "false"
+
+  onecard-device-service:
+    environment:
+      DEVICE_OUTBOX_ENABLED: "false"

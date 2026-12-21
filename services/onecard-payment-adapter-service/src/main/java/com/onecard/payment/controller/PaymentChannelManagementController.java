@@ -27,8 +27,8 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "支付渠道管理", description = "管理员维护已实现支付适配器的商户渠道配置。密钥通过支付服务运行环境提供，接口不会读取或返回密钥值。")
 @SecurityRequirement(name = "bearerAuth")
 @RequestMapping("/api/payments/v1/admin/channels")
-@ConditionalOnProperty(name = {"onecard.payment.api.enabled", "onecard.payment.channel-management.enabled",
-        "onecard.payment.db.enabled"}, havingValue = "true")
+@ConditionalOnProperty(name = {"onecard.payment.api.enabled", "onecard.payment.channel-management.enabled"},
+        havingValue = "true")
 public class PaymentChannelManagementController {
     private final PaymentChannelConfigurationService channels;
 

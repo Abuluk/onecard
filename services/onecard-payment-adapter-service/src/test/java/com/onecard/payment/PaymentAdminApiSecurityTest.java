@@ -24,6 +24,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "onecard.payment.api.enabled=true",
+        "onecard.payment.channel-management.enabled=true",
+        "onecard.payment.db.enabled=false",
         "onecard.security.issuer-uri=http://issuer.test",
         "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://localhost:1/jwks"
 })
@@ -75,6 +77,21 @@ class PaymentAdminApiSecurityTest {
         mockMvc.perform(get("/api/payments/v1/admin/payments").header("Authorization", "Bearer admin"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items").isArray());
+    }
+
+    @Test
+    void paymentChannelsCanBeListedWithoutDatabaseByAdministrator() throws Exception {
+        when(paymentAdapterJwtDecoder.decode("admin"))
+                .thenReturn(token("admin", "onecard-admin"));
+        when(paymentAdapterJwtDecoder.decode("user"))
+                .thenReturn(token("user", "onecard-user"));
+        when(channelService.list()).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/payments/v1/admin/channels").header("Authorization", "Bearer user"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/payments/v1/admin/channels").header("Authorization", "Bearer admin"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray());
     }
 
     private static Jwt token(String subject, String role) {

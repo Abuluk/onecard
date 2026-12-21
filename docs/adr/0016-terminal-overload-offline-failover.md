@@ -23,7 +23,7 @@
 10. 消费流水继续使用独立设备消费通道。终端不持有 RocketMQ 凭据；服务端沿用设备协议的 mTLS/JWS、outbox/inbox、至少一次投递、幂等消费与死信回放。
 11. 开发阶段以 Android 商用移动 POS 为兼容目标，商米 V3 MIX 为可替换参考型号。阶段开发和验收在当前开发电脑运行模拟器，不要求选定具体 SKU、采购或实际装机。生产设备 SDK、卡介质和现场网络另行适配。
 12. 开发和集成测试使用隔离测试额度。生产离线金额、时长、名单新鲜度、设备身份、现场网络和厂商终端行为均需另行批准与验证，生产离线额度默认关闭。
-13. 终端在线扣款通过设备服务的 mTLS/JWS `POST /debits` 同步进入交易服务。设备服务在转发前持久化 messageId、localSeqNo、payloadDigest 与 operationId 的关联，确保同一交易稍后以 `mode=OFFLINE` 进入设备 outbox 时复用设备序号。消费摘要覆盖稳定扣款意图字段，排除顶层 `mode`、`reservationId` 和 `tokenVersion`。交易 inbox 通过处理租约串行化同一身份，只允许 `ONLINE` 向 `OFFLINE` 升级。终端以 mTLS/JWS 查询服务端持久状态；若已有离线预留对账记录，查询先返回该记录。在线拒绝后的预留释放完成后报告 `COMPENSATED`，明确终态不会被误报为扣款成功。
+13. 终端在线扣款通过设备服务的 mTLS/JWS `POST /debits` 同步进入交易服务，并由账户服务实时可用余额授权。设备服务在转发前持久化 messageId、localSeqNo、payloadDigest 与 operationId 的关联。只有请求携带服务端签发的 `reservationId` 和 `tokenVersion` 时，终端才可在超时后按同一身份进入 `OFFLINE`；无有效预留的未知在线请求继续查询或重试原 operationId，不得作为离线交易受理。消费摘要覆盖稳定扣款意图字段，排除顶层 `mode`、`reservationId` 和 `tokenVersion`。交易 inbox 通过处理租约串行化同一身份，只允许带预留的 `ONLINE` 请求向 `OFFLINE` 升级。终端以 mTLS/JWS 查询服务端持久状态；若已有离线预留对账记录，查询先返回该记录。在线拒绝后的预留释放完成后报告 `COMPENSATED`，明确终态不会被误报为扣款成功。
 
 ## 状态模型
 

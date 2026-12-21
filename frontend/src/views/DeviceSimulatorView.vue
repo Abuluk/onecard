@@ -34,10 +34,12 @@ const deliveries = ref<unknown[]>([])
 const auditEvents = ref<DeviceAuditPage['items']>([])
 const snapshotDelivery = ref<AccessSnapshotDelivery>()
 const debitResult = ref<unknown>()
+const accessEventResult = ref<{ outcome: 'ACCEPTED' | 'REJECTED'; receipt: Record<string, unknown> }>()
 const offlinePolicy = ref<unknown>()
 const offlinePolicyConfiguration = ref<DeviceOfflinePolicyConfiguration>()
 const accountCards = ref<AdminCard[]>([])
 const offlineReservation = ref<AdminReservation>()
+const offlineRecoveryPending = ref(false)
 const busy = ref(false)
 const issuingCard = ref(false)
 const issueCardOperationId = ref('')
@@ -93,6 +95,14 @@ watch(() => [form.terminalId, form.deviceType], () => {
   selectedCommand.value = undefined
   deliveries.value = []
   offlinePolicyConfiguration.value = undefined
+  accessEventResult.value = undefined
+})
+
+watch(() => form.deviceType, (deviceType, previousDeviceType) => {
+  const previousDefault = previousDeviceType === 'ACCESS' ? 'sim-door-01' : 'sim-reader-01'
+  if (form.terminalId === previousDefault) {
+    form.terminalId = deviceType === 'ACCESS' ? 'sim-door-01' : 'sim-reader-01'
+  }
 })
 
 watch(() => [form.accountId, form.cardId], () => {
@@ -194,13 +204,14 @@ async function heartbeat(): Promise<void> {
   })
 }
 
-async function submitDebit(): Promise<void> {
+async function submitDebit(mode: 'ONLINE' | 'OFFLINE'): Promise<void> {
   await runAction(async () => {
     const result = await portalApi.submitSimulatedDebit({
       ...identity.value,
       accountId: form.accountId.trim(),
       cardId: form.cardId.trim(),
       amount: form.amount,
+      mode,
     })
     debitResult.value = result
     const charge = objectValue(result.charge)
@@ -208,7 +219,30 @@ async function submitDebit(): Promise<void> {
     const transaction = result.terminal.transactions.find(record => record.localSeqNo === localSeqNo)
     form.debitMessageId = typeof transaction?.messageId === 'string' ? transaction.messageId : ''
     form.debitSequence = typeof transaction?.localSeqNo === 'number' ? `${transaction.localSeqNo}` : ''
-    message.value = '已收到终端消费结果，请核对下方状态及账户流水。'
+    offlineRecoveryPending.value = hasPendingTransactions(result.terminal.transactions)
+    if (mode === 'OFFLINE' && charge?.state === 'OFFLINE_ACCEPTED') {
+      message.value = '离线消费已在终端本地受理，尚未完成平台入账。联网后点击“联网补传并核对状态”。'
+    } else if (mode === 'OFFLINE') {
+      message.value = '离线消费未受理，请核对离线预留剩余金额、单笔上限和有效期。'
+    } else {
+      message.value = '已收到终端消费结果，请核对下方状态及账户流水。'
+    }
+  })
+}
+
+async function recoverOfflineDebit(): Promise<void> {
+  await runAction(async () => {
+    const result = await portalApi.recoverSimulatedOfflineDebit({
+      ...identity.value,
+      accountId: form.accountId.trim(),
+      cardId: form.cardId.trim(),
+    })
+    const previousResult = objectValue(debitResult.value) ?? {}
+    debitResult.value = { ...previousResult, recovery: result.recovery, terminal: result.terminal }
+    offlineRecoveryPending.value = hasPendingTransactions(result.terminal.transactions)
+    message.value = result.recovery.state === 'DRAINED'
+      ? '离线流水已完成平台对账。'
+      : '补传已尝试，平台仍有交易待处理。请稍后再次核对状态。'
   })
 }
 
@@ -257,10 +291,14 @@ async function queryDebitStatus(): Promise<void> {
 
 async function queryOfflinePolicy(): Promise<void> {
   await runAction(async () => {
-    offlinePolicy.value = await portalApi.getSimulatedOfflinePolicy({
+    const result = await portalApi.cacheSimulatedOfflinePolicy({
       ...identity.value,
+      accountId: form.accountId.trim(),
       cardId: form.cardId.trim(),
     })
+    offlinePolicy.value = result.policy
+    offlineRecoveryPending.value = hasPendingTransactions(result.terminal.transactions)
+    message.value = '有效离线策略已预载到本机终端，可用于模拟断网消费。'
   })
 }
 
@@ -331,22 +369,25 @@ async function releaseConfiguredOfflineReservation(): Promise<void> {
 
 async function sendDoorEvent(): Promise<void> {
   await runAction(async () => {
-    await portalApi.sendSimulatedEvent({
+    const outcome = form.accessOutcome
+    const receipt = await portalApi.sendSimulatedEvent({
       ...identity.value,
       eventType: 'ACCESS',
       payload: {
         eventSchemaVersion: 1,
         eventId: crypto.randomUUID(),
         eventType: 'PASSAGE_DECISION',
-        outcome: form.accessOutcome,
+        outcome,
         doorId: form.doorId.trim(),
         subjectRef: form.subjectRef.trim(),
         credentialRef: 'simulated-credential',
-        reasonCode: form.accessOutcome === 'ACCEPTED' ? 'SIMULATED_POLICY_ALLOW' : 'SIMULATED_POLICY_DENY',
+        reasonCode: outcome === 'ACCEPTED' ? 'SIMULATED_POLICY_ALLOW' : 'SIMULATED_POLICY_DENY',
         usedAt: new Date().toISOString(),
       },
     })
-    message.value = '门禁通行事件已由设备服务受理。'
+    accessEventResult.value = { outcome, receipt }
+    const decision = outcome === 'ACCEPTED' ? '允许通行' : '拒绝通行'
+    message.value = `${decision}事件已上报，设备服务回执为 ${String(receipt.receiptStatus ?? '未知')}。该事件回执不代表门锁已动作。`
   })
 }
 
@@ -494,8 +535,15 @@ async function registerSimulatedAccessCapability(): Promise<void> {
       nationalCryptoCredentialChainVerified: false,
       verified: false,
     }
-    await portalApi.setDeviceAccessCapability(tenantId, form.terminalId, capability)
-    message.value = '模拟控制器能力已登记为未验证状态。'
+    try {
+      await portalApi.setDeviceAccessCapability(tenantId, form.terminalId, capability)
+      message.value = '模拟控制器能力已登记为未验证状态。'
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 403) {
+        throw new Error('设备服务尚未授权门禁能力登记。请启用设备数据库和门禁能力管理配置，并使用 default 租户管理员登录。')
+      }
+      throw cause
+    }
   })
 }
 
@@ -535,6 +583,13 @@ function objectValue(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
+function hasPendingTransactions(transactions: Array<Record<string, unknown>>): boolean {
+  const terminalStates = new Set([
+    'COMPLETED', 'REJECTED', 'COMPENSATED', 'OFFLINE_REJECTED', 'ONLINE_REQUIRED', 'FROZEN_REJECTED',
+  ])
+  return transactions.some(transaction => !terminalStates.has(String(transaction.state)))
+}
+
 function snapshotVersionDigest(value: unknown, prefix: 'credential' | 'consumption'): Record<string, unknown> {
   const snapshot = objectValue(value)
   if (!snapshot) return {}
@@ -563,8 +618,8 @@ function snapshotVersionDigest(value: unknown, prefix: 'credential' | 'consumpti
       <div v-if="simulatorStatus?.error" class="simulator-note simulator-note--error">{{ simulatorStatus.error }}</div>
       <div class="simulator-form-row">
         <label class="field-label">租户<input class="real-select" :value="tenantId" readonly /></label>
-        <label class="field-label">终端编号<input v-model="form.terminalId" class="real-select" maxlength="128" /></label>
-        <label class="field-label">设备用途<select v-model="form.deviceType" class="real-select"><option value="CONSUMPTION">刷卡消费终端</option><option value="ACCESS">门禁控制器</option></select></label>
+        <label class="field-label">终端编号<input v-model="form.terminalId" class="real-select" maxlength="128" :disabled="busy || offlineRecoveryPending" /></label>
+        <label class="field-label">设备用途<select v-model="form.deviceType" class="real-select" :disabled="busy || offlineRecoveryPending"><option value="CONSUMPTION">刷卡消费终端</option><option value="ACCESS">门禁控制器</option></select></label>
       </div>
       <div class="simulator-actions">
         <button class="button button--quiet" type="button" :disabled="busy" @click="refreshSimulatorStatus">检查本机证书</button>
@@ -584,10 +639,10 @@ function snapshotVersionDigest(value: unknown, prefix: 'credential' | 'consumpti
 
     <article class="panel simulator-card">
       <div class="section-title"><div><span class="eyebrow">读卡器</span><h2>模拟刷卡消费</h2></div></div>
-      <p class="simulator-note">提交后会通过消费服务真实扣减指定测试账户余额。请填本地测试账户和卡片 UUID。</p>
-      <label class="field-label">账户 UUID<input v-model="form.accountId" class="real-select" autocomplete="off" @change="loadAccountCards" /></label>
-      <label v-if="accountCards.length" class="field-label">已绑定卡片<select v-model="form.cardId" class="real-select"><option value="" disabled>选择卡片</option><option v-for="card in accountCards" :key="card.cardId" :value="card.cardId" :disabled="card.status !== 'ACTIVE'">{{ card.cardId }} · {{ card.issuer }} · {{ card.status }}</option></select></label>
-      <label v-else class="field-label">卡片 UUID<input v-model="form.cardId" class="real-select" autocomplete="off" /></label>
+        <p class="simulator-note">在线消费按账户实时可用余额扣款。离线消费需先预载有效策略，只在终端本地受理预留额度；联网后补传并核对状态。</p>
+      <label class="field-label">账户 UUID<input v-model="form.accountId" class="real-select" autocomplete="off" :disabled="busy || offlineRecoveryPending" @change="loadAccountCards" /></label>
+      <label v-if="accountCards.length" class="field-label">已绑定卡片<select v-model="form.cardId" class="real-select" :disabled="busy || offlineRecoveryPending"><option value="" disabled>选择卡片</option><option v-for="card in accountCards" :key="card.cardId" :value="card.cardId" :disabled="card.status !== 'ACTIVE'">{{ card.cardId }} · {{ card.issuer }} · {{ card.status }}</option></select></label>
+      <label v-else class="field-label">卡片 UUID<input v-model="form.cardId" class="real-select" autocomplete="off" :disabled="busy || offlineRecoveryPending" /></label>
       <details class="simulator-details">
         <summary>为该账户登记并绑定一张测试卡</summary>
         <p class="simulator-note">卡介质标识只发送给账户服务，不会返回给浏览器。联调重试期间请保留相同凭证。</p>
@@ -597,9 +652,13 @@ function snapshotVersionDigest(value: unknown, prefix: 'credential' | 'consumpti
       </details>
       <div class="simulator-form-row simulator-form-row--amount">
         <label class="field-label">金额（CNY）<input v-model="form.amount" class="real-select" type="number" min="0.01" step="0.01" /></label>
-        <button class="button button--quiet" type="button" :disabled="busy || !form.cardId" @click="queryOfflinePolicy">读取离线策略</button>
+        <button class="button button--quiet" type="button" :disabled="busy || !form.accountId || !form.cardId" @click="queryOfflinePolicy">预载离线策略</button>
       </div>
-      <button class="button button--primary" type="button" :disabled="busy || !device || !form.accountId || !form.cardId" @click="submitDebit">刷卡并提交真实扣款</button>
+      <div class="simulator-actions">
+        <button class="button button--primary" type="button" :disabled="busy || offlineRecoveryPending || !device || !form.accountId || !form.cardId" @click="submitDebit('ONLINE')">在线扣款</button>
+        <button class="button button--quiet" type="button" :disabled="busy || !device || !form.accountId || !form.cardId" @click="submitDebit('OFFLINE')">模拟离线消费</button>
+        <button class="button button--quiet" type="button" :disabled="busy || !device || !form.accountId || !form.cardId" @click="recoverOfflineDebit">联网补传并核对状态</button>
+      </div>
       <div class="simulator-form-row">
         <label class="field-label">消费 messageId<input v-model="form.debitMessageId" class="real-select" /></label>
         <label class="field-label">设备序列号<input v-model="form.debitSequence" class="real-select" type="number" min="1" /></label>
@@ -637,6 +696,10 @@ function snapshotVersionDigest(value: unknown, prefix: 'credential' | 'consumpti
       <label class="field-label">通行结果<select v-model="form.accessOutcome" class="real-select"><option value="ACCEPTED">允许通行</option><option value="REJECTED">拒绝通行</option></select></label>
       <button class="button button--quiet" type="button" :disabled="busy || !device" @click="registerSimulatedAccessCapability">登记模拟控制器能力（未验证）</button>
       <button class="button button--primary" type="button" :disabled="busy || !device" @click="sendDoorEvent">上报模拟通行事件</button>
+      <p class="simulator-note">通行事件只记录控制器上报的判定。模拟开门需要创建开门命令、由控制器轮询后执行并确认。</p>
+      <p v-if="accessEventResult" class="simulator-inline-state">
+        事件判定：{{ accessEventResult.outcome === 'ACCEPTED' ? '允许通行' : '拒绝通行' }} · 设备回执：{{ accessEventResult.receipt.receiptStatus || '未知' }}
+      </p>
       <div class="simulator-divider" />
       <label class="field-label">控制命令<select v-model="form.commandType" class="real-select"><option value="DOOR_RELEASE">开门</option><option value="DOOR_SECURE">关门</option></select></label>
       <div class="simulator-actions">

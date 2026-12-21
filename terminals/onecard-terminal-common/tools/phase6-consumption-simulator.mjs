@@ -19,9 +19,9 @@ export async function createPhase6Terminal(options) {
   const journal = await open(options.storagePath, 'a+', 0o600);
   const terminal = new Phase6Terminal(options, journal, records);
 
-  if (!terminal.policy) {
+  if (!terminal.policy && options.policy) {
     await terminal.installPolicy(options.policy);
-  } else if (options.policy.version > terminal.policy.version) {
+  } else if (terminal.policy && options.policy && options.policy.version > terminal.policy.version) {
     await terminal.installPolicy(options.policy);
   }
 
@@ -52,6 +52,7 @@ class Phase6Terminal {
     this.transactions = new Map();
     this.batches = [];
     this.policy = null;
+    this.policyVersionFloor = 0;
     this.mode = 'ONLINE';
     this.nextSequence = 1;
     this.writeTail = Promise.resolve();
@@ -92,7 +93,7 @@ class Phase6Terminal {
 
   async installPolicy(policy) {
     validatePolicy(policy);
-    if (this.policy && policy.version < this.policy.version) {
+    if (policy.version < this.policyVersionFloor) {
       throw new Error('Offline policy version cannot move backwards');
     }
 
@@ -108,16 +109,28 @@ class Phase6Terminal {
     await this.writeRecord({ type: 'policy', policy: nextPolicy });
   }
 
+  async disableOfflinePolicy() {
+    await this.writeRecord({ type: 'policy-disabled', version: this.policyVersionFloor });
+  }
+
   charge(input) {
-    const operation = this.chargeTail.then(() => this.processCharge(input));
+    return this.enqueueCharge(input, false);
+  }
+
+  chargeOffline(input) {
+    return this.enqueueCharge(input, true);
+  }
+
+  enqueueCharge(input, forceOffline) {
+    const operation = this.chargeTail.then(() => this.processCharge(input, forceOffline));
     this.chargeTail = operation.then(() => undefined, () => undefined);
     return operation;
   }
 
-  async processCharge(input) {
+  async processCharge(input, forceOffline) {
     validateTransactionInput(input);
     if (this.mode === 'RECONCILING') return { state: 'RETRY_LATER' };
-    const startedOnline = this.mode === 'ONLINE';
+    const startedOnline = !forceOffline && this.mode === 'ONLINE';
     const transaction = await this.exclusive(async () => {
       const messageId = this.idFactory();
       const localSeqNo = this.sequenceFactory ? await this.sequenceFactory() : this.nextSequence;
@@ -132,10 +145,12 @@ class Phase6Terminal {
         cardId: input.cardId,
         amount: input.amount,
         currency: input.currency,
-        sourceRef: messageId,
-        reservationId: this.policy.offlineAuthorization.reservationId,
-        tokenVersion: this.policy.offlineAuthorization.tokenVersion
+        sourceRef: messageId
       };
+      if (this.policy?.offlineAuthorization) {
+        payload.reservationId = this.policy.offlineAuthorization.reservationId;
+        payload.tokenVersion = this.policy.offlineAuthorization.tokenVersion;
+      }
       const issuedAt = this.clock().toISOString();
       const created = {
         tenantId: this.tenantId,
@@ -157,7 +172,9 @@ class Phase6Terminal {
         deliveryStatus: 'NOT_QUEUED',
         freezeHits: [],
         reason: null,
-        offlineAuthorization: structuredClone(this.policy.offlineAuthorization),
+        offlineAuthorization: this.policy?.offlineAuthorization
+          ? structuredClone(this.policy.offlineAuthorization)
+          : null,
         offlineReservedMinor: '0',
         updatedAt: this.clock().toISOString()
       };
@@ -169,7 +186,11 @@ class Phase6Terminal {
 
     const freezeResult = await this.applyFreezePolicy(transaction);
     if (freezeResult) return freezeResult;
-    if (!startedOnline) return this.queueOffline(transaction, null, false);
+    if (!startedOnline) {
+      const result = await this.queueOffline(transaction, null, false);
+      if (result.state === 'OFFLINE_ACCEPTED') await this.setMode('DEGRADED');
+      return result;
+    }
 
     try {
       const result = await this.withDeadline(transaction);
@@ -377,7 +398,9 @@ class Phase6Terminal {
           localSeqNo: current.localSeqNo
         };
       }
-      if (!this.policy || Date.parse(this.policy.expiresAt) <= this.clock().getTime()) {
+      if (!this.policy || !current.offlineAuthorization
+          || !sameOfflineAuthorization(this.policy.offlineAuthorization, current.offlineAuthorization)
+          || Date.parse(this.policy.expiresAt) <= this.clock().getTime()) {
         await this.updateTransaction(current.operationId, {
           state: mayHaveReachedServer ? 'PENDING_CONFIRMATION' : 'OFFLINE_REJECTED',
           reason: 'OFFLINE_POLICY_UNAVAILABLE'
@@ -592,8 +615,13 @@ class Phase6Terminal {
   applyRecord(record) {
     if (record.type === 'policy') {
       this.policy = record.policy;
+      this.policyVersionFloor = Math.max(this.policyVersionFloor, record.policy.version);
+    } else if (record.type === 'policy-disabled') {
+      this.policy = null;
+      this.policyVersionFloor = Math.max(this.policyVersionFloor, record.version);
     } else if (record.type === 'offline-accepted') {
       this.policy = record.policy;
+      this.policyVersionFloor = Math.max(this.policyVersionFloor, record.policy.version);
       this.transactions.set(record.transaction.operationId, record.transaction);
     } else if (record.type === 'transaction') {
       this.transactions.set(record.transaction.operationId, record.transaction);
@@ -614,6 +642,9 @@ class Phase6Terminal {
   }
 
   toDeviceEvent(transaction) {
+    if (!transaction.offlineAuthorization) {
+      throw new Error('Offline replay requires the reservation used by the original online request');
+    }
     const payload = {
       accountId: transaction.accountId,
       cardId: transaction.cardId,
@@ -689,7 +720,11 @@ function validateOptions(options) {
       || typeof options.transport.getDebitStatus !== 'function') {
     throw new Error('transport must provide online debit, consumption event, and debit status methods');
   }
-  validatePolicy(options.policy);
+  if (options.policy !== null && options.policy !== undefined) validatePolicy(options.policy);
+}
+
+function sameOfflineAuthorization(first, second) {
+  return first.reservationId === second.reservationId && first.tokenVersion === second.tokenVersion;
 }
 
 function validatePolicy(policy) {

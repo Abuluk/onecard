@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -35,33 +36,43 @@ public class PaymentChannelConfigurationService {
     private final AlipayClientFactory alipayClients;
     private final Clock clock;
     private final PaymentAdminAuditMapper audit;
+    private final boolean databaseEnabled;
 
     @Autowired
     public PaymentChannelConfigurationService(PaymentChannelConfigurationMapper mapper,
             PaymentChannelRegistry channels, PaymentChannelProperties properties, AlipayClientFactory alipayClients,
-            PaymentAdminAuditMapper audit) {
-        this(mapper, channels, properties, alipayClients, Clock.systemUTC(), audit);
+            PaymentAdminAuditMapper audit, @Value("${onecard.payment.db.enabled:false}") boolean databaseEnabled) {
+        this(mapper, channels, properties, alipayClients, Clock.systemUTC(), audit, databaseEnabled);
     }
 
     PaymentChannelConfigurationService(PaymentChannelConfigurationMapper mapper, PaymentChannelRegistry channels,
             PaymentChannelProperties properties, AlipayClientFactory alipayClients, Clock clock) {
-        this(mapper, channels, properties, alipayClients, clock, null);
+        this(mapper, channels, properties, alipayClients, clock, null, true);
     }
 
     PaymentChannelConfigurationService(PaymentChannelConfigurationMapper mapper, PaymentChannelRegistry channels,
             PaymentChannelProperties properties, AlipayClientFactory alipayClients, Clock clock,
-            PaymentAdminAuditMapper audit) {
+            boolean databaseEnabled) {
+        this(mapper, channels, properties, alipayClients, clock, null, databaseEnabled);
+    }
+
+    PaymentChannelConfigurationService(PaymentChannelConfigurationMapper mapper, PaymentChannelRegistry channels,
+            PaymentChannelProperties properties, AlipayClientFactory alipayClients, Clock clock,
+            PaymentAdminAuditMapper audit, boolean databaseEnabled) {
         this.mapper = mapper;
         this.channels = channels;
         this.properties = properties;
         this.alipayClients = alipayClients;
         this.clock = clock;
         this.audit = audit;
+        this.databaseEnabled = databaseEnabled;
     }
 
     public List<PaymentChannelConfigurationVO> list() {
         Map<String, PaymentChannelConfiguration> stored = new LinkedHashMap<>();
-        mapper.list().forEach(configuration -> stored.put(configuration.channelId(), configuration));
+        if (databaseEnabled) {
+            mapper.list().forEach(configuration -> stored.put(configuration.channelId(), configuration));
+        }
         return channels.profiles().values().stream()
                 .map(profile -> toView(profile, stored.get(profile.channelId())))
                 .sorted(java.util.Comparator.comparing(PaymentChannelConfigurationVO::channelId))
@@ -70,6 +81,10 @@ public class PaymentChannelConfigurationService {
 
     @Transactional
     public PaymentChannelConfigurationVO save(String channelId, PaymentChannelConfigurationDTO request, String actor) {
+        if (!databaseEnabled) {
+            throw new BizException("CHANNEL_CONFIGURATION_STORAGE_UNAVAILABLE",
+                    "Payment channel changes require the payment database");
+        }
         PaymentChannelProfile profile = toProfile(channelId, request);
         validateSupported(profile);
         if (profile.enabled()) {

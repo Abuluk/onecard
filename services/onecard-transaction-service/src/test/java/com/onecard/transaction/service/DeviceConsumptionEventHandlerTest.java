@@ -91,7 +91,7 @@ class DeviceConsumptionEventHandlerTest {
     }
 
     @Test
-    void synchronousOnlineDebitValidatesItsServerIssuedReservationBeforeSubmission() throws Exception {
+    void synchronousOnlineDebitDoesNotDependOnItsOfflineReservation() throws Exception {
         UUID messageId = UUID.fromString("33333333-3333-3333-3333-333333333333");
         String operationId = "school-a:terminal-a:" + messageId;
         String payload = "{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
@@ -115,46 +115,35 @@ class DeviceConsumptionEventHandlerTest {
 
         assertThat(handler.submitOnline(request)).isEqualTo(debit);
 
-        ArgumentCaptor<OfflineAcceptedDTO> authorization = ArgumentCaptor.forClass(OfflineAcceptedDTO.class);
-        verify(offlineReviewService).validateReservationAuthorization(authorization.capture());
-        assertThat(authorization.getValue().reservationId())
-                .isEqualTo(UUID.fromString("44444444-4444-4444-8444-444444444444"));
-        assertThat(authorization.getValue().tokenVersion()).isEqualTo(3);
         verify(transactionService).submit(any(DebitFundsDTO.class));
     }
 
     @Test
-    void unavailableOfflineReservationProducesDurableRejectionWithoutCallingRiskOrAccount() throws Exception {
+    void synchronousOnlineDebitWithoutOfflineAuthorizationSubmitsToTheAccountService() throws Exception {
         UUID messageId = UUID.fromString("33333333-3333-3333-3333-333333333333");
         String operationId = "school-a:terminal-a:" + messageId;
         String payload = "{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
                 + "\"cardId\":\"22222222-2222-2222-2222-222222222222\",\"amount\":\"10.00\","
-                + "\"currency\":\"CNY\",\"sourceRef\":\"receipt-1\",\"mode\":\"ONLINE\","
-                + "\"reservationId\":\"44444444-4444-4444-8444-444444444444\",\"tokenVersion\":3}";
+                + "\"currency\":\"CNY\",\"sourceRef\":\"receipt-1\",\"mode\":\"ONLINE\"}";
         JsonNode payloadNode = JSON_MAPPER.readTree(payload);
         String digest = DeviceConsumptionDigest.calculate(payloadNode, JSON_MAPPER);
         TransactionDeviceConsumptionDTO request = new TransactionDeviceConsumptionDTO("school-a", "terminal-a",
                 messageId, 1, 7, digest, java.time.Instant.parse("2026-12-08T00:00:00Z"),
                 java.time.Instant.parse("2026-12-08T00:00:00Z"), payloadNode);
-        var rejected = new com.onecard.transaction.entity.TransactionDebit(operationId,
+        var debit = new com.onecard.transaction.entity.TransactionDebit(operationId,
                 UUID.fromString("11111111-1111-1111-1111-111111111111"),
                 UUID.fromString("22222222-2222-2222-2222-222222222222"), new java.math.BigDecimal("10.00"),
                 com.onecard.account.api.dto.CurrencyCode.CNY, "DEVICE_CONSUMPTION", "receipt-1",
-                request.occurredAt(), com.onecard.transaction.entity.TransactionDebit.State.REJECTED, null, null,
-                com.onecard.transaction.entity.TransactionDebit.AccountProtocol.COMMAND,
-                "OFFLINE_RESERVATION_UNAVAILABLE");
+                request.occurredAt(), com.onecard.transaction.entity.TransactionDebit.State.RISK_PENDING, null, null,
+                com.onecard.transaction.entity.TransactionDebit.AccountProtocol.COMMAND, null);
         when(inboxMapper.claim(eq(messageId.toString()), eq("school-a"), eq("terminal-a"), eq(7L),
                 eq(digest), eq(operationId), eq("ONLINE"), any())).thenReturn(DeviceConsumptionInboxMapper.Claim.NEW);
-        doThrow(new BizException("OFFLINE_RESERVATION_UNAVAILABLE", "Offline reservation is unavailable"))
-                .when(offlineReviewService).validateReservationAuthorization(any());
-        when(transactionService.reject(any(), eq("OFFLINE_RESERVATION_UNAVAILABLE"))).thenReturn(rejected);
-        when(transactionService.get(operationId)).thenReturn(rejected);
+        when(transactionService.get(operationId)).thenReturn(debit);
 
         assertThat(handler.submitOnline(request).state())
-                .isEqualTo(com.onecard.transaction.entity.TransactionDebit.State.REJECTED);
+                .isEqualTo(com.onecard.transaction.entity.TransactionDebit.State.RISK_PENDING);
 
-        verify(transactionService).reject(any(), eq("OFFLINE_RESERVATION_UNAVAILABLE"));
-        verify(transactionService, never()).submit(any());
+        verify(transactionService).submit(any(DebitFundsDTO.class));
         verify(inboxMapper).processed(eq(messageId.toString()), any());
     }
 

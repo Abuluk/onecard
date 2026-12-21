@@ -25,7 +25,7 @@ node terminals/onecard-terminal-common/tools/phase6-consumption-load.mjs
 
 演示输出只包含交易数、状态和额度汇总，不输出账户或卡片标识。WAL 是本机明文开发测试文件，须使用隔离合成数据并自行清理；不要把它配置在仓库目录下。
 
-演示 adapter 会让在线扣款超时、接受消费事件并立即返回 COMPLETED，因此不验证 HTTP/mTLS/JWS、服务端 outbox/RocketMQ、交易服务或账户账本。HTTPS adapter 需要目标设备服务已启用设备协议、对应 ACTIVE 设备证书和有效账户预留策略。
+演示 adapter 会让在线扣款超时、接受消费事件并立即返回 COMPLETED，因此不验证 HTTP/mTLS/JWS、服务端 outbox/RocketMQ、交易服务或账户账本。HTTPS adapter 需要目标设备服务已启用设备协议和对应 ACTIVE 设备证书。有效账户预留策略用于超时后的离线故障切换和本机“模拟离线消费”操作，须在终端联网时预载。模拟离线消费只将交易持久化到终端 WAL 并扣减本地预留副本，不会发在线扣款请求；点击联网补传后，仍需读取平台交易终态才显示平台账务结果。没有有效预留时不能离线受理。
 
 阶段 6 的 Java 集成验收从本机 Node mTLS/JWS adapter 发起设备 HTTPS 请求，等待可控的在线响应超时，核对设备 outbox 身份，再从本机 RocketMQ 5.3.1 查询 broker 中的同一消息并通过交易服务正式消费监听器处理。交易服务使用真实 inbox、在线扣款状态机和离线预留对账逻辑，账户 facade 由测试连接到真实 `AccountDomainService` 和隔离 H2 账本。用例逐笔核对 journal、预留余额、book/available/reserved balance 和账户账本平衡。设备到交易的在线 Feign 响应和设备策略预留读取由集成测试中的桥接替身提供，风险结果使用确定性测试决策。容量子测试经正式 outbox relay 和消费 listener 运行 60 秒 50 笔/秒持续输入及 6,000 笔 outbox 突发，突发到达约 661 笔/秒，3,000 笔在突发阶段发布至 broker，最大未完成积压 3,031 笔，最后一笔注入后 72.462 秒清空，最终逐笔核对 9,000 笔交易和账户账本。该数据是开发电脑单机 RocketMQ/H2 基线，不测独立服务进程间 OAuth、生产风险链路、OceanBase 容量或 POS 硬件。
 

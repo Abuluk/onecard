@@ -68,18 +68,6 @@ public class OfflineReviewService {
         return mapper.find(operationId);
     }
 
-    public void validateReservationAuthorization(@Valid OfflineAcceptedDTO request) {
-        Result<ReservationVO> result = account.getReservation(request.reservationId());
-        if (!success(result) || !matchesReservation(request, result.data())
-                || result.data().expiresAt() == null
-                || !result.data().expiresAt().isAfter(java.time.Instant.now())
-                || (result.data().status() != ReservationStatus.ACTIVE
-                        && result.data().status() != ReservationStatus.PARTIALLY_CLOSED)) {
-            throw new BizException("OFFLINE_RESERVATION_UNAVAILABLE",
-                    "Offline reservation is not available for this device debit");
-        }
-    }
-
     public OfflineTransaction advance(String operationId) {
         OfflineTransaction current = require(operationId);
         if (current.state() == OfflineTransaction.State.HOLD_PENDING) hold(current);

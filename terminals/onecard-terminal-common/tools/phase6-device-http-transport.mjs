@@ -3,6 +3,14 @@ import { readFile } from 'node:fs/promises';
 import https from 'node:https';
 import { createPhase6Terminal, Phase6TransportError } from './phase6-consumption-simulator.mjs';
 
+export class DeviceOfflinePolicyError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'DeviceOfflinePolicyError';
+    this.code = code;
+  }
+}
+
 export async function createPhase6DeviceHttpTransport(options) {
   validateOptions(options);
   const [certificate, privateKey, certificateAuthority] = await Promise.all([
@@ -115,6 +123,15 @@ export async function createPhase6DeviceHttpTransport(options) {
     async getOfflinePolicy(cardId) {
       const path = devicePath(identity) + '/cards/' + encodeURIComponent(cardId) + '/offline-policy';
       const response = await sendSigned(identity, 'GET', path, '', randomUUID(), allocateSequence());
+      const result = responseBody(response);
+      if (result.code === 'NOT_FOUND') {
+        throw new DeviceOfflinePolicyError('OFFLINE_POLICY_REQUIRED',
+          'This card has no offline policy for the selected device. Create a funds reservation and save a policy before debiting.');
+      }
+      if (result.code === 'OFFLINE_RESERVATION_UNAVAILABLE') {
+        throw new DeviceOfflinePolicyError('OFFLINE_RESERVATION_UNAVAILABLE',
+          'The saved policy references an inactive or mismatched funds reservation. Create a new reservation and save a new policy before debiting.');
+      }
       const body = requireSuccess(response, 'Offline policy could not be read');
       return policyFromResponse(body.data);
     },
@@ -176,7 +193,12 @@ export async function createPhase6DeviceHttpTransport(options) {
 export async function createPhase6DeviceTerminal(options) {
   const transport = await createPhase6DeviceHttpTransport(options);
   try {
-    const policy = await transport.getOfflinePolicy(options.cardId);
+    let policy = null;
+    try {
+      policy = await transport.getOfflinePolicy(options.cardId);
+    } catch (error) {
+      if (!(error instanceof DeviceOfflinePolicyError)) throw error;
+    }
     const terminal = await createPhase6Terminal({
       ...options,
       initialSequence: transport.nextSequenceValue,
@@ -200,12 +222,14 @@ export async function createPhase6DeviceTerminal(options) {
 }
 
 export function policyFromResponse(data) {
-  if (!data || !Number.isSafeInteger(data.policyVersion) || !data.reservationId
-      || !Number.isSafeInteger(data.tokenVersion)) {
+  if (!data || !Number.isSafeInteger(data.policyVersion) || !data.accountId || !data.cardId
+      || !data.reservationId || !Number.isSafeInteger(data.tokenVersion)) {
     throw new Error('Device policy response is incomplete');
   }
   return {
     version: data.policyVersion,
+    accountId: data.accountId,
+    cardId: data.cardId,
     expiresAt: data.expiresAt,
     poolLimitMinor: data.poolLimitMinor,
     remainingMinor: data.remainingMinor,
@@ -224,16 +248,19 @@ function devicePath(identity) {
 }
 
 function consumptionPayload(transaction, mode) {
-  return {
+  const payload = {
     accountId: transaction.accountId,
     cardId: transaction.cardId,
     amount: transaction.amount,
     currency: transaction.currency,
     sourceRef: transaction.sourceRef,
     mode,
-    reservationId: transaction.offlineAuthorization.reservationId,
-    tokenVersion: transaction.offlineAuthorization.tokenVersion
   };
+  if (transaction.offlineAuthorization) {
+    payload.reservationId = transaction.offlineAuthorization.reservationId;
+    payload.tokenVersion = transaction.offlineAuthorization.tokenVersion;
+  }
+  return payload;
 }
 
 function deviceEvent(transaction, payload) {

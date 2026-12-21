@@ -28,6 +28,7 @@ import java.security.cert.X509Certificate;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -113,9 +114,12 @@ public class DeviceEventService {
                 conflict = "operation";
             } else if (authorization == null) {
                 conflict = "authorization";
-            } else if (!onlineIntent.reservationId().equals(authorization.reservationId())) {
+            } else if (onlineIntent.reservationId() == null) {
+                throw new BizException("OFFLINE_RESERVATION_UNAVAILABLE",
+                        "This online debit has no reservation for offline failover");
+            } else if (!Objects.equals(onlineIntent.reservationId(), authorization.reservationId())) {
                 conflict = "reservation id";
-            } else if (onlineIntent.tokenVersion() != authorization.tokenVersion()) {
+            } else if (!Objects.equals(onlineIntent.tokenVersion(), authorization.tokenVersion())) {
                 conflict = "reservation";
             }
             if (conflict != null) {
@@ -188,7 +192,7 @@ public class DeviceEventService {
         if (!"ONLINE".equals(mode)) {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Online debit request must use ONLINE mode");
         }
-        OfflineAuthorization authorization = offlineAuthorization(event.payload());
+        OfflineAuthorization authorization = optionalOfflineAuthorization(event.payload());
         String payloadDigest = payloadCodec.consumptionDigest(event.payload());
         if (!payloadDigest.equals(event.payloadDigest())) {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Debit intent digest does not match its payload");
@@ -223,8 +227,9 @@ public class DeviceEventService {
         try {
             sequenceMapper.reserve(tenantId, terminalId, event.localSeqNo(), event.messageId().toString(), now);
             onlineIntentMapper.reserve(tenantId, terminalId, event.messageId().toString(), event.localSeqNo(),
-                    event.payloadDigest(), operationId, authorization.reservationId(),
-                    authorization.tokenVersion(), now);
+                    event.payloadDigest(), operationId,
+                    authorization == null ? null : authorization.reservationId(),
+                    authorization == null ? null : authorization.tokenVersion(), now);
         } catch (org.springframework.dao.DuplicateKeyException duplicate) {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Device debit identity or sequence is already used");
         }
@@ -322,6 +327,16 @@ public class DeviceEventService {
         } catch (RuntimeException invalidAuthorization) {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Server-issued offline authorization is invalid");
         }
+    }
+
+    private static OfflineAuthorization optionalOfflineAuthorization(JsonNode payload) {
+        boolean hasReservation = payload.has("reservationId");
+        boolean hasTokenVersion = payload.has("tokenVersion");
+        if (!hasReservation && !hasTokenVersion) return null;
+        if (hasReservation != hasTokenVersion) {
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Offline authorization fields must be provided together");
+        }
+        return offlineAuthorization(payload);
     }
 
     private record OfflineAuthorization(UUID reservationId, long tokenVersion) {

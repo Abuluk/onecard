@@ -196,7 +196,7 @@ public class DeviceProtocolController {
     @PostMapping("/debits")
     @Operation(
             summary = "提交在线消费扣款",
-            description = "用途：终端在线时发起一笔消费交易。使用：提交含账户、卡片、金额、设备序列号和稳定消息标识的消费事件，并提供设备签名。业务拒绝按交易结果返回，不应转换为离线成功；超时后使用原 messageId 查询状态。")
+            description = "用途：终端在线时发起一笔消费交易，由账户实时可用余额授权。使用：提交含账户、卡片、金额、设备序列号和稳定消息标识的消费事件，并提供设备签名。reservationId 和 tokenVersion 仅用于允许超时后离线故障切换。业务拒绝按交易结果返回，不得转换为离线成功；没有有效预留的未知结果必须使用原 messageId 查询状态。")
     public Result<DeviceDebitVO> submitOnlineDebit(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,

@@ -407,6 +407,71 @@ class DeviceProtocolTlsHandshakeTest {
     }
 
     @Test
+    void acceptsAnOnlineDebitWithoutAnOfflineReservationAndRejectsOfflineUpgrade() throws Exception {
+        String tenantId = "online-only-" + UUID.randomUUID().toString().substring(0, 8);
+        String terminalId = "online-reader-01";
+        SimulatorDevice device = TLS.simulatorDevices().getFirst();
+        UUID messageId = UUID.randomUUID();
+        UUID accountId = UUID.fromString("11111111-1111-4111-8111-111111111111");
+        UUID cardId = UUID.fromString("22222222-2222-4222-8222-222222222222");
+        try {
+            registerSimulatorDevice(tenantId, terminalId, device.certificate());
+            HttpClient client = HttpClient.newBuilder().sslContext(
+                    sslContext(device.keyStorePath(), TLS.deviceTrustStore(), true)).build();
+            UUID activationMessageId = UUID.randomUUID();
+            String activationPath = "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId
+                    + "/activation";
+            String activationBody = "{\"messageId\":\"" + activationMessageId + "\",\"localSeqNo\":1}";
+            HttpResponse<String> activation = postSigned(client, tenantId, terminalId, activationPath,
+                    activationMessageId, 1, activationBody, device);
+            assertThat(activation.statusCode()).as(activation.body()).isEqualTo(200);
+
+            String issuedAt = Instant.now().toString();
+            String operationId = tenantId + ":" + terminalId + ":" + messageId;
+            String onlinePayload = "{\"accountId\":\"" + accountId + "\",\"amount\":\"1.00\","
+                    + "\"cardId\":\"" + cardId + "\",\"currency\":\"CNY\",\"mode\":\"ONLINE\","
+                    + "\"sourceRef\":\"online-only-source\"}";
+            JsonMapper json = JsonMapper.builder().build();
+            String digest = DeviceConsumptionDigest.calculate(json.readTree(onlinePayload), json);
+            when(transactionServiceClient.submitDeviceConsumption(any())).thenReturn(Result.success(
+                    new TransactionDebitVO(operationId, "COMPLETED", UUID.randomUUID(), null, null)));
+            String debitPath = "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId + "/debits";
+            String debitBody = "{\"messageId\":\"" + messageId + "\",\"schemaVersion\":1,"
+                    + "\"localSeqNo\":2,\"payloadDigest\":\"" + digest + "\",\"issuedAt\":\"" + issuedAt
+                    + "\",\"occurredAt\":\"" + issuedAt + "\",\"eventType\":\"CONSUMPTION\","
+                    + "\"payload\":" + onlinePayload + "}";
+            HttpResponse<String> debit = postSigned(client, tenantId, terminalId, debitPath, messageId, 2,
+                    debitBody, device);
+            assertThat(debit.statusCode()).as(debit.body()).isEqualTo(200);
+            assertThat(jdbc.queryForObject("SELECT reservation_id FROM device_online_debit_intent "
+                    + "WHERE tenant_id = ? AND terminal_id = ? AND message_id = ?", String.class,
+                    tenantId, terminalId, messageId.toString())).isNull();
+            assertThat(jdbc.queryForObject("SELECT token_version FROM device_online_debit_intent "
+                    + "WHERE tenant_id = ? AND terminal_id = ? AND message_id = ?", Long.class,
+                    tenantId, terminalId, messageId.toString())).isNull();
+
+            String offlinePayload = "{\"accountId\":\"" + accountId + "\",\"amount\":\"1.00\","
+                    + "\"cardId\":\"" + cardId + "\",\"currency\":\"CNY\",\"mode\":\"OFFLINE\","
+                    + "\"reservationId\":\"" + UUID.randomUUID() + "\",\"sourceRef\":\"online-only-source\","
+                    + "\"tokenVersion\":1}";
+            String eventPath = "/api/device/v1/tenants/" + tenantId + "/devices/" + terminalId + "/events";
+            String offlineBody = "{\"messageId\":\"" + messageId + "\",\"schemaVersion\":1,"
+                    + "\"localSeqNo\":2,\"payloadDigest\":\"" + digest + "\",\"issuedAt\":\"" + issuedAt
+                    + "\",\"occurredAt\":\"" + issuedAt + "\",\"eventType\":\"CONSUMPTION\","
+                    + "\"payload\":" + offlinePayload + "}";
+            HttpResponse<String> offline = postSigned(client, tenantId, terminalId, eventPath, messageId, 2,
+                    offlineBody, device);
+            assertThat(offline.statusCode()).as(offline.body()).isEqualTo(400);
+            assertThat(offline.body()).contains("OFFLINE_RESERVATION_UNAVAILABLE");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM device_outbox WHERE tenant_id = ? "
+                    + "AND terminal_id = ? AND message_id = ?", Integer.class,
+                    tenantId, terminalId, messageId.toString())).isZero();
+        } finally {
+            cleanupSimulatorTenant(tenantId);
+        }
+    }
+
+    @Test
     @EnabledIfSystemProperty(named = "phase6.device.http.e2e.enabled", matches = "true")
     void nodeHttpsAdapterTimesOutThenReplaysTheSameSignedIdentityToTheDeviceService() throws Exception {
         String tenantId = "phase6-node-" + UUID.randomUUID().toString().substring(0, 8);

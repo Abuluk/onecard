@@ -6,7 +6,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 
 import { createPhase6Terminal } from '../terminals/onecard-terminal-common/tools/phase6-consumption-simulator.mjs'
-import { createPhase6DeviceHttpTransport } from '../terminals/onecard-terminal-common/tools/phase6-device-http-transport.mjs'
+import {
+  createPhase6DeviceHttpTransport,
+  DeviceOfflinePolicyError,
+  type Phase6OfflinePolicy,
+} from '../terminals/onecard-terminal-common/tools/phase6-device-http-transport.mjs'
 
 interface SimulatorEnvironment {
   DEVICE_SIMULATOR_ENABLED?: string
@@ -22,6 +26,13 @@ interface DeviceSimulatorRequest {
   tenantId: string
   terminalId: string
   deviceType?: string
+}
+
+interface DeviceSimulatorDebitRequest extends DeviceSimulatorRequest {
+  accountId: string
+  cardId: string
+  amount: string
+  mode?: 'ONLINE' | 'OFFLINE'
 }
 
 interface SimulatorCertificate {
@@ -169,6 +180,20 @@ export function createDeviceSimulatorPlugin(environment: SimulatorEnvironment): 
     const { tenantId, terminalId, deviceType } = body as unknown as DeviceSimulatorRequest
     const session = await getSession(tenantId, terminalId, deviceType)
 
+    if (request.method === 'POST' && pathname === '/offline-policy/cache') {
+      const cacheRequest = body as unknown as DeviceSimulatorRequest & { accountId: string; cardId: string }
+      validateUuid(cacheRequest.accountId, 'accountId')
+      validateUuid(cacheRequest.cardId, 'cardId')
+      const policy = await session.transport.getOfflinePolicy(cacheRequest.cardId)
+      if (policy.accountId !== cacheRequest.accountId || policy.cardId !== cacheRequest.cardId) {
+        throw new SimulatorRequestError(409, 'OFFLINE_POLICY_IDENTITY_MISMATCH',
+          'The downloaded offline policy does not match the selected account and card.')
+      }
+      await cacheOfflinePolicy(session, cacheRequest, tenantId, terminalId, policy)
+      send(response, 200, { policy, terminal: session.terminal?.snapshot() })
+      return
+    }
+
     if (request.method === 'POST' && pathname === '/activation') {
       send(response, 200, await session.transport.activate())
       return
@@ -201,6 +226,19 @@ export function createDeviceSimulatorPlugin(environment: SimulatorEnvironment): 
       send(response, 200, await session.transport.getDeviceDebitStatus(query.messageId, query.localSeqNo))
       return
     }
+    if (request.method === 'POST' && pathname === '/recover') {
+      const recoveryRequest = body as unknown as DeviceSimulatorRequest & { accountId: string; cardId: string }
+      validateUuid(recoveryRequest.accountId, 'accountId')
+      validateUuid(recoveryRequest.cardId, 'cardId')
+      if (!session.terminal || session.terminalAccountId !== recoveryRequest.accountId
+          || session.terminalCardId !== recoveryRequest.cardId) {
+        throw new SimulatorRequestError(409, 'LOCAL_LEDGER_NOT_FOUND',
+          'The local terminal ledger for this account and card is not available in this browser session.')
+      }
+      const recovery = await session.terminal.processBacklog()
+      send(response, 200, { recovery, terminal: session.terminal.snapshot() })
+      return
+    }
     const acknowledgement = pathname.match(/^\/commands\/([0-9a-f-]{36})\/acknowledge$/i)
     if (request.method === 'POST' && acknowledgement) {
       const command = body as unknown as DeviceSimulatorRequest & {
@@ -214,11 +252,7 @@ export function createDeviceSimulatorPlugin(environment: SimulatorEnvironment): 
       return
     }
     if (request.method === 'POST' && pathname === '/debit') {
-      await simulateDebit(session, body as unknown as DeviceSimulatorRequest & {
-        accountId: string
-        cardId: string
-        amount: string
-      }, tenantId, terminalId)
+      await simulateDebit(session, body as unknown as DeviceSimulatorDebitRequest, tenantId, terminalId)
         .then(result => send(response, 200, result))
       return
     }
@@ -235,9 +269,12 @@ export function createDeviceSimulatorPlugin(environment: SimulatorEnvironment): 
         if (!request.url || request.url === '/') return next()
         response.setHeader('Cache-Control', 'no-store')
         void handle(request, response).catch(error => {
-          const status = error instanceof SimulatorRequestError ? error.status : 502
+          const policyError = error instanceof DeviceOfflinePolicyError
+          const status = error instanceof SimulatorRequestError ? error.status : policyError ? 409 : 502
           send(response, status, {
-            code: error instanceof SimulatorRequestError ? error.code : 'DEVICE_SIMULATION_FAILED',
+            code: error instanceof SimulatorRequestError
+              ? error.code
+              : policyError ? error.code : 'DEVICE_SIMULATION_FAILED',
             message: error instanceof Error ? error.message : 'Device simulation failed.',
           })
         })
@@ -257,7 +294,7 @@ export function createDeviceSimulatorPlugin(environment: SimulatorEnvironment): 
 
 async function simulateDebit(
   session: DeviceSession,
-  request: DeviceSimulatorRequest & { accountId: string; cardId: string; amount: string },
+  request: DeviceSimulatorDebitRequest,
   tenantId: string,
   terminalId: string,
 ) {
@@ -269,44 +306,134 @@ async function simulateDebit(
     throw new SimulatorRequestError(400, 'INVALID_AMOUNT', 'Amount must be positive with no more than two decimal places.')
   }
 
-  if (!session.terminal || session.terminalAccountId !== request.accountId || session.terminalCardId !== request.cardId) {
-    await session.terminal?.close()
-    session.terminalAccountId = request.accountId
-    session.terminalCardId = request.cardId
-    session.ledgerPath = join(tmpdir(), 'onecard-device-simulator-' + randomUUID() + '.wal')
-    const offlinePolicy = await session.transport.getOfflinePolicy(request.cardId)
-    const initialSequence = session.transport.nextSequenceValue
-    session.terminal = await createPhase6Terminal({
-      storagePath: session.ledgerPath,
-      tenantId,
-      terminalId,
-      accountId: request.accountId,
-      cardId: request.cardId,
-      responseTimeoutMs: 1_500,
-      batchSize: 20,
-      maxOfflineTransactions: 100,
-      policy: offlinePolicy,
-      transport: session.transport,
-      initialSequence,
-      sequenceFactory: session.transport.nextLocalSeqNo,
-    })
-  } else {
-    await session.terminal.installPolicy(await session.transport.getOfflinePolicy(request.cardId))
+  const mode = request.mode ?? 'ONLINE'
+  if (mode !== 'ONLINE' && mode !== 'OFFLINE') {
+    throw new SimulatorRequestError(400, 'INVALID_MODE', 'mode must be ONLINE or OFFLINE.')
+  }
+  let terminal = session.terminal
+  const sameTerminalCard = Boolean(terminal && session.terminalAccountId === request.accountId
+    && session.terminalCardId === request.cardId)
+  if (!sameTerminalCard && hasPendingTransactions(session)) {
+    throw new SimulatorRequestError(409, 'OFFLINE_RECOVERY_REQUIRED',
+      'Reconcile the pending local terminal transactions before switching the account or card.')
+  }
+  if (mode === 'ONLINE' && sameTerminalCard && terminal?.snapshot().mode !== 'ONLINE'
+      && hasPendingTransactions(session)) {
+    throw new SimulatorRequestError(409, 'OFFLINE_RECOVERY_REQUIRED',
+      'Reconcile the pending local terminal transactions before starting another online debit.')
   }
 
-  const charge = await session.terminal.charge({
+  if (mode === 'OFFLINE') {
+    const cachedPolicy = terminal?.snapshot().policy as Phase6OfflinePolicy | null | undefined
+    if (!sameTerminalCard || !terminal || !cachedPolicy
+        || cachedPolicy.accountId !== request.accountId || cachedPolicy.cardId !== request.cardId) {
+      throw new SimulatorRequestError(409, 'OFFLINE_POLICY_NOT_CACHED',
+        'Preload a valid offline policy while the device is online before simulating offline consumption.')
+    }
+  } else {
+    let offlinePolicy = await readOptionalOfflinePolicy(session.transport, request.cardId)
+    if (offlinePolicy && (offlinePolicy.accountId !== request.accountId || offlinePolicy.cardId !== request.cardId)) {
+      offlinePolicy = null
+    }
+    if (!sameTerminalCard) {
+      await terminal?.close()
+      terminal = await createTerminalForCard(session, tenantId, terminalId,
+        request.accountId, request.cardId, offlinePolicy)
+    } else if (terminal) {
+      if (offlinePolicy) await terminal.installPolicy(offlinePolicy)
+      else await terminal.disableOfflinePolicy()
+    }
+  }
+
+  if (!terminal) throw new Error('The local terminal session was lost.')
+
+  const debit = {
     accountId: request.accountId,
     cardId: request.cardId,
     amount: request.amount,
     currency: 'CNY',
     direction: 'OUTBOUND',
     occurredAt: new Date().toISOString(),
-  })
-  let recovery = null
-  if (charge.state === 'OFFLINE_ACCEPTED' || charge.state === 'PENDING_CONFIRMATION') {
-    recovery = await session.terminal.resumeUntilDrained({ pollIntervalMs: 250 })
   }
-  return { charge, recovery, terminal: session.terminal.snapshot() }
+  const charge = mode === 'OFFLINE'
+    ? await terminal.chargeOffline(debit)
+    : await terminal.charge(debit)
+  let recovery = null
+  if (mode === 'ONLINE' && (charge.state === 'OFFLINE_ACCEPTED' || charge.state === 'PENDING_CONFIRMATION')) {
+    recovery = await terminal.processBacklog()
+  }
+  return { charge, recovery, terminal: terminal.snapshot() }
+}
+
+async function cacheOfflinePolicy(
+  session: DeviceSession,
+  request: DeviceSimulatorRequest & { accountId: string; cardId: string },
+  tenantId: string,
+  terminalId: string,
+  offlinePolicy: Phase6OfflinePolicy,
+): Promise<void> {
+  const sameTerminalCard = session.terminal && session.terminalAccountId === request.accountId
+    && session.terminalCardId === request.cardId
+  if (!sameTerminalCard && hasPendingTransactions(session)) {
+    throw new SimulatorRequestError(409, 'OFFLINE_RECOVERY_REQUIRED',
+      'Reconcile the pending local terminal transactions before switching the account or card.')
+  }
+  if (sameTerminalCard && session.terminal) {
+    await session.terminal.installPolicy(offlinePolicy)
+    return
+  }
+  await session.terminal?.close()
+  await createTerminalForCard(session, tenantId, terminalId, request.accountId, request.cardId, offlinePolicy)
+}
+
+async function createTerminalForCard(
+  session: DeviceSession,
+  tenantId: string,
+  terminalId: string,
+  accountId: string,
+  cardId: string,
+  offlinePolicy: Phase6OfflinePolicy | null,
+) {
+  const ledgerPath = join(tmpdir(), 'onecard-device-simulator-' + randomUUID() + '.wal')
+  const terminal = await createPhase6Terminal({
+    storagePath: ledgerPath,
+    tenantId,
+    terminalId,
+    accountId,
+    cardId,
+    responseTimeoutMs: 1_500,
+    batchSize: 20,
+    maxOfflineTransactions: 100,
+    policy: offlinePolicy,
+    transport: session.transport,
+    initialSequence: session.transport.nextSequenceValue,
+    sequenceFactory: session.transport.nextLocalSeqNo,
+  })
+  session.terminalAccountId = accountId
+  session.terminalCardId = cardId
+  session.ledgerPath = ledgerPath
+  session.terminal = terminal
+  return terminal
+}
+
+function hasPendingTransactions(session: DeviceSession): boolean {
+  if (!session.terminal) return false
+  const terminalStates = new Set([
+    'COMPLETED', 'REJECTED', 'COMPENSATED', 'OFFLINE_REJECTED', 'ONLINE_REQUIRED', 'FROZEN_REJECTED',
+  ])
+  return session.terminal.snapshot().transactions.some(transaction => !terminalStates.has(String(transaction.state)))
+}
+
+async function readOptionalOfflinePolicy(
+  transport: DeviceSession['transport'],
+  cardId: string,
+) {
+  try {
+    return await transport.getOfflinePolicy(cardId)
+  } catch (error) {
+    if (error instanceof DeviceOfflinePolicyError) return null
+    throw error
+  }
 }
 
 class SimulatorRequestError extends Error {

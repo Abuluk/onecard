@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
+  DeviceOfflinePolicyError,
   createPhase6DeviceHttpTransport,
   createPhase6DeviceTerminal,
   policyFromResponse
@@ -148,6 +149,8 @@ test('signed device HTTP transport loads policy and drains one stable timed-out 
 test('device policy response maps into the terminal policy contract', () => {
   assert.deepEqual(policyFromResponse({
     policyVersion: 2,
+    accountId: '11111111-1111-4111-8111-111111111111',
+    cardId: '22222222-2222-4222-8222-222222222222',
     reservationId: '44444444-4444-4444-8444-444444444444',
     tokenVersion: 7,
     poolLimitMinor: '10000',
@@ -157,6 +160,8 @@ test('device policy response maps into the terminal policy contract', () => {
     freezeEntries: []
   }), {
     version: 2,
+    accountId: '11111111-1111-4111-8111-111111111111',
+    cardId: '22222222-2222-4222-8222-222222222222',
     expiresAt: '2030-01-01T00:00:00Z',
     poolLimitMinor: '10000',
     remainingMinor: '8000',
@@ -167,6 +172,70 @@ test('device policy response maps into the terminal policy contract', () => {
     },
     freezeEntries: []
   });
+});
+
+test('offline policy lookup reports missing and inactive reservation preconditions', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'onecard-device-policy-'));
+  const keys = generateKeyPairSync('ec', {
+    namedCurve: 'prime256v1',
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
+  });
+  const certificatePath = join(directory, 'device.pem');
+  const privateKeyPath = join(directory, 'device-key.pem');
+  const authorityPath = join(directory, 'server-ca.pem');
+  let onlinePayload;
+  await Promise.all([
+    writeFile(certificatePath, 'test certificate'),
+    writeFile(privateKeyPath, keys.privateKey),
+    writeFile(authorityPath, 'test authority')
+  ]);
+  let resultCode = 'NOT_FOUND';
+  const transport = await createPhase6DeviceHttpTransport({
+    baseUrl: 'https://device.example.test',
+    tenantId: 'school-a',
+    terminalId: 'reader-1',
+    certificatePath,
+    privateKeyPath,
+    certificateAuthorityPath: authorityPath,
+    requestTimeoutMs: 2000,
+    request: async request => {
+      if (request.url.pathname.endsWith('/debits')) {
+        onlinePayload = JSON.parse(request.body).payload;
+        return { status: 200, body: { code: 'SUCCESS', data: { state: 'COMPLETED' } } };
+      }
+      return { status: 400, body: { code: resultCode, message: 'Offline policy lookup failed' } };
+    }
+  });
+
+  try {
+    await assert.rejects(transport.getOfflinePolicy('22222222-2222-4222-8222-222222222222'), error =>
+      error instanceof DeviceOfflinePolicyError && error.code === 'OFFLINE_POLICY_REQUIRED');
+    resultCode = 'OFFLINE_RESERVATION_UNAVAILABLE';
+    await assert.rejects(transport.getOfflinePolicy('22222222-2222-4222-8222-222222222222'), error =>
+      error instanceof DeviceOfflinePolicyError && error.code === 'OFFLINE_RESERVATION_UNAVAILABLE');
+    await transport.submitOnlineDebit({
+      tenantId: 'school-a',
+      terminalId: 'reader-1',
+      messageId: '33333333-3333-4333-8333-333333333333',
+      localSeqNo: 1,
+      payloadDigest: 'a'.repeat(64),
+      issuedAt: '2026-12-08T00:00:00Z',
+      occurredAt: '2026-12-08T00:00:00Z',
+      accountId: '11111111-1111-4111-8111-111111111111',
+      cardId: '22222222-2222-4222-8222-222222222222',
+      amount: '1.00',
+      currency: 'CNY',
+      sourceRef: 'online-only-debit',
+      offlineAuthorization: null
+    });
+    assert.equal(onlinePayload.mode, 'ONLINE');
+    assert.equal('reservationId' in onlinePayload, false);
+    assert.equal('tokenVersion' in onlinePayload, false);
+  } finally {
+    transport.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('signed device transport connects activation, heartbeat, events, shadow, polling, and acknowledgements', async () => {

@@ -150,17 +150,6 @@ public class DeviceConsumptionEventHandler {
             } else if (offlineReviewService.find(operationId) != null) {
                 throw new BizException("IDEMPOTENCY_CONFLICT", "Operation identity belongs to an offline transaction");
             } else {
-                if (synchronousOnline) {
-                    try {
-                        offlineReviewService.validateReservationAuthorization(offlineRequest(event, payload,
-                                operationId, accountId, cardId, amount, currency));
-                    } catch (BizException exception) {
-                        if (!"OFFLINE_RESERVATION_UNAVAILABLE".equals(exception.getCode())) throw exception;
-                        transactionService.reject(onlineRequest, exception.getCode());
-                        inboxMapper.processed(event.messageId().toString(), Instant.now());
-                        return HandleResult.PROCESSED;
-                    }
-                }
                 transactionService.submit(onlineRequest);
             }
             inboxMapper.processed(event.messageId().toString(), Instant.now());

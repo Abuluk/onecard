@@ -2,6 +2,7 @@ services:
   onecard-account-service:
     environment:
       ACCOUNT_DB_ENABLED: "false"
+      ACCOUNT_OUTBOX_ENABLED: "false"
     depends_on: !override
       nacos:
         condition: service_healthy
@@ -9,6 +10,9 @@ services:
   onecard-transaction-service:
     environment:
       TRANSACTION_DB_ENABLED: "false"
+      TRANSACTION_NOTIFICATION_OUTBOX_ENABLED: "false"
+      TRANSACTION_DEVICE_CONSUMER_ENABLED: "false"
+      TRANSACTION_DEVICE_DLQ_REPLAY_ENABLED: "false"
     depends_on: !override
       nacos:
         condition: service_healthy
@@ -16,6 +20,7 @@ services:
   onecard-payment-adapter-service:
     environment:
       PAYMENT_ADAPTER_DB_ENABLED: "false"
+      PAYMENT_NOTIFICATION_OUTBOX_ENABLED: "false"
     depends_on: !override
       nacos:
         condition: service_healthy
@@ -30,6 +35,7 @@ services:
   onecard-notification-service:
     environment:
       NOTIFICATION_DB_ENABLED: "false"
+      NOTIFICATION_CONSUMER_ENABLED: "false"
     depends_on: !override
       nacos:
         condition: service_healthy
@@ -44,6 +50,8 @@ services:
   onecard-access-service:
     environment:
       ACCESS_DB_ENABLED: "false"
+      ACCESS_DEVICE_ACCESS_CONSUMER_ENABLED: "false"
+      ACCESS_DEVICE_VERIFICATION_CONSUMER_ENABLED: "false"
     depends_on: !override
       nacos:
         condition: service_healthy
@@ -51,6 +59,7 @@ services:
   onecard-device-service:
     environment:
       DEVICE_DB_ENABLED: "false"
+      DEVICE_OUTBOX_ENABLED: "false"
     depends_on: !override
       nacos:
         condition: service_healthy

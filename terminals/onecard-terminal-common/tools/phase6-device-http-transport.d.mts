@@ -1,5 +1,21 @@
 import type { Phase6Terminal } from './phase6-consumption-simulator.mjs'
 
+export class DeviceOfflinePolicyError extends Error {
+  readonly code: string
+}
+
+export interface Phase6OfflinePolicy {
+  version: number
+  accountId: string
+  cardId: string
+  expiresAt: string
+  poolLimitMinor: string
+  remainingMinor: string
+  maxTransactionMinor: string
+  offlineAuthorization: { reservationId: string; tokenVersion: number }
+  freezeEntries: unknown[]
+}
+
 export interface Phase6DeviceTransport {
   readonly nextSequenceValue: number
   nextLocalSeqNo(): number
@@ -27,7 +43,7 @@ export interface Phase6DeviceTransport {
   ): Promise<unknown>
   listCommands(afterVersion?: number, limit?: number): Promise<unknown>
   getDeviceDebitStatus(messageId: string, localSeqNo: number): Promise<unknown>
-  getOfflinePolicy(cardId: string): Promise<unknown>
+  getOfflinePolicy(cardId: string): Promise<Phase6OfflinePolicy>
   close(): void
 }
 

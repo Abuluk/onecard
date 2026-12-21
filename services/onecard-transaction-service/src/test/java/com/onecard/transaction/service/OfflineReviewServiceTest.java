@@ -78,27 +78,6 @@ class OfflineReviewServiceTest {
     }
 
     @Test
-    void onlineReservationAuthorizationRequiresTheMatchingAvailableDevicePool() {
-        when(account.getReservation(request.reservationId()))
-                .thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.ACTIVE)));
-
-        service.validateReservationAuthorization(request);
-
-        when(account.getReservation(request.reservationId()))
-                .thenReturn(Result.success(reservation(request.accountId(), ReservationStatus.NEED_REVIEW)));
-        assertThatThrownBy(() -> service.validateReservationAuthorization(request))
-                .isInstanceOf(com.onecard.common.exception.BizException.class)
-                .hasMessageContaining("Offline reservation");
-        var expired = new ReservationVO(request.reservationId(), request.accountId(), request.cardId(),
-                request.terminalId(), "6.00", "6.00", CurrencyCode.CNY, request.tokenVersion(),
-                Instant.now().minusSeconds(1), ReservationStatus.ACTIVE);
-        when(account.getReservation(request.reservationId())).thenReturn(Result.success(expired));
-        assertThatThrownBy(() -> service.validateReservationAuthorization(request))
-                .isInstanceOf(com.onecard.common.exception.BizException.class)
-                .hasMessageContaining("Offline reservation");
-    }
-
-    @Test
     void onlineReservationReconciliationWaitsForOnlineTerminalStateThenReleasesOnce() {
         when(online.find(request.operationId())).thenReturn(new TransactionDebit(request.operationId(), request.accountId(),
                 request.cardId(), new BigDecimal(request.amount()), request.currency(), "DEVICE_CONSUMPTION",

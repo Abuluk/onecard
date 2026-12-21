@@ -757,10 +757,19 @@ export const portalApi = {
     fetch('/__local/device-simulator/activation', localSimulatorPost(body)).then(readLocalSimulatorResponse<Record<string, unknown>>),
   sendSimulatedHeartbeat: (body: DeviceSimulatorIdentity) =>
     fetch('/__local/device-simulator/heartbeat', localSimulatorPost(body)).then(readLocalSimulatorResponse<Record<string, unknown>>),
-  submitSimulatedDebit: (body: DeviceSimulatorIdentity & { accountId: string; cardId: string; amount: string }) =>
+  submitSimulatedDebit: (body: DeviceSimulatorIdentity & {
+    accountId: string
+    cardId: string
+    amount: string
+    mode?: 'ONLINE' | 'OFFLINE'
+  }) =>
     fetch('/__local/device-simulator/debit', localSimulatorPost(body)).then(readLocalSimulatorResponse<DeviceSimulatorDebitResult>),
-  getSimulatedOfflinePolicy: (body: DeviceSimulatorIdentity & { cardId: string }) =>
-    fetch(`/__local/device-simulator/offline-policy?${new URLSearchParams({ tenantId: body.tenantId, terminalId: body.terminalId, cardId: body.cardId, deviceType: body.deviceType ?? 'CONSUMPTION' })}`).then(readLocalSimulatorResponse<Record<string, unknown>>),
+  recoverSimulatedOfflineDebit: (body: DeviceSimulatorIdentity & { accountId: string; cardId: string }) =>
+    fetch('/__local/device-simulator/recover', localSimulatorPost(body))
+      .then(readLocalSimulatorResponse<DeviceSimulatorRecoveryResult>),
+  cacheSimulatedOfflinePolicy: (body: DeviceSimulatorIdentity & { accountId: string; cardId: string }) =>
+    fetch('/__local/device-simulator/offline-policy/cache', localSimulatorPost(body))
+      .then(readLocalSimulatorResponse<DeviceSimulatorOfflinePolicyCacheResult>),
   sendSimulatedEvent: (body: DeviceSimulatorIdentity & { eventType: 'ACCESS' | 'VERIFICATION'; payload: Record<string, unknown> }) =>
     fetch('/__local/device-simulator/events', localSimulatorPost(body)).then(readLocalSimulatorResponse<Record<string, unknown>>),
   reportSimulatedShadow: (body: DeviceSimulatorIdentity & { reportedVersion: number; reportedState: Record<string, unknown> }) =>
@@ -811,6 +820,16 @@ export interface DeviceSimulatorCommandBatch {
 export interface DeviceSimulatorDebitResult {
   charge: { state: string; operationId?: string; localSeqNo?: number; reason?: string }
   recovery: { state: string } | null
+  terminal: { mode: string; transactions: Array<Record<string, unknown>>; batches: Array<Record<string, unknown>> }
+}
+
+export interface DeviceSimulatorRecoveryResult {
+  recovery: { state: string; batchId?: string | null; operationIds?: string[] }
+  terminal: { mode: string; transactions: Array<Record<string, unknown>>; batches: Array<Record<string, unknown>> }
+}
+
+export interface DeviceSimulatorOfflinePolicyCacheResult {
+  policy: Record<string, unknown>
   terminal: { mode: string; transactions: Array<Record<string, unknown>>; batches: Array<Record<string, unknown>> }
 }
 

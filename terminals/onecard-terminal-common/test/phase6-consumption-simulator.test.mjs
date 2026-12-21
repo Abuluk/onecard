@@ -151,6 +151,107 @@ test('a server policy without an offline reservation is rejected', async () => {
   );
 });
 
+test('an explicit offline debit is queued under the active reservation without an online request', async () => {
+  let onlineAttempts = 0;
+  let replayEvent;
+  await withTerminal({
+    transport: {
+      submitOnlineDebit: async () => {
+        onlineAttempts += 1;
+        return { state: 'COMPLETED' };
+      },
+      submitConsumptionEvent: async event => {
+        replayEvent = event;
+        return { receiptStatus: 'ACCEPTED' };
+      },
+      getDebitStatus: async () => ({ state: 'COMPLETED' })
+    }
+  }, async terminal => {
+    const accepted = await terminal.chargeOffline(sale());
+    const queuedSnapshot = terminal.snapshot();
+
+    assert.equal(accepted.state, 'OFFLINE_ACCEPTED');
+    assert.equal(queuedSnapshot.mode, 'DEGRADED');
+    assert.equal(queuedSnapshot.policy.remainingMinor, '8766');
+    assert.equal(queuedSnapshot.transactions[0].state, 'OFFLINE_QUEUED');
+    assert.equal(onlineAttempts, 0);
+
+    assert.equal((await terminal.processBacklog()).state, 'DRAINED');
+    assert.equal(replayEvent.payload.mode, 'OFFLINE');
+    assert.equal(replayEvent.payload.reservationId, BASE_POLICY.offlineAuthorization.reservationId);
+    assert.equal(terminal.snapshot().transactions[0].state, 'COMPLETED');
+    assert.equal(terminal.snapshot().mode, 'ONLINE');
+  });
+});
+
+test('an explicit offline debit is rejected when no valid reservation policy is installed', async () => {
+  let onlineAttempts = 0;
+  await withTerminal({
+    policy: null,
+    transport: {
+      submitOnlineDebit: async () => {
+        onlineAttempts += 1;
+        return { state: 'COMPLETED' };
+      }
+    }
+  }, async terminal => {
+    const rejected = await terminal.chargeOffline(sale());
+
+    assert.equal(rejected.state, 'OFFLINE_REJECTED');
+    assert.equal(terminal.snapshot().transactions[0].reason, 'OFFLINE_POLICY_UNAVAILABLE');
+    assert.equal(terminal.snapshot().mode, 'ONLINE');
+    assert.equal(onlineAttempts, 0);
+  });
+});
+
+test('an online-only terminal submits a debit without reservation metadata', async () => {
+  let onlineRequest;
+  let offlineEventCount = 0;
+  await withTerminal({
+    policy: null,
+    transport: {
+      submitOnlineDebit: async request => {
+        onlineRequest = request;
+        return { state: 'COMPLETED' };
+      },
+      submitConsumptionEvent: async () => {
+        offlineEventCount += 1;
+        return { receiptStatus: 'ACCEPTED' };
+      }
+    }
+  }, async terminal => {
+    const result = await terminal.charge(sale());
+    const transaction = terminal.snapshot().transactions[0];
+
+    assert.equal(result.state, 'COMPLETED');
+    assert.equal(transaction.offlineAuthorization, null);
+    assert.equal('reservationId' in onlineRequest, false);
+    assert.equal('tokenVersion' in onlineRequest, false);
+    assert.equal(offlineEventCount, 0);
+  });
+});
+
+test('an online-only terminal keeps an uncertain debit pending instead of replaying it offline', async () => {
+  let offlineEventCount = 0;
+  await withTerminal({
+    policy: null,
+    transport: {
+      submitOnlineDebit: async () => new Promise(() => {}),
+      submitConsumptionEvent: async () => {
+        offlineEventCount += 1;
+        return { receiptStatus: 'ACCEPTED' };
+      }
+    }
+  }, async terminal => {
+    const result = await terminal.charge(sale());
+    const transaction = terminal.snapshot().transactions[0];
+
+    assert.equal(result.state, 'OUTCOME_UNKNOWN');
+    assert.equal(transaction.state, 'PENDING_CONFIRMATION');
+    assert.equal(offlineEventCount, 0);
+  });
+});
+
 test('a second card request waits for the first timeout before deciding whether it is online', async () => {
   let onlineAttempts = 0;
   await withTerminal({

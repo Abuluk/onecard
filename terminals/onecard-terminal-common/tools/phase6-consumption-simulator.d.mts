@@ -7,7 +7,7 @@ export interface Phase6TerminalOptions {
   responseTimeoutMs: number
   batchSize: number
   maxOfflineTransactions: number
-  policy: unknown
+  policy?: unknown | null
   transport: unknown
   initialSequence?: number
   sequenceFactory?: () => number
@@ -15,6 +15,7 @@ export interface Phase6TerminalOptions {
 
 export interface Phase6Terminal {
   installPolicy(policy: unknown): Promise<void>
+  disableOfflinePolicy(): Promise<void>
   charge(input: {
     accountId: string
     cardId: string
@@ -23,9 +24,19 @@ export interface Phase6Terminal {
     direction?: string
     occurredAt: string
   }): Promise<{ state: string; operationId?: string; localSeqNo?: number; reason?: string }>
+  chargeOffline(input: {
+    accountId: string
+    cardId: string
+    amount: string
+    currency: string
+    direction?: string
+    occurredAt: string
+  }): Promise<{ state: string; operationId?: string; localSeqNo?: number; reason?: string }>
+  processBacklog(): Promise<{ state: string }>
   resumeUntilDrained(options: { pollIntervalMs: number }): Promise<{ state: string }>
   snapshot(): {
     mode: string
+    policy: unknown | null
     transactions: Array<Record<string, unknown>>
     batches: Array<Record<string, unknown>>
   }

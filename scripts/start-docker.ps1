@@ -10,10 +10,13 @@ $environmentFile = Join-Path $projectRoot ".env.docker"
 $composeProject = "onecard-local"
 $composeFile = "deploy/monitoring/docker-compose.yml"
 $statelessComposeFile = "deploy/monitoring/docker-compose.stateless.yml"
+$messagingDisabledComposeFile = "deploy/monitoring/docker-compose.messaging-disabled.yml"
 $composeFileArguments = @("-f", $composeFile)
 
 if (-not $IncludeOceanBase) {
     $composeFileArguments += @("-f", $statelessComposeFile)
+} else {
+    $composeFileArguments += @("-f", $messagingDisabledComposeFile)
 }
 
 function New-HexSecret {
@@ -84,8 +87,10 @@ try {
                 "mysql", "redis", "greptimedb", "n9e", "nacos", "valkey",
                 "onecard-rocketmq-namesrv", "onecard-rocketmq-store-init", "onecard-rocketmq-broker",
                 "onecard-account-service", "onecard-transaction-service", "onecard-payment-adapter-service",
+                "onecard-payment-callback-ingress",
                 "onecard-clearing-service", "onecard-notification-service", "onecard-risk-service",
-                "onecard-access-service", "onecard-device-service", "onecard-gateway", "categraf"
+                "onecard-access-service", "onecard-device-service", "onecard-device-protocol-bridge",
+                "onecard-gateway", "categraf"
             )
             Invoke-OneCardCompose up --build --detach --wait --wait-timeout 1800 @services
         }
