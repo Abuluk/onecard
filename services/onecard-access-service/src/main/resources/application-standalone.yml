@@ -24,6 +24,7 @@ spring:
             client-secret: ${ACCESS_DEVICE_CLIENT_SECRET:}
             authorization-grant-type: client_credentials
             scope:
+              - onecard-api
               - onecard.device.registry.read
               - onecard.device.access-snapshot.manage
         provider:

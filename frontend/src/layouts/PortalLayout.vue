@@ -36,7 +36,9 @@ const workspaces = [
   { role: 'onecard-access-admin' as const, label: '门禁管理', path: '/access/overview' },
 ]
 const availableWorkspaces = computed(() => workspaces.filter((item) =>
-  session.isDemo || session.canAccess(item.role) || (item.role === 'onecard-access-admin' && session.canAccess('onecard-admin')),
+  import.meta.env.VITE_STANDALONE_ACCESS_MODE === 'true'
+    ? item.role === 'onecard-access-admin'
+    : session.isDemo || session.canAccess(item.role) || (item.role === 'onecard-access-admin' && session.canAccess('onecard-admin')),
 ))
 
 interface NavigationItem {
@@ -71,7 +73,14 @@ const accessNavigation: NavigationItem[] = [
   { label: '通行记录', to: '/access/events', icon: ClipboardList },
   { label: '设备模拟器', to: '/access/devices', icon: Cpu },
 ]
-const navigation = computed(() => workspace.value === 'access' ? accessNavigation : workspace.value === 'admin' ? adminNavigation : userNavigation)
+const navigation = computed(() => {
+  if (workspace.value === 'access') {
+    return import.meta.env.VITE_STANDALONE_ACCESS_MODE === 'true'
+      ? accessNavigation.filter((item) => item.to === '/access/doors')
+      : accessNavigation
+  }
+  return workspace.value === 'admin' ? adminNavigation : userNavigation
+})
 
 function activateWorkspace(role: (typeof workspaces)[number]['role']): void {
   if (session.isDemo) session.setDemoRole(role)

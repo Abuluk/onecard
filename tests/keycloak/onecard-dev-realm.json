@@ -366,10 +366,26 @@
       "directAccessGrantsEnabled": false,
       "protocol": "openid-connect",
       "optionalClientScopes": [
+        "onecard-api",
         "onecard.device.registry.read",
         "onecard.device.access-snapshot.manage"
       ],
       "protocolMappers": [
+        {
+          "name": "onecard-access-default-tenant",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "tenant_id",
+            "claim.value": "default",
+            "jsonType.label": "String",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
         {
           "name": "onecard-device-service-audience",
           "protocol": "openid-connect",

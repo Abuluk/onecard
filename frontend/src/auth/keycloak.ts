@@ -20,6 +20,7 @@ export async function initializeAuth(): Promise<void> {
     onLoad: 'check-sso',
     pkceMethod: 'S256',
     checkLoginIframe: false,
+    scope: import.meta.env.VITE_OIDC_SCOPE || 'openid onecard-api',
   })
 }
 

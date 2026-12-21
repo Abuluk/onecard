@@ -47,6 +47,8 @@ services:
       DEVICE_ACCESS_SNAPSHOT_MANAGE_CLIENTS: onecard-access-to-device
     ports:
       - "127.0.0.1:${DEVICE_HOST_PORT:-18089}:8089"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       opengauss:
         condition: service_healthy
@@ -87,6 +89,8 @@ services:
       ACCESS_SNAPSHOT_DELIVERY_ENABLED: "true"
     ports:
       - "127.0.0.1:${ACCESS_HOST_PORT:-18088}:8088"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       opengauss:
         condition: service_healthy

@@ -4,12 +4,14 @@ import { isAuthenticated, login } from '@/auth/keycloak'
 import { useSessionStore, type PortalRole } from '@/stores/session'
 import PortalLayout from '@/layouts/PortalLayout.vue'
 
+const standaloneAccessMode = import.meta.env.VITE_STANDALONE_ACCESS_MODE === 'true'
+
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
       path: '/',
-      redirect: '/me/overview',
+      redirect: standaloneAccessMode ? '/access/doors' : '/me/overview',
     },
     {
       path: '/me',
@@ -102,7 +104,7 @@ const router = createRouter({
       path: '/access',
       component: PortalLayout,
       children: [
-        { path: '', redirect: '/access/overview' },
+        { path: '', redirect: standaloneAccessMode ? '/access/doors' : '/access/overview' },
         {
           path: 'overview',
           component: () => import('@/views/AccessOverviewView.vue'),
@@ -136,12 +138,16 @@ const router = createRouter({
     },
     {
       path: '/:pathMatch(.*)*',
-      redirect: '/me/overview',
+      redirect: standaloneAccessMode ? '/access/doors' : '/me/overview',
     },
   ],
 })
 
 router.beforeEach(async (to) => {
+  if (standaloneAccessMode && to.path !== '/access/doors') {
+    return '/access/doors'
+  }
+
   const requiredRole = to.meta.role as PortalRole | undefined
   if (!requiredRole) return true
 
