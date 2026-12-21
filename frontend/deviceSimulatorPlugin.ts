@@ -66,7 +66,9 @@ export function createDeviceSimulatorPlugin(environment: SimulatorEnvironment): 
   const certificates = new Map<string, SimulatorCertificate>()
   let certificateError = ''
   let sequencePath = ''
+  let offlinePolicyCachePath = ''
   let sequenceState: Record<string, number> = {}
+  let offlinePolicyCache: Record<string, Phase6OfflinePolicy> = {}
 
   if (enabled && consumptionCertificatePath && consumptionPrivateKeyPath && authorityPath
       && existsSync(consumptionCertificatePath) && existsSync(consumptionPrivateKeyPath) && existsSync(authorityPath)) {
@@ -85,8 +87,15 @@ export function createDeviceSimulatorPlugin(environment: SimulatorEnvironment): 
           certificate: new X509Certificate(readFileSync(accessCertificatePath)),
         })
       }
-      sequencePath = join(resolve(authorityPath, '..'), 'sequence-state.json')
+      const simulatorStateDirectory = resolve(authorityPath, '..')
+      sequencePath = join(simulatorStateDirectory, 'sequence-state.json')
+      offlinePolicyCachePath = join(simulatorStateDirectory, 'offline-policy-cache.json')
       if (existsSync(sequencePath)) sequenceState = JSON.parse(readFileSync(sequencePath, 'utf8'))
+      if (existsSync(offlinePolicyCachePath)) {
+        const cachedPolicies = JSON.parse(readFileSync(offlinePolicyCachePath, 'utf8')) as Record<string, unknown>
+        offlinePolicyCache = Object.fromEntries(Object.entries(cachedPolicies)
+          .filter((entry): entry is [string, Phase6OfflinePolicy] => isOfflinePolicy(entry[1])))
+      }
     } catch (error) {
       certificateError = error instanceof Error ? error.message : 'Device simulator certificate could not be loaded.'
     }
@@ -100,6 +109,13 @@ export function createDeviceSimulatorPlugin(environment: SimulatorEnvironment): 
     writeFileSync(temporaryPath, JSON.stringify(sequenceState), { mode: 0o600 })
     renameSync(temporaryPath, sequencePath)
     return next
+  }
+
+  function persistOfflinePolicyCache(): void {
+    if (!offlinePolicyCachePath) throw new Error('Offline policy cache is unavailable.')
+    const temporaryPath = offlinePolicyCachePath + '.tmp'
+    writeFileSync(temporaryPath, JSON.stringify(offlinePolicyCache), { mode: 0o600 })
+    renameSync(temporaryPath, offlinePolicyCachePath)
   }
 
   async function getSession(tenantId: string, terminalId: string, deviceType = 'CONSUMPTION'): Promise<DeviceSession> {
@@ -189,7 +205,8 @@ export function createDeviceSimulatorPlugin(environment: SimulatorEnvironment): 
         throw new SimulatorRequestError(409, 'OFFLINE_POLICY_IDENTITY_MISMATCH',
           'The downloaded offline policy does not match the selected account and card.')
       }
-      await cacheOfflinePolicy(session, cacheRequest, tenantId, terminalId, policy)
+      await cacheOfflinePolicy(session, cacheRequest, tenantId, terminalId, policy,
+        offlinePolicyCache, persistOfflinePolicyCache)
       send(response, 200, { policy, terminal: session.terminal?.snapshot() })
       return
     }
@@ -252,7 +269,8 @@ export function createDeviceSimulatorPlugin(environment: SimulatorEnvironment): 
       return
     }
     if (request.method === 'POST' && pathname === '/debit') {
-      await simulateDebit(session, body as unknown as DeviceSimulatorDebitRequest, tenantId, terminalId)
+      await simulateDebit(session, body as unknown as DeviceSimulatorDebitRequest, tenantId, terminalId,
+        offlinePolicyCache, persistOfflinePolicyCache)
         .then(result => send(response, 200, result))
       return
     }
@@ -297,6 +315,8 @@ async function simulateDebit(
   request: DeviceSimulatorDebitRequest,
   tenantId: string,
   terminalId: string,
+  offlinePolicyCache: Record<string, Phase6OfflinePolicy>,
+  persistOfflinePolicyCache: () => void,
 ) {
   validateUuid(request.accountId, 'accountId')
   validateUuid(request.cardId, 'cardId')
@@ -324,17 +344,33 @@ async function simulateDebit(
   }
 
   if (mode === 'OFFLINE') {
-    const cachedPolicy = terminal?.snapshot().policy as Phase6OfflinePolicy | null | undefined
-    if (!sameTerminalCard || !terminal || !cachedPolicy
-        || cachedPolicy.accountId !== request.accountId || cachedPolicy.cardId !== request.cardId) {
-      throw new SimulatorRequestError(409, 'OFFLINE_POLICY_NOT_CACHED',
-        'Preload a valid offline policy while the device is online before simulating offline consumption.')
+    const key = offlinePolicyCacheKey(tenantId, terminalId, request.deviceType, request.accountId, request.cardId)
+    let cachedPolicy = offlinePolicyCache[key]
+    if (!cachedPolicy) {
+      cachedPolicy = await session.transport.getOfflinePolicy(request.cardId)
+      if (cachedPolicy.accountId !== request.accountId || cachedPolicy.cardId !== request.cardId) {
+        throw new SimulatorRequestError(409, 'OFFLINE_POLICY_IDENTITY_MISMATCH',
+          'The downloaded offline policy does not match the selected account and card.')
+      }
+      offlinePolicyCache[key] = cachedPolicy
+      persistOfflinePolicyCache()
+    }
+    if (!sameTerminalCard) {
+      terminal = await createTerminalForCard(session, tenantId, terminalId,
+        request.accountId, request.cardId, cachedPolicy)
+    } else if (terminal && !terminal.snapshot().policy) {
+      await terminal.installPolicy(cachedPolicy)
     }
   } else {
     let offlinePolicy = await readOptionalOfflinePolicy(session.transport, request.cardId)
     if (offlinePolicy && (offlinePolicy.accountId !== request.accountId || offlinePolicy.cardId !== request.cardId)) {
       offlinePolicy = null
     }
+    const policyKey = offlinePolicyCacheKey(tenantId, terminalId, request.deviceType,
+      request.accountId, request.cardId)
+    if (offlinePolicy) offlinePolicyCache[policyKey] = offlinePolicy
+    else delete offlinePolicyCache[policyKey]
+    persistOfflinePolicyCache()
     if (!sameTerminalCard) {
       await terminal?.close()
       terminal = await createTerminalForCard(session, tenantId, terminalId,
@@ -371,6 +407,8 @@ async function cacheOfflinePolicy(
   tenantId: string,
   terminalId: string,
   offlinePolicy: Phase6OfflinePolicy,
+  offlinePolicyCache: Record<string, Phase6OfflinePolicy>,
+  persistOfflinePolicyCache: () => void,
 ): Promise<void> {
   const sameTerminalCard = session.terminal && session.terminalAccountId === request.accountId
     && session.terminalCardId === request.cardId
@@ -380,10 +418,13 @@ async function cacheOfflinePolicy(
   }
   if (sameTerminalCard && session.terminal) {
     await session.terminal.installPolicy(offlinePolicy)
-    return
+  } else {
+    await session.terminal?.close()
+    await createTerminalForCard(session, tenantId, terminalId, request.accountId, request.cardId, offlinePolicy)
   }
-  await session.terminal?.close()
-  await createTerminalForCard(session, tenantId, terminalId, request.accountId, request.cardId, offlinePolicy)
+  offlinePolicyCache[offlinePolicyCacheKey(tenantId, terminalId, request.deviceType,
+    request.accountId, request.cardId)] = offlinePolicy
+  persistOfflinePolicyCache()
 }
 
 async function createTerminalForCard(
@@ -434,6 +475,31 @@ async function readOptionalOfflinePolicy(
     if (error instanceof DeviceOfflinePolicyError) return null
     throw error
   }
+}
+
+function offlinePolicyCacheKey(
+  tenantId: string,
+  terminalId: string,
+  deviceType: string | undefined,
+  accountId: string,
+  cardId: string,
+): string {
+  return JSON.stringify([tenantId, terminalId, deviceType ?? 'CONSUMPTION', accountId, cardId])
+}
+
+function isOfflinePolicy(value: unknown): value is Phase6OfflinePolicy {
+  if (!value || typeof value !== 'object') return false
+  const policy = value as Partial<Phase6OfflinePolicy>
+  return Number.isSafeInteger(policy.version)
+    && typeof policy.accountId === 'string'
+    && typeof policy.cardId === 'string'
+    && typeof policy.expiresAt === 'string'
+    && typeof policy.poolLimitMinor === 'string'
+    && typeof policy.remainingMinor === 'string'
+    && typeof policy.maxTransactionMinor === 'string'
+    && typeof policy.offlineAuthorization?.reservationId === 'string'
+    && Number.isSafeInteger(policy.offlineAuthorization?.tokenVersion)
+    && Array.isArray(policy.freezeEntries)
 }
 
 class SimulatorRequestError extends Error {

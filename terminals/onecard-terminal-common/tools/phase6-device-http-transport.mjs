@@ -130,7 +130,7 @@ export async function createPhase6DeviceHttpTransport(options) {
       }
       if (result.code === 'OFFLINE_RESERVATION_UNAVAILABLE') {
         throw new DeviceOfflinePolicyError('OFFLINE_RESERVATION_UNAVAILABLE',
-          'The saved policy references an inactive or mismatched funds reservation. Create a new reservation and save a new policy before debiting.');
+          'The offline funds reservation has expired, been released, or does not match this account, card, and device. Resolve the old reservation, create a new valid reservation, and save the policy again.');
       }
       const body = requireSuccess(response, 'Offline policy could not be read');
       return policyFromResponse(body.data);
