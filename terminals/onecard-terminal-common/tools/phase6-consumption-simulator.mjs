@@ -265,8 +265,23 @@ class Phase6Terminal {
           !TERMINAL_STATES.has(transaction.state)
           || transaction.cardLocked && transaction.freezeEventStatus === 'PENDING');
         if (unresolved) return { state: 'BLOCKED', batchId: null, operationIds: [] };
+        let reservationReconciliation = null;
+        if (this.policy?.expiresAt && Date.parse(this.policy.expiresAt) <= this.clock().getTime()
+            && typeof this.transport.completeReservationReconciliation === 'function') {
+          try {
+            reservationReconciliation = await this.transport.completeReservationReconciliation({
+              cardId: this.policy.cardId,
+              reservationId: this.policy.offlineAuthorization.reservationId,
+              messageId: this.idFactory(),
+              localSeqNo: Math.max(1, (this.transport.nextSequenceValue ?? this.nextSequence) - 1)
+            });
+          } catch {
+            return { state: 'RETRY', batchId: null, operationIds: [] };
+          }
+          await this.disableOfflinePolicy();
+        }
         await this.setMode('ONLINE');
-        return { state: 'DRAINED', completedBatches: this.batches.length };
+        return { state: 'DRAINED', completedBatches: this.batches.length, reservationReconciliation };
       }
 
       const transactions = batch.operationIds.map(operationId => this.requireTransaction(operationId));
@@ -400,7 +415,7 @@ class Phase6Terminal {
       }
       if (!this.policy || !current.offlineAuthorization
           || !sameOfflineAuthorization(this.policy.offlineAuthorization, current.offlineAuthorization)
-          || Date.parse(this.policy.expiresAt) <= this.clock().getTime()) {
+          || policyExpired(this.policy, this.clock().getTime())) {
         await this.updateTransaction(current.operationId, {
           state: mayHaveReachedServer ? 'PENDING_CONFIRMATION' : 'OFFLINE_REJECTED',
           reason: 'OFFLINE_POLICY_UNAVAILABLE'
@@ -457,7 +472,7 @@ class Phase6Terminal {
   }
 
   async applyFreezePolicy(transaction) {
-    if (!this.policy || Date.parse(this.policy.expiresAt) <= this.clock().getTime()) return null;
+    if (!this.policy || policyExpired(this.policy, this.clock().getTime())) return null;
     const matches = this.policy.freezeEntries.filter(entry => entry.cardId === transaction.cardId);
     if (matches.length === 0) return null;
 
@@ -731,7 +746,9 @@ function validatePolicy(policy) {
   if (!policy || !Number.isSafeInteger(policy.version) || policy.version < 1) {
     throw new Error('Offline policy version is invalid');
   }
-  if (!Number.isFinite(Date.parse(policy.expiresAt))) throw new Error('Offline policy expiry is invalid');
+  if (policy.expiresAt !== null && !Number.isFinite(Date.parse(policy.expiresAt))) {
+    throw new Error('Offline policy expiry is invalid');
+  }
   const poolLimit = parseMinorUnits(policy.poolLimitMinor, 'poolLimitMinor');
   const remaining = parseMinorUnits(policy.remainingMinor, 'remainingMinor');
   const perTransaction = parseMinorUnits(policy.maxTransactionMinor, 'maxTransactionMinor');
@@ -752,6 +769,10 @@ function validatePolicy(policy) {
       throw new Error('Freeze list entry is invalid');
     }
   }
+}
+
+function policyExpired(policy, now) {
+  return policy.expiresAt !== null && Date.parse(policy.expiresAt) <= now;
 }
 
 function validateTransactionInput(input) {

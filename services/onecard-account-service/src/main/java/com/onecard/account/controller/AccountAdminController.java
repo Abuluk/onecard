@@ -77,7 +77,7 @@ public class AccountAdminController {
     }
 
     @PostMapping("/accounts/{accountId}/reservations")
-    @Operation(summary = "为终端创建资金预留", description = "为指定账户卡片和终端预留离线消费额度。预留会降低可用余额并增加预留余额，使用稳定 operationId 保证重试幂等。")
+    @Operation(summary = "为终端创建资金预留", description = "为指定账户卡片和终端预留消费额度。预留会降低可用余额并增加预留余额，expiresAt 传 null 表示永久有效，使用稳定 operationId 保证重试幂等。")
     public ResponseEntity<Result<AdminReservationVO>> createReservation(@PathVariable UUID accountId,
             @Valid @RequestBody CreateAdminReservationDTO request, JwtAuthenticationToken authentication) {
         return ResponseEntity.status(HttpStatus.CREATED)

@@ -222,12 +222,16 @@ public class TransactionDebitService {
         return value.operationId().equals(request.operationId()) && value.accountId().equals(request.accountId())
                 && value.cardId().equals(request.cardId())
                 && value.amount().compareTo(new BigDecimal(request.amount())) == 0 && value.currency() == request.currency()
-                && Objects.equals(value.sourceType(), request.sourceType()) && Objects.equals(value.sourceRef(), request.sourceRef());
+                && Objects.equals(value.sourceType(), request.sourceType()) && Objects.equals(value.sourceRef(), request.sourceRef())
+                && Objects.equals(value.reservationId(), request.reservationId())
+                && Objects.equals(value.deviceId(), request.deviceId())
+                && Objects.equals(value.tokenVersion(), request.tokenVersion());
     }
 
     private static DebitFundsDTO request(TransactionDebit value) {
         return new DebitFundsDTO(value.operationId(), value.accountId(), value.cardId(), value.amount().toPlainString(),
-                value.currency(), value.sourceType(), value.sourceRef());
+                value.currency(), value.sourceType(), value.sourceRef(), value.reservationId(), value.deviceId(),
+                value.tokenVersion());
     }
 
     private static boolean success(Result<?> result) {

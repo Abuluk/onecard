@@ -158,7 +158,7 @@ public class AccountInternalController {
     @PostMapping("/funds/debit-commands")
     @Operation(
             summary = "提交幂等扣款命令",
-            description = "用途：以可查询的命令状态执行扣款，便于交易服务处理调用超时或结果未知。使用：提交 DebitFundsDTO 后保存 operationId；不确定结果时先查询本接口对应的命令状态，再用相同 operationId 重试。")
+            description = "用途：以可查询的命令状态执行扣款，便于交易服务处理调用超时或结果未知。使用：先扣可用余额；设备请求可提供 reservationId、deviceId 和 tokenVersion，账户只允许继续扣减当前卡片与终端匹配的有效预留。提交 DebitFundsDTO 后保存 operationId；不确定结果时先查询本接口对应的命令状态，再用相同 operationId 重试。")
     public Result<DebitCommandVO> submitDebitCommand(@Valid @RequestBody DebitFundsDTO request) {
         return Result.success(accountService.debitCommand(request, caller()));
     }

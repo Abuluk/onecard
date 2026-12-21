@@ -16,7 +16,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class TransactionDebitMapper {
     private static final String COLUMNS = "operation_id, account_id, card_id, amount, currency, source_type, source_ref, "
-            + "occurred_at, state, journal_id, risk_reason, account_protocol, account_reason";
+            + "occurred_at, state, journal_id, risk_reason, account_protocol, account_reason, reservation_id, device_id, token_version";
     private final JdbcTemplate jdbc;
 
     public TransactionDebitMapper(JdbcTemplate jdbc) {
@@ -25,12 +25,14 @@ public class TransactionDebitMapper {
 
     public void insert(DebitFundsDTO debit, Instant now) {
         jdbc.update("INSERT INTO transaction_debit (operation_id, account_id, card_id, amount, currency, source_type, "
-                        + "source_ref, occurred_at, state, account_protocol, create_time, update_time, recovery_after) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMMAND', ?, ?, ?)",
+                        + "source_ref, occurred_at, state, account_protocol, reservation_id, device_id, token_version, "
+                        + "create_time, update_time, recovery_after) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMMAND', ?, ?, ?, ?, ?, ?)",
                 debit.operationId(), debit.accountId().toString(), debit.cardId().toString(), new BigDecimal(debit.amount()),
                 debit.currency().name(), debit.sourceType(), debit.sourceRef(), Timestamp.from(now),
-                TransactionDebit.State.RISK_PENDING.name(), Timestamp.from(now), Timestamp.from(now),
-                Timestamp.from(now.plusSeconds(30)));
+                TransactionDebit.State.RISK_PENDING.name(),
+                debit.reservationId() == null ? null : debit.reservationId().toString(), debit.deviceId(),
+                debit.tokenVersion(), Timestamp.from(now), Timestamp.from(now), Timestamp.from(now.plusSeconds(30)));
     }
 
     public TransactionDebit find(String operationId) {
@@ -143,11 +145,16 @@ public class TransactionDebitMapper {
 
     private static TransactionDebit map(java.sql.ResultSet rs, int rowNumber) throws java.sql.SQLException {
         String journalId = rs.getString("journal_id");
+        String reservationId = rs.getString("reservation_id");
+        long tokenVersion = rs.getLong("token_version");
+        Long nullableTokenVersion = rs.wasNull() ? null : tokenVersion;
         return new TransactionDebit(rs.getString("operation_id"), UUID.fromString(rs.getString("account_id")),
                 UUID.fromString(rs.getString("card_id")), rs.getBigDecimal("amount"),
                 CurrencyCode.valueOf(rs.getString("currency")), rs.getString("source_type"), rs.getString("source_ref"),
                 rs.getTimestamp("occurred_at").toInstant(), TransactionDebit.State.valueOf(rs.getString("state")),
                 journalId == null ? null : UUID.fromString(journalId), rs.getString("risk_reason"),
-                TransactionDebit.AccountProtocol.valueOf(rs.getString("account_protocol")), rs.getString("account_reason"));
+                TransactionDebit.AccountProtocol.valueOf(rs.getString("account_protocol")), rs.getString("account_reason"),
+                reservationId == null ? null : UUID.fromString(reservationId), rs.getString("device_id"),
+                nullableTokenVersion);
     }
 }

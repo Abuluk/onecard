@@ -9,6 +9,7 @@ import { runPhase6Demo } from '../tools/phase6-consumption-demo.mjs';
 
 const BASE_POLICY = {
   version: 3,
+  cardId: '33333333-3333-4333-8333-333333333333',
   expiresAt: '2030-01-01T00:00:00.000Z',
   poolLimitMinor: '10000',
   remainingMinor: '10000',
@@ -596,6 +597,37 @@ test('an expired freeze policy is not used to reject an online transaction', asy
 
     assert.equal(result.state, 'COMPLETED');
     assert.equal(terminal.snapshot().transactions[0].cardLocked ?? false, false);
+  });
+});
+
+test('a permanent reservation remains usable for offline consumption', async () => {
+  await withTerminal({ policy: { ...BASE_POLICY, expiresAt: null } }, async terminal => {
+    const result = await terminal.chargeOffline(sale());
+
+    assert.equal(result.state, 'OFFLINE_ACCEPTED');
+    assert.equal(terminal.snapshot().policy.expiresAt, null);
+    assert.equal(terminal.snapshot().policy.remainingMinor, '8766');
+  });
+});
+
+test('an expired reservation releases after the terminal drains all pending transactions', async () => {
+  let reconciliation;
+  await withTerminal({
+    policy: { ...BASE_POLICY, expiresAt: '2020-01-01T00:00:00.000Z' },
+    clock: () => new Date('2026-12-21T00:00:00.000Z'),
+    transport: {
+      completeReservationReconciliation: async request => {
+        reconciliation = request;
+        return { status: 'RELEASED', remainingAmount: '0.00' };
+      }
+    }
+  }, async terminal => {
+    const result = await terminal.processBacklog();
+
+    assert.equal(result.state, 'DRAINED');
+    assert.equal(reconciliation.cardId, BASE_POLICY.cardId);
+    assert.equal(reconciliation.reservationId, BASE_POLICY.offlineAuthorization.reservationId);
+    assert.equal(terminal.snapshot().policy, null);
   });
 });
 

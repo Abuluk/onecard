@@ -86,6 +86,25 @@ class TransactionDebitServiceTest {
     }
 
     @Test
+    void persistsReservationAuthorizationForAccountCommandRecovery() {
+        UUID reservationId = UUID.randomUUID();
+        DebitFundsDTO authorized = new DebitFundsDTO(debit.operationId(), debit.accountId(), debit.cardId(),
+                debit.amount(), debit.currency(), debit.sourceType(), debit.sourceRef(), reservationId,
+                "terminal-a", 7L);
+
+        TransactionDebit stored = service.register(authorized);
+
+        assertThat(stored.reservationId()).isEqualTo(reservationId);
+        assertThat(stored.deviceId()).isEqualTo("terminal-a");
+        assertThat(stored.tokenVersion()).isEqualTo(7L);
+        assertThat(service.register(authorized)).isEqualTo(stored);
+        var changed = new DebitFundsDTO(authorized.operationId(), authorized.accountId(), authorized.cardId(),
+                authorized.amount(), authorized.currency(), authorized.sourceType(), authorized.sourceRef(),
+                reservationId, "terminal-b", 7L);
+        assertThatThrownBy(() -> service.register(changed)).hasMessageContaining("conflict");
+    }
+
+    @Test
     void recordsAStableRejectionWhenOfflineAuthorizationIsUnavailableBeforeDebit() {
         TransactionDebit rejected = service.reject(debit, "OFFLINE_RESERVATION_UNAVAILABLE");
 

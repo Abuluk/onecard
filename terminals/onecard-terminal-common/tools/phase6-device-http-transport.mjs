@@ -135,6 +135,12 @@ export async function createPhase6DeviceHttpTransport(options) {
       const body = requireSuccess(response, 'Offline policy could not be read');
       return policyFromResponse(body.data);
     },
+    async completeReservationReconciliation(request) {
+      const body = JSON.stringify(request);
+      const path = devicePath(identity) + '/reconciliations/reservations';
+      const response = await sendSigned(identity, 'POST', path, body, request.messageId, request.localSeqNo);
+      return requireSuccess(response, 'Reservation reconciliation was rejected').data;
+    },
     async submitOnlineDebit(transaction, requestOptions = {}) {
       const path = devicePath(identity) + '/debits';
       const payload = consumptionPayload(transaction, 'ONLINE');

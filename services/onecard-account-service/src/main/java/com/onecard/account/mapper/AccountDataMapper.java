@@ -69,6 +69,13 @@ public class AccountDataMapper {
                         + "WHERE account_id = ?", amount, amount, accountId.toString());
     }
 
+    public void debitBalance(UUID accountId, BigDecimal amount, BigDecimal availableAmount, BigDecimal reservedAmount) {
+        jdbc.update("UPDATE account_balance SET book_balance = book_balance - ?, "
+                        + "available_balance = available_balance - ?, reserved_balance = reserved_balance - ?, "
+                        + "updated_at = CURRENT_TIMESTAMP(6) WHERE account_id = ?",
+                amount, availableAmount, reservedAmount, accountId.toString());
+    }
+
     public boolean hasCardBinding(UUID cardId) {
         return !jdbc.queryForList("SELECT card_id FROM account_card WHERE card_id = ?", cardId.toString()).isEmpty();
     }
@@ -173,7 +180,8 @@ public class AccountDataMapper {
                     UUID.fromString(rs.getString("account_id")), UUID.fromString(rs.getString("card_id")),
                     rs.getString("device_id"), format(rs.getBigDecimal("total_amount")),
                     format(rs.getBigDecimal("remaining_amount")), CurrencyCode.valueOf(rs.getString("currency")),
-                    rs.getLong("token_version"), rs.getTimestamp("expires_at").toInstant(),
+                    rs.getLong("token_version"), rs.getTimestamp("expires_at") == null
+                            ? null : rs.getTimestamp("expires_at").toInstant(),
                     ReservationStatus.valueOf(rs.getString("status")));
             return new ReservationRecord(view, rs.getBigDecimal("settled_amount"),
                     rs.getBigDecimal("released_amount"));

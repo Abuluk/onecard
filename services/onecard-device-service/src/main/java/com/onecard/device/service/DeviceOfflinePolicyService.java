@@ -4,6 +4,7 @@ import com.onecard.account.api.AccountServiceClient;
 import com.onecard.account.api.dto.ReservationStatus;
 import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.account.api.dto.ReservationVO;
+import com.onecard.account.api.dto.ReleaseReservationDTO;
 import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
 import com.onecard.device.dto.SetDeviceOfflinePolicyDTO;
@@ -14,6 +15,7 @@ import com.onecard.device.mapper.DeviceOfflinePolicyMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
 import com.onecard.device.vo.DeviceOfflinePolicyConfigurationVO;
 import com.onecard.device.vo.DeviceOfflinePolicyVO;
+import com.onecard.device.vo.DeviceReservationReconciliationVO;
 import org.slf4j.MDC;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -124,6 +126,39 @@ public class DeviceOfflinePolicyService {
                 policy.policyVersion(), result.data().status(), result.data().remainingAmount());
     }
 
+    public DeviceReservationReconciliationVO releaseExpiredAfterReconciliation(String tenantId, String terminalId,
+            UUID cardId, UUID reservationId) {
+        DeviceOfflinePolicyRecord policy = policyMapper.find(tenantId, terminalId, cardId, false);
+        if (policy == null || !policy.reservationId().equals(reservationId)) {
+            throw unavailableReservation();
+        }
+        Result<ReservationVO> result = account.getReservation(reservationId);
+        requireAccountResponse(result);
+        if (result == null || !"SUCCESS".equals(result.code()) || result.data() == null
+                || !matchesReservationIdentity(policy, result.data())) {
+            throw unavailableReservation();
+        }
+        ReservationVO reservation = result.data();
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        if (reservation.expiresAt() == null || reservation.expiresAt().isAfter(now)
+                || reservation.status() == ReservationStatus.NEED_REVIEW) {
+            return reconciliationVO(reservation);
+        }
+        BigDecimal remaining = new BigDecimal(reservation.remainingAmount());
+        if (remaining.signum() == 0) return reconciliationVO(reservation);
+
+        String releaseOperationId = "device-expiry:" + policyDigest(tenantId, terminalId, reservationId);
+        Result<ReservationVO> released = account.releaseReservation(reservationId,
+                new ReleaseReservationDTO(releaseOperationId, remaining.toPlainString(),
+                        "Expired reservation released after terminal reconciliation"));
+        requireAccountResponse(released);
+        if (released == null || !"SUCCESS".equals(released.code()) || released.data() == null
+                || !matchesReservationIdentity(policy, released.data())) {
+            throw unavailableReservation();
+        }
+        return reconciliationVO(released.data());
+    }
+
     private DeviceOfflinePolicyRecord updateOrReplay(DeviceOfflinePolicyRecord existing,
             DeviceOfflinePolicyRecord candidate, Instant now) {
         if (!existing.accountId().equals(candidate.accountId())) {
@@ -184,8 +219,9 @@ public class DeviceOfflinePolicyService {
             return reservation.reservationId() != null && accountId.equals(reservation.accountId())
                     && cardId.equals(reservation.cardId()) && terminalId.equals(reservation.deviceId())
                     && reservation.currency() == CurrencyCode.CNY
-                    && reservation.tokenVersion() > 0 && reservation.expiresAt() != null
-                    && reservation.expiresAt().isAfter(now) && reservation.status() != null
+                    && reservation.tokenVersion() > 0
+                    && (reservation.expiresAt() == null || reservation.expiresAt().isAfter(now))
+                    && reservation.status() != null
                     && (reservation.status() == ReservationStatus.ACTIVE
                             || reservation.status() == ReservationStatus.PARTIALLY_CLOSED)
                     && reservation.amount() != null && new BigDecimal(reservation.amount()).signum() > 0
@@ -235,6 +271,22 @@ public class DeviceOfflinePolicyService {
 
     private static String minorUnits(BigDecimal amount) {
         return amount.movePointRight(2).toBigIntegerExact().toString();
+    }
+
+    private static String policyDigest(String tenantId, String terminalId, UUID reservationId) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest((tenantId + "\0" + terminalId + "\0" + reservationId)
+                            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
+    }
+
+    private static DeviceReservationReconciliationVO reconciliationVO(ReservationVO reservation) {
+        return new DeviceReservationReconciliationVO(reservation.reservationId(), reservation.status().name(),
+                reservation.remainingAmount());
     }
 
     private static BizException unavailableReservation() {

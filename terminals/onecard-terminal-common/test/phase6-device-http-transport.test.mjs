@@ -287,11 +287,18 @@ test('signed device transport connects activation, heartbeat, events, shadow, po
     await transport.acknowledgeCommand({
       commandId: '11111111-1111-4111-8111-111111111111', commandVersion: 1
     });
+    await transport.completeReservationReconciliation({
+      cardId: '22222222-2222-4222-8222-222222222222',
+      reservationId: '44444444-4444-4444-8444-444444444444',
+      messageId: '55555555-5555-4555-8555-555555555555',
+      localSeqNo: 6
+    });
 
     assert.deepEqual(requests.map(request => request.url.pathname.split('/').at(-1)), [
-      'activation', 'heartbeat', 'events', 'reports', 'poll', 'acknowledgements'
+      'activation', 'heartbeat', 'events', 'reports', 'poll', 'acknowledgements', 'reservations'
     ]);
-    assert.deepEqual(requests.map(request => request.claims.localSeqNo), [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(requests.map(request => request.claims.localSeqNo), [1, 2, 3, 4, 5, 6, 6]);
+    assert.equal(JSON.parse(requests.at(-1).body).reservationId, '44444444-4444-4444-8444-444444444444');
   } finally {
     transport.close();
     await rm(directory, { recursive: true, force: true });

@@ -4,6 +4,7 @@ import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
 import com.onecard.device.dto.DeviceActivationDTO;
 import com.onecard.device.dto.DeviceHeartbeatDTO;
+import com.onecard.device.dto.DeviceReservationReconciliationDTO;
 import com.onecard.device.dto.AcknowledgeDeviceCommandDTO;
 import com.onecard.device.dto.PollDeviceCommandsDTO;
 import com.onecard.device.dto.DeviceShadowReportDTO;
@@ -14,6 +15,7 @@ import com.onecard.device.adapter.DeviceProtocolAdapter;
 import com.onecard.device.vo.DeviceActivationVO;
 import com.onecard.device.vo.DeviceDebitVO;
 import com.onecard.device.vo.DeviceOfflinePolicyVO;
+import com.onecard.device.vo.DeviceReservationReconciliationVO;
 import com.onecard.device.vo.DeviceCommandAckVO;
 import com.onecard.device.vo.DeviceCommandBatchVO;
 import com.onecard.device.vo.DeviceHeartbeatReceiptStatus;
@@ -196,7 +198,7 @@ public class DeviceProtocolController {
     @PostMapping("/debits")
     @Operation(
             summary = "提交在线消费扣款",
-            description = "用途：终端在线时发起一笔消费交易，由账户实时可用余额授权。使用：提交含账户、卡片、金额、设备序列号和稳定消息标识的消费事件，并提供设备签名。reservationId 和 tokenVersion 仅用于允许超时后离线故障切换。业务拒绝按交易结果返回，不得转换为离线成功；没有有效预留的未知结果必须使用原 messageId 查询状态。")
+            description = "用途：终端在线时发起一笔消费交易。账户先扣可用余额，金额不足时可继续扣减当前卡片和终端匹配的有效预留。使用：提交含账户、卡片、金额、设备序列号和稳定消息标识的消费事件，并提供设备签名。reservationId 和 tokenVersion 也用于允许超时后离线故障切换。业务拒绝按交易结果返回，不得转换为离线成功；没有有效预留的未知结果必须使用原 messageId 查询状态。")
     public Result<DeviceDebitVO> submitOnlineDebit(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
@@ -248,7 +250,7 @@ public class DeviceProtocolController {
     @GetMapping("/cards/{cardId}/offline-policy")
     @Operation(
             summary = "查询卡片离线消费策略",
-            description = "用途：终端读取服务端针对该卡片和终端下发的离线策略快照。使用：传 cardId 并签名请求，按策略版本、额度、有效期和终端本地规则执行。策略存在不代表当前允许生产离线消费。")
+            description = "用途：终端读取服务端针对该卡片和终端下发的离线策略快照。使用：传 cardId 并签名请求，按策略版本、额度、有效期和终端本地规则执行。expiresAt 为 null 表示预留永久有效。策略存在不代表当前允许生产离线消费。")
     public Result<DeviceOfflinePolicyVO> getOfflinePolicy(
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
@@ -265,6 +267,32 @@ public class DeviceProtocolController {
         try {
             return Result.success(protocolAdapter.getOfflinePolicy(tenantId, terminalId, cardId, bodyOrEmpty(rawBody),
                     nonce, signature, requestCertificate(request), requestPath(request)));
+        } catch (DeviceMessageVerificationException exception) {
+            throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
+        }
+    }
+
+    @PostMapping("/reconciliations/reservations")
+    @Operation(
+            summary = "确认终端流水收敛并释放过期预留",
+            description = "用途：终端完成所有本地消费流水补传并确认业务结果后，通知服务端释放该卡片和终端绑定的过期预留。使用：提交 DeviceReservationReconciliationDTO 原始体并提供设备 mTLS 证书、nonce 和签名。永久预留和待复核预留不会释放，重复请求按账户服务幂等处理。")
+    public Result<DeviceReservationReconciliationVO> completeReservationReconciliation(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String terminalId,
+            @RequestHeader("X-Device-Nonce") @NotBlank @Size(min = 22, max = 128) String nonce,
+            @RequestHeader("X-Device-Signature") @NotBlank @Size(min = 32, max = 8192) String signature,
+            @Valid @RequestBody byte[] rawBody,
+            HttpServletRequest request) {
+        if (rawBody.length > MAX_BODY_BYTES) {
+            throw new BizException("PAYLOAD_TOO_LARGE", "Device reconciliation request is too large");
+        }
+        DeviceReservationReconciliationDTO reconciliation = parseAndValidate(rawBody,
+                DeviceReservationReconciliationDTO.class);
+        try {
+            return Result.success(protocolAdapter.completeReservationReconciliation(tenantId, terminalId,
+                    reconciliation, rawBody, nonce, signature, requestCertificate(request), requestPath(request)));
         } catch (DeviceMessageVerificationException exception) {
             throw new BizException("DEVICE_AUTHENTICATION_FAILED", "Device message verification failed");
         }

@@ -45,6 +45,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -56,6 +57,7 @@ import static org.mockito.Mockito.mock;
 
 @SpringBootTest(properties = {
         "onecard.device.protocol.enabled=true",
+        "springdoc.api-docs.enabled=true",
         "onecard.security.issuer-uri=http://issuer.test/realms/onecard-dev",
         "onecard.security.audience=onecard-device-service",
         "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://127.0.0.1:1/jwks"
@@ -133,6 +135,18 @@ class DeviceProtocolApiTest {
     }
 
     @Test
+    void runtimeApiDocumentationIncludesReservationReconciliationContract() throws Exception {
+        String documentation = mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(documentation).contains(
+                "/api/device/v1/tenants/{tenantId}/devices/{terminalId}/reconciliations/reservations",
+                "确认终端流水收敛并释放过期预留",
+                "永久预留和待复核预留不会释放");
+    }
+
+    @Test
     void rejectsOversizedEventBeforeParsingItsJsonBody() throws Exception {
         byte[] body = new byte[256 * 1024 + 1];
 
@@ -142,6 +156,24 @@ class DeviceProtocolApiTest {
                         .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
                 .andExpect(status().isPayloadTooLarge())
                 .andExpect(jsonPath("$.code").value("PAYLOAD_TOO_LARGE"));
+    }
+
+    @Test
+    void acceptsTheSignedReservationReconciliationProtocolRoute() throws Exception {
+        String path = "/api/device/v1/tenants/" + TENANT_ID + "/devices/" + TERMINAL_ID
+                + "/reconciliations/reservations";
+        UUID requestId = messageId("reservation-reconciliation");
+        String body = "{\"cardId\":\"22222222-2222-4222-8222-222222222222\","
+                + "\"reservationId\":\"44444444-4444-4444-8444-444444444444\","
+                + "\"messageId\":\"" + requestId + "\",\"localSeqNo\":1}";
+        String requestNonce = nonce("reservation-reconciliation");
+
+        mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(body)
+                        .header("X-Device-Nonce", requestNonce)
+                        .header("X-Device-Signature", sign(path, body, requestNonce, requestId, 1))
+                        .requestAttr("jakarta.servlet.request.X509Certificate", new X509Certificate[]{certificate}))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("OFFLINE_RESERVATION_UNAVAILABLE"));
     }
 
     @Test

@@ -1744,6 +1744,70 @@ class AccountLedgerIntegrationTest {
                 .isEqualTo(ReservationStatus.PARTIALLY_CLOSED);
     }
 
+    @Test
+    void permanentReservationKeepsItsFundsReservedUntilExplicitSettlementOrRelease() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("permanent-reserve-credit", account.accountId(), "10.00",
+                CurrencyCode.CNY, "TOP_UP", "permanent-reserve-credit-source"), "payment-adapter");
+
+        var reservation = accountService.createReservation(new CreateReservationDTO("permanent-reserve",
+                account.accountId(), card.cardId(), "terminal-permanent", "6.00", CurrencyCode.CNY, 1L, null),
+                "transaction");
+
+        assertThat(reservation.expiresAt()).isNull();
+        assertThat(reservation.status()).isEqualTo(ReservationStatus.ACTIVE);
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("4.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("6.00");
+    }
+
+    @Test
+    void onlineDebitUsesAvailableBalanceBeforeMatchingTerminalReservation() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("online-reserve-credit", account.accountId(), "10.00",
+                CurrencyCode.CNY, "TOP_UP", "online-reserve-credit-source"), "payment-adapter");
+        var reservation = accountService.createReservation(new CreateReservationDTO("online-reserve-create",
+                account.accountId(), card.cardId(), "terminal-online", "6.00", CurrencyCode.CNY, 4L,
+                Instant.now().plusSeconds(3600)), "transaction");
+
+        var result = accountService.debitCommand(new DebitFundsDTO("online-reserve-debit", account.accountId(),
+                card.cardId(), "8.00", CurrencyCode.CNY, "DEVICE_CONSUMPTION", "online-reserve-source",
+                reservation.reservationId(), "terminal-online", 4L), "transaction");
+
+        assertThat(result.status()).isEqualTo(com.onecard.account.api.dto.DebitCommandStatus.POSTED);
+        assertThat(accountService.getBalance(account.accountId()).bookBalance()).isEqualTo("2.00");
+        assertThat(accountService.getBalance(account.accountId()).availableBalance()).isEqualTo("0.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("2.00");
+        assertThat(accountService.getReservation(reservation.reservationId()).remainingAmount()).isEqualTo("2.00");
+        assertThat(jdbc.queryForObject(
+                "SELECT SUM(debit_amount - credit_amount) FROM account_journal_line l "
+                        + "JOIN account_journal j ON j.journal_id = l.journal_id "
+                        + "WHERE j.operation_id = ?",
+                BigDecimal.class, "online-reserve-debit")).isEqualByComparingTo("0.00");
+    }
+
+    @Test
+    void onlineDebitCannotUseAnotherTerminalReservation() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("wrong-terminal-credit", account.accountId(), "10.00",
+                CurrencyCode.CNY, "TOP_UP", "wrong-terminal-credit-source"), "payment-adapter");
+        var reservation = accountService.createReservation(new CreateReservationDTO("wrong-terminal-reserve",
+                account.accountId(), card.cardId(), "terminal-bound", "6.00", CurrencyCode.CNY, 4L,
+                Instant.now().plusSeconds(3600)), "transaction");
+
+        var result = accountService.debitCommand(new DebitFundsDTO("wrong-terminal-debit", account.accountId(),
+                card.cardId(), "8.00", CurrencyCode.CNY, "DEVICE_CONSUMPTION", "wrong-terminal-source",
+                reservation.reservationId(), "terminal-other", 4L), "transaction");
+
+        assertThat(result.status()).isEqualTo(com.onecard.account.api.dto.DebitCommandStatus.REJECTED);
+        assertThat(result.reason()).isEqualTo("RESERVATION_NOT_AUTHORIZED");
+        assertThat(accountService.getBalance(account.accountId()).bookBalance()).isEqualTo("10.00");
+        assertThat(accountService.getBalance(account.accountId()).reservedBalance()).isEqualTo("6.00");
+        assertThat(accountService.getReservation(reservation.reservationId()).remainingAmount()).isEqualTo("6.00");
+    }
+
     private String attemptDebit(UUID accountId, UUID cardId, String operationId, String sourceRef,
             CountDownLatch ready, CountDownLatch start) throws InterruptedException {
         ready.countDown();

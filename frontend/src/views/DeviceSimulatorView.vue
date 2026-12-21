@@ -68,6 +68,7 @@ const form = reactive({
   opaqueCardToken: '',
   reservationAmount: '10.00',
   reservationExpiresMinutes: '60',
+  reservationPermanent: false,
   offlinePolicyVersion: '1',
   maxTransactionAmount: '10.00',
   freezeEntries: '[]',
@@ -198,9 +199,20 @@ async function activateDevice(): Promise<void> {
 
 async function heartbeat(): Promise<void> {
   await runAction(async () => {
-    await portalApi.sendSimulatedHeartbeat(identity.value)
+    const result = await portalApi.sendSimulatedHeartbeat(identity.value) as {
+      recovery?: { state?: string; reservationReconciliation?: { reservationId: string; remainingAmount: string } | null }
+      terminal?: { transactions?: Array<Record<string, unknown>> } | null
+    }
     connection.value = await portalApi.getDeviceConnection(tenantId, form.terminalId)
-    message.value = '心跳已发送。'
+    if (result.terminal?.transactions) {
+      offlineRecoveryPending.value = hasPendingTransactions(result.terminal.transactions)
+    }
+    const reconciliation = result.recovery?.reservationReconciliation
+    message.value = reconciliation?.remainingAmount === '0.00'
+      ? `设备已联网并完成流水核对，过期预留 ${reconciliation.reservationId} 已自动释放。`
+      : result.recovery?.state === 'DRAINED'
+        ? '设备已联网并完成流水核对。'
+        : '设备心跳已发送。'
   })
 }
 
@@ -240,8 +252,13 @@ async function recoverOfflineDebit(): Promise<void> {
     const previousResult = objectValue(debitResult.value) ?? {}
     debitResult.value = { ...previousResult, recovery: result.recovery, terminal: result.terminal }
     offlineRecoveryPending.value = hasPendingTransactions(result.terminal.transactions)
-    message.value = result.recovery.state === 'DRAINED'
-      ? '离线流水已完成平台对账。'
+    const reconciliation = result.recovery.reservationReconciliation
+    message.value = result.recovery.state === 'DRAINED' && reconciliation
+      ? reconciliation.remainingAmount === '0.00'
+        ? `离线流水已完成平台对账，过期预留 ${reconciliation.reservationId} 已自动释放。`
+        : `离线流水已完成平台对账，预留仍为 ${reconciliation.status}，剩余 ${reconciliation.remainingAmount}。`
+      : result.recovery.state === 'DRAINED'
+        ? '离线流水已完成平台对账。'
       : '补传已尝试，平台仍有交易待处理。请稍后再次核对状态。'
   })
 }
@@ -311,7 +328,9 @@ async function createOfflineReservation(): Promise<void> {
       cardId: form.cardId.trim(),
       terminalId: form.terminalId.trim(),
       amount: form.reservationAmount,
-      expiresAt: new Date(Date.now() + Number(form.reservationExpiresMinutes) * 60_000).toISOString(),
+      expiresAt: form.reservationPermanent
+        ? null
+        : new Date(Date.now() + Number(form.reservationExpiresMinutes) * 60_000).toISOString(),
       tokenVersion: 1,
     })
     reservationOperationId.value = ''
@@ -671,7 +690,8 @@ function snapshotVersionDigest(value: unknown, prefix: 'credential' | 'consumpti
         <p class="simulator-note">建立离线策略前，需要为指定卡片与终端预留资金。预留金额会从可用余额转入预留余额，可按下方操作释放剩余金额。</p>
         <div class="simulator-form-row">
           <label class="field-label">预留金额<input v-model="form.reservationAmount" class="real-select" type="number" min="0.01" step="0.01" /></label>
-          <label class="field-label">有效分钟<input v-model="form.reservationExpiresMinutes" class="real-select" type="number" min="1" max="1440" /></label>
+          <label class="field-label"><span>永久有效</span><input v-model="form.reservationPermanent" type="checkbox" /></label>
+          <label v-if="!form.reservationPermanent" class="field-label">有效分钟<input v-model="form.reservationExpiresMinutes" class="real-select" type="number" min="1" max="1440" /></label>
           <button class="button button--quiet" type="button" :disabled="busy || !device || !form.accountId || !form.cardId" @click="createOfflineReservation">创建资金预留</button>
         </div>
         <p v-if="offlineReservation" class="simulator-inline-state">预留 {{ offlineReservation.reservationId }} · 剩余 {{ offlineReservation.remainingAmount }} · {{ offlineReservation.status }}</p>

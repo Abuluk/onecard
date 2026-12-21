@@ -109,6 +109,7 @@ public class DeviceConsumptionEventHandler {
         String sourceRef = payload.path("sourceRef").asText(event.messageId().toString());
         String operationId = operationId(event);
         String mode = mode(payload);
+        ReservationAuthorization authorization = reservationAuthorization(payload);
         DeviceConsumptionInboxMapper.Claim claim = inboxMapper.claim(event.messageId().toString(), event.tenantId(),
                 event.terminalId(), event.localSeqNo(), event.payloadDigest(), operationId, mode, Instant.now());
         if (claim == DeviceConsumptionInboxMapper.Claim.CONFLICT) {
@@ -135,7 +136,10 @@ public class DeviceConsumptionEventHandler {
 
         try {
             DebitFundsDTO onlineRequest = new DebitFundsDTO(operationId, accountId, cardId, amount, currency,
-                    "DEVICE_CONSUMPTION", sourceRef);
+                    "DEVICE_CONSUMPTION", sourceRef,
+                    authorization == null ? null : authorization.reservationId(),
+                    authorization == null ? null : event.terminalId(),
+                    authorization == null ? null : authorization.tokenVersion());
             if (transactionService.find(operationId) != null) {
                 transactionService.submit(onlineRequest);
                 if ("OFFLINE".equals(mode)) {
@@ -210,11 +214,24 @@ public class DeviceConsumptionEventHandler {
         }
     }
 
+    private static ReservationAuthorization reservationAuthorization(JsonNode payload) {
+        boolean hasReservationId = payload.has("reservationId");
+        boolean hasTokenVersion = payload.has("tokenVersion");
+        if (!hasReservationId && !hasTokenVersion) return null;
+        if (hasReservationId != hasTokenVersion) {
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Offline authorization fields must be provided together");
+        }
+        return new ReservationAuthorization(uuid(payload, "reservationId"), tokenVersion(payload));
+    }
+
     private static OfflineAcceptedDTO offlineRequest(DeviceEventDTO event, JsonNode payload, String operationId,
             UUID accountId, UUID cardId, String amount, CurrencyCode currency) {
         return new OfflineAcceptedDTO(operationId, event.tenantId(), event.terminalId(), event.localSeqNo(),
                 uuid(payload, "reservationId"), accountId, cardId, amount, currency, tokenVersion(payload),
                 event.occurredAt());
+    }
+
+    private record ReservationAuthorization(UUID reservationId, long tokenVersion) {
     }
 
     public enum HandleResult {

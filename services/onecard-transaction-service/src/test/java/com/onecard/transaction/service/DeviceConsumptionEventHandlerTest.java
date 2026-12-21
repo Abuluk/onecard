@@ -115,7 +115,12 @@ class DeviceConsumptionEventHandlerTest {
 
         assertThat(handler.submitOnline(request)).isEqualTo(debit);
 
-        verify(transactionService).submit(any(DebitFundsDTO.class));
+        ArgumentCaptor<DebitFundsDTO> debitRequest = ArgumentCaptor.forClass(DebitFundsDTO.class);
+        verify(transactionService).submit(debitRequest.capture());
+        assertThat(debitRequest.getValue().reservationId())
+                .isEqualTo(UUID.fromString("44444444-4444-4444-8444-444444444444"));
+        assertThat(debitRequest.getValue().deviceId()).isEqualTo("terminal-a");
+        assertThat(debitRequest.getValue().tokenVersion()).isEqualTo(3L);
     }
 
     @Test

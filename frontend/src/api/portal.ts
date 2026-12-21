@@ -129,7 +129,7 @@ export interface AdminReservation {
   remainingAmount: string
   status: string
   tokenVersion: number
-  expiresAt: string
+  expiresAt: string | null
 }
 
 export interface AdminAccountPage {
@@ -623,7 +623,7 @@ export const portalApi = {
     cardId: string
     terminalId: string
     amount: string
-    expiresAt: string
+    expiresAt: string | null
     tokenVersion: number
   }) =>
     request<AdminReservation>(`/account/v1/admin/accounts/${encodeURIComponent(accountId)}/reservations`, {
@@ -824,7 +824,12 @@ export interface DeviceSimulatorDebitResult {
 }
 
 export interface DeviceSimulatorRecoveryResult {
-  recovery: { state: string; batchId?: string | null; operationIds?: string[] }
+  recovery: {
+    state: string
+    batchId?: string | null
+    operationIds?: string[]
+    reservationReconciliation?: { reservationId: string; status: string; remainingAmount: string } | null
+  }
   terminal: { mode: string; transactions: Array<Record<string, unknown>>; batches: Array<Record<string, unknown>> }
 }
 

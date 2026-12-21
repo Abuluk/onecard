@@ -4,6 +4,7 @@ import com.onecard.device.dto.AcknowledgeDeviceCommandDTO;
 import com.onecard.device.dto.DeviceActivationDTO;
 import com.onecard.device.dto.DeviceHeartbeatDTO;
 import com.onecard.device.dto.DeviceShadowReportDTO;
+import com.onecard.device.dto.DeviceReservationReconciliationDTO;
 import com.onecard.device.dto.SubmitDeviceEventDTO;
 import com.onecard.device.service.DeviceActivationService;
 import com.onecard.device.service.DeviceCommandAckOutcome;
@@ -18,6 +19,7 @@ import com.onecard.device.vo.DeviceDebitVO;
 import com.onecard.device.vo.DeviceCommandBatchVO;
 import com.onecard.device.vo.DeviceEventReceiptVO;
 import com.onecard.device.vo.DeviceOfflinePolicyVO;
+import com.onecard.device.vo.DeviceReservationReconciliationVO;
 import com.onecard.device.vo.DeviceHeartbeatReceiptVO;
 import com.onecard.device.vo.DeviceShadowReportReceiptVO;
 import org.springframework.stereotype.Component;
@@ -102,6 +104,14 @@ public class HttpsJsonDeviceProtocolAdapter implements DeviceProtocolAdapter {
             String nonce, String signature, X509Certificate certificate, String requestPath) {
         return offlinePolicyService.get(tenantId, terminalId, cardId, rawBody, nonce, signature, certificate,
                 requestPath);
+    }
+
+    @Override
+    public DeviceReservationReconciliationVO completeReservationReconciliation(String tenantId, String terminalId,
+            DeviceReservationReconciliationDTO request, byte[] rawBody, String nonce, String signature,
+            X509Certificate certificate, String requestPath) {
+        return offlinePolicyService.completeReconciliation(tenantId, terminalId, request, rawBody, nonce, signature,
+                certificate, requestPath);
     }
 
     @Override

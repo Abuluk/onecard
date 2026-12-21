@@ -216,7 +216,9 @@ export function createDeviceSimulatorPlugin(environment: SimulatorEnvironment): 
       return
     }
     if (request.method === 'POST' && pathname === '/heartbeat') {
-      send(response, 202, await session.transport.heartbeat())
+      const heartbeat = await session.transport.heartbeat()
+      const recovery = session.terminal ? await session.terminal.processBacklog() : null
+      send(response, 202, { heartbeat, recovery, terminal: session.terminal?.snapshot() ?? null })
       return
     }
     if (request.method === 'POST' && pathname === '/events') {
@@ -363,11 +365,16 @@ async function simulateDebit(
     }
   } else {
     let offlinePolicy = await readOptionalOfflinePolicy(session.transport, request.cardId)
+    const policyKey = offlinePolicyCacheKey(tenantId, terminalId, request.deviceType,
+      request.accountId, request.cardId)
+    const cachedPolicy = offlinePolicyCache[policyKey]
+    if (!offlinePolicy && cachedPolicy?.expiresAt
+        && Date.parse(cachedPolicy.expiresAt) <= Date.now()) {
+      offlinePolicy = cachedPolicy
+    }
     if (offlinePolicy && (offlinePolicy.accountId !== request.accountId || offlinePolicy.cardId !== request.cardId)) {
       offlinePolicy = null
     }
-    const policyKey = offlinePolicyCacheKey(tenantId, terminalId, request.deviceType,
-      request.accountId, request.cardId)
     if (offlinePolicy) offlinePolicyCache[policyKey] = offlinePolicy
     else delete offlinePolicyCache[policyKey]
     persistOfflinePolicyCache()
@@ -398,7 +405,37 @@ async function simulateDebit(
   if (mode === 'ONLINE' && (charge.state === 'OFFLINE_ACCEPTED' || charge.state === 'PENDING_CONFIRMATION')) {
     recovery = await terminal.processBacklog()
   }
-  return { charge, recovery, terminal: terminal.snapshot() }
+  let policyRefreshPending = false
+  if (mode === 'ONLINE') {
+    const policyKey = offlinePolicyCacheKey(tenantId, terminalId, request.deviceType,
+      request.accountId, request.cardId)
+    let refreshedPolicy: Phase6OfflinePolicy | null = null
+    try {
+      refreshedPolicy = await readOptionalOfflinePolicy(session.transport, request.cardId)
+    } catch {
+      policyRefreshPending = true
+    }
+    if (refreshedPolicy && refreshedPolicy.accountId === request.accountId
+        && refreshedPolicy.cardId === request.cardId) {
+      offlinePolicyCache[policyKey] = refreshedPolicy
+      persistOfflinePolicyCache()
+      await terminal.installPolicy(refreshedPolicy)
+    } else if (!refreshedPolicy) {
+      const cachedPolicy = offlinePolicyCache[policyKey]
+      if (cachedPolicy?.expiresAt && Date.parse(cachedPolicy.expiresAt) <= Date.now()) {
+        recovery = await terminal.processBacklog()
+        if (recovery.state === 'DRAINED') {
+          delete offlinePolicyCache[policyKey]
+          persistOfflinePolicyCache()
+        }
+      } else {
+        delete offlinePolicyCache[policyKey]
+        persistOfflinePolicyCache()
+        await terminal.disableOfflinePolicy()
+      }
+    }
+  }
+  return { charge, recovery, terminal: terminal.snapshot(), policyRefreshPending: mode === 'ONLINE' && policyRefreshPending }
 }
 
 async function cacheOfflinePolicy(
@@ -493,7 +530,7 @@ function isOfflinePolicy(value: unknown): value is Phase6OfflinePolicy {
   return Number.isSafeInteger(policy.version)
     && typeof policy.accountId === 'string'
     && typeof policy.cardId === 'string'
-    && typeof policy.expiresAt === 'string'
+    && (policy.expiresAt === null || typeof policy.expiresAt === 'string')
     && typeof policy.poolLimitMinor === 'string'
     && typeof policy.remainingMinor === 'string'
     && typeof policy.maxTransactionMinor === 'string'

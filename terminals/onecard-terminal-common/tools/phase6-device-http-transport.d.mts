@@ -8,7 +8,7 @@ export interface Phase6OfflinePolicy {
   version: number
   accountId: string
   cardId: string
-  expiresAt: string
+  expiresAt: string | null
   poolLimitMinor: string
   remainingMinor: string
   maxTransactionMinor: string
@@ -29,7 +29,7 @@ export interface Phase6DeviceTransport {
       commandType: string
       commandVersion: number
       expectedShadowVersion: number | null
-      expiresAt: string
+      expiresAt: string | null
       payloadDigest: string
       payload: unknown
     }>
@@ -44,6 +44,12 @@ export interface Phase6DeviceTransport {
   listCommands(afterVersion?: number, limit?: number): Promise<unknown>
   getDeviceDebitStatus(messageId: string, localSeqNo: number): Promise<unknown>
   getOfflinePolicy(cardId: string): Promise<Phase6OfflinePolicy>
+  completeReservationReconciliation(request: {
+    cardId: string
+    reservationId: string
+    messageId: string
+    localSeqNo: number
+  }): Promise<unknown>
   close(): void
 }
 

@@ -227,13 +227,34 @@ public class AccountDomainService {
                     requireAllowed(card.status() == CardStatus.ACTIVE, "Card must be active for a debit");
                     requireAllowed(request.accountId().equals(card.accountId()), "Card is not bound to the account");
                     UUID journalId = UUID.randomUUID();
-                    BigDecimal available = lockBalance(request.accountId()).available();
-                    requireAllowed(available.compareTo(amount) >= 0, "Account has insufficient available balance");
-                    dataMapper.debitBalance(request.accountId(), amount);
+                    LockedBalance balance = lockBalance(request.accountId());
+                    BigDecimal availableDebit = balance.available().min(amount);
+                    BigDecimal reservedDebit = amount.subtract(availableDebit);
+                    ReservationRecord reservation = null;
+                    if (reservedDebit.signum() > 0) {
+                        requireAllowed(hasReservationAuthorization(request),
+                                "Account has insufficient available balance");
+                        reservation = dataMapper.findReservation(request.reservationId(), true);
+                        requireAllowed(matchesReservationAuthorization(request, reservation),
+                                "Reservation is not authorized for this debit");
+                        requireAllowed(new BigDecimal(reservation.view().remainingAmount()).compareTo(reservedDebit) >= 0,
+                                "Account has insufficient reserved balance");
+                    }
+                    dataMapper.debitBalance(request.accountId(), amount, availableDebit, reservedDebit);
+                    if (reservedDebit.signum() > 0) {
+                        BigDecimal remaining = new BigDecimal(reservation.view().remainingAmount()).subtract(reservedDebit);
+                        ReservationStatus nextStatus = remaining.signum() == 0
+                                ? (reservation.releasedAmount().signum() > 0
+                                        ? ReservationStatus.PARTIALLY_CLOSED : ReservationStatus.SETTLED)
+                                : (reservation.releasedAmount().signum() > 0
+                                        ? ReservationStatus.PARTIALLY_CLOSED : ReservationStatus.ACTIVE);
+                        dataMapper.settleReservation(request.reservationId(), reservedDebit, remaining, nextStatus);
+                    }
                     AccountOperationVO result = operationResult(request.operationId(), request.accountId(),
                             AccountOperationType.DEBIT, amount, journalId);
-                    postJournal(journalId, request.operationId(), request.accountId(), "DEBIT", null, amount,
-                            customerLedger(request.accountId(), "CUSTOMER_AVAILABLE"), MERCHANT_SETTLEMENT);
+                    ledgerMapper.postDebitJournal(journalId, request.operationId(), request.accountId(), amount,
+                            availableDebit, customerLedger(request.accountId(), "CUSTOMER_AVAILABLE"), reservedDebit,
+                            customerLedger(request.accountId(), "CUSTOMER_RESERVED"), MERCHANT_SETTLEMENT);
                     audit(request.operationId(), actor, "FUNDS_DEBITED", "ACCOUNT", request.accountId(), null, "SUCCESS");
                     enqueue(request.operationId(), "FUNDS_DEBITED", "ACCOUNT", request.accountId().toString(), result);
                     return result;
@@ -253,7 +274,25 @@ public class AccountDomainService {
                         CardVO card = lockCard(request.cardId());
                         if (card.status() != CardStatus.ACTIVE) reason = "CARD_INACTIVE";
                         else if (!request.accountId().equals(card.accountId())) reason = "CARD_NOT_BOUND";
-                        else if (lockBalance(request.accountId()).available().compareTo(amount) < 0) reason = "INSUFFICIENT_FUNDS";
+                    }
+                    LockedBalance balance = reason == null ? lockBalance(request.accountId()) : null;
+                    ReservationRecord reservation = null;
+                    BigDecimal availableDebit = balance == null ? BigDecimal.ZERO : balance.available().min(amount);
+                    BigDecimal reservedDebit = amount.subtract(availableDebit);
+                    if (reason == null && hasPartialReservationAuthorization(request)) {
+                        reason = "RESERVATION_NOT_AUTHORIZED";
+                    }
+                    if (reason == null && reservedDebit.signum() > 0) {
+                        if (!hasReservationAuthorization(request)) {
+                            reason = "INSUFFICIENT_FUNDS";
+                        } else {
+                            reservation = dataMapper.findReservation(request.reservationId(), true);
+                            if (!matchesReservationAuthorization(request, reservation)) {
+                                reason = "RESERVATION_NOT_AUTHORIZED";
+                            } else if (new BigDecimal(reservation.view().remainingAmount()).compareTo(reservedDebit) < 0) {
+                                reason = "INSUFFICIENT_FUNDS";
+                            }
+                        }
                     }
                     if (reason != null) {
                         var result = new DebitCommandVO(id, request.accountId(), amount.toPlainString(), request.currency(),
@@ -262,9 +301,19 @@ public class AccountDomainService {
                         return new IdempotentResult<>(result, request.accountId(), amount, null, "REJECTED");
                     }
                     UUID journalId = UUID.randomUUID();
-                    dataMapper.debitBalance(request.accountId(), amount);
-                    postJournal(journalId, id, request.accountId(), "DEBIT", null, amount,
-                            customerLedger(request.accountId(), "CUSTOMER_AVAILABLE"), MERCHANT_SETTLEMENT);
+                    dataMapper.debitBalance(request.accountId(), amount, availableDebit, reservedDebit);
+                    if (reservedDebit.signum() > 0) {
+                        BigDecimal remaining = new BigDecimal(reservation.view().remainingAmount()).subtract(reservedDebit);
+                        ReservationStatus nextStatus = remaining.signum() == 0
+                                ? (reservation.releasedAmount().signum() > 0
+                                        ? ReservationStatus.PARTIALLY_CLOSED : ReservationStatus.SETTLED)
+                                : (reservation.releasedAmount().signum() > 0
+                                        ? ReservationStatus.PARTIALLY_CLOSED : ReservationStatus.ACTIVE);
+                        dataMapper.settleReservation(request.reservationId(), reservedDebit, remaining, nextStatus);
+                    }
+                    ledgerMapper.postDebitJournal(journalId, id, request.accountId(), amount, availableDebit,
+                            customerLedger(request.accountId(), "CUSTOMER_AVAILABLE"), reservedDebit,
+                            customerLedger(request.accountId(), "CUSTOMER_RESERVED"), MERCHANT_SETTLEMENT);
                     AccountOperationVO event = operationResult(id, request.accountId(), AccountOperationType.DEBIT, amount, journalId);
                     audit(id, actor, "FUNDS_DEBITED", "ACCOUNT", request.accountId(), null, "SUCCESS");
                     enqueue(id, "FUNDS_DEBITED", "ACCOUNT", request.accountId().toString(), event);
@@ -356,7 +405,8 @@ public class AccountDomainService {
 
     public ReservationVO createReservation(CreateReservationDTO request, String actor) {
         BigDecimal amount = AccountMoney.parsePositive(request.amount());
-        requireAllowed(request.expiresAt().isAfter(Instant.now()), "Reservation expiry must be in the future");
+        requireAllowed(request.expiresAt() == null || request.expiresAt().isAfter(Instant.now()),
+                "Reservation expiry must be in the future");
         return idempotent(request.operationId(), "RESERVATION", List.of(actor, request), request.accountId().toString(),
                 ReservationVO.class, operationId -> {
             AccountStatus accountStatus = lockAccount(request.accountId());
@@ -369,7 +419,8 @@ public class AccountDomainService {
             UUID reservationId = UUID.randomUUID();
             dataMapper.reserveBalance(request.accountId(), amount);
             dataMapper.createReservation(reservationId, operationId, request.accountId(), request.cardId(),
-                    request.deviceId(), amount, request.tokenVersion(), Timestamp.from(request.expiresAt()));
+                    request.deviceId(), amount, request.tokenVersion(),
+                    request.expiresAt() == null ? null : Timestamp.from(request.expiresAt()));
             dataMapper.updateOperationAmount(operationId, amount);
             UUID journalId = UUID.randomUUID();
             postJournal(journalId, operationId, request.accountId(), "RESERVATION", null, amount,
@@ -695,6 +746,31 @@ public class AccountDomainService {
 
     private void enqueue(String operationId, String eventType, String aggregateType, String aggregateId, Object payload) {
         ledgerMapper.enqueue(operationId, eventType, aggregateType, aggregateId, writeJson(payload));
+    }
+
+    private static boolean hasReservationAuthorization(DebitFundsDTO request) {
+        return request.reservationId() != null && request.deviceId() != null && request.tokenVersion() != null;
+    }
+
+    private static boolean hasPartialReservationAuthorization(DebitFundsDTO request) {
+        boolean hasAny = request.reservationId() != null || request.deviceId() != null || request.tokenVersion() != null;
+        return hasAny && !hasReservationAuthorization(request);
+    }
+
+    private static boolean matchesReservationAuthorization(DebitFundsDTO request, ReservationRecord record) {
+        if (record == null) return false;
+        ReservationVO reservation = record.view();
+        Instant now = Instant.now();
+        return reservation.reservationId().equals(request.reservationId())
+                && reservation.accountId().equals(request.accountId())
+                && reservation.cardId().equals(request.cardId())
+                && reservation.deviceId().equals(request.deviceId())
+                && reservation.tokenVersion() == request.tokenVersion()
+                && reservation.currency() == request.currency()
+                && (reservation.expiresAt() == null || reservation.expiresAt().isAfter(now))
+                && (reservation.status() == ReservationStatus.ACTIVE
+                        || reservation.status() == ReservationStatus.PARTIALLY_CLOSED)
+                && new BigDecimal(reservation.remainingAmount()).signum() > 0;
     }
 
     private static boolean accountStatusTransition(AccountStatus current, AccountStatus target) {

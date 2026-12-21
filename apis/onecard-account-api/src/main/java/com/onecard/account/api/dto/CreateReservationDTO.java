@@ -16,5 +16,5 @@ public record CreateReservationDTO(
         @NotBlank @Pattern(regexp = "^(?!0+\\.00$)\\d{1,17}\\.\\d{2}$") String amount,
         @NotNull CurrencyCode currency,
         @NotNull @PositiveOrZero Long tokenVersion,
-        @NotNull Instant expiresAt) {
+        Instant expiresAt) {
 }

@@ -4,6 +4,7 @@ import com.onecard.account.api.AccountServiceClient;
 import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.account.api.dto.ReservationStatus;
 import com.onecard.account.api.dto.ReservationVO;
+import com.onecard.account.api.dto.ReleaseReservationDTO;
 import com.onecard.common.result.Result;
 import com.onecard.device.api.dto.DeviceProtocol;
 import com.onecard.device.api.dto.DeviceStatus;
@@ -110,6 +111,56 @@ class DeviceOfflinePolicyServiceTest {
 
         assertThat(policy.remainingMinor()).isEqualTo("325");
         assertThat(policy.policyVersion()).isEqualTo(2);
+    }
+
+    @Test
+    void acceptsPermanentReservationsForOfflinePolicy() throws Exception {
+        when(devices.findForUpdate(TENANT_ID, TERMINAL_ID)).thenReturn(activeDevice());
+        when(policies.find(TENANT_ID, TERMINAL_ID, CARD_ID, true)).thenReturn(null);
+        when(account.getReservation(RESERVATION_ID)).thenReturn(Result.success(reservation("8.00",
+                ReservationStatus.ACTIVE, null)));
+        when(codec.canonicalJson(any())).thenReturn("[]");
+
+        DeviceOfflinePolicyVO policy = service.set(TENANT_ID, TERMINAL_ID, CARD_ID,
+                policyRequest(1, "5.00"), "ops-client");
+
+        assertThat(policy.expiresAt()).isNull();
+        assertThat(policy.remainingMinor()).isEqualTo("800");
+    }
+
+    @Test
+    void releasesRemainingExpiredReservationAfterTerminalReconciliation() {
+        ReservationVO expired = reservation("8.00", ReservationStatus.PARTIALLY_CLOSED, "3.25",
+                NOW.minusSeconds(1));
+        ReservationVO released = reservation("8.00", ReservationStatus.RELEASED, "0.00",
+                NOW.minusSeconds(1));
+        DeviceOfflinePolicyRecord stored = new DeviceOfflinePolicyRecord(TENANT_ID, TERMINAL_ID, ACCOUNT_ID,
+                CARD_ID, RESERVATION_ID, 2, new BigDecimal("5.00"), "[]");
+        when(policies.find(TENANT_ID, TERMINAL_ID, CARD_ID, false)).thenReturn(stored);
+        when(account.getReservation(RESERVATION_ID)).thenReturn(Result.success(expired));
+        when(account.releaseReservation(eq(RESERVATION_ID), any())).thenReturn(Result.success(released));
+
+        var result = service.releaseExpiredAfterReconciliation(TENANT_ID, TERMINAL_ID, CARD_ID, RESERVATION_ID);
+
+        assertThat(result.status()).isEqualTo("RELEASED");
+        assertThat(result.remainingAmount()).isEqualTo("0.00");
+        verify(account).releaseReservation(eq(RESERVATION_ID), org.mockito.ArgumentMatchers.argThat(request ->
+                request.amount().equals("3.25") && request.operationId().startsWith("device-expiry:")));
+    }
+
+    @Test
+    void doesNotReleasePermanentReservationAfterTerminalReconciliation() {
+        DeviceOfflinePolicyRecord stored = new DeviceOfflinePolicyRecord(TENANT_ID, TERMINAL_ID, ACCOUNT_ID,
+                CARD_ID, RESERVATION_ID, 2, new BigDecimal("5.00"), "[]");
+        when(policies.find(TENANT_ID, TERMINAL_ID, CARD_ID, false)).thenReturn(stored);
+        when(account.getReservation(RESERVATION_ID)).thenReturn(Result.success(reservation("8.00",
+                ReservationStatus.ACTIVE, null)));
+
+        var result = service.releaseExpiredAfterReconciliation(TENANT_ID, TERMINAL_ID, CARD_ID, RESERVATION_ID);
+
+        assertThat(result.status()).isEqualTo("ACTIVE");
+        assertThat(result.remainingAmount()).isEqualTo("8.00");
+        verify(account, never()).releaseReservation(any(), any());
     }
 
     @Test
