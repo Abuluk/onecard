@@ -4,6 +4,7 @@ import com.onecard.access.dto.DoorGroupDTO;
 import com.onecard.access.dto.DoorGroupQuery;
 import com.onecard.access.dto.PersonnelDTO;
 import com.onecard.access.dto.PersonnelCardDTO;
+import com.onecard.access.dto.PersonnelCardUpdateDTO;
 import com.onecard.access.dto.PersonnelQuery;
 import com.onecard.access.vo.AccessCardVO;
 import com.onecard.access.vo.AccessPersonVO;
@@ -100,13 +101,15 @@ public class AccessAuthorizationMapper {
 
     public void replaceGroupDoors(String tenantId, String groupId, List<String> doorIds, Instant now) {
         jdbc.update("DELETE FROM access_door_group_door WHERE tenant_id = ? AND group_id = ?", tenantId, groupId);
-        jdbc.batchUpdate("INSERT INTO access_door_group_door (tenant_id, group_id, door_id, create_time) VALUES (?, ?, ?, ?)",
-                doorIds, doorIds.size(), (ps, doorId) -> {
-                    ps.setString(1, tenantId);
-                    ps.setString(2, groupId);
-                    ps.setString(3, doorId);
-                    ps.setTimestamp(4, Timestamp.from(now));
-                });
+        if (!doorIds.isEmpty()) {
+            jdbc.batchUpdate("INSERT INTO access_door_group_door (tenant_id, group_id, door_id, create_time) VALUES (?, ?, ?, ?)",
+                    doorIds, doorIds.size(), (ps, doorId) -> {
+                        ps.setString(1, tenantId);
+                        ps.setString(2, groupId);
+                        ps.setString(3, doorId);
+                        ps.setTimestamp(4, Timestamp.from(now));
+                    });
+        }
     }
 
     public List<String> findDoorIds(String tenantId, String groupId) {
@@ -222,6 +225,14 @@ public class AccessAuthorizationMapper {
         if (updated != 1) throw new IllegalArgumentException("Personnel does not exist");
     }
 
+    public void updatePerson(String tenantId, String personId, PersonnelDTO request, Instant now) {
+        int updated = jdbc.update("UPDATE access_personnel SET display_name = ?, department_code = ?, "
+                        + "personnel_type = ?, employment_status = ?, update_time = ? "
+                        + "WHERE tenant_id = ? AND person_id = ?", request.displayName(), request.departmentCode(),
+                request.personnelType(), request.employmentStatus(), Timestamp.from(now), tenantId, personId);
+        if (updated != 1) throw new IllegalArgumentException("Personnel does not exist");
+    }
+
     public List<AccessCardVO> findCards(String tenantId, String personId) {
         return jdbc.query("SELECT card_id, person_id, masked_number, issuer, card_status, valid_from, valid_until "
                         + "FROM access_personnel_card WHERE tenant_id = ? AND person_id = ? ORDER BY create_time DESC",
@@ -252,6 +263,16 @@ public class AccessAuthorizationMapper {
     public void updateCardStatus(String tenantId, String personId, String cardId, String status, Instant now) {
         int updated = jdbc.update("UPDATE access_personnel_card SET card_status = ?, update_time = ? "
                         + "WHERE tenant_id = ? AND person_id = ? AND card_id = ?", status, Timestamp.from(now),
+                tenantId, personId, cardId);
+        if (updated != 1) throw new IllegalArgumentException("Card does not exist");
+    }
+
+    public void updateCard(String tenantId, String personId, String cardId, PersonnelCardUpdateDTO request,
+            Instant validFrom, Instant now) {
+        int updated = jdbc.update("UPDATE access_personnel_card SET masked_number = ?, issuer = ?, valid_from = ?, "
+                        + "valid_until = ?, update_time = ? WHERE tenant_id = ? AND person_id = ? AND card_id = ?",
+                request.maskedNumber(), request.issuer(), Timestamp.from(validFrom),
+                request.validUntil() == null ? null : Timestamp.from(request.validUntil()), Timestamp.from(now),
                 tenantId, personId, cardId);
         if (updated != 1) throw new IllegalArgumentException("Card does not exist");
     }

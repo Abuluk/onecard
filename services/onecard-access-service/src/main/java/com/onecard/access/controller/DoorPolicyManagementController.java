@@ -2,6 +2,7 @@ package com.onecard.access.controller;
 
 import com.onecard.access.convert.AccessDoorPolicyConvert;
 import com.onecard.access.dto.DoorAssetDTO;
+import com.onecard.access.dto.DoorRetirementDTO;
 import com.onecard.access.dto.DoorAssetQuery;
 import com.onecard.access.dto.DoorPolicyDTO;
 import com.onecard.access.entity.DoorType;
@@ -79,6 +80,20 @@ public class DoorPolicyManagementController {
         return Result.success(service.listAssets(tenantId, new DoorAssetQuery(search, status, deviceId, page, size)));
     }
 
+    @GetMapping("/devices/{deviceId}/doors")
+    @Operation(summary = "分页查询设备关联门点")
+    public Result<DoorAssetPageVO> deviceDoors(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String deviceId,
+            @RequestParam(required = false) @Size(max = 128) String search,
+            @RequestParam(defaultValue = "0") @Min(0) @Max(100_000) int page,
+            @RequestParam(defaultValue = "12") @Min(1) @Max(100) int size) {
+        return Result.success(service.listAssets(tenantId,
+                new DoorAssetQuery(search, null, deviceId, page, size)));
+    }
+
     @GetMapping("/door-policies")
     @Operation(summary = "分页查询门禁策略", description = "按租户、门类型和安全区域查询各策略版本及发布状态。")
     public Result<DoorPolicyPageVO> listPolicies(
@@ -114,6 +129,16 @@ public class DoorPolicyManagementController {
             @Valid @RequestBody DoorAssetDTO request) {
         var asset = AccessDoorPolicyConvert.toAsset(tenantId, doorId, securityZone, request);
         return Result.success(AccessDoorPolicyConvert.toAssetVO(service.saveDoorAsset(asset, actorId())));
+    }
+
+    @PostMapping("/doors/{doorId}/retirement")
+    @Operation(summary = "退役门点")
+    public Result<DoorAssetVO> retireDoor(
+            @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @PathVariable @NotBlank @Size(max = 128) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String doorId,
+            @Valid @RequestBody(required = false) DoorRetirementDTO request) {
+        String reason = request == null ? null : request.reason();
+        return Result.success(AccessDoorPolicyConvert.toAssetVO(service.retireDoorAsset(tenantId, doorId, reason, actorId())));
     }
 
     @PostMapping("/door-policies")

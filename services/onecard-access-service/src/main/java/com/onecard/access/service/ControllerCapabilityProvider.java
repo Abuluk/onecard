@@ -8,4 +8,8 @@ import java.util.Optional;
 public interface ControllerCapabilityProvider {
 
     Optional<ControllerAccessCapabilityVO> find(String tenantId, String deviceId);
+
+    default boolean isRegistered(String tenantId, String deviceId) {
+        return true;
+    }
 }

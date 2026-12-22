@@ -109,7 +109,7 @@ public class AccessSecurityAuditEventService {
 
     @Transactional(readOnly = true)
     public AccessSecurityAuditPageVO search(String tenantId, AccessAuditEventQuery query) {
-        if (tenantId == null || tenantId.isBlank() || query == null || query.eventType() == null
+        if (tenantId == null || tenantId.isBlank() || query == null
                 || query.occurredFrom() == null || query.occurredTo() == null
                 || !query.occurredTo().isAfter(query.occurredFrom()) || query.page() < 0
                 || query.size() < 1 || query.size() > 100) {

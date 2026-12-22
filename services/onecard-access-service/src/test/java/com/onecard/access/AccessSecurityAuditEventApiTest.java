@@ -81,6 +81,28 @@ class AccessSecurityAuditEventApiTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void auditSearchRequiresBothTimeBounds() throws Exception {
+        mockMvc.perform(get("/api/access/audit/v1/tenants/school-a/events"
+                        + "?occurredTo=2026-12-01T00:00:00Z&page=0&size=25")
+                        .header("Authorization", bearer("allowed")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void auditSearchAllowsAllEventTypesWhenEventTypeIsOmitted() throws Exception {
+        when(auditService.search(eq("school-a"), any(AccessAuditEventQuery.class)))
+                .thenReturn(new AccessSecurityAuditPageVO(0, 0, 25, List.of()));
+
+        mockMvc.perform(get("/api/access/audit/v1/tenants/school-a/events"
+                        + "?occurredFrom=2026-11-30T00:00:00Z&occurredTo=2026-12-01T00:00:00Z&page=0&size=25")
+                        .header("Authorization", bearer("allowed")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
+
+        verify(auditService).search(eq("school-a"), any(AccessAuditEventQuery.class));
+    }
+
     private String bearer(String token) {
         when(accessJwtDecoder.decode(token)).thenReturn(jwt(token));
         return "Bearer " + token;

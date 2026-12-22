@@ -492,6 +492,16 @@ export interface AccessSecurityAuditPage {
   events: AccessSecurityAuditEvent[]
 }
 
+export interface AccessOverview {
+  occurredFrom: string
+  occurredTo: string
+  totalDoors: number
+  activeDoors: number
+  retiredDoors: number
+  acceptedEvents: number
+  deniedEvents: number
+}
+
 export interface DeviceConnection {
   tenantId: string
   terminalId: string
@@ -751,6 +761,16 @@ export const portalApi = {
     if (deviceId) query.set('deviceId', deviceId)
     return request<DoorAssetPage>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/doors/page?${query}`)
   },
+  getDeviceDoors: (tenantId: string, deviceId: string, page = 0, size = 12, search = '') => {
+    const query = new URLSearchParams({ page: `${page}`, size: `${size}` })
+    if (search) query.set('search', search)
+    return request<DoorAssetPage>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(deviceId)}/doors?${query}`)
+  },
+  retireDoorAsset: (tenantId: string, doorId: string, reason = '') =>
+    request<DoorAsset>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/doors/${encodeURIComponent(doorId)}/retirement`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
   getDoorPolicies: (tenantId: string, page = 0, size = 100) =>
     request<DoorPolicyPage>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-policies?page=${page}&size=${size}`),
   getDoorPolicyAudit: (tenantId: string, page = 0, size = 100) =>
@@ -807,12 +827,16 @@ export const portalApi = {
   },
   createAccessPerson: (tenantId: string, body: { personId: string; displayName: string; departmentCode?: string; personnelType: string; employmentStatus: string }) =>
     request<AccessPerson>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel`, { method: 'POST', body: JSON.stringify(body) }),
+  updateAccessPerson: (tenantId: string, personId: string, body: { personId: string; displayName: string; departmentCode?: string; personnelType: string; employmentStatus: string }) =>
+    request<AccessPerson>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel/${encodeURIComponent(personId)}`, { method: 'PUT', body: JSON.stringify(body) }),
   updateAccessPersonStatus: (tenantId: string, personId: string, status: string) =>
     request<void>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel/${encodeURIComponent(personId)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   getAccessPersonCards: (tenantId: string, personId: string) =>
     request<AccessCard[]>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel/${encodeURIComponent(personId)}/cards`),
   createAccessPersonCard: (tenantId: string, personId: string, body: { credentialRef: string; maskedNumber: string; issuer: string; validFrom?: string; validUntil?: string | null }) =>
     request<AccessCard>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel/${encodeURIComponent(personId)}/cards`, { method: 'POST', body: JSON.stringify(body) }),
+  updateAccessPersonCard: (tenantId: string, personId: string, cardId: string, body: { maskedNumber: string; issuer: string; validFrom?: string; validUntil?: string | null }) =>
+    request<AccessCard>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel/${encodeURIComponent(personId)}/cards/${encodeURIComponent(cardId)}`, { method: 'PUT', body: JSON.stringify(body) }),
   updateAccessCardStatus: (tenantId: string, personId: string, cardId: string, status: string) =>
     request<void>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel/${encodeURIComponent(personId)}/cards/${encodeURIComponent(cardId)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   registerDevice: (tenantId: string, body: RegisterDeviceRequest) =>
@@ -827,9 +851,14 @@ export const portalApi = {
     if (status) query.set('status', status)
     return request<DeviceRegistryPage>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices?${query}`)
   },
-  getAccessAudit: (tenantId: string, eventType: string, occurredFrom: string, occurredTo: string, page = 0, size = 100) => {
-    const query = new URLSearchParams({ eventType, occurredFrom, occurredTo, page: `${page}`, size: `${size}` })
+  getAccessAudit: (tenantId: string, eventType: string | undefined, occurredFrom: string, occurredTo: string, page = 0, size = 100) => {
+    const query = new URLSearchParams({ occurredFrom, occurredTo, page: `${page}`, size: `${size}` })
+    if (eventType) query.set('eventType', eventType)
     return request<AccessSecurityAuditPage>(`/access/audit/v1/tenants/${encodeURIComponent(tenantId)}/events?${query}`)
+  },
+  getAccessOverview: (tenantId: string, occurredFrom: string, occurredTo: string) => {
+    const query = new URLSearchParams({ occurredFrom, occurredTo })
+    return request<AccessOverview>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/overview?${query}`)
   },
   getDevice: (tenantId: string, terminalId: string) =>
     request<DeviceManagement>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}`),
@@ -843,7 +872,7 @@ export const portalApi = {
       headers: { 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify({ expectedVersion, desiredState }),
     }),
-  getDeviceAudit: (tenantId: string, terminalId: string, page = 0, size = 50) =>
+  getDeviceAudit: (tenantId: string, terminalId: string, page = 1, size = 50) =>
     request<DeviceAuditPage>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/audit-events?page=${page}&size=${size}`),
   setDeviceAccessCapability: (tenantId: string, terminalId: string, body: DeviceCapabilityRequest) =>
     request<Record<string, unknown>>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}/access-capability`, {

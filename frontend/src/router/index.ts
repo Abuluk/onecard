@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
-import { isAuthenticated, login } from '@/auth/keycloak'
+import { hasRole, initializeAccessAuth, isAuthenticated, login } from '@/auth/keycloak'
 import { useSessionStore, type PortalRole } from '@/stores/session'
 import PortalLayout from '@/layouts/PortalLayout.vue'
 
@@ -125,6 +125,11 @@ const router = createRouter({
         },
         {
           path: 'devices',
+          component: () => import('@/views/AccessDevicesView.vue'),
+          meta: { role: 'onecard-access-admin' },
+        },
+        {
+          path: 'simulator',
           component: () => import('@/views/DeviceSimulatorView.vue'),
           meta: { role: 'onecard-access-admin' },
         },
@@ -146,13 +151,24 @@ router.beforeEach(async (to) => {
   if (!requiredRole) return true
 
   const session = useSessionStore()
+  const accessRoute = to.path.startsWith('/access')
+  if (accessRoute) {
+    await initializeAccessAuth()
+    if (!isAuthenticated()) {
+      await login(`${window.location.origin}${to.fullPath}`)
+      return false
+    }
+    if (!hasRole('onecard-access-admin') && !hasRole('onecard-admin')) return '/forbidden'
+    return true
+  }
   if (session.isDemo) {
-    session.setDemoRole(to.path.startsWith('/access') ? 'onecard-access-admin' : requiredRole)
+    if (requiredRole === 'onecard-access-admin') return '/forbidden'
+    session.setDemoRole(requiredRole)
     return true
   }
 
   if (!isAuthenticated()) {
-    await login()
+    await login(`${window.location.origin}${to.fullPath}`)
     return false
   }
 

@@ -11,7 +11,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import java.time.Instant;
 
 public record AccessAuditEventQuery(
-        @NotNull AccessAuditEventType eventType,
+        AccessAuditEventType eventType,
         @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant occurredFrom,
         @NotNull @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant occurredTo,
         @Size(max = 128) String doorId,

@@ -20,9 +20,9 @@ docker compose --project-name onecard-access-standalone-flydb --env-file deploy/
 
 服务地址为 `http://localhost:18088` 和 `http://localhost:18089`，openGauss 映射到 `localhost:15432`。端口可用 `.env` 中的 `ACCESS_HOST_PORT`、`DEVICE_HOST_PORT`、`OPENGAUSS_HOST_PORT` 修改。
 
-## 启动完整模拟工作台
+## 启动前端和门禁管理端
 
-前端默认以模拟数据启动，包含个人服务、综合管理和门禁管理三个工作区，不需要登录。完整工作区和设备模拟器可先用于流程验证。将 `VITE_DEMO_MODE` 设为 `false` 后，门禁概况、门点、设备、门组、人员、门卡和通行审计页面调用真实接口。
+前端保留个人服务、综合管理工作区的模拟流程。门禁管理工作区始终要求 Keycloak 登录并调用真实接口。设备模拟器保留真实 mTLS 联调能力，不加载门禁演示数据。
 
 在仓库根目录配置前端独立启动环境：
 
@@ -30,9 +30,17 @@ docker compose --project-name onecard-access-standalone-flydb --env-file deploy/
 Copy-Item frontend/.env.standalone.example frontend/.env.standalone.local
 ```
 
-`VITE_DEMO_MODE=true` 保持模拟数据和免登录启动。Vite 代理已配置为将 `/api/*` 转发到门禁服务，将 `/api/device/*` 转发到设备服务，供后续页面逐步接入，浏览器请求保持同源。
+示例配置保留 `VITE_DEMO_MODE=true` 供个人服务和综合管理演示流程使用。门禁管理端始终走 OIDC 认证和真实接口。Vite 代理将 `/api/*` 转发到门禁服务，将 `/api/device/*` 转发到设备服务，浏览器请求保持同源。
 
-模拟模式下门点、控制器、门组及用户—门卡数据在页面间共享，修改只保留在当前浏览器会话。真实模式已经接入门点分页、设备清单、门组门点关联、门组成员、独立人员和门卡目录，数据会写入对应服务 schema。设备模拟器仍保留本机联调能力。
+门禁页面不再读写浏览器内的模拟门点、人员、门组、门卡或通行记录。页面通过接口查询和修改独立门禁服务数据，设备模拟器使用本机 mTLS 通道执行设备协议联调。
+
+设备注册表位于“设备管理”页面，开发模拟器位于单独的“开发模拟器”页面。启用本机 mTLS 联调时，先运行 `scripts/prepare-device-simulator.ps1` 生成被忽略的证书目录，在 `.env` 中配置 `DEVICE_PROTOCOL_LISTENER_ENABLED=true`、证书密码和证书目录，然后使用 simulator profile 启动协议桥：
+
+```powershell
+docker compose --project-name onecard-access-standalone-flydb --profile simulator --env-file deploy/access-standalone/.env -f deploy/access-standalone/docker-compose.yml up -d onecard-device-service onecard-device-protocol-bridge
+```
+
+该 profile 只为开发联调启动 18090 mTLS TCP 桥，设备管理页面和门禁业务接口不依赖该页面。
 
 ```powershell
 Set-Location frontend
@@ -40,9 +48,9 @@ npm ci
 npm run dev:standalone
 ```
 
-打开 `http://127.0.0.1:5173/`，默认进入个人服务总览。顶部可以切换个人服务、综合管理和门禁管理，所有工作区均使用完整模拟数据，无需 OIDC 登录。设备模拟器位于门禁管理的设备模拟器菜单中。
+打开 `http://127.0.0.1:5173/`，个人服务和综合管理工作区可使用演示流程。进入门禁管理时需要 Keycloak 登录并持有 `onecard-access-admin` 或 `onecard-admin` realm role。设备模拟器位于门禁管理菜单中，使用本机 mTLS 测试通道。
 
-切换到真实 OIDC 与后端数据时，再将 `VITE_DEMO_MODE` 设为 `false` 并配置 OIDC issuer、realm 和 client ID。前端请求 `openid onecard-api`，令牌需要携带后端要求的 audience。后端服务客户端 `onecard-access-to-device` 需要启用 `onecard-api`、`onecard.device.registry.read` 和 `onecard.device.access-snapshot.manage` scope，并在令牌中包含 `tenant_id=default`。浏览器侧 `VITE_OIDC_URL` 与容器侧 JWK、token 地址可以分别使用可达地址，令牌中的 issuer 需与两个后端配置一致。
+配置 `VITE_OIDC_URL`、realm 和 client ID。前端请求 `openid onecard-api`，令牌需要携带后端要求的 audience。后端服务客户端 `onecard-access-to-device` 需要启用 `onecard-api`、`onecard.device.registry.read`、`onecard.device.access-snapshot.manage` 和 `onecard.device.access-capability.manage` scope，并在令牌中包含 `tenant_id=default`。浏览器侧 `VITE_OIDC_URL` 与容器侧 JWK、token 地址可以分别使用可达地址，令牌中的 issuer 需与两个后端配置一致。
 
 ## 停止和资源查看
 
@@ -56,7 +64,7 @@ docker stats --no-stream
 ## 迁移与验证边界
 
 - openGauss 初始管理员 `omm` 被禁止远程连接，该试验使用镜像初始化的 `gaussdb` 账号。正式环境应改用独立的迁移账号和应用账号，并限制 schema 权限。
-- 认证仍由外部 OIDC 服务提供。Compose 不包含 Keycloak，身份提供方需为 `onecard-access-to-device` 配置 client credentials 和 `onecard.device.registry.read`、`onecard.device.access-snapshot.manage` scope。
+- 认证仍由外部 OIDC 服务提供。Compose 不包含 Keycloak，身份提供方需为 `onecard-access-to-device` 配置 client credentials 和 `onecard.device.registry.read`、`onecard.device.access-snapshot.manage`、`onecard.device.access-capability.manage` scope。
 - Compose 使用 openGauss 官方容器的 7.0.0-RC3 镜像。此配置用于部署验证，不能代替目标环境的生产版本认证和压力测试。
 - Flydb 内置 openGauss 方言。服务沿用 Spring Boot 创建的 PostgreSQL JDBC DataSource，profile 内通过 Flydb API 在 Spring 数据初始化依赖链中迁移。
 - 初始化脚本先创建两个服务 schema。迁移文件副本只将 MySQL 的 `LONGTEXT` 改成 PostgreSQL 兼容的 `TEXT`，原 MySQL/OceanBase 迁移保持不变。

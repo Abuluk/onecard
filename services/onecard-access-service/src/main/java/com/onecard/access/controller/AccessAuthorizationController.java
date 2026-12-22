@@ -1,12 +1,14 @@
 package com.onecard.access.controller;
 
 import com.onecard.access.dto.CardStatusDTO;
+import com.onecard.access.dto.DoorRetirementDTO;
 import com.onecard.access.dto.DoorGroupDTO;
 import com.onecard.access.dto.DoorGroupDoorSetDTO;
 import com.onecard.access.dto.DoorGroupMemberDTO;
 import com.onecard.access.dto.DoorGroupQuery;
 import com.onecard.access.dto.PersonnelCardDTO;
 import com.onecard.access.dto.PersonnelDTO;
+import com.onecard.access.dto.PersonnelCardUpdateDTO;
 import com.onecard.access.dto.PersonnelQuery;
 import com.onecard.access.dto.PersonnelStatusDTO;
 import com.onecard.access.service.AccessAuthorizationService;
@@ -15,6 +17,7 @@ import com.onecard.access.vo.AccessPersonPageVO;
 import com.onecard.access.vo.AccessPersonVO;
 import com.onecard.access.vo.DoorGroupPageVO;
 import com.onecard.access.vo.DoorGroupVO;
+import com.onecard.access.vo.AccessOverviewVO;
 import com.onecard.common.result.Result;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -40,6 +43,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.validation.annotation.Validated;
 
 import java.util.List;
+import java.time.Instant;
 
 @RestController
 @Validated
@@ -152,6 +156,13 @@ public class AccessAuthorizationController {
         return Result.success(null);
     }
 
+    @PutMapping("/personnel/{personId}")
+    @Operation(summary = "修改独立门禁人员")
+    public Result<AccessPersonVO> updatePerson(@PathVariable @NotBlank @Size(max = 64) String tenantId,
+            @PathVariable @NotBlank @Size(max = 128) String personId, @Valid @RequestBody PersonnelDTO request) {
+        return Result.success(service.updatePerson(tenantId, personId, request));
+    }
+
     @GetMapping("/personnel/{personId}/cards")
     @Operation(summary = "查询人员门卡")
     public Result<List<AccessCardVO>> listCards(@PathVariable @NotBlank @Size(max = 64) String tenantId, @PathVariable @NotBlank @Size(max = 128) String personId) {
@@ -172,5 +183,21 @@ public class AccessAuthorizationController {
             @PathVariable @NotBlank @Size(max = 128) String cardId, @Valid @RequestBody CardStatusDTO request) {
         service.updateCardStatus(tenantId, personId, cardId, request);
         return Result.success(null);
+    }
+
+    @PutMapping("/personnel/{personId}/cards/{cardId}")
+    @Operation(summary = "修改人员门卡资料")
+    public Result<AccessCardVO> updateCard(@PathVariable @NotBlank @Size(max = 64) String tenantId,
+            @PathVariable @NotBlank @Size(max = 128) String personId,
+            @PathVariable @NotBlank @Size(max = 128) String cardId, @Valid @RequestBody PersonnelCardUpdateDTO request) {
+        return Result.success(service.updateCard(tenantId, personId, cardId, request));
+    }
+
+    @GetMapping("/overview")
+    @Operation(summary = "查询门禁概况")
+    public Result<AccessOverviewVO> overview(@PathVariable @NotBlank @Size(max = 64) String tenantId,
+            @RequestParam Instant occurredFrom, @RequestParam Instant occurredTo) {
+        if (!occurredTo.isAfter(occurredFrom)) throw new IllegalArgumentException("Overview end time must be after start time");
+        return Result.success(service.overview(tenantId, occurredFrom, occurredTo));
     }
 }

@@ -1,9 +1,20 @@
 import Keycloak, { type KeycloakInstance } from 'keycloak-js'
 
 let keycloak: KeycloakInstance | undefined
+let initialization: Promise<boolean> | undefined
 
 export async function initializeAuth(): Promise<void> {
-  if (import.meta.env.VITE_DEMO_MODE !== 'false') {
+  if (import.meta.env.VITE_DEMO_MODE !== 'false') return
+  await initializeKeycloak()
+}
+
+export async function initializeAccessAuth(): Promise<void> {
+  await initializeKeycloak()
+}
+
+async function initializeKeycloak(): Promise<void> {
+  if (initialization) {
+    await initialization
     return
   }
 
@@ -16,12 +27,19 @@ export async function initializeAuth(): Promise<void> {
   }
 
   keycloak = new Keycloak({ url, realm, clientId })
-  await keycloak.init({
+  initialization = keycloak.init({
     onLoad: 'check-sso',
     pkceMethod: 'S256',
     checkLoginIframe: false,
     scope: import.meta.env.VITE_OIDC_SCOPE || 'openid onecard-api',
   })
+  try {
+    await initialization
+  } catch (cause) {
+    keycloak = undefined
+    initialization = undefined
+    throw cause
+  }
 }
 
 export function isAuthenticated(): boolean {
@@ -36,8 +54,8 @@ export function getUsername(): string | undefined {
   return keycloak?.tokenParsed?.preferred_username
 }
 
-export async function login(): Promise<void> {
-  await keycloak?.login({ redirectUri: window.location.href })
+export async function login(redirectUri = window.location.href): Promise<void> {
+  await keycloak?.login({ redirectUri })
 }
 
 export async function logout(): Promise<void> {

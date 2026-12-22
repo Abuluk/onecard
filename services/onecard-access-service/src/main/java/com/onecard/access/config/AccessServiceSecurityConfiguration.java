@@ -91,8 +91,10 @@ public class AccessServiceSecurityConfiguration {
                         authorize.requestMatchers(HttpMethod.GET,
                                         "/api/access/management/v1/tenants/{tenantId}/doors",
                                         "/api/access/management/v1/tenants/{tenantId}/doors/page",
+                                        "/api/access/management/v1/tenants/{tenantId}/devices/*/doors",
                                         "/api/access/management/v1/tenants/{tenantId}/door-policies",
                                         "/api/access/management/v1/tenants/{tenantId}/door-policy-audit-records",
+                                        "/api/access/management/v1/tenants/{tenantId}/overview",
                                         "/api/access/management/v1/tenants/{tenantId}/door-groups",
                                         "/api/access/management/v1/tenants/{tenantId}/door-groups/**",
                                         "/api/access/management/v1/tenants/{tenantId}/personnel",
@@ -100,6 +102,7 @@ public class AccessServiceSecurityConfiguration {
                                 .access(policyManage);
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/access/management/v1/tenants/{tenantId}/door-groups",
+                                        "/api/access/management/v1/tenants/{tenantId}/doors/*/retirement",
                                         "/api/access/management/v1/tenants/{tenantId}/door-groups/*/retirement",
                                         "/api/access/management/v1/tenants/{tenantId}/door-groups/*/members",
                                         "/api/access/management/v1/tenants/{tenantId}/personnel",
@@ -107,7 +110,9 @@ public class AccessServiceSecurityConfiguration {
                                 .access(policyManage);
                         authorize.requestMatchers(HttpMethod.PUT,
                                         "/api/access/management/v1/tenants/{tenantId}/door-groups/*",
-                                        "/api/access/management/v1/tenants/{tenantId}/door-groups/*/doors")
+                                        "/api/access/management/v1/tenants/{tenantId}/door-groups/*/doors",
+                                        "/api/access/management/v1/tenants/{tenantId}/personnel/*",
+                                        "/api/access/management/v1/tenants/{tenantId}/personnel/*/cards/*")
                                 .access(policyManage);
                         authorize.requestMatchers(HttpMethod.PATCH,
                                         "/api/access/management/v1/tenants/{tenantId}/personnel/*/status",

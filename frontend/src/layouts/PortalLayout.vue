@@ -21,7 +21,7 @@ import { computed, type Component } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 
 import DemoBanner from '@/components/DemoBanner.vue'
-import { logout } from '@/auth/keycloak'
+import { getUsername, logout } from '@/auth/keycloak'
 import { useFeedbackStore } from '@/stores/feedback'
 import { useSessionStore } from '@/stores/session'
 
@@ -30,6 +30,8 @@ const session = useSessionStore()
 const feedback = useFeedbackStore()
 const workspace = computed(() => route.path.startsWith('/access') ? 'access' : route.path.startsWith('/admin') ? 'admin' : 'user')
 const isAdmin = computed(() => workspace.value !== 'user')
+const isDemoWorkspace = computed(() => session.isDemo && workspace.value !== 'access')
+const displayName = computed(() => workspace.value === 'access' ? getUsername() ?? '校园用户' : session.displayName)
 const workspaces = [
   { role: 'onecard-user' as const, label: '个人服务', path: '/me/overview' },
   { role: 'onecard-admin' as const, label: '综合管理', path: '/admin/overview' },
@@ -68,13 +70,14 @@ const accessNavigation: NavigationItem[] = [
   { label: '通行概览', to: '/access/overview', icon: Activity },
   { label: '门组授权', to: '/access/groups', icon: UsersRound },
   { label: '门与控制器', to: '/access/doors', icon: DoorOpen },
+  { label: '设备管理', to: '/access/devices', icon: Cpu },
   { label: '通行记录', to: '/access/events', icon: ClipboardList },
-  { label: '设备模拟器', to: '/access/devices', icon: Cpu },
+  { label: '开发模拟器', to: '/access/simulator', icon: Settings2 },
 ]
 const navigation = computed(() => workspace.value === 'access' ? accessNavigation : workspace.value === 'admin' ? adminNavigation : userNavigation)
 
 function activateWorkspace(role: (typeof workspaces)[number]['role']): void {
-  if (session.isDemo) session.setDemoRole(role)
+  if (session.isDemo && role !== 'onecard-access-admin') session.setDemoRole(role)
 }
 
 function workspaceLabel(role: (typeof workspaces)[number]['role']): string {
@@ -103,10 +106,10 @@ function workspaceLabel(role: (typeof workspaces)[number]['role']): string {
         <span class="topbar__divider" />
         <div class="profile-chip">
           <span class="avatar">{{ workspace === 'user' ? '林' : workspace === 'access' ? '门' : '管' }}</span>
-          <span class="profile-chip__name">{{ session.displayName }}</span>
+          <span class="profile-chip__name">{{ displayName }}</span>
           <span class="profile-chip__role">{{ workspaceLabel(workspace === 'user' ? 'onecard-user' : workspace === 'access' ? 'onecard-access-admin' : 'onecard-admin') }}</span>
         </div>
-        <button v-if="!session.isDemo" class="icon-button topbar__logout" type="button" title="退出登录" @click="logout">
+        <button v-if="!isDemoWorkspace" class="icon-button topbar__logout" type="button" title="退出登录" @click="logout">
           <LogOut :size="17" /><span>退出</span>
         </button>
       </div>
@@ -131,7 +134,7 @@ function workspaceLabel(role: (typeof workspaces)[number]['role']): string {
           >
             <component :is="item.icon" :size="18" :stroke-width="1.8" />
             <span>{{ item.label }}</span>
-            <span v-if="item.to === '/admin/refunds' && session.isDemo" class="nav-count">3</span>
+            <span v-if="item.to === '/admin/refunds' && isDemoWorkspace" class="nav-count">3</span>
           </RouterLink>
         </nav>
 
@@ -145,7 +148,7 @@ function workspaceLabel(role: (typeof workspaces)[number]['role']): string {
       </aside>
 
       <main class="main-content">
-        <DemoBanner v-if="session.isDemo" />
+        <DemoBanner v-if="isDemoWorkspace" />
         <RouterView />
         <footer class="page-footer">
           <span>校园一卡通服务平台</span>

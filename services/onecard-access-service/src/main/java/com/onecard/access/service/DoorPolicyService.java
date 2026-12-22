@@ -69,15 +69,25 @@ public class DoorPolicyService {
 
     @Transactional
     public DoorAsset saveDoorAsset(DoorAsset asset, String actorId) {
+        return saveDoorAsset(asset, actorId, null);
+    }
+
+    public DoorAsset saveDoorAsset(DoorAsset asset, String actorId, String reason) {
         requireActor(actorId);
         validateAssetIdentity(asset);
+        if (asset.status() != DoorAsset.AssetStatus.RETIRED && asset.deviceId() != null
+                && !capabilityProvider.isRegistered(asset.tenantId(), asset.deviceId())) {
+            throw new IllegalArgumentException("Door controller must be registered and active for this tenant");
+        }
         DoorAsset current = mapper.findAssetForUpdate(asset.tenantId(), asset.doorId());
         if (asset.equals(current)) return current;
         Instant changedAt = now();
         boolean created = mapper.saveAsset(asset, changedAt);
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        payload.put("asset", asset);
+        if (reason != null && !reason.isBlank()) payload.put("reason", reason);
         appendAudit(asset.tenantId(), asset.doorType(), asset.securityZone(), 0,
-                created ? "DOOR_ASSET_REGISTERED" : "DOOR_ASSET_UPDATED", actorId, changedAt,
-                Map.of("asset", asset));
+                created ? "DOOR_ASSET_REGISTERED" : "DOOR_ASSET_UPDATED", actorId, changedAt, payload);
         if (current != null && current.status() == DoorAsset.AssetStatus.APPROVED
                 && (asset.status() != DoorAsset.AssetStatus.APPROVED
                         || !current.securityZone().equals(asset.securityZone()))) {
@@ -117,6 +127,22 @@ public class DoorPolicyService {
                 query.size(), offset).stream().map(DoorAssetVO::from).toList();
         return new DoorAssetPageVO(items, query.page(), query.size(),
                 mapper.countAssetsForTenant(tenantId, query.search(), status, query.deviceId()));
+    }
+
+    @Transactional
+    public DoorAsset retireDoorAsset(String tenantId, String doorId, String reason, String actorId) {
+        DoorAsset current = mapper.findAssetForUpdate(tenantId, doorId);
+        if (current == null) throw new IllegalArgumentException("Door asset does not exist");
+        if (current.status() == DoorAsset.AssetStatus.RETIRED) return current;
+        DoorAsset retired = new DoorAsset(current.tenantId(), current.doorId(), current.deviceId(), current.doorType(),
+                current.securityZone(), DoorAsset.AssetStatus.RETIRED, current.lockType(), current.fireInterface(),
+                current.antiPassback(), current.interlock(), current.highSecurity(),
+                current.nationalCryptoCredentialRequired(), current.upsBackupSeconds(), current.upsBackupTestPassed(),
+                current.approvalEvidenceReference(),
+                current.controllerModel(), current.firmwareVersion(), current.protocol(), current.commMethod(),
+                current.readerProtocol(), current.localCapacity(), current.offlineEventCapacity(),
+                current.offlineCacheTtlSeconds());
+        return saveDoorAsset(retired, actorId, reason);
     }
 
     public DoorPolicyPageVO listPolicies(String tenantId, DoorType doorType, String securityZone, int page, int size) {

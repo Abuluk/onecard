@@ -1,6 +1,5 @@
 package com.onecard.access.mapper;
 
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -18,15 +17,15 @@ public class AccessSnapshotRefreshMapper {
     }
 
     public void requestRefresh(String tenantId, String scopeRef, Instant changedAt) {
-        try {
-            jdbc.update("INSERT INTO access_snapshot_refresh_scope (tenant_id, scope_ref, requested_revision, "
-                            + "processed_revision, create_time, update_time) VALUES (?, ?, 1, 0, ?, ?)",
-                    tenantId, scopeRef, Timestamp.from(changedAt), Timestamp.from(changedAt));
-        } catch (DuplicateKeyException duplicate) {
-            jdbc.update("UPDATE access_snapshot_refresh_scope SET requested_revision = requested_revision + 1, "
-                            + "update_time = ? WHERE tenant_id = ? AND scope_ref = ?",
-                    Timestamp.from(changedAt), tenantId, scopeRef);
-        }
+        Timestamp timestamp = Timestamp.from(changedAt);
+        jdbc.update("MERGE INTO access_snapshot_refresh_scope target "
+                        + "USING (VALUES (?, ?, ?)) source(tenant_id, scope_ref, changed_at) "
+                        + "ON target.tenant_id = source.tenant_id AND target.scope_ref = source.scope_ref "
+                        + "WHEN MATCHED THEN UPDATE SET requested_revision = target.requested_revision + 1, "
+                        + "update_time = source.changed_at "
+                        + "WHEN NOT MATCHED THEN INSERT (tenant_id, scope_ref, requested_revision, processed_revision, "
+                        + "create_time, update_time) VALUES (source.tenant_id, source.scope_ref, 1, 0, "
+                        + "source.changed_at, source.changed_at)", tenantId, scopeRef, timestamp);
     }
 
     public List<RefreshRequest> findPendingForUpdate(int limit) {

@@ -36,6 +36,14 @@ services:
       DEVICE_DB_MIGRATION_USERNAME: ${OPENGAUSS_USERNAME:-gaussdb}
       DEVICE_DB_MIGRATION_PASSWORD: ${OPENGAUSS_PASSWORD:?Set OPENGAUSS_PASSWORD in .env}
       DEVICE_DB_SCHEMA: onecard_device
+      DEVICE_PROTOCOL_LISTENER_ENABLED: ${DEVICE_PROTOCOL_LISTENER_ENABLED:-false}
+      DEVICE_PROTOCOL_PORT: ${DEVICE_PROTOCOL_PORT:-8090}
+      DEVICE_PROTOCOL_KEY_STORE: ${DEVICE_PROTOCOL_KEY_STORE:-/run/onecard/device-tls/server.p12}
+      DEVICE_PROTOCOL_KEY_STORE_PASSWORD: ${DEVICE_PROTOCOL_KEY_STORE_PASSWORD:-}
+      DEVICE_PROTOCOL_TRUST_STORE: ${DEVICE_PROTOCOL_TRUST_STORE:-/run/onecard/device-tls/trust.p12}
+      DEVICE_PROTOCOL_TRUST_STORE_PASSWORD: ${DEVICE_PROTOCOL_TRUST_STORE_PASSWORD:-}
+      DEVICE_PROTOCOL_STORE_TYPE: ${DEVICE_PROTOCOL_STORE_TYPE:-PKCS12}
+      DEVICE_PROTOCOL_KEY_ALIAS: ${DEVICE_PROTOCOL_KEY_ALIAS:-device-service}
       OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:?Set OIDC_ISSUER_URI in .env}
       OIDC_JWK_SET_URI: ${OIDC_JWK_SET_URI:?Set OIDC_JWK_SET_URI in .env}
       OIDC_AUDIENCE: ${OIDC_AUDIENCE:-onecard-api}
@@ -50,6 +58,8 @@ services:
       DEVICE_ACCESS_CAPABILITY_MANAGE_CLIENTS: onecard-access-to-device
     ports:
       - "127.0.0.1:${DEVICE_HOST_PORT:-18089}:8089"
+    volumes:
+      - ${DEVICE_SIMULATOR_CERT_DIR:-../../.tmp-device-simulator}:/run/onecard/device-tls:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -63,6 +73,17 @@ services:
       timeout: 5s
       retries: 12
       start_period: 60s
+
+  onecard-device-protocol-bridge:
+    profiles: [simulator]
+    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    volumes:
+      - ./device-protocol-stream.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "127.0.0.1:${DEVICE_PROTOCOL_HOST_PORT:-18090}:8090"
+    depends_on:
+      onecard-device-service:
+        condition: service_healthy
 
   onecard-access-service:
     build:

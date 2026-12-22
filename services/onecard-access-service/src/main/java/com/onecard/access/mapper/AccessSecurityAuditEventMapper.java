@@ -81,10 +81,13 @@ public class AccessSecurityAuditEventMapper {
     }
 
     private static QueryFilter filter(String tenantId, AccessAuditEventQuery query) {
-        StringBuilder where = new StringBuilder(" WHERE tenant_id = ? AND event_type = ? "
-                + "AND occurred_at >= ? AND occurred_at < ?");
-        List<Object> parameters = new ArrayList<>(List.of(tenantId, query.eventType().name(),
-                Timestamp.from(query.occurredFrom()), Timestamp.from(query.occurredTo())));
+        StringBuilder where = new StringBuilder(" WHERE tenant_id = ? AND occurred_at >= ? AND occurred_at < ?");
+        List<Object> parameters = new ArrayList<>(List.of(tenantId, Timestamp.from(query.occurredFrom()),
+                Timestamp.from(query.occurredTo())));
+        if (query.eventType() != null) {
+            where.append(" AND event_type = ?");
+            parameters.add(query.eventType().name());
+        }
         if (query.doorId() != null && !query.doorId().isBlank()) {
             where.append(" AND door_id = ?");
             parameters.add(query.doorId());

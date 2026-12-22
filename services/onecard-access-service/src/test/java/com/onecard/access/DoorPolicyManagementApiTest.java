@@ -146,6 +146,23 @@ class DoorPolicyManagementApiTest {
     }
 
     @Test
+    void browserAdministratorCanRetireDoorAsset() throws Exception {
+        DoorAsset retired = new DoorAsset("school-a", "door-1", "controller-1", DoorType.EGRESS_ROUTE,
+                "north-zone", DoorAsset.AssetStatus.RETIRED, null, null, null, null, null, null, null, null, null);
+        when(service.retireDoorAsset("school-a", "door-1", "replaced controller", "admin-user"))
+                .thenReturn(retired);
+
+        mockMvc.perform(post("/api/access/management/v1/tenants/school-a/doors/door-1/retirement")
+                        .header("Authorization", bearer("browser-admin"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"replaced controller\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("RETIRED"));
+
+        verify(service).retireDoorAsset("school-a", "door-1", "replaced controller", "admin-user");
+    }
+
+    @Test
     void browserAdministratorTokenUsesTheSharedApiAudience() throws Exception {
         when(accessJwtDecoder.decode("browser-admin"))
                 .thenReturn(Jwt.withTokenValue("browser-admin").header("alg", "none").subject("admin-user")

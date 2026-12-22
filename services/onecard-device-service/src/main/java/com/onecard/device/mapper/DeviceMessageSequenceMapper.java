@@ -1,6 +1,5 @@
 package com.onecard.device.mapper;
 
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -61,13 +60,12 @@ public class DeviceMessageSequenceMapper {
 
     private void ensureCursor(String tenantId, String terminalId, Instant now) {
         Timestamp timestamp = Timestamp.from(now);
-        try {
-            jdbc.update("INSERT INTO device_event_sequence (tenant_id, terminal_id, next_expected_local_seq_no, "
-                            + "create_time, update_time) VALUES (?, ?, 1, ?, ?)",
-                    tenantId, terminalId, timestamp, timestamp);
-        } catch (DuplicateKeyException ignored) {
-            // The existing cursor is locked before its value is read.
-        }
+        jdbc.update("MERGE INTO device_event_sequence target "
+                        + "USING (VALUES (?, ?, ?)) source(tenant_id, terminal_id, changed_at) "
+                        + "ON target.tenant_id = source.tenant_id AND target.terminal_id = source.terminal_id "
+                        + "WHEN NOT MATCHED THEN INSERT (tenant_id, terminal_id, next_expected_local_seq_no, "
+                        + "create_time, update_time) VALUES (source.tenant_id, source.terminal_id, 1, "
+                        + "source.changed_at, source.changed_at)", tenantId, terminalId, timestamp);
     }
 
     private Cursor findCursorForUpdate(String tenantId, String terminalId) {

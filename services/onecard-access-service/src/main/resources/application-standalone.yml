@@ -38,6 +38,9 @@ onecard:
     issuer-uri: ${ACCESS_OIDC_ISSUER_URI}
     audience: ${ACCESS_OIDC_AUDIENCE:onecard-api}
   access:
+    device-registry:
+      client-registration-by-tenant:
+        default: onecard-device-service
     door-policy:
       management:
         enabled: ${ACCESS_DOOR_POLICY_MANAGEMENT_ENABLED:true}

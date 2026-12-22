@@ -260,13 +260,14 @@ public class AccessDoorPolicyMapper {
 
     public long allocateNextPolicyVersion(String tenantId, DoorType doorType, String securityZone,
             Instant changedAt) {
-        try {
-            jdbc.update("INSERT INTO access_door_policy_scope (tenant_id, door_type, security_zone, current_version, "
-                            + "create_time, update_time) VALUES (?, ?, ?, 0, ?, ?)",
-                    tenantId, doorType.name(), securityZone, Timestamp.from(changedAt), Timestamp.from(changedAt));
-        } catch (DuplicateKeyException duplicate) {
-            // The scope row below serializes allocation.
-        }
+        jdbc.update("MERGE INTO access_door_policy_scope target "
+                        + "USING (VALUES (?, ?, ?, ?)) source(tenant_id, door_type, security_zone, changed_at) "
+                        + "ON target.tenant_id = source.tenant_id AND target.door_type = source.door_type "
+                        + "AND target.security_zone = source.security_zone "
+                        + "WHEN NOT MATCHED THEN INSERT (tenant_id, door_type, security_zone, current_version, "
+                        + "create_time, update_time) VALUES (source.tenant_id, source.door_type, source.security_zone, "
+                        + "0, source.changed_at, source.changed_at)", tenantId, doorType.name(), securityZone,
+                Timestamp.from(changedAt));
         Long current = jdbc.queryForObject("SELECT current_version FROM access_door_policy_scope "
                 + "WHERE tenant_id = ? AND door_type = ? AND security_zone = ? FOR UPDATE",
                 Long.class, tenantId, doorType.name(), securityZone);
@@ -279,15 +280,15 @@ public class AccessDoorPolicyMapper {
 
     public PolicyDraftOperation lockPolicyDraftOperation(String tenantId, String idempotencyKey,
             String requestHash, DoorType doorType, String securityZone, Instant changedAt) {
-        try {
-            jdbc.update("INSERT INTO access_door_policy_idempotency (tenant_id, idempotency_key, request_hash, "
-                            + "door_type, security_zone, policy_version, create_time, update_time) "
-                            + "VALUES (?, ?, ?, ?, ?, NULL, ?, ?)",
-                    tenantId, idempotencyKey, requestHash, doorType.name(), securityZone,
-                    Timestamp.from(changedAt), Timestamp.from(changedAt));
-        } catch (DuplicateKeyException duplicate) {
-            // Lock the existing key row to serialize an in-flight retry.
-        }
+        jdbc.update("MERGE INTO access_door_policy_idempotency target "
+                        + "USING (VALUES (?, ?, ?, ?, ?, ?)) source(tenant_id, idempotency_key, request_hash, "
+                        + "door_type, security_zone, changed_at) "
+                        + "ON target.tenant_id = source.tenant_id AND target.idempotency_key = source.idempotency_key "
+                        + "WHEN NOT MATCHED THEN INSERT (tenant_id, idempotency_key, request_hash, door_type, "
+                        + "security_zone, policy_version, create_time, update_time) VALUES (source.tenant_id, "
+                        + "source.idempotency_key, source.request_hash, source.door_type, source.security_zone, NULL, "
+                        + "source.changed_at, source.changed_at)", tenantId, idempotencyKey, requestHash, doorType.name(),
+                securityZone, Timestamp.from(changedAt));
         return jdbc.queryForObject("SELECT request_hash, door_type, security_zone, policy_version "
                         + "FROM access_door_policy_idempotency WHERE tenant_id = ? AND idempotency_key = ? FOR UPDATE",
                 (resultSet, rowNumber) -> new PolicyDraftOperation(resultSet.getString("request_hash"),
@@ -507,13 +508,14 @@ public class AccessDoorPolicyMapper {
     }
 
     public AuditHead lockAuditHead(String tenantId, DoorType doorType, String securityZone, Instant changedAt) {
-        try {
-            jdbc.update("INSERT INTO access_door_policy_audit_head (tenant_id, door_type, security_zone, "
-                            + "current_sequence, create_time, update_time) VALUES (?, ?, ?, 0, ?, ?)",
-                    tenantId, doorType.name(), securityZone, Timestamp.from(changedAt), Timestamp.from(changedAt));
-        } catch (DuplicateKeyException duplicate) {
-            // The existing audit head serializes the next event.
-        }
+        jdbc.update("MERGE INTO access_door_policy_audit_head target "
+                        + "USING (VALUES (?, ?, ?, ?)) source(tenant_id, door_type, security_zone, changed_at) "
+                        + "ON target.tenant_id = source.tenant_id AND target.door_type = source.door_type "
+                        + "AND target.security_zone = source.security_zone "
+                        + "WHEN NOT MATCHED THEN INSERT (tenant_id, door_type, security_zone, current_sequence, "
+                        + "create_time, update_time) VALUES (source.tenant_id, source.door_type, source.security_zone, "
+                        + "0, source.changed_at, source.changed_at)", tenantId, doorType.name(), securityZone,
+                Timestamp.from(changedAt));
         return jdbc.queryForObject("SELECT current_sequence, current_hash FROM access_door_policy_audit_head "
                         + "WHERE tenant_id = ? AND door_type = ? AND security_zone = ? FOR UPDATE",
                 (resultSet, rowNumber) -> new AuditHead(resultSet.getLong("current_sequence"),

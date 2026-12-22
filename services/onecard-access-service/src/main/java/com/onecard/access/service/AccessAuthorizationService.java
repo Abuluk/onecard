@@ -9,12 +9,14 @@ import com.onecard.access.dto.DoorGroupDoorSetDTO;
 import com.onecard.access.dto.DoorGroupMemberDTO;
 import com.onecard.access.dto.DoorGroupQuery;
 import com.onecard.access.dto.PersonnelCardDTO;
+import com.onecard.access.dto.PersonnelCardUpdateDTO;
 import com.onecard.access.dto.PersonnelDTO;
 import com.onecard.access.dto.PersonnelQuery;
 import com.onecard.access.dto.PersonnelStatusDTO;
 import com.onecard.access.mapper.AccessAuthorizationMapper;
 import com.onecard.access.mapper.AccessDoorPolicyMapper;
 import com.onecard.access.mapper.AccessPermissionMapper;
+import com.onecard.access.mapper.AccessOverviewMapper;
 import com.onecard.access.mapper.AccessSnapshotRefreshMapper;
 import com.onecard.access.mapper.PersonnelCredentialReferenceMapper;
 import com.onecard.access.vo.AccessCardVO;
@@ -22,6 +24,7 @@ import com.onecard.access.vo.AccessPersonPageVO;
 import com.onecard.access.vo.AccessPersonVO;
 import com.onecard.access.vo.DoorGroupPageVO;
 import com.onecard.access.vo.DoorGroupVO;
+import com.onecard.access.vo.AccessOverviewVO;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -48,18 +51,20 @@ public class AccessAuthorizationService {
     private final PersonnelCredentialReferenceMapper credentialMapper;
     private final AccessSnapshotRefreshMapper refreshMapper;
     private final AccessPermissionSyncService permissionSyncService;
+    private final AccessOverviewMapper overviewMapper;
     private final Clock clock;
 
     public AccessAuthorizationService(AccessAuthorizationMapper mapper, AccessDoorPolicyMapper doorPolicyMapper,
             AccessPermissionMapper permissionMapper, PersonnelCredentialReferenceMapper credentialMapper,
             AccessSnapshotRefreshMapper refreshMapper,
-            AccessPermissionSyncService permissionSyncService, Clock clock) {
+            AccessPermissionSyncService permissionSyncService, AccessOverviewMapper overviewMapper, Clock clock) {
         this.mapper = mapper;
         this.doorPolicyMapper = doorPolicyMapper;
         this.permissionMapper = permissionMapper;
         this.credentialMapper = credentialMapper;
         this.refreshMapper = refreshMapper;
         this.permissionSyncService = permissionSyncService;
+        this.overviewMapper = overviewMapper;
         this.clock = clock;
     }
 
@@ -98,7 +103,14 @@ public class AccessAuthorizationService {
     public DoorGroupVO replaceDoors(String tenantId, String groupId, DoorGroupDoorSetDTO request) {
         DoorGroupVO group = getGroup(tenantId, groupId);
         if ("RETIRED".equals(group.status())) throw new IllegalArgumentException("Retired door group cannot be changed");
-        mapper.replaceGroupDoors(tenantId, groupId, request.doorIds().stream().distinct().toList(), now());
+        List<String> doorIds = request.doorIds().stream().distinct().toList();
+        for (String doorId : doorIds) {
+            DoorAsset asset = doorPolicyMapper.findAssetForUpdate(tenantId, doorId);
+            if (asset == null || asset.status() == DoorAsset.AssetStatus.RETIRED) {
+                throw new IllegalArgumentException("Door group can only include existing, non-retired doors");
+            }
+        }
+        mapper.replaceGroupDoors(tenantId, groupId, doorIds, now());
         syncGroupAuthorization(tenantId, groupId);
         return getGroup(tenantId, groupId);
     }
@@ -144,6 +156,15 @@ public class AccessAuthorizationService {
     }
 
     @Transactional
+    public AccessPersonVO updatePerson(String tenantId, String personId, PersonnelDTO request) {
+        if (!personId.equals(request.personId())) throw new IllegalArgumentException("Person id cannot be changed");
+        validateStatus(request.employmentStatus(), EMPLOYMENT_STATUS, "employmentStatus");
+        getPerson(tenantId, personId);
+        mapper.updatePerson(tenantId, personId, request, now());
+        return getPerson(tenantId, personId);
+    }
+
+    @Transactional
     public void updatePersonStatus(String tenantId, String personId, PersonnelStatusDTO request) {
         validateStatus(request.status(), PERSON_STATUS, "status");
         getPerson(tenantId, personId);
@@ -175,6 +196,29 @@ public class AccessAuthorizationService {
         validateStatus(request.status(), CARD_STATUS, "status");
         mapper.updateCardStatus(tenantId, personId, cardId, request.status(), now());
         syncPersonAuthorization(tenantId, personId);
+    }
+
+    @Transactional
+    public AccessCardVO updateCard(String tenantId, String personId, String cardId, PersonnelCardUpdateDTO request) {
+        getPerson(tenantId, personId);
+        Instant validFrom = request.validFrom() == null ? now() : request.validFrom();
+        if (request.validUntil() != null && !request.validUntil().isAfter(validFrom)) {
+            throw new IllegalArgumentException("Card validity must end after it begins");
+        }
+        mapper.updateCard(tenantId, personId, cardId, request, validFrom, now());
+        syncPersonAuthorization(tenantId, personId);
+        return mapper.findCards(tenantId, personId).stream().filter(card -> card.cardId().equals(cardId)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Card does not exist"));
+    }
+
+    public AccessOverviewVO overview(String tenantId, Instant from, Instant to) {
+        return new AccessOverviewVO(from, to,
+                overviewMapper.countDoors(tenantId, "DRAFT") + overviewMapper.countDoors(tenantId, "APPROVED")
+                        + overviewMapper.countDoors(tenantId, "PENDING_HARDWARE_SELECTION")
+                        + overviewMapper.countDoors(tenantId, "RETIRED"),
+                overviewMapper.countDoors(tenantId, "APPROVED"), overviewMapper.countDoors(tenantId, "RETIRED"),
+                overviewMapper.countEvents(tenantId, "ACCEPTED", from, to),
+                overviewMapper.countEvents(tenantId, "REJECTED", from, to));
     }
 
     private void syncGroupAuthorization(String tenantId, String groupId) {

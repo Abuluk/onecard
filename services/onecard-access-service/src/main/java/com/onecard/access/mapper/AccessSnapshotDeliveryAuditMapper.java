@@ -21,14 +21,16 @@ public class AccessSnapshotDeliveryAuditMapper {
 
     public AuditHead lockHead(String tenantId, String doorId, Instant changedAt) {
         boolean postgres = jdbc.execute((ConnectionCallback<Boolean>) connection -> {
-            String productName = connection.getMetaData().getDatabaseProductName();
-            return productName.toLowerCase().contains("postgres") || productName.toLowerCase().contains("opengauss");
+            String productName = connection.getMetaData().getDatabaseProductName().toLowerCase();
+            return productName.contains("postgres") || productName.contains("opengauss");
         });
         if (postgres) {
-            jdbc.update("INSERT INTO access_snapshot_delivery_audit_head (tenant_id, door_id, last_sequence, "
-                            + "last_event_hash, create_time, update_time) VALUES (?, ?, 0, NULL, ?, ?) "
-                            + "ON CONFLICT (tenant_id, door_id) DO NOTHING",
-                    tenantId, doorId, Timestamp.from(changedAt), Timestamp.from(changedAt));
+            jdbc.update("MERGE INTO access_snapshot_delivery_audit_head target "
+                            + "USING (VALUES (?, ?, ?)) source(tenant_id, door_id, changed_at) "
+                            + "ON target.tenant_id = source.tenant_id AND target.door_id = source.door_id "
+                            + "WHEN NOT MATCHED THEN INSERT (tenant_id, door_id, last_sequence, last_event_hash, "
+                            + "create_time, update_time) VALUES (source.tenant_id, source.door_id, 0, NULL, "
+                            + "source.changed_at, source.changed_at)", tenantId, doorId, Timestamp.from(changedAt));
         } else {
             jdbc.update("INSERT INTO access_snapshot_delivery_audit_head (tenant_id, door_id, last_sequence, "
                             + "last_event_hash, create_time, update_time) VALUES (?, ?, 0, NULL, ?, ?) "

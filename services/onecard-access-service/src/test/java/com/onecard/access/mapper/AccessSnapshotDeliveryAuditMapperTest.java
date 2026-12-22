@@ -45,12 +45,12 @@ class AccessSnapshotDeliveryAuditMapperTest {
     }
 
     @Test
-    void usesPostgresConflictHandlingForOpenGauss() throws Exception {
+    void usesMergeHandlingForOpenGauss() throws Exception {
         when(metadata.getDatabaseProductName()).thenReturn("openGauss");
 
         mapper.lockHead("tenant-a", "door-a", Instant.now());
 
-        assertInsertStatementContains("ON CONFLICT (tenant_id, door_id) DO NOTHING");
+        assertMergeStatementContains("MERGE INTO access_snapshot_delivery_audit_head");
     }
 
     @Test
@@ -65,6 +65,12 @@ class AccessSnapshotDeliveryAuditMapperTest {
     private void assertInsertStatementContains(String statement) {
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(jdbc).update(sql.capture(), eq("tenant-a"), eq("door-a"), any(), any());
+        assertThat(sql.getValue()).contains(statement);
+    }
+
+    private void assertMergeStatementContains(String statement) {
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).update(sql.capture(), eq("tenant-a"), eq("door-a"), any());
         assertThat(sql.getValue()).contains(statement);
     }
 }

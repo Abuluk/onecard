@@ -3,9 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 
 import PageHeading from '@/components/PageHeading.vue'
 import { portalApi, type DoorAsset, type DoorAssetRequest, type DoorPolicy, type DoorPolicyRequest, type DoorType } from '@/api/portal'
-import { useSessionStore } from '@/stores/session'
 
-const session = useSessionStore()
 const tenantId = import.meta.env.VITE_ACCESS_TENANT_ID || 'default'
 const doors = ref<DoorAsset[]>([])
 const doorTotal = ref(0)
@@ -19,6 +17,7 @@ const savingPolicy = ref(false)
 const error = ref('')
 const message = ref('')
 const showDoorForm = ref(false)
+const editingDoorId = ref('')
 const showPolicyForm = ref(false)
 const policyRequestKey = ref('')
 const policyAction = ref<{ policy: DoorPolicy; action: 'publish' | 'revoke' }>()
@@ -74,7 +73,7 @@ const policyDraft = reactive({
 })
 
 onMounted(() => {
-  if (!session.isDemo) void loadDoorWorkspace()
+  void loadDoorWorkspace()
 })
 
 async function loadDoorWorkspace(): Promise<void> {
@@ -102,33 +101,41 @@ async function searchDoors(): Promise<void> {
   await loadDoorWorkspace()
 }
 
+function editDoor(door: DoorAsset): void {
+  editingDoorId.value = door.doorId
+  Object.assign(doorDraft, {
+    doorId: door.doorId,
+    securityZone: door.securityZone,
+    deviceId: door.deviceId || '',
+    doorType: door.doorType,
+    status: door.status === 'RETIRED' ? 'DRAFT' : door.status,
+    lockType: door.lockType || 'POWER_FAILS_OPEN',
+    fireInterface: door.fireInterface || 'DRY_CONTACT',
+    antiPassback: door.antiPassback ?? false,
+    interlock: door.interlock ?? false,
+    highSecurity: door.highSecurity ?? false,
+    nationalCryptoCredentialRequired: door.nationalCryptoCredentialRequired ?? false,
+    upsBackupSeconds: door.upsBackupSeconds?.toString() || '',
+    upsBackupTestPassed: door.upsBackupTestPassed ?? false,
+    approvalEvidenceReference: door.approvalEvidenceReference || '',
+    controllerModel: door.controllerModel || '',
+    firmwareVersion: door.firmwareVersion || '',
+    protocol: door.protocol || '',
+    commMethod: door.commMethod || '',
+    readerProtocol: door.readerProtocol || '',
+    localCapacity: door.localCapacity?.toString() || '',
+    offlineEventCapacity: door.offlineEventCapacity?.toString() || '0',
+    offlineCacheTtlSeconds: door.offlineCacheTtlSeconds?.toString() || '0',
+  })
+  showDoorForm.value = true
+}
+
 async function retireDoor(door: DoorAsset): Promise<void> {
   if (!window.confirm(`确定停用门点“${door.doorId}”吗？停用后该门点不会再出现在有效授权中。`)) return
   error.value = ''
   message.value = ''
   try {
-    await portalApi.saveDoorAsset(tenantId, door.doorId, door.securityZone, {
-      deviceId: door.deviceId,
-      doorType: door.doorType,
-      status: 'RETIRED',
-      lockType: door.lockType,
-      fireInterface: door.fireInterface,
-      antiPassback: door.antiPassback,
-      interlock: door.interlock,
-      highSecurity: door.highSecurity,
-      nationalCryptoCredentialRequired: door.nationalCryptoCredentialRequired,
-      upsBackupSeconds: door.upsBackupSeconds,
-      upsBackupTestPassed: door.upsBackupTestPassed,
-      approvalEvidenceReference: door.approvalEvidenceReference,
-      controllerModel: door.controllerModel,
-      firmwareVersion: door.firmwareVersion,
-      protocol: door.protocol,
-      commMethod: door.commMethod,
-      readerProtocol: door.readerProtocol,
-      localCapacity: door.localCapacity,
-      offlineEventCapacity: door.offlineEventCapacity,
-      offlineCacheTtlSeconds: door.offlineCacheTtlSeconds,
-    })
+    await portalApi.retireDoorAsset(tenantId, door.doorId, '门禁管理端停用')
     message.value = `门点“${door.doorId}”已停用。`
     await loadDoorWorkspace()
   } catch (cause) {
@@ -136,7 +143,8 @@ async function retireDoor(door: DoorAsset): Promise<void> {
   }
 }
 
-function numeric(value: string): number | null {
+function numeric(value: string | number): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
   return value.trim() ? Number(value) : null
 }
 
@@ -170,6 +178,7 @@ async function saveDoor(): Promise<void> {
     await portalApi.saveDoorAsset(tenantId, doorDraft.doorId, doorDraft.securityZone, request)
     message.value = '门禁资产已保存。'
     showDoorForm.value = false
+    editingDoorId.value = ''
     await loadDoorWorkspace()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '门禁资产保存失败。'
@@ -260,7 +269,7 @@ async function applyPolicyAction(): Promise<void> {
     <section class="panel table-panel">
       <div class="section-title"><div><span class="eyebrow">门与控制器</span><h2>门禁资产</h2></div><button class="button button--primary" type="button" @click="showDoorForm = !showDoorForm">{{ showDoorForm ? '收起' : '登记门' }}</button></div>
       <form v-if="showDoorForm" class="admin-form-grid door-form" @submit.prevent="saveDoor">
-        <label class="field-label">门编号<input v-model="doorDraft.doorId" class="real-select" required maxlength="128" /></label>
+        <label class="field-label">门编号<input v-model="doorDraft.doorId" class="real-select" required maxlength="128" :readonly="Boolean(editingDoorId)" /></label>
         <label class="field-label">安全区域<input v-model="doorDraft.securityZone" class="real-select" required maxlength="128" /></label>
         <label class="field-label">设备编号<input v-model="doorDraft.deviceId" class="real-select" maxlength="128" /></label>
         <label class="field-label">门类型<select v-model="doorDraft.doorType" class="real-select"><option value="EGRESS_ROUTE">疏散通道</option><option value="DINING_CONSUMPTION">餐饮消费</option><option value="KITCHEN">厨房</option><option value="STORAGE">仓储</option><option value="HIGH_SECURITY">高安全区域</option></select></label>
@@ -286,7 +295,7 @@ async function applyPolicyAction(): Promise<void> {
       </form>
       <div class="access-toolbar"><label class="search-field"><input v-model="doorSearch" aria-label="搜索门点" placeholder="搜索门编号、设备或安全区域" @keyup.enter="searchDoors" /></label><button class="button button--quiet" type="button" @click="searchDoors">搜索</button><span class="access-toolbar-count">共 {{ doorTotal }} 个门点</span></div>
       <div class="table-scroll"><table class="data-table"><thead><tr><th>门编号</th><th>设备</th><th>类型 / 区域</th><th>资产状态</th><th>控制器</th><th>固件</th><th>操作</th></tr></thead><tbody>
-        <tr v-for="door in doors" :key="door.doorId"><td><strong>{{ door.doorId }}</strong></td><td>{{ door.deviceId || '未绑定' }}</td><td>{{ door.doorType }}<small class="cell-subtext">{{ door.securityZone }}</small></td><td>{{ door.status }}</td><td>{{ door.controllerModel || '—' }}</td><td>{{ door.firmwareVersion || '—' }}</td><td><button v-if="door.status !== 'RETIRED'" class="table-action table-action--quiet" type="button" @click="retireDoor(door)">停用</button></td></tr>
+        <tr v-for="door in doors" :key="door.doorId"><td><strong>{{ door.doorId }}</strong></td><td>{{ door.deviceId || '未绑定' }}</td><td>{{ door.doorType }}<small class="cell-subtext">{{ door.securityZone }}</small></td><td>{{ door.status }}</td><td>{{ door.controllerModel || '—' }}</td><td>{{ door.firmwareVersion || '—' }}</td><td><button v-if="door.status !== 'RETIRED'" class="table-action" type="button" @click="editDoor(door)">编辑</button><button v-if="door.status !== 'RETIRED'" class="table-action table-action--quiet" type="button" @click="retireDoor(door)">停用</button></td></tr>
         <tr v-if="!doors.length"><td colspan="7" class="empty-state">当前租户还没有门禁资产。</td></tr>
       </tbody></table></div>
       <div class="table-footer"><span>当前页显示 {{ doors.length }} 个门点，最多每页 {{ doorPageSize }} 个</span><div class="pagination"><button type="button" :disabled="doorPage <= 0" @click="doorPage--; loadDoorWorkspace()">上一页</button><span class="muted">第 {{ doorPage + 1 }} / {{ doorPageCount }} 页</span><button type="button" :disabled="doorPage + 1 >= doorPageCount" @click="doorPage++; loadDoorWorkspace()">下一页</button></div></div>
