@@ -121,6 +121,60 @@ public class AccessDoorPolicyMapper {
                 (resultSet, rowNumber) -> mapAsset(resultSet), tenantId);
     }
 
+    public List<DoorAsset> findAssetsForTenant(String tenantId, String search, String status, String deviceId,
+            int limit, long offset) {
+        StringBuilder sql = new StringBuilder("SELECT " + DOOR_ASSET_COLUMNS
+                + " FROM access_door_asset WHERE tenant_id = ?");
+        List<Object> parameters = new java.util.ArrayList<>();
+        parameters.add(tenantId);
+        if (search != null && !search.isBlank()) {
+            sql.append(" AND (LOWER(door_id) LIKE ? OR LOWER(security_zone) LIKE ? OR LOWER(device_id) LIKE ? "
+                    + "OR LOWER(controller_model) LIKE ?)");
+            String searchPattern = "%" + search.trim().toLowerCase(java.util.Locale.ROOT) + "%";
+            parameters.add(searchPattern);
+            parameters.add(searchPattern);
+            parameters.add(searchPattern);
+            parameters.add(searchPattern);
+        }
+        if (status != null) {
+            sql.append(" AND asset_status = ?");
+            parameters.add(status);
+        }
+        if (deviceId != null && !deviceId.isBlank()) {
+            sql.append(" AND device_id = ?");
+            parameters.add(deviceId);
+        }
+        sql.append(" ORDER BY door_id LIMIT ? OFFSET ?");
+        parameters.add(limit);
+        parameters.add(offset);
+        return jdbc.query(sql.toString(), (resultSet, rowNumber) -> mapAsset(resultSet), parameters.toArray());
+    }
+
+    public long countAssetsForTenant(String tenantId, String search, String status, String deviceId) {
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM access_door_asset WHERE tenant_id = ?");
+        List<Object> parameters = new java.util.ArrayList<>();
+        parameters.add(tenantId);
+        if (search != null && !search.isBlank()) {
+            sql.append(" AND (LOWER(door_id) LIKE ? OR LOWER(security_zone) LIKE ? OR LOWER(device_id) LIKE ? "
+                    + "OR LOWER(controller_model) LIKE ?)");
+            String searchPattern = "%" + search.trim().toLowerCase(java.util.Locale.ROOT) + "%";
+            parameters.add(searchPattern);
+            parameters.add(searchPattern);
+            parameters.add(searchPattern);
+            parameters.add(searchPattern);
+        }
+        if (status != null) {
+            sql.append(" AND asset_status = ?");
+            parameters.add(status);
+        }
+        if (deviceId != null && !deviceId.isBlank()) {
+            sql.append(" AND device_id = ?");
+            parameters.add(deviceId);
+        }
+        Long count = jdbc.queryForObject(sql.toString(), Long.class, parameters.toArray());
+        return count == null ? 0 : count;
+    }
+
     public List<DoorPolicy> findPoliciesForTenant(String tenantId, DoorType doorType, String securityZone,
             int limit, long offset) {
         StringBuilder sql = new StringBuilder("SELECT tenant_id, door_type, security_zone, policy_version, "

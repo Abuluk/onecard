@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 
 import PageHeading from '@/components/PageHeading.vue'
 import { ApiError } from '@/api/http'
@@ -14,6 +15,7 @@ import {
   type DeviceCapabilityRequest,
   type DeviceAuditPage,
   type DeviceManagement,
+  type DeviceRegistryPage,
   type DeviceOfflinePolicyConfiguration,
   type DeviceShadow,
   type DeviceSimulatorIdentity,
@@ -21,11 +23,19 @@ import {
   type DeviceSimulatorStatus,
 } from '@/api/portal'
 import { useSessionStore } from '@/stores/session'
+import { useAccessDemoStore } from '@/stores/accessDemo'
 
 const session = useSessionStore()
+const accessDemo = useAccessDemoStore()
+const { controllers, doors } = storeToRefs(accessDemo)
 const tenantId = import.meta.env.VITE_ACCESS_TENANT_ID || 'default'
 const simulatorStatus = ref<DeviceSimulatorStatus>()
 const device = ref<DeviceManagement>()
+const registeredDevices = ref<DeviceRegistryPage['items']>([])
+const registryPage = ref(0)
+const registryTotal = ref(0)
+const registrySearch = ref('')
+const registryLoading = ref(false)
 const connection = ref<DeviceConnection>()
 const shadow = ref<DeviceShadow>()
 const commands = ref<DeviceSimulatorCommandBatch['commands']>([])
@@ -47,6 +57,30 @@ const reservationOperationId = ref('')
 const releaseReservationOperationId = ref('')
 const error = ref('')
 const message = ref('')
+const demoControllerId = ref('AC-240425-03')
+const demoDoorId = ref('T1-E')
+const demoDoorOpen = ref(false)
+const demoPerson = ref('林知远')
+const demoAccessResult = ref<'ACCEPTED' | 'REJECTED'>('ACCEPTED')
+const selectedDemoController = computed(() => controllers.value.find((item) => item.id === demoControllerId.value))
+const demoControllerOnline = computed(() => selectedDemoController.value?.state === 'online')
+const selectedDemoDoor = computed(() => doors.value.find((item) => item.id === demoDoorId.value))
+
+watch(controllers, (items) => {
+  if (!items.some((controller) => controller.id === demoControllerId.value)) {
+    demoControllerId.value = items[0]?.id ?? ''
+    demoDoorOpen.value = false
+  }
+}, { immediate: true })
+
+watch(doors, (items) => {
+  if (!items.some((door) => door.id === demoDoorId.value)) demoDoorId.value = items[0]?.id ?? ''
+}, { immediate: true })
+const demoEvents = ref([
+  { time: '12:42:18', person: '林知远', card: '校园卡 ···· 2086', result: '允许通行', door: '一号教学楼 · 东门' },
+  { time: '12:41:56', person: '周老师', card: '手机 NFC', result: '允许通行', door: '一号教学楼 · 东门' },
+  { time: '12:40:31', person: '访客二维码', card: '预约码 · 0938', result: '权限已过期', door: '一号教学楼 · 东门' },
+])
 
 const form = reactive({
   terminalId: 'sim-reader-01',
@@ -114,7 +148,59 @@ onMounted(async () => {
   if (session.isDemo) return
   await refreshSimulatorStatus()
   await refreshDevice()
+  await loadDeviceRegistry()
 })
+
+async function loadDeviceRegistry(): Promise<void> {
+  registryLoading.value = true
+  try {
+    const result = await portalApi.getDevicePage(tenantId, registryPage.value, 12, registrySearch.value)
+    registeredDevices.value = result.items
+    registryTotal.value = result.totalElements
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '设备目录读取失败。'
+  } finally {
+    registryLoading.value = false
+  }
+}
+
+function simulateAccess(): void {
+  const allowed = demoControllerOnline.value && demoAccessResult.value === 'ACCEPTED'
+  demoDoorOpen.value = allowed
+  demoEvents.value.unshift({
+    time: new Intl.DateTimeFormat('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(new Date()),
+    person: demoPerson.value,
+    card: demoPerson.value === '访客二维码' ? '预约码 · 0938' : '校园卡 ···· 2086',
+    result: !demoControllerOnline.value ? '控制器离线' : allowed ? '允许通行' : '权限拒绝',
+    door: selectedDemoDoor.value?.name ?? '未选择门点',
+  })
+  message.value = !demoControllerOnline.value
+    ? '控制器当前离线，未执行开门。'
+    : allowed
+      ? `${demoPerson.value}通过模拟刷卡，门已开启。`
+      : `${demoPerson.value}未获通行许可，门保持关闭。`
+}
+
+function toggleDemoController(): void {
+  const state = accessDemo.toggleControllerState(demoControllerId.value)
+  if (!state) return
+  if (state === 'offline') demoDoorOpen.value = false
+  message.value = state === 'online' ? '模拟控制器已恢复在线。' : '模拟控制器已离线，门锁保持安全状态。'
+}
+
+function toggleDemoDoor(): void {
+  if (!demoControllerOnline.value) {
+    message.value = '控制器离线，暂时无法操作门锁。'
+    return
+  }
+  demoDoorOpen.value = !demoDoorOpen.value
+  message.value = demoDoorOpen.value ? '已模拟开门。' : '已模拟关门。'
+}
 
 async function runAction(action: () => Promise<void>): Promise<void> {
   busy.value = true
@@ -623,15 +709,83 @@ function snapshotVersionDigest(value: unknown, prefix: 'credential' | 'consumpti
 </script>
 
 <template>
+  <template v-if="session.isDemo">
+    <PageHeading eyebrow="设备联调" title="刷卡与门禁模拟器" description="模拟控制器状态、人员刷卡判定和门锁动作，查看实时更新的样例通行记录。" />
+    <p v-if="message" class="success-inline" role="status">{{ message }}</p>
+
+    <section class="simulator-grid">
+      <article class="panel simulator-card simulator-card--wide">
+        <div class="section-title">
+          <div><span class="eyebrow">设备身份</span><h2>{{ selectedDemoController?.id ?? '门禁控制器' }}</h2></div>
+          <span :class="['simulator-status', demoControllerOnline ? 'is-ready' : 'is-offline']">{{ demoControllerOnline ? '在线' : '离线' }}</span>
+        </div>
+        <dl class="simulator-facts">
+          <div><dt>租户</dt><dd>{{ tenantId }}</dd></div>
+          <div><dt>终端编号</dt><dd>{{ selectedDemoController?.id ?? '—' }}</dd></div>
+          <div><dt>设备用途</dt><dd>门禁控制器</dd></div>
+          <div><dt>门点</dt><dd>{{ selectedDemoDoor?.name ?? '—' }}</dd></div>
+          <div><dt>门锁状态</dt><dd>{{ demoDoorOpen ? '已开启' : '已关闭' }}</dd></div>
+          <div><dt>连接方式</dt><dd>本地模拟</dd></div>
+        </dl>
+        <div class="simulator-actions">
+          <button class="button button--quiet" type="button" :disabled="!selectedDemoController" @click="toggleDemoController">{{ demoControllerOnline ? '模拟控制器离线' : '模拟控制器上线' }}</button>
+          <button class="button button--primary" type="button" :disabled="!demoControllerOnline" @click="toggleDemoDoor">{{ demoDoorOpen ? '模拟关门' : '模拟开门' }}</button>
+        </div>
+      </article>
+
+      <article class="panel simulator-card">
+        <div class="section-title"><div><span class="eyebrow">读卡器</span><h2>模拟刷卡</h2></div></div>
+        <label class="field-label">控制器
+          <select v-model="demoControllerId" class="real-select">
+            <option v-for="controller in controllers" :key="controller.id" :value="controller.id">{{ controller.id }} · {{ controller.area }} · {{ controller.state === 'online' ? '在线' : '离线' }}</option>
+          </select>
+        </label>
+        <label class="field-label">模拟人员
+          <select v-model="demoPerson" class="real-select">
+            <option>林知远</option><option>周老师</option><option>陈雨桐</option><option>访客二维码</option>
+          </select>
+        </label>
+        <label class="field-label">门点
+          <select v-model="demoDoorId" class="real-select"><option v-for="door in doors" :key="door.id" :value="door.id">{{ door.name }} · {{ door.id }}</option></select>
+        </label>
+        <label class="field-label">通行判定
+          <select v-model="demoAccessResult" class="real-select"><option value="ACCEPTED">允许通行</option><option value="REJECTED">拒绝通行</option></select>
+        </label>
+        <button class="button button--primary" type="button" @click="simulateAccess">模拟刷卡并判定</button>
+        <p class="simulator-note">授权通过且控制器在线时会模拟开门，拒绝或设备离线时门锁保持关闭。</p>
+      </article>
+
+      <article class="panel simulator-card simulator-card--wide">
+        <div class="section-title"><div><span class="eyebrow">控制器事件</span><h2>最近通行记录</h2></div><span class="muted">{{ demoEvents.length }} 条</span></div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th>时间</th><th>人员</th><th>凭证</th><th>门点</th><th>结果</th></tr></thead>
+            <tbody>
+              <tr v-for="(event, index) in demoEvents" :key="`${event.time}-${index}`">
+                <td class="muted">{{ event.time }}</td><td>{{ event.person }}</td><td>{{ event.card }}</td><td>{{ event.door }}</td>
+                <td><span :class="['access-result', event.result === '允许通行' ? 'access-result--ok' : 'access-result--warning']"><i />{{ event.result }}</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="simulator-note">模拟刷卡和门锁状态会在当前页面更新。</p>
+      </article>
+    </section>
+  </template>
+
+  <template v-else>
   <PageHeading eyebrow="设备联调" title="刷卡与门禁模拟器" description="通过本机 mTLS 设备通道发送签名请求，管理员操作通过 Gateway 调用真实业务接口。">
     <button class="button button--quiet" type="button" :disabled="busy || session.isDemo" @click="refreshDevice">刷新设备</button>
   </PageHeading>
 
   <p v-if="message" class="success-inline" role="status">{{ message }}</p>
   <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
-  <section v-if="session.isDemo" class="panel simulator-note simulator-note--error">设备和门禁接口仅对真实登录的本机管理员开放。请退出演示模式后用 Keycloak 管理员账户登录。</section>
-
-  <template v-else>
+  <section class="panel table-panel">
+    <div class="section-title"><div><span class="eyebrow">设备注册表</span><h2>门禁控制器与终端</h2></div><span class="muted">共 {{ registryTotal }} 台</span></div>
+    <div class="access-toolbar"><label class="search-field"><input v-model="registrySearch" aria-label="搜索设备" placeholder="搜索终端编号、类型或状态" @keyup.enter="registryPage = 0; loadDeviceRegistry()" /></label><button class="button button--quiet" type="button" @click="registryPage = 0; loadDeviceRegistry()">搜索</button><button class="button button--quiet" type="button" :disabled="registryLoading" @click="loadDeviceRegistry">刷新列表</button></div>
+    <div class="table-scroll"><table class="data-table"><thead><tr><th>终端编号</th><th>设备用途</th><th>协议</th><th>证书指纹</th><th>状态</th><th>更新时间</th></tr></thead><tbody><tr v-for="item in registeredDevices" :key="item.terminalId" @click="form.terminalId = item.terminalId; form.deviceType = item.deviceType === 'ACCESS' ? 'ACCESS' : 'CONSUMPTION'; refreshDevice()"><td><strong>{{ item.terminalId }}</strong></td><td>{{ item.deviceType }}</td><td>{{ item.protocol }}</td><td class="simulator-mono">{{ item.certificateFingerprint }}</td><td>{{ item.status }}</td><td>{{ item.updatedAt }}</td></tr><tr v-if="!registryLoading && !registeredDevices.length"><td colspan="6" class="empty-state">暂无已登记设备，可在下方登记本机设备。</td></tr></tbody></table></div>
+    <div class="table-footer"><span>每页最多显示 12 台设备</span><div class="pagination"><button type="button" :disabled="registryPage <= 0" @click="registryPage--; loadDeviceRegistry()">上一页</button><span class="muted">第 {{ registryPage + 1 }} / {{ Math.max(1, Math.ceil(registryTotal / 12)) }} 页</span><button type="button" :disabled="registryPage + 1 >= Math.max(1, Math.ceil(registryTotal / 12))" @click="registryPage++; loadDeviceRegistry()">下一页</button></div></div>
+  </section>
   <section class="simulator-grid">
     <article class="panel simulator-card simulator-card--wide">
       <div class="section-title"><div><span class="eyebrow">设备身份</span><h2>本机设备与连接</h2></div><span :class="['simulator-status', simulatorReady ? 'is-ready' : 'is-offline']">{{ simulatorReady ? 'mTLS 已就绪' : '未就绪' }}</span></div>

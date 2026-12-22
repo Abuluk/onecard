@@ -133,7 +133,7 @@ class AccessOceanBasePhase7IntegrationTest {
                 Timestamp.from(now), rotationId);
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success = 1", Integer.class))
-                .isEqualTo(18);
+                .isEqualTo(21);
         assertThat(appJdbc.queryForObject("SELECT rotation_status FROM access_signing_key_rotation "
                 + "WHERE rotation_id = ?", String.class, rotationId)).isEqualTo("PROMOTING");
         assertThat(appJdbc.queryForObject("SELECT target_status FROM access_signing_key_rotation_target "

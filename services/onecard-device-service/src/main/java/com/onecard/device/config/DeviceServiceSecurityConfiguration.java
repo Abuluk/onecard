@@ -91,6 +91,7 @@ public class DeviceServiceSecurityConfiguration {
                     }
                     if (registryEnabled) {
                         authorize.requestMatchers(HttpMethod.GET,
+                                        "/api/device/management/v1/tenants/{tenantId}/devices",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}",
                                         "/api/device/management/v1/tenants/{tenantId}/devices/{terminalId}/commands/{commandId}/deliveries")
                                 .access(deviceManagerPermission("onecard.device.registry.manage", registryManagers,
@@ -208,7 +209,7 @@ public class DeviceServiceSecurityConfiguration {
             var current = authentication.get();
             String requestedTenant = context.getVariables().get("tenantId");
             boolean browserAdmin = browserAdminTenantId != null && !browserAdminTenantId.isBlank()
-                    && browserAdminTenantId.equals(requestedTenant) && hasRealmRole(current, "onecard-admin");
+                    && browserAdminTenantId.equals(requestedTenant) && isBrowserAdmin(current);
             if (browserAdmin) return new AuthorizationDecision(true);
             if (!(current instanceof JwtAuthenticationToken jwtAuthentication)) {
                 return new AuthorizationDecision(false);
@@ -230,5 +231,9 @@ public class DeviceServiceSecurityConfiguration {
         if (!(realmAccessClaim instanceof java.util.Map<?, ?> realmAccess)) return false;
         Object rolesClaim = realmAccess.get("roles");
         return rolesClaim instanceof java.util.Collection<?> roles && roles.contains(requiredRole);
+    }
+
+    private static boolean isBrowserAdmin(org.springframework.security.core.Authentication authentication) {
+        return hasRealmRole(authentication, "onecard-admin") || hasRealmRole(authentication, "onecard-access-admin");
     }
 }

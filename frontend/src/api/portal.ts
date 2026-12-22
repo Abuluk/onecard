@@ -286,7 +286,7 @@ export interface DoorAsset {
   deviceId: string | null
   doorType: DoorType
   securityZone: string
-  status: 'DRAFT' | 'APPROVED' | 'PENDING_HARDWARE_SELECTION'
+  status: 'DRAFT' | 'APPROVED' | 'PENDING_HARDWARE_SELECTION' | 'RETIRED'
   lockType: 'POWER_FAILS_OPEN' | 'POWER_FAILS_SECURE' | null
   fireInterface: 'DRY_CONTACT' | 'FIRE_SIGNAL_INPUT' | 'NONE' | null
   antiPassback: boolean | null
@@ -304,6 +304,48 @@ export interface DoorAsset {
   localCapacity: number | null
   offlineEventCapacity: number | null
   offlineCacheTtlSeconds: number | null
+}
+
+export interface DoorAssetPage { items: DoorAsset[]; page: number; size: number; totalElements: number }
+
+export interface DoorGroup {
+  groupId: string
+  tenantId: string
+  name: string
+  building: string
+  policyRef: string
+  accessHours: string
+  status: 'ACTIVE' | 'INACTIVE' | 'RETIRED'
+  doorCount: number
+  memberCount: number
+  doorIds: string[]
+  memberIds: string[]
+}
+
+export interface DoorGroupPage { items: DoorGroup[]; page: number; size: number; totalElements: number }
+
+export interface AccessPerson {
+  personId: string
+  sourceSystem: string
+  displayName: string
+  departmentCode: string | null
+  personnelType: string
+  employmentStatus: string
+  status: 'ACTIVE' | 'INACTIVE' | 'RETIRED'
+  cardCount: number
+  activeCardCount: number
+}
+
+export interface AccessPersonPage { items: AccessPerson[]; page: number; size: number; totalElements: number }
+
+export interface AccessCard {
+  cardId: string
+  personId: string
+  maskedNumber: string
+  issuer: string
+  status: 'ACTIVE' | 'LOST' | 'RETIRED'
+  validFrom: string
+  validUntil: string | null
 }
 
 export interface DoorPolicy {
@@ -363,7 +405,7 @@ export interface DoorPolicyAuditPage {
 export interface DoorAssetRequest {
   deviceId: string | null
   doorType: DoorType
-  status: 'DRAFT' | 'APPROVED' | 'PENDING_HARDWARE_SELECTION'
+  status: 'DRAFT' | 'APPROVED' | 'PENDING_HARDWARE_SELECTION' | 'RETIRED'
   lockType: DoorAsset['lockType']
   fireInterface: DoorAsset['fireInterface']
   antiPassback: boolean | null
@@ -422,6 +464,32 @@ export interface DeviceManagement {
   status: DeviceStatus
   registeredAt: string
   updatedAt: string
+}
+
+export interface DeviceRegistryPage { items: DeviceManagement[]; page: number; size: number; totalElements: number }
+
+export interface AccessSecurityAuditEvent {
+  eventId: string
+  sourceId: string
+  actorId: string
+  eventType: string
+  outcome: string
+  doorId: string | null
+  scopeRef: string | null
+  subjectRef: string | null
+  snapshotVersion: number | null
+  reasonCode: string | null
+  credentialRef: string | null
+  usedAt: string | null
+  occurredAt: string
+  receivedAt: string
+}
+
+export interface AccessSecurityAuditPage {
+  total: number
+  page: number
+  size: number
+  events: AccessSecurityAuditEvent[]
 }
 
 export interface DeviceConnection {
@@ -676,6 +744,13 @@ export const portalApi = {
     request<AdminAuditPage>(`/payments/v1/admin/audit-records?page=${page}&size=${size}`),
   getDoorAssets: (tenantId: string) =>
     request<DoorAsset[]>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/doors`),
+  getDoorAssetPage: (tenantId: string, page = 0, size = 12, search = '', status = '', deviceId = '') => {
+    const query = new URLSearchParams({ page: `${page}`, size: `${size}` })
+    if (search) query.set('search', search)
+    if (status) query.set('status', status)
+    if (deviceId) query.set('deviceId', deviceId)
+    return request<DoorAssetPage>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/doors/page?${query}`)
+  },
   getDoorPolicies: (tenantId: string, page = 0, size = 100) =>
     request<DoorPolicyPage>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-policies?page=${page}&size=${size}`),
   getDoorPolicyAudit: (tenantId: string, page = 0, size = 100) =>
@@ -702,11 +777,60 @@ export const portalApi = {
     }),
   getDoorAccessSnapshotDelivery: (tenantId: string, deliveryId: string) =>
     request<AccessSnapshotDelivery>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/access-snapshot-deliveries/${encodeURIComponent(deliveryId)}`),
+  getDoorGroups: (tenantId: string, page = 0, size = 20, search = '', active?: boolean) => {
+    const query = new URLSearchParams({ page: `${page}`, size: `${size}` })
+    if (search) query.set('search', search)
+    if (active !== undefined) query.set('active', `${active}`)
+    return request<DoorGroupPage>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-groups?${query}`)
+  },
+  createDoorGroup: (tenantId: string, body: { name: string; building: string; policyRef: string; accessHours: string }) =>
+    request<DoorGroup>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-groups`, { method: 'POST', body: JSON.stringify(body) }),
+  getDoorGroup: (tenantId: string, groupId: string) =>
+    request<DoorGroup>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-groups/${encodeURIComponent(groupId)}`),
+  updateDoorGroup: (tenantId: string, groupId: string, body: { name: string; building: string; policyRef: string; accessHours: string }) =>
+    request<DoorGroup>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-groups/${encodeURIComponent(groupId)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  retireDoorGroup: (tenantId: string, groupId: string) =>
+    request<void>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-groups/${encodeURIComponent(groupId)}/retirement`, { method: 'POST' }),
+  replaceDoorGroupDoors: (tenantId: string, groupId: string, doorIds: string[]) =>
+    request<DoorGroup>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-groups/${encodeURIComponent(groupId)}/doors`, { method: 'PUT', body: JSON.stringify({ doorIds }) }),
+  getDoorGroupMembers: (tenantId: string, groupId: string) =>
+    request<AccessPerson[]>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-groups/${encodeURIComponent(groupId)}/members`),
+  addDoorGroupMember: (tenantId: string, groupId: string, personId: string) =>
+    request<void>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-groups/${encodeURIComponent(groupId)}/members`, { method: 'POST', body: JSON.stringify({ personId }) }),
+  removeDoorGroupMember: (tenantId: string, groupId: string, personId: string) =>
+    request<void>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/door-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(personId)}`, { method: 'DELETE' }),
+  getAccessPeople: (tenantId: string, page = 0, size = 20, search = '', status = '') => {
+    const query = new URLSearchParams({ page: `${page}`, size: `${size}` })
+    if (search) query.set('search', search)
+    if (status) query.set('status', status)
+    return request<AccessPersonPage>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel?${query}`)
+  },
+  createAccessPerson: (tenantId: string, body: { personId: string; displayName: string; departmentCode?: string; personnelType: string; employmentStatus: string }) =>
+    request<AccessPerson>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel`, { method: 'POST', body: JSON.stringify(body) }),
+  updateAccessPersonStatus: (tenantId: string, personId: string, status: string) =>
+    request<void>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel/${encodeURIComponent(personId)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  getAccessPersonCards: (tenantId: string, personId: string) =>
+    request<AccessCard[]>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel/${encodeURIComponent(personId)}/cards`),
+  createAccessPersonCard: (tenantId: string, personId: string, body: { credentialRef: string; maskedNumber: string; issuer: string; validFrom?: string; validUntil?: string | null }) =>
+    request<AccessCard>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel/${encodeURIComponent(personId)}/cards`, { method: 'POST', body: JSON.stringify(body) }),
+  updateAccessCardStatus: (tenantId: string, personId: string, cardId: string, status: string) =>
+    request<void>(`/access/management/v1/tenants/${encodeURIComponent(tenantId)}/personnel/${encodeURIComponent(personId)}/cards/${encodeURIComponent(cardId)}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   registerDevice: (tenantId: string, body: RegisterDeviceRequest) =>
     request<DeviceManagement>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  getDevicePage: (tenantId: string, page = 0, size = 20, search = '', deviceType = '', status = '') => {
+    const query = new URLSearchParams({ page: `${page}`, size: `${size}` })
+    if (search) query.set('search', search)
+    if (deviceType) query.set('deviceType', deviceType)
+    if (status) query.set('status', status)
+    return request<DeviceRegistryPage>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices?${query}`)
+  },
+  getAccessAudit: (tenantId: string, eventType: string, occurredFrom: string, occurredTo: string, page = 0, size = 100) => {
+    const query = new URLSearchParams({ eventType, occurredFrom, occurredTo, page: `${page}`, size: `${size}` })
+    return request<AccessSecurityAuditPage>(`/access/audit/v1/tenants/${encodeURIComponent(tenantId)}/events?${query}`)
+  },
   getDevice: (tenantId: string, terminalId: string) =>
     request<DeviceManagement>(`/device/management/v1/tenants/${encodeURIComponent(tenantId)}/devices/${encodeURIComponent(terminalId)}`),
   getDeviceConnection: (tenantId: string, terminalId: string) =>

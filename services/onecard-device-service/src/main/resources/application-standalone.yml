@@ -27,8 +27,15 @@ onecard:
       enabled: ${ONECARD_DEVICE_REGISTRY_ENABLED:true}
       browser-admin:
         tenant-id: ${DEVICE_REGISTRY_BROWSER_ADMIN_TENANT_ID:default}
+    internal:
+      registry-read:
+        enabled: ${ONECARD_DEVICE_INTERNAL_REGISTRY_READ_ENABLED:true}
+    access-capability:
+      management-enabled: ${ONECARD_DEVICE_ACCESS_CAPABILITY_MANAGEMENT_ENABLED:true}
     access-snapshot:
       enabled: ${ONECARD_DEVICE_ACCESS_SNAPSHOT_ENABLED:true}
+    protocol:
+      enabled: ${ONECARD_DEVICE_PROTOCOL_ENABLED:true}
   security:
     issuer-uri: ${OIDC_ISSUER_URI}
 flydb:

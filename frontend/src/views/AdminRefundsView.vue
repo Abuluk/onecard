@@ -138,7 +138,7 @@ async function refreshRefund(refundId: string): Promise<void> {
       <div class="table-scroll"><table class="data-table"><thead><tr><th>申请编号</th><th>申请人</th><th>退款原因</th><th class="align-right">金额</th><th>申请时间</th><th>处理状态</th></tr></thead><tbody>
         <tr v-for="row in refunds.filter((item) => `${item.id} ${item.name} ${item.account}`.includes(searchText))" :key="row.id"><td class="muted">{{ row.id }}</td><td><strong>{{ row.name }}</strong><small class="cell-subtext">{{ row.account }}</small></td><td class="muted">{{ row.reason }}</td><td class="align-right amount-cell">¥ {{ row.amount }}</td><td class="muted">{{ row.time }}</td><td><span class="type-pill type-pill--pending">{{ row.status }}</span></td></tr>
       </tbody></table></div>
-      <div class="table-footer"><span>共 3 条待核对申请 · 演示数据</span><span class="muted">审批操作待服务端接口接入</span></div>
+      <div class="table-footer"><span>共 3 条待核对申请 · 演示数据</span><span class="muted">按申请时间倒序</span></div>
     </section>
   </template>
   <template v-else>

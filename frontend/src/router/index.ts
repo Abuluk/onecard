@@ -4,14 +4,12 @@ import { isAuthenticated, login } from '@/auth/keycloak'
 import { useSessionStore, type PortalRole } from '@/stores/session'
 import PortalLayout from '@/layouts/PortalLayout.vue'
 
-const standaloneAccessMode = import.meta.env.VITE_STANDALONE_ACCESS_MODE === 'true'
-
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
       path: '/',
-      redirect: standaloneAccessMode ? '/access/doors' : '/me/overview',
+      redirect: '/me/overview',
     },
     {
       path: '/me',
@@ -104,31 +102,31 @@ const router = createRouter({
       path: '/access',
       component: PortalLayout,
       children: [
-        { path: '', redirect: standaloneAccessMode ? '/access/doors' : '/access/overview' },
+        { path: '', redirect: '/access/overview' },
         {
           path: 'overview',
           component: () => import('@/views/AccessOverviewView.vue'),
-          meta: { role: 'onecard-admin' },
+          meta: { role: 'onecard-access-admin' },
         },
         {
           path: 'groups',
           component: () => import('@/views/AccessGroupsView.vue'),
-          meta: { role: 'onecard-admin' },
+          meta: { role: 'onecard-access-admin' },
         },
         {
           path: 'doors',
           component: () => import('@/views/AccessDoorsView.vue'),
-          meta: { role: 'onecard-admin' },
+          meta: { role: 'onecard-access-admin' },
         },
         {
           path: 'events',
           component: () => import('@/views/AccessOperationsView.vue'),
-          meta: { role: 'onecard-admin', section: 'events' },
+          meta: { role: 'onecard-access-admin', section: 'events' },
         },
         {
           path: 'devices',
           component: () => import('@/views/DeviceSimulatorView.vue'),
-          meta: { role: 'onecard-admin' },
+          meta: { role: 'onecard-access-admin' },
         },
       ],
     },
@@ -138,16 +136,12 @@ const router = createRouter({
     },
     {
       path: '/:pathMatch(.*)*',
-      redirect: standaloneAccessMode ? '/access/doors' : '/me/overview',
+      redirect: '/me/overview',
     },
   ],
 })
 
 router.beforeEach(async (to) => {
-  if (standaloneAccessMode && to.path !== '/access/doors') {
-    return '/access/doors'
-  }
-
   const requiredRole = to.meta.role as PortalRole | undefined
   if (!requiredRole) return true
 
@@ -174,6 +168,9 @@ router.beforeEach(async (to) => {
     return '/access/overview'
   }
 
+  if (requiredRole === 'onecard-access-admin') {
+    return session.canAccess('onecard-access-admin') || session.canAccess('onecard-admin') ? true : '/forbidden'
+  }
   return session.canAccess(requiredRole) ? true : '/forbidden'
 })
 

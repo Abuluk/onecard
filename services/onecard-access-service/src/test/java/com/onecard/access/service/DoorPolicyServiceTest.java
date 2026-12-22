@@ -3,6 +3,8 @@ package com.onecard.access.service;
 import com.onecard.access.entity.DoorAsset;
 import com.onecard.access.entity.DoorPolicy;
 import com.onecard.access.entity.DoorType;
+import com.onecard.access.dto.DoorAssetQuery;
+import com.onecard.access.dto.DoorAssetStatus;
 import com.onecard.access.mapper.AccessDoorPolicyMapper;
 import com.onecard.device.api.dto.ControllerAccessCapabilityVO;
 import com.onecard.device.api.dto.ControllerFireInterface;
@@ -31,6 +33,62 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class DoorPolicyServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-09T09:00:00Z");
+
+    @Test
+    void pagesAndFiltersDoorAssetsInTheDatabase() {
+        TestContext context = context("door_asset_pagination");
+        try {
+            for (int number = 1; number <= 20; number++) {
+                DoorAsset door = new DoorAsset("school-a", "door-" + String.format("%02d", number),
+                        "controller-" + number, DoorType.EGRESS_ROUTE, "north-zone",
+                        number == 20 ? DoorAsset.AssetStatus.RETIRED : DoorAsset.AssetStatus.DRAFT,
+                        null, null, null, null, null, null, null, null, null);
+                context.transactions().executeWithoutResult(transaction ->
+                        context.service().saveDoorAsset(door, "security-admin"));
+            }
+
+            var firstPage = context.service().listAssets("school-a",
+                    new DoorAssetQuery(null, null, null, 0, 12));
+            var secondPage = context.service().listAssets("school-a",
+                    new DoorAssetQuery(null, null, null, 1, 12));
+            var filtered = context.service().listAssets("school-a",
+                    new DoorAssetQuery("door-20", DoorAssetStatus.RETIRED, null, 0, 12));
+
+            assertThat(firstPage.totalElements()).isEqualTo(20);
+            assertThat(firstPage.items()).hasSize(12);
+            assertThat(firstPage.items().getFirst().doorId()).isEqualTo("door-01");
+            assertThat(secondPage.items()).hasSize(8);
+            assertThat(filtered.totalElements()).isEqualTo(1);
+            assertThat(filtered.items().getFirst().doorId()).isEqualTo("door-20");
+            assertThat(filtered.items().getFirst().status()).isEqualTo(DoorAssetStatus.RETIRED);
+        } finally {
+            context.dataSource().destroy();
+        }
+    }
+
+    @Test
+    void retiringAnApprovedDoorRefreshesItsPreviousPermissionScope() {
+        TestContext context = context("door_asset_retirement");
+        try {
+            context.transactions().executeWithoutResult(transaction ->
+                    context.service().saveDoorAsset(approvedEgressAsset(), "security-admin"));
+            DoorAsset retired = new DoorAsset("school-a", "door-1", "controller-1", DoorType.EGRESS_ROUTE,
+                    "north-zone", DoorAsset.AssetStatus.RETIRED, DoorAsset.LockType.POWER_FAILS_OPEN,
+                    DoorAsset.FireInterface.DRY_CONTACT, false, false, false, false, null, false,
+                    "approved-door-asset-evidence", "controller-model", "firmware-v1", "HTTPS_JSON", "IP",
+                    "OSDP", 150, 1000, 60L);
+
+            context.transactions().executeWithoutResult(transaction ->
+                    context.service().saveDoorAsset(retired, "security-admin"));
+
+            assertThat(context.jdbc().queryForObject("SELECT asset_status FROM access_door_asset "
+                    + "WHERE tenant_id = 'school-a' AND door_id = 'door-1'", String.class)).isEqualTo("RETIRED");
+            assertThat(context.jdbc().queryForObject("SELECT requested_revision FROM access_snapshot_refresh_scope "
+                    + "WHERE tenant_id = 'school-a' AND scope_ref = 'north-zone'", Long.class)).isEqualTo(2L);
+        } finally {
+            context.dataSource().destroy();
+        }
+    }
 
     @Test
     void persistsDoorAssetDraftAndPublishedPolicyWithAnOrderedAuditChain() throws Exception {
@@ -194,7 +252,7 @@ class DoorPolicyServiceTest {
                 "jdbc:h2:mem:" + databaseName + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "", true);
         int migrations = Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
                 .load().migrate().migrationsExecuted;
-        assertThat(migrations).isEqualTo(18);
+        assertThat(migrations).isEqualTo(21);
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         AccessDoorPolicyMapper mapper = new AccessDoorPolicyMapper(jdbc, JsonMapper.builder().build());
         ControllerCapabilityProvider capabilityProvider = (tenantId, deviceId) ->

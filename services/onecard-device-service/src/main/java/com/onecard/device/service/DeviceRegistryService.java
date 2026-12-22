@@ -4,6 +4,7 @@ import com.onecard.common.exception.BizException;
 import com.onecard.device.api.dto.DeviceRegistryVO;
 import com.onecard.device.api.dto.DeviceStatus;
 import com.onecard.device.dto.RegisterDeviceDTO;
+import com.onecard.device.dto.DeviceRegistryQuery;
 import com.onecard.device.dto.DeviceLifecycleDTO;
 import com.onecard.device.dto.RotateDeviceCertificateDTO;
 import com.onecard.device.entity.DeviceRecord;
@@ -13,6 +14,7 @@ import com.onecard.device.mapper.DeviceCertificateMapper;
 import com.onecard.device.mapper.DeviceManagementOperationMapper;
 import com.onecard.device.mapper.DeviceRegistryMapper;
 import com.onecard.device.vo.DeviceManagementVO;
+import com.onecard.device.vo.DeviceRegistryPageVO;
 import org.slf4j.MDC;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -26,6 +28,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.List;
 
 @Service
 public class DeviceRegistryService {
@@ -90,6 +93,15 @@ public class DeviceRegistryService {
         DeviceRecord device = registryMapper.find(tenantId, terminalId);
         if (device == null) throw new BizException("NOT_FOUND", "Device registry entry was not found");
         return toManagementVO(device);
+    }
+
+    @Transactional(readOnly = true)
+    public DeviceRegistryPageVO list(String tenantId, DeviceRegistryQuery query) {
+        if (query == null || query.page() < 0 || query.size() < 1 || query.size() > 100) {
+            throw new IllegalArgumentException("A non-negative page and page size from 1 to 100 are required");
+        }
+        List<DeviceManagementVO> items = registryMapper.findPage(tenantId, query).stream().map(DeviceRegistryService::toManagementVO).toList();
+        return new DeviceRegistryPageVO(items, query.page(), query.size(), registryMapper.count(tenantId, query));
     }
 
     public DeviceRegistryVO getInternal(String tenantId, String terminalId) {

@@ -4,14 +4,18 @@ import com.onecard.access.entity.DoorAsset;
 import com.onecard.access.entity.DoorPolicy;
 import com.onecard.access.entity.DoorPolicyAuditEvent;
 import com.onecard.access.entity.DoorType;
+import com.onecard.access.dto.DoorAssetQuery;
 import com.onecard.access.mapper.AccessDoorPolicyMapper;
+import com.onecard.access.mapper.AccessPermissionMapper;
 import com.onecard.access.mapper.AccessSnapshotRefreshMapper;
 import com.onecard.access.vo.DoorAssetVO;
+import com.onecard.access.vo.DoorAssetPageVO;
 import com.onecard.access.vo.DoorPolicyPageVO;
 import com.onecard.access.vo.DoorPolicyAuditPageVO;
 import com.onecard.access.vo.DoorPolicyAuditRecordVO;
 import com.onecard.access.vo.DoorPolicyVO;
 import com.onecard.device.api.dto.ControllerAccessCapabilityVO;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
@@ -35,6 +39,8 @@ public class DoorPolicyService {
 
     private final AccessDoorPolicyMapper mapper;
     private final AccessSnapshotRefreshMapper refreshMapper;
+    private final AccessPermissionMapper permissionMapper;
+    private final AccessPermissionSyncService permissionSyncService;
     private final DoorPolicyPublicationValidator publicationValidator;
     private final ControllerCapabilityProvider capabilityProvider;
     private final JsonMapper jsonMapper;
@@ -43,12 +49,22 @@ public class DoorPolicyService {
     public DoorPolicyService(AccessDoorPolicyMapper mapper, AccessSnapshotRefreshMapper refreshMapper,
             DoorPolicyPublicationValidator publicationValidator, ControllerCapabilityProvider capabilityProvider,
             JsonMapper jsonMapper, Clock clock) {
+        this(mapper, refreshMapper, publicationValidator, capabilityProvider, jsonMapper, clock, null, null);
+    }
+
+    @Autowired
+    public DoorPolicyService(AccessDoorPolicyMapper mapper, AccessSnapshotRefreshMapper refreshMapper,
+            DoorPolicyPublicationValidator publicationValidator, ControllerCapabilityProvider capabilityProvider,
+            JsonMapper jsonMapper, Clock clock, AccessPermissionMapper permissionMapper,
+            AccessPermissionSyncService permissionSyncService) {
         this.mapper = Objects.requireNonNull(mapper);
         this.refreshMapper = Objects.requireNonNull(refreshMapper);
         this.publicationValidator = Objects.requireNonNull(publicationValidator);
         this.capabilityProvider = Objects.requireNonNull(capabilityProvider);
         this.jsonMapper = Objects.requireNonNull(jsonMapper);
         this.clock = Objects.requireNonNull(clock);
+        this.permissionMapper = permissionMapper;
+        this.permissionSyncService = permissionSyncService;
     }
 
     @Transactional
@@ -62,14 +78,45 @@ public class DoorPolicyService {
         appendAudit(asset.tenantId(), asset.doorType(), asset.securityZone(), 0,
                 created ? "DOOR_ASSET_REGISTERED" : "DOOR_ASSET_UPDATED", actorId, changedAt,
                 Map.of("asset", asset));
+        if (current != null && current.status() == DoorAsset.AssetStatus.APPROVED
+                && (asset.status() != DoorAsset.AssetStatus.APPROVED
+                        || !current.securityZone().equals(asset.securityZone()))) {
+            revokeDoorPermissions(current, changedAt);
+            refreshMapper.requestRefresh(current.tenantId(), current.securityZone(), changedAt);
+        }
         if (asset.status() == DoorAsset.AssetStatus.APPROVED && asset.hasCompleteInventory()) {
             refreshMapper.requestRefresh(asset.tenantId(), asset.securityZone(), changedAt);
         }
         return asset;
     }
 
+    private void revokeDoorPermissions(DoorAsset current, Instant changedAt) {
+        if (permissionMapper == null || permissionSyncService == null) return;
+        String suffix = ":" + current.doorId();
+        permissionMapper.findActiveForScope(current.tenantId(), current.securityZone()).stream()
+                .filter(permission -> "standalone".equals(permission.sourceSystem())
+                        && permission.permissionRef().endsWith(suffix))
+                .forEach(permission -> permissionSyncService.synchronize(new com.onecard.access.api.dto.AccessPermissionDTO(
+                        permission.tenantId(), permission.sourceSystem(), permission.sourceSubjectRef(),
+                        permission.permissionRef(), permission.scopeRef(), permission.sourceRevision() + 1,
+                        permission.validFrom(), permission.validUntil(),
+                        com.onecard.access.api.dto.AccessPermissionStatus.REVOKED)));
+    }
+
     public List<DoorAssetVO> listAssets(String tenantId) {
         return mapper.findAssetsForTenant(tenantId).stream().map(DoorAssetVO::from).toList();
+    }
+
+    public DoorAssetPageVO listAssets(String tenantId, DoorAssetQuery query) {
+        if (query == null || query.page() < 0 || query.size() < 1 || query.size() > 100) {
+            throw new IllegalArgumentException("A non-negative page and page size from 1 to 100 are required");
+        }
+        long offset = (long) query.page() * query.size();
+        String status = query.status() == null ? null : query.status().name();
+        List<DoorAssetVO> items = mapper.findAssetsForTenant(tenantId, query.search(), status, query.deviceId(),
+                query.size(), offset).stream().map(DoorAssetVO::from).toList();
+        return new DoorAssetPageVO(items, query.page(), query.size(),
+                mapper.countAssetsForTenant(tenantId, query.search(), status, query.deviceId()));
     }
 
     public DoorPolicyPageVO listPolicies(String tenantId, DoorType doorType, String securityZone, int page, int size) {

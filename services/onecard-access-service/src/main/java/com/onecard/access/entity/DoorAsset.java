@@ -52,7 +52,8 @@ public record DoorAsset(
     public enum AssetStatus {
         DRAFT,
         APPROVED,
-        PENDING_HARDWARE_SELECTION
+        PENDING_HARDWARE_SELECTION,
+        RETIRED
     }
 
     public enum LockType {

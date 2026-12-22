@@ -2,10 +2,12 @@ package com.onecard.access.controller;
 
 import com.onecard.access.convert.AccessDoorPolicyConvert;
 import com.onecard.access.dto.DoorAssetDTO;
+import com.onecard.access.dto.DoorAssetQuery;
 import com.onecard.access.dto.DoorPolicyDTO;
 import com.onecard.access.entity.DoorType;
 import com.onecard.access.service.DoorPolicyService;
 import com.onecard.access.vo.DoorAssetVO;
+import com.onecard.access.vo.DoorAssetPageVO;
 import com.onecard.access.vo.DoorPolicyPageVO;
 import com.onecard.access.vo.DoorPolicyAuditPageVO;
 import com.onecard.access.vo.DoorPolicyVO;
@@ -62,6 +64,19 @@ public class DoorPolicyManagementController {
             @PathVariable @NotBlank @Size(max = 64)
             @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId) {
         return Result.success(service.listAssets(tenantId));
+    }
+
+    @GetMapping("/doors/page")
+    @Operation(summary = "分页检索门禁资产", description = "按门编号、区域、设备编号或控制器型号搜索门点，并按资产状态筛选。页码从 0 开始，单页最多 100 条。")
+    public Result<DoorAssetPageVO> pageDoors(
+            @PathVariable @NotBlank @Size(max = 64)
+            @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @RequestParam(required = false) @Size(max = 128) String search,
+            @RequestParam(required = false) com.onecard.access.dto.DoorAssetStatus status,
+            @RequestParam(required = false) @Size(max = 128) String deviceId,
+            @RequestParam(defaultValue = "0") @Min(0) @Max(100_000) int page,
+            @RequestParam(defaultValue = "12") @Min(1) @Max(100) int size) {
+        return Result.success(service.listAssets(tenantId, new DoorAssetQuery(search, status, deviceId, page, size)));
     }
 
     @GetMapping("/door-policies")

@@ -3,10 +3,14 @@ package com.onecard.access;
 import com.onecard.access.entity.DoorAsset;
 import com.onecard.access.entity.DoorPolicy;
 import com.onecard.access.entity.DoorType;
+import com.onecard.access.dto.DoorAssetQuery;
+import com.onecard.access.dto.DoorAssetStatus;
 import com.onecard.access.entity.AccessSnapshotDelivery;
 import com.onecard.access.entity.AccessSnapshotDeliveryStatus;
 import com.onecard.access.service.AccessSnapshotDeliveryService;
 import com.onecard.access.service.DoorPolicyService;
+import com.onecard.access.vo.DoorAssetPageVO;
+import com.onecard.access.vo.DoorAssetVO;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -117,6 +121,28 @@ class DoorPolicyManagementApiTest {
         mockMvc.perform(get("/api/access/management/v1/tenants/school-b/doors")
                         .header("Authorization", bearer("browser-admin")))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void browserAdministratorCanPageAndFilterDoorAssets() throws Exception {
+        DoorAssetVO retiredDoor = new DoorAssetVO("school-a", "T1-N", "controller-1", DoorType.EGRESS_ROUTE,
+                "teaching-zone", com.onecard.access.dto.DoorAssetStatus.RETIRED, null, null,
+                null, null, null, null, null, null, null, "AC-8000", null, "OSDP", null, null, null, null, null);
+        when(service.listAssets("school-a", new DoorAssetQuery("T1", DoorAssetStatus.RETIRED,
+                "controller-1", 0, 12)))
+                .thenReturn(new DoorAssetPageVO(java.util.List.of(retiredDoor), 0, 12, 1));
+
+        mockMvc.perform(get("/api/access/management/v1/tenants/school-a/doors/page")
+                        .param("search", "T1")
+                        .param("status", "RETIRED")
+                        .param("deviceId", "controller-1")
+                        .param("page", "0")
+                        .param("size", "12")
+                        .header("Authorization", bearer("browser-admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.items[0].doorId").value("T1-N"))
+                .andExpect(jsonPath("$.data.items[0].status").value("RETIRED"));
     }
 
     @Test

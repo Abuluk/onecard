@@ -86,6 +86,31 @@ public class AccessPermissionMapper {
                 tenantId, sourceSystem, sourceSubjectRef);
     }
 
+    public List<AccessPermissionDTO> findForSubject(String tenantId, String sourceSystem, String sourceSubjectRef) {
+        return jdbc.query("SELECT tenant_id, source_system, source_subject_ref, permission_ref, scope_ref, "
+                        + "source_revision, valid_from, valid_until, status FROM access_permission WHERE tenant_id = ? "
+                        + "AND source_system = ? AND source_subject_ref = ? ORDER BY scope_ref, permission_ref",
+                (resultSet, rowNumber) -> new AccessPermissionDTO(resultSet.getString("tenant_id"),
+                        resultSet.getString("source_system"), resultSet.getString("source_subject_ref"),
+                        resultSet.getString("permission_ref"), resultSet.getString("scope_ref"),
+                        resultSet.getLong("source_revision"), resultSet.getTimestamp("valid_from").toInstant(),
+                        resultSet.getTimestamp("valid_until").toInstant(),
+                        AccessPermissionStatus.valueOf(resultSet.getString("status"))), tenantId, sourceSystem,
+                sourceSubjectRef);
+    }
+
+    public List<AccessPermissionDTO> findActiveForScope(String tenantId, String scopeRef) {
+        return jdbc.query("SELECT tenant_id, source_system, source_subject_ref, permission_ref, scope_ref, "
+                        + "source_revision, valid_from, valid_until FROM access_permission WHERE tenant_id = ? "
+                        + "AND scope_ref = ? AND status = 'ACTIVE' ORDER BY source_subject_ref, permission_ref",
+                (resultSet, rowNumber) -> new AccessPermissionDTO(resultSet.getString("tenant_id"),
+                        resultSet.getString("source_system"), resultSet.getString("source_subject_ref"),
+                        resultSet.getString("permission_ref"), resultSet.getString("scope_ref"),
+                        resultSet.getLong("source_revision"), resultSet.getTimestamp("valid_from").toInstant(),
+                        resultSet.getTimestamp("valid_until").toInstant(), AccessPermissionStatus.ACTIVE), tenantId,
+                scopeRef);
+    }
+
     private StoredPermission find(AccessPermissionDTO permission) {
         return jdbc.query("SELECT source_revision, content_digest FROM access_permission WHERE tenant_id = ? "
                         + "AND source_system = ? AND source_subject_ref = ? AND permission_ref = ?",

@@ -10,6 +10,7 @@ import org.springframework.stereotype.Repository;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import com.onecard.device.dto.DeviceRegistryQuery;
 
 @Repository
 public class DeviceRegistryMapper {
@@ -32,6 +33,36 @@ public class DeviceRegistryMapper {
     public DeviceRecord findForUpdate(String tenantId, String terminalId) {
         return queryDevice("SELECT " + DEVICE_COLUMNS
                 + " FROM device_registry WHERE tenant_id = ? AND terminal_id = ? FOR UPDATE", tenantId, terminalId);
+    }
+
+    public List<DeviceRecord> findPage(String tenantId, DeviceRegistryQuery query) {
+        StringBuilder sql = new StringBuilder("SELECT " + DEVICE_COLUMNS + " FROM device_registry WHERE tenant_id = ?");
+        List<Object> parameters = new java.util.ArrayList<>();
+        parameters.add(tenantId);
+        if (query.search() != null && !query.search().isBlank()) {
+            sql.append(" AND LOWER(terminal_id) LIKE ?");
+            parameters.add("%" + query.search().trim().toLowerCase(java.util.Locale.ROOT) + "%");
+        }
+        if (query.deviceType() != null) { sql.append(" AND device_type = ?"); parameters.add(query.deviceType().name()); }
+        if (query.status() != null) { sql.append(" AND status = ?"); parameters.add(query.status().name()); }
+        sql.append(" ORDER BY terminal_id LIMIT ? OFFSET ?");
+        parameters.add(query.size()); parameters.add((long) query.page() * query.size());
+        return jdbc.query(sql.toString(), (rs, row) -> new DeviceRecord(rs.getString("tenant_id"),
+                rs.getString("terminal_id"), DeviceType.valueOf(rs.getString("device_type")),
+                DeviceProtocol.valueOf(rs.getString("protocol")), rs.getString("certificate_fingerprint"),
+                rs.getString("certificate_serial_number"), rs.getTimestamp("certificate_not_after").toInstant(),
+                DeviceStatus.valueOf(rs.getString("status")), rs.getTimestamp("create_time").toInstant(),
+                rs.getTimestamp("update_time").toInstant()), parameters.toArray());
+    }
+
+    public long count(String tenantId, DeviceRegistryQuery query) {
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM device_registry WHERE tenant_id = ?");
+        List<Object> parameters = new java.util.ArrayList<>(); parameters.add(tenantId);
+        if (query.search() != null && !query.search().isBlank()) { sql.append(" AND LOWER(terminal_id) LIKE ?"); parameters.add("%" + query.search().trim().toLowerCase(java.util.Locale.ROOT) + "%"); }
+        if (query.deviceType() != null) { sql.append(" AND device_type = ?"); parameters.add(query.deviceType().name()); }
+        if (query.status() != null) { sql.append(" AND status = ?"); parameters.add(query.status().name()); }
+        Long count = jdbc.queryForObject(sql.toString(), Long.class, parameters.toArray());
+        return count == null ? 0 : count;
     }
 
     private DeviceRecord queryDevice(String sql, String tenantId, String terminalId) {

@@ -3,6 +3,7 @@ package com.onecard.device.controller;
 import com.onecard.common.exception.BizException;
 import com.onecard.common.result.Result;
 import com.onecard.device.dto.RegisterDeviceDTO;
+import com.onecard.device.dto.DeviceRegistryQuery;
 import com.onecard.device.dto.SetDeviceOfflinePolicyDTO;
 import com.onecard.device.dto.DeviceLifecycleDTO;
 import com.onecard.device.dto.RotateDeviceCertificateDTO;
@@ -10,6 +11,7 @@ import com.onecard.device.service.DeviceRegistrationOutcome;
 import com.onecard.device.service.DeviceRegistryService;
 import com.onecard.device.service.DeviceOfflinePolicyService;
 import com.onecard.device.vo.DeviceManagementVO;
+import com.onecard.device.vo.DeviceRegistryPageVO;
 import com.onecard.device.vo.DeviceOfflinePolicyConfigurationVO;
 import com.onecard.device.vo.DeviceOfflinePolicyVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -59,6 +61,14 @@ public class DeviceRegistryManagementController {
         DeviceRegistrationOutcome outcome = service.register(tenantId, request, callerClientId());
         HttpStatus status = outcome.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status).body(Result.success(outcome.device()));
+    }
+
+    @GetMapping
+    @Operation(summary = "分页查询设备登记", description = "按终端编号、设备类型和生命周期状态查询租户设备。")
+    public Result<DeviceRegistryPageVO> list(
+            @PathVariable @NotBlank @Size(max = 64) @Pattern(regexp = "^[A-Za-z0-9][A-Za-z0-9._:-]*$") String tenantId,
+            @Valid @org.springframework.web.bind.annotation.ModelAttribute DeviceRegistryQuery query) {
+        return Result.success(service.list(tenantId, query));
     }
 
     @GetMapping("/{terminalId}")

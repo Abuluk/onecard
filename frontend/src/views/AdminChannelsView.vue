@@ -150,7 +150,7 @@ async function saveChannel(): Promise<void> {
       <div class="table-scroll"><table class="data-table"><thead><tr><th>渠道</th><th>支付产品</th><th>运行环境</th><th>今日订单</th><th>运行状态</th><th>更新时间</th></tr></thead><tbody>
         <tr><td><strong>校园码 · 主渠道</strong><small class="cell-subtext">CAMPUS_QR</small></td><td>扫码预下单</td><td>生产环境</td><td>146 笔</td><td><span class="access-result access-result--ok"><i />运行正常</span></td><td>12:40</td></tr>
         <tr><td><strong>支付宝 · 测试</strong><small class="cell-subtext">ALIPAY_SANDBOX</small></td><td>扫码预下单</td><td>沙箱环境</td><td>8 笔</td><td><span class="access-result access-result--ok"><i />运行正常</span></td><td>12:38</td></tr>
-        <tr><td><strong>微信支付</strong><small class="cell-subtext">WECHAT_PAY</small></td><td>扫码预下单</td><td>未配置</td><td>—</td><td><span class="access-result access-result--muted"><i />待接入</span></td><td>—</td></tr>
+        <tr><td><strong>微信支付</strong><small class="cell-subtext">WECHAT_PAY</small></td><td>扫码预下单</td><td>未配置</td><td>—</td><td><span class="access-result access-result--muted"><i />未启用</span></td><td>—</td></tr>
       </tbody></table></div>
     </section>
     <p class="demo-data-note">演示环境中的渠道参数不具备支付能力。正式环境的密钥与商户凭据仅由服务端配置管理。</p>

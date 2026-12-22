@@ -45,6 +45,8 @@ onecard:
         enabled: ${ACCESS_DOOR_POLICY_BROWSER_ADMIN_ENABLED:true}
         tenant-id: ${ACCESS_DOOR_POLICY_BROWSER_ADMIN_TENANT_ID:default}
     audit:
+      query:
+        enabled: ${ACCESS_AUDIT_QUERY_ENABLED:true}
       archive:
         region: ${AWS_REGION:us-east-1}
 flydb:

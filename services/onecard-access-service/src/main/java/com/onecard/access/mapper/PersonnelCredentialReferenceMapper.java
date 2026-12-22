@@ -75,6 +75,39 @@ public class PersonnelCredentialReferenceMapper {
         return true;
     }
 
+    public boolean upsertAdditional(String tenantId, String sourceSystem, String personId, String scopeRef,
+            String credentialRef, Instant validFrom, Instant validUntil, Instant changedAt) {
+        List<CredentialReference> existing = jdbc.query("SELECT scope_ref, credential_ref, valid_from, valid_until "
+                        + "FROM access_personnel_credential_ref WHERE tenant_id = ? AND source_system = ? "
+                        + "AND person_id = ? AND scope_ref = ? AND credential_ref = ?",
+                (resultSet, rowNumber) -> new CredentialReference(resultSet.getString("scope_ref"),
+                        resultSet.getString("credential_ref"), resultSet.getTimestamp("valid_from").toInstant(),
+                        resultSet.getTimestamp("valid_until").toInstant()), tenantId, sourceSystem, personId, scopeRef,
+                credentialRef);
+        if (!existing.isEmpty() && existing.getFirst().validFrom().equals(validFrom)
+                && existing.getFirst().validUntil().equals(validUntil)) return false;
+        if (existing.isEmpty()) {
+            jdbc.update("INSERT INTO access_personnel_credential_ref (tenant_id, source_system, person_id, "
+                            + "scope_ref, credential_ref, valid_from, valid_until, create_time, update_time) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", tenantId, sourceSystem, personId, scopeRef,
+                    credentialRef, Timestamp.from(validFrom), Timestamp.from(validUntil), Timestamp.from(changedAt),
+                    Timestamp.from(changedAt));
+        } else {
+            jdbc.update("UPDATE access_personnel_credential_ref SET valid_from = ?, valid_until = ?, update_time = ? "
+                            + "WHERE tenant_id = ? AND source_system = ? AND person_id = ? AND scope_ref = ? "
+                            + "AND credential_ref = ?", Timestamp.from(validFrom), Timestamp.from(validUntil),
+                    Timestamp.from(changedAt), tenantId, sourceSystem, personId, scopeRef, credentialRef);
+        }
+        return true;
+    }
+
+    public boolean deleteCredential(String tenantId, String sourceSystem, String personId, String scopeRef,
+            String credentialRef) {
+        return jdbc.update("DELETE FROM access_personnel_credential_ref WHERE tenant_id = ? AND source_system = ? "
+                        + "AND person_id = ? AND scope_ref = ? AND credential_ref = ?", tenantId, sourceSystem,
+                personId, scopeRef, credentialRef) == 1;
+    }
+
     public boolean delete(String tenantId, String sourceSystem, String personId, String scopeRef) {
         return jdbc.update("DELETE FROM access_personnel_credential_ref "
                         + "WHERE tenant_id = ? AND source_system = ? AND person_id = ? AND scope_ref = ?",

@@ -1,7 +1,7 @@
 <template>
   <section class="empty-state panel">
     <div class="empty-state__icon"><slot name="icon" /></div>
-    <h2>接口接入准备中</h2>
-    <p>此页面不会展示演示数据。门户接口和网关授权路径接入后，这里会显示实时信息。</p>
+    <h2>暂无可显示数据</h2>
+    <p>当前没有可展示的数据，请刷新页面或稍后重试。</p>
   </section>
 </template>

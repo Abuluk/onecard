@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import { ClipboardList } from '@lucide/vue'
 import { onMounted, ref } from 'vue'
 
-import ApiPendingState from '@/components/ApiPendingState.vue'
 import PageHeading from '@/components/PageHeading.vue'
 import { portalApi, type AdminAuditRecord } from '@/api/portal'
 import { useSessionStore } from '@/stores/session'
@@ -11,6 +9,12 @@ const session = useSessionStore()
 const records = ref<AdminAuditRecord[]>([])
 const loading = ref(true)
 const error = ref('')
+const demoRecords = [
+  { time: '2026-12-21 12:18:42', actor: '陈雨桐', action: '发放餐券', entity: '冬至午餐券 · 陈雨桐', reason: '学生福利活动', outcome: '成功' },
+  { time: '2026-12-21 11:46:09', actor: '运营管理员', action: '核对退款', entity: '充值退款 · RF-20261221-018', reason: '重复扣款复核', outcome: '已核对' },
+  { time: '2026-12-21 10:32:17', actor: '门禁管理员', action: '调整门组授权', entity: '一号教学楼 · 周老师', reason: '教师教学时段授权', outcome: '成功' },
+  { time: '2026-12-21 09:14:53', actor: '运营管理员', action: '暂停卡片', entity: '校园卡 ···· 2086', reason: '用户申请临时挂失', outcome: '成功' },
+]
 
 onMounted(() => {
   if (!session.isDemo) void loadAudit()
@@ -52,7 +56,24 @@ async function loadAudit(): Promise<void> {
 <template>
   <template v-if="session.isDemo">
     <PageHeading eyebrow="合规与追溯" title="操作记录" description="按操作人、业务对象和时间范围追溯管理行为。" />
-    <ApiPendingState><template #icon><ClipboardList :size="23" /></template></ApiPendingState>
+    <section class="panel table-panel">
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>发生时间</th><th>操作人</th><th>操作</th><th>业务对象</th><th>操作原因</th><th>结果</th></tr></thead>
+          <tbody>
+            <tr v-for="record in demoRecords" :key="record.time + record.action">
+              <td class="muted">{{ record.time }}</td>
+              <td>{{ record.actor }}</td>
+              <td>{{ record.action }}</td>
+              <td>{{ record.entity }}</td>
+              <td class="muted">{{ record.reason }}</td>
+              <td><span class="type-pill">{{ record.outcome }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="table-footer"><span>共 {{ demoRecords.length }} 条记录 · 模拟数据</span><span class="muted">按发生时间倒序</span></div>
+    </section>
   </template>
   <template v-else>
     <PageHeading eyebrow="合规与追溯" title="操作记录" description="查询账户、支付和门禁策略操作及门禁审计哈希链记录。">

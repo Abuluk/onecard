@@ -90,8 +90,31 @@ public class AccessServiceSecurityConfiguration {
                                 .access(policyManage);
                         authorize.requestMatchers(HttpMethod.GET,
                                         "/api/access/management/v1/tenants/{tenantId}/doors",
+                                        "/api/access/management/v1/tenants/{tenantId}/doors/page",
                                         "/api/access/management/v1/tenants/{tenantId}/door-policies",
-                                        "/api/access/management/v1/tenants/{tenantId}/door-policy-audit-records")
+                                        "/api/access/management/v1/tenants/{tenantId}/door-policy-audit-records",
+                                        "/api/access/management/v1/tenants/{tenantId}/door-groups",
+                                        "/api/access/management/v1/tenants/{tenantId}/door-groups/**",
+                                        "/api/access/management/v1/tenants/{tenantId}/personnel",
+                                        "/api/access/management/v1/tenants/{tenantId}/personnel/**")
+                                .access(policyManage);
+                        authorize.requestMatchers(HttpMethod.POST,
+                                        "/api/access/management/v1/tenants/{tenantId}/door-groups",
+                                        "/api/access/management/v1/tenants/{tenantId}/door-groups/*/retirement",
+                                        "/api/access/management/v1/tenants/{tenantId}/door-groups/*/members",
+                                        "/api/access/management/v1/tenants/{tenantId}/personnel",
+                                        "/api/access/management/v1/tenants/{tenantId}/personnel/*/cards")
+                                .access(policyManage);
+                        authorize.requestMatchers(HttpMethod.PUT,
+                                        "/api/access/management/v1/tenants/{tenantId}/door-groups/*",
+                                        "/api/access/management/v1/tenants/{tenantId}/door-groups/*/doors")
+                                .access(policyManage);
+                        authorize.requestMatchers(HttpMethod.PATCH,
+                                        "/api/access/management/v1/tenants/{tenantId}/personnel/*/status",
+                                        "/api/access/management/v1/tenants/{tenantId}/personnel/*/cards/*/status")
+                                .access(policyManage);
+                        authorize.requestMatchers(HttpMethod.DELETE,
+                                        "/api/access/management/v1/tenants/{tenantId}/door-groups/*/members/*")
                                 .access(policyManage);
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/access/management/v1/tenants/{tenantId}/door-policies")
@@ -129,7 +152,8 @@ public class AccessServiceSecurityConfiguration {
                     if (auditQueryEnabled) {
                         authorize.requestMatchers(HttpMethod.GET,
                                         "/api/access/audit/v1/tenants/{tenantId}/events")
-                                .access(servicePermission("onecard.access.audit.read", auditReaders));
+                                .access(browserAdminOrServicePermission("onecard.access.audit.read", auditReaders,
+                                        browserAdminEnabled, browserAdminTenantId));
                     }
                     if (auditArchiveEnabled) {
                         authorize.requestMatchers(HttpMethod.POST,
@@ -174,7 +198,7 @@ public class AccessServiceSecurityConfiguration {
             var current = authentication.get();
             String pathTenant = context.getVariables().get("tenantId");
             boolean browserAdmin = browserAdminEnabled && browserAdminTenantId != null
-                    && browserAdminTenantId.equals(pathTenant) && hasRealmRole(current, "onecard-admin");
+                    && browserAdminTenantId.equals(pathTenant) && isBrowserAdmin(current);
             if (browserAdmin) return new AuthorizationDecision(true);
             if (!(current instanceof JwtAuthenticationToken token)) return new AuthorizationDecision(false);
             boolean hasScope = current.getAuthorities().stream()
@@ -194,7 +218,7 @@ public class AccessServiceSecurityConfiguration {
             var current = authentication.get();
             String pathTenant = context.getVariables().get("tenantId");
             boolean browserAdmin = browserAdminEnabled && browserAdminTenantId != null
-                    && browserAdminTenantId.equals(pathTenant) && hasRealmRole(current, "onecard-admin");
+                    && browserAdminTenantId.equals(pathTenant) && isBrowserAdmin(current);
             if (browserAdmin) return new AuthorizationDecision(true);
             if (!(current instanceof JwtAuthenticationToken token)) return new AuthorizationDecision(false);
             boolean hasScope = current.getAuthorities().stream()
@@ -214,5 +238,9 @@ public class AccessServiceSecurityConfiguration {
         if (!(realmAccessClaim instanceof java.util.Map<?, ?> realmAccess)) return false;
         Object rolesClaim = realmAccess.get("roles");
         return rolesClaim instanceof java.util.Collection<?> roles && roles.contains(requiredRole);
+    }
+
+    private static boolean isBrowserAdmin(org.springframework.security.core.Authentication authentication) {
+        return hasRealmRole(authentication, "onecard-admin") || hasRealmRole(authentication, "onecard-access-admin");
     }
 }
