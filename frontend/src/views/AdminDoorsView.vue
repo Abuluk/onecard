@@ -98,6 +98,32 @@ async function loadDoorWorkspace(): Promise<void> {
 }
 
 const doorPageCount = computed(() => Math.max(1, Math.ceil(doorTotal.value / doorPageSize)))
+const activeDoorCount = computed(() => doors.value.filter((door) => door.status === 'APPROVED').length)
+const draftDoorCount = computed(() => doors.value.filter((door) => door.status === 'DRAFT' || door.status === 'PENDING_HARDWARE_SELECTION').length)
+const publishedPolicyCount = computed(() => policies.value.filter((policy) => policy.status === 'PUBLISHED').length)
+
+function doorTypeLabel(type: DoorType): string {
+  if (type === 'EGRESS_ROUTE') return '疏散通道'
+  if (type === 'DINING_CONSUMPTION') return '餐饮消费'
+  if (type === 'KITCHEN') return '厨房'
+  if (type === 'STORAGE') return '仓储'
+  if (type === 'HIGH_SECURITY') return '高安全区域'
+  return type
+}
+
+function statusLabel(status: string): string {
+  if (status === 'DRAFT') return '草稿'
+  if (status === 'PENDING_HARDWARE_SELECTION') return '待选硬件'
+  if (status === 'APPROVED') return '已启用'
+  if (status === 'RETIRED') return '已退役'
+  if (status === 'PUBLISHED') return '已发布'
+  if (status === 'REVOKED') return '已撤销'
+  return status
+}
+
+function networkLabel(networkMode: string | null | undefined): string {
+  return networkMode === 'LOCAL_CACHE' ? '本地缓存' : networkMode === 'ONLINE_ONLY' ? '仅在线' : networkMode || '—'
+}
 
 async function searchDoors(): Promise<void> {
   doorPage.value = 0
@@ -305,34 +331,41 @@ async function applyPolicyAction(): Promise<void> {
 </script>
 
 <template>
-  <PageHeading eyebrow="设备与门禁" title="门禁配置" description="按租户维护门禁资产、策略草稿和已发布版本。">
-    <button class="button button--quiet" type="button" :disabled="loading" @click="loadDoorWorkspace">刷新</button>
-  </PageHeading>
-  <section class="panel door-tenant-bar"><span>当前租户</span><strong>{{ tenantId }}</strong><span class="muted">由前端公开配置与服务端管理员租户限制共同确定</span></section>
-  <p v-if="message" class="success-inline" role="status">{{ message }}</p>
-  <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
-  <section v-if="loading" class="panel loading-state">正在读取门禁配置…</section>
-  <template v-else>
+  <div class="access-page access-doors-page">
+    <PageHeading eyebrow="设备与门禁" title="门禁配置" description="按租户维护门禁资产、策略草稿和已发布版本。">
+      <button class="button button--quiet" type="button" :disabled="loading" @click="loadDoorWorkspace">刷新</button>
+    </PageHeading>
+    <section class="panel door-tenant-bar"><span>当前租户</span><strong>{{ tenantId }}</strong><span class="muted">由前端公开配置与服务端管理员租户限制共同确定</span></section>
+    <p v-if="message" class="success-inline" role="status">{{ message }}</p>
+    <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
+    <section v-if="loading" class="panel loading-state">正在读取门禁配置…</section>
+    <template v-else>
+    <dl class="door-overview-strip" aria-label="门禁配置摘要">
+      <div><dt>门点资产</dt><dd>{{ doorTotal }}</dd><small>当前租户登记数量</small></div>
+      <div><dt>已启用</dt><dd>{{ activeDoorCount }}</dd><small>已完成硬件配置</small></div>
+      <div><dt>待处理</dt><dd>{{ draftDoorCount }}</dd><small>草稿或待选硬件</small></div>
+      <div><dt>已发布策略</dt><dd>{{ publishedPolicyCount }}</dd><small>当前策略版本</small></div>
+    </dl>
     <section class="panel table-panel">
-      <div class="section-title"><div><span class="eyebrow">门与控制器</span><h2>门禁资产</h2></div><button class="button button--primary" type="button" @click="openDoorForm">登记门</button></div>
-      <div class="access-toolbar"><label class="search-field"><input v-model="doorSearch" aria-label="搜索门点" placeholder="搜索门编号、设备或安全区域" @keyup.enter="searchDoors" /></label><button class="button button--quiet" type="button" @click="searchDoors">搜索</button><span class="access-toolbar-count">共 {{ doorTotal }} 个门点</span></div>
-      <div class="table-scroll"><table class="data-table"><thead><tr><th>门编号</th><th>设备</th><th>类型 / 区域</th><th>资产状态</th><th>控制器</th><th>固件</th><th>操作</th></tr></thead><tbody>
-        <tr v-for="door in doors" :key="door.doorId"><td><strong>{{ door.doorId }}</strong></td><td>{{ door.deviceId || '未绑定' }}</td><td>{{ door.doorType }}<small class="cell-subtext">{{ door.securityZone }}</small></td><td>{{ door.status }}</td><td>{{ door.controllerModel || '—' }}</td><td>{{ door.firmwareVersion || '—' }}</td><td><button v-if="door.status !== 'RETIRED'" class="table-action" type="button" @click="editDoor(door)">编辑</button><button v-if="door.status !== 'RETIRED'" class="table-action table-action--quiet" type="button" @click="retireDoor(door)">停用</button></td></tr>
+      <div class="section-title door-section-heading"><div><span class="eyebrow">门与控制器</span><h2>门禁资产</h2><p>登记门点、绑定控制器，并维护当前资产状态。</p></div><button class="button button--primary" type="button" @click="openDoorForm">登记门</button></div>
+      <div class="access-toolbar door-table-toolbar"><label class="search-field"><input v-model="doorSearch" aria-label="搜索门点" placeholder="搜索门编号、设备或安全区域" @keyup.enter="searchDoors" /></label><button class="button button--quiet" type="button" @click="searchDoors">搜索</button><span class="access-toolbar-count">共 {{ doorTotal }} 个门点</span></div>
+      <div class="table-scroll"><table class="data-table door-data-table"><thead><tr><th>门点</th><th>设备</th><th>类型</th><th>区域</th><th>状态</th><th>控制器</th><th>操作</th></tr></thead><tbody>
+        <tr v-for="door in doors" :key="door.doorId"><td><strong>{{ door.doorId }}</strong><small class="cell-subtext">{{ door.protocol || '协议未填' }}</small></td><td>{{ door.deviceId || '未绑定' }}</td><td>{{ doorTypeLabel(door.doorType) }}</td><td>{{ door.securityZone }}</td><td><span class="door-status" :class="`door-status--${door.status.toLowerCase()}`">{{ statusLabel(door.status) }}</span></td><td><strong>{{ door.controllerModel || '—' }}</strong><small class="cell-subtext">{{ door.firmwareVersion || '固件未填' }}</small></td><td><button v-if="door.status !== 'RETIRED'" class="table-action" type="button" @click="editDoor(door)">编辑</button><button v-if="door.status !== 'RETIRED'" class="table-action table-action--quiet" type="button" @click="retireDoor(door)">停用</button></td></tr>
         <tr v-if="!doors.length"><td colspan="7" class="empty-state">当前租户还没有门禁资产。</td></tr>
       </tbody></table></div>
       <div class="table-footer"><span>当前页显示 {{ doors.length }} 个门点，最多每页 {{ doorPageSize }} 个</span><div class="pagination"><button type="button" :disabled="doorPage <= 0" @click="doorPage--; loadDoorWorkspace()">上一页</button><span class="muted">第 {{ doorPage + 1 }} / {{ doorPageCount }} 页</span><button type="button" :disabled="doorPage + 1 >= doorPageCount" @click="doorPage++; loadDoorWorkspace()">下一页</button></div></div>
     </section>
 
     <section class="panel table-panel">
-      <div class="section-title"><div><span class="eyebrow">权限与安全规则</span><h2>门禁策略</h2></div><button class="button button--primary" type="button" @click="togglePolicyForm">新建策略草稿</button></div>
-      <div class="table-scroll"><table class="data-table"><thead><tr><th>类型 / 区域</th><th>版本</th><th>状态</th><th>网络模式</th><th>峰值人数</th><th>操作</th></tr></thead><tbody>
-        <tr v-for="policy in policies" :key="`${policy.doorType}:${policy.securityZone}:${policy.policyVersion}`"><td>{{ policy.doorType }}<small class="cell-subtext">{{ policy.securityZone }}</small></td><td>{{ policy.policyVersion }}</td><td>{{ policy.status }}</td><td>{{ policy.offlineSettings?.networkMode || '—' }}</td><td>{{ policy.capacityPlan?.peakPeople ?? '—' }}</td><td><button v-if="policy.status === 'DRAFT'" class="button button--quiet" type="button" @click="policyAction = { policy, action: 'publish' }">发布</button><button v-else-if="policy.status === 'PUBLISHED'" class="button button--quiet" type="button" @click="policyAction = { policy, action: 'revoke' }">撤销</button></td></tr>
+      <div class="section-title door-section-heading"><div><span class="eyebrow">权限与安全规则</span><h2>门禁策略</h2><p>创建策略草稿，检查通过后再发布到设备。</p></div><button class="button button--primary" type="button" @click="togglePolicyForm">新建策略草稿</button></div>
+      <div class="table-scroll"><table class="data-table door-data-table"><thead><tr><th>策略范围</th><th>版本</th><th>状态</th><th>网络模式</th><th>峰值人数</th><th>操作</th></tr></thead><tbody>
+        <tr v-for="policy in policies" :key="`${policy.doorType}:${policy.securityZone}:${policy.policyVersion}`"><td><strong>{{ doorTypeLabel(policy.doorType) }}</strong><small class="cell-subtext">{{ policy.securityZone }}</small></td><td>v{{ policy.policyVersion }}</td><td><span class="door-status" :class="`door-status--${policy.status.toLowerCase()}`">{{ statusLabel(policy.status) }}</span></td><td>{{ networkLabel(policy.offlineSettings?.networkMode) }}</td><td>{{ policy.capacityPlan?.peakPeople ?? '—' }}</td><td><button v-if="policy.status === 'DRAFT'" class="table-action" type="button" @click="policyAction = { policy, action: 'publish' }">发布</button><button v-else-if="policy.status === 'PUBLISHED'" class="table-action table-action--quiet" type="button" @click="policyAction = { policy, action: 'revoke' }">撤销</button></td></tr>
         <tr v-if="!policies.length"><td colspan="6" class="empty-state">当前租户还没有策略版本。</td></tr>
       </tbody></table></div>
     </section>
-  </template>
+    </template>
 
-  <section v-if="showDoorForm || showPolicyForm || policyAction || doorAction" class="door-modal-backdrop">
+    <section v-if="showDoorForm || showPolicyForm || policyAction || doorAction" class="door-modal-backdrop">
     <section v-if="showDoorForm" class="door-modal panel" role="dialog" aria-modal="true" aria-labelledby="door-form-title">
       <header class="door-modal__header"><div><span class="eyebrow">{{ editingDoorId ? '编辑门点' : '门与控制器' }}</span><h2 id="door-form-title">{{ editingDoorId ? '编辑门禁资产' : '登记门点' }}</h2><p>填写门点信息及其控制器能力。</p></div><button class="door-modal__close" type="button" aria-label="关闭门点表单" @click="showDoorForm = false"><X :size="19" /></button></header>
       <form class="door-form access-configuration-form" @submit.prevent="saveDoor">
@@ -392,5 +425,6 @@ async function applyPolicyAction(): Promise<void> {
       <p class="door-modal__message">{{ policyAction.action === 'publish' ? '发布将触发相关设备的策略快照刷新。' : '撤销将更新该区域的有效策略。' }}</p>
       <footer class="door-form__footer"><span>此操作会记录在管理审计中。</span><div><button class="button button--secondary" type="button" @click="policyAction = undefined">取消</button><button class="button button--primary" type="button" :disabled="savingPolicy" @click="applyPolicyAction">{{ savingPolicy ? '正在处理…' : '确认操作' }}</button></div></footer>
     </section>
-  </section>
+    </section>
+  </div>
 </template>

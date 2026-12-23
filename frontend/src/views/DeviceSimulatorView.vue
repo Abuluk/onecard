@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { X } from '@lucide/vue'
 
 import PageHeading from '@/components/PageHeading.vue'
 import { ApiError } from '@/api/http'
@@ -42,6 +43,7 @@ const issuingCard = ref(false)
 const issueCardOperationId = ref('')
 const reservationOperationId = ref('')
 const releaseReservationOperationId = ref('')
+const pendingConfirmation = ref<'release-reservation' | 'release-policy-reservation' | 'revoke-device'>()
 const error = ref('')
 const message = ref('')
 const form = reactive({
@@ -335,8 +337,12 @@ async function createOfflineReservation(): Promise<void> {
   })
 }
 
-async function releaseOfflineReservation(): Promise<void> {
-  if (!offlineReservation.value || !window.confirm('释放剩余预留会恢复账户可用余额。确定释放吗？')) return
+function releaseOfflineReservation(): void {
+  if (offlineReservation.value) pendingConfirmation.value = 'release-reservation'
+}
+
+async function applyReleaseOfflineReservation(): Promise<void> {
+  if (!offlineReservation.value) return
   if (!releaseReservationOperationId.value) releaseReservationOperationId.value = crypto.randomUUID()
   await runAction(async () => {
     offlineReservation.value = await portalApi.releaseAdminReservation(offlineReservation.value!.reservationId, {
@@ -362,9 +368,14 @@ async function readOfflinePolicyConfiguration(): Promise<void> {
   })
 }
 
-async function releaseConfiguredOfflineReservation(): Promise<void> {
+function releaseConfiguredOfflineReservation(): void {
   const configuration = offlinePolicyConfiguration.value
-  if (!configuration || !window.confirm('释放当前策略预留中的剩余资金？释放后旧策略不可继续扣款。')) return
+  if (configuration) pendingConfirmation.value = 'release-policy-reservation'
+}
+
+async function applyReleaseConfiguredOfflineReservation(): Promise<void> {
+  const configuration = offlinePolicyConfiguration.value
+  if (!configuration) return
   await runAction(async () => {
     if (!releaseReservationOperationId.value) releaseReservationOperationId.value = crypto.randomUUID()
     const released = await portalApi.releaseAdminReservation(configuration.reservationId, {
@@ -515,13 +526,39 @@ async function cancelCommand(): Promise<void> {
 }
 
 async function changeLifecycle(action: 'suspend' | 'resume' | 'revoke'): Promise<void> {
-  if (action === 'revoke' && !window.confirm('撤销后该设备将无法继续接入协议服务。确定撤销吗？')) return
+  if (action === 'revoke') {
+    pendingConfirmation.value = 'revoke-device'
+    return
+  }
+  await applyLifecycleChange(action)
+}
+
+async function applyLifecycleChange(action: 'suspend' | 'resume' | 'revoke'): Promise<void> {
   await runAction(async () => {
     const reason = action === 'revoke' ? 'DECOMMISSIONED' : 'MAINTENANCE'
     device.value = await portalApi.changeDeviceLifecycle(tenantId, form.terminalId, action, reason)
     message.value = `设备状态已更新为 ${device.value.status}。`
   })
 }
+
+async function confirmPendingConfirmation(): Promise<void> {
+  const action = pendingConfirmation.value
+  pendingConfirmation.value = undefined
+  if (action === 'release-reservation') await applyReleaseOfflineReservation()
+  if (action === 'release-policy-reservation') await applyReleaseConfiguredOfflineReservation()
+  if (action === 'revoke-device') await applyLifecycleChange('revoke')
+}
+
+const confirmationTitle = computed(() => {
+  if (pendingConfirmation.value === 'revoke-device') return '撤销设备'
+  return '释放离线预留'
+})
+
+const confirmationMessage = computed(() => {
+  if (pendingConfirmation.value === 'revoke-device') return '撤销后设备将无法继续接入协议服务，相关连接和命令也会停止。'
+  if (pendingConfirmation.value === 'release-policy-reservation') return '释放当前策略预留中的剩余资金，旧策略将不能继续扣款。'
+  return '释放剩余预留会恢复账户可用余额。'
+})
 
 async function registerSimulatedAccessCapability(): Promise<void> {
   await runAction(async () => {
@@ -757,6 +794,14 @@ function snapshotVersionDigest(value: unknown, prefix: 'credential' | 'consumpti
     </tbody></table></div>
     <p class="simulator-note">开门、关门和快照应用的执行确认由浏览器中的模拟控制器生成，不代表真实硬件动作。其余请求会进入本机 Docker 服务。</p>
   </section>
+
+  <section v-if="pendingConfirmation" class="simulator-dialog-backdrop">
+    <section class="simulator-dialog panel" role="alertdialog" aria-modal="true" aria-labelledby="simulator-confirm-title">
+      <header><div><span class="eyebrow">设备模拟器确认</span><h2 id="simulator-confirm-title">{{ confirmationTitle }}</h2></div><button type="button" aria-label="关闭确认框" @click="pendingConfirmation = undefined"><X :size="18" /></button></header>
+      <p>{{ confirmationMessage }}</p>
+      <footer><button class="button button--secondary" type="button" @click="pendingConfirmation = undefined">取消</button><button class="button button--primary" type="button" @click="confirmPendingConfirmation">确认操作</button></footer>
+    </section>
+  </section>
 </template>
 
 <style scoped>
@@ -788,6 +833,13 @@ function snapshotVersionDigest(value: unknown, prefix: 'credential' | 'consumpti
 .simulator-inline-state { color: #536663; font-size: 12px; }
 .simulator-audit { margin-top: 12px; }
 .simulator-api-map { margin-top: 16px; }
+.simulator-dialog-backdrop { position: fixed; z-index: 1100; inset: 0; display: grid; place-items: center; background: rgb(20 35 27 / 48%); padding: 24px; }
+.simulator-dialog { width: min(520px, calc(100vw - 48px)); padding: 0; overflow: hidden; }
+.simulator-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 14px; border-bottom: 1px solid #e3eae4; background: #fff; padding: 18px 20px; }
+.simulator-dialog header h2 { color: #20372b; margin: 4px 0 0; font-size: 20px; }
+.simulator-dialog header > button { display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid #dfe7e0; border-radius: 6px; background: #fff; color: #53675a; cursor: pointer; }
+.simulator-dialog p { color: #596d60; margin: 0; padding: 20px; font-size: 13px; line-height: 1.65; }
+.simulator-dialog footer { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid #e3eae4; padding: 12px 20px; }
 @media (max-width: 920px) { .simulator-grid { grid-template-columns: 1fr; } .simulator-card--wide { grid-column: auto; } }
 @media (max-width: 640px) { .simulator-card, .simulator-api-map { padding: 16px; } .simulator-form-row, .simulator-facts { grid-template-columns: 1fr; } .simulator-form-row--amount { grid-template-columns: 1fr; } .simulator-command-list li { align-items: flex-start; flex-direction: column; } }
 </style>
