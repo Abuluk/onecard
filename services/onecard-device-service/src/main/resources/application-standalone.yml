@@ -1,3 +1,6 @@
+springdoc:
+  api-docs:
+    enabled: true
 spring:
   datasource:
     url: ${DEVICE_DB_URL}
@@ -23,6 +26,9 @@ spring:
           jwk-set-uri: ${OIDC_JWK_SET_URI}
 onecard:
   device:
+    access-event-ingestion:
+      enabled: ${DEVICE_ACCESS_EVENT_HTTP_ENABLED:false}
+      shared-secret: ${DEVICE_ACCESS_EVENT_SHARED_SECRET:}
     registry:
       enabled: ${ONECARD_DEVICE_REGISTRY_ENABLED:true}
       browser-admin:

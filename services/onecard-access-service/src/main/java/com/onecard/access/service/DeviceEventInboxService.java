@@ -1,5 +1,6 @@
 package com.onecard.access.service;
 
+import com.onecard.access.api.AccessDeviceEventRequestSignature;
 import com.onecard.access.mapper.DeviceEventInboxMapper;
 import com.onecard.access.mapper.AccessSecurityAuditEventMapper;
 import com.onecard.common.exception.BizException;
@@ -62,6 +63,30 @@ public class DeviceEventInboxService {
         } catch (Exception exception) {
             throw invalidEvent("Device event envelope is invalid");
         }
+        return accept(event, envelope, expectedType);
+    }
+
+    @Transactional
+    public Receipt accept(DeviceEventDTO event, DeviceEventType expectedType) {
+        if (event == null) throw invalidEvent("Device event envelope is invalid");
+        JsonNode envelope = jsonMapper.valueToTree(event);
+        if (canonicalJson(envelope).getBytes(StandardCharsets.UTF_8).length > MAX_BODY_BYTES) {
+            throw invalidEvent("Device event body is empty or exceeds 256 KiB");
+        }
+        return accept(event, envelope, expectedType);
+    }
+
+    @Transactional
+    public Receipt acceptForTenant(String tenantId, DeviceEventDTO event, DeviceEventType expectedType,
+            String signedBodyDigest) {
+        if (event == null || !tenantId.equals(event.tenantId())
+                || !AccessDeviceEventRequestSignature.bodyDigest(event).equals(signedBodyDigest)) {
+            throw invalidEvent("Device event signature does not match the request path or body");
+        }
+        return accept(event, expectedType);
+    }
+
+    private Receipt accept(DeviceEventDTO event, JsonNode envelope, DeviceEventType expectedType) {
         if (!validator.validate(event).isEmpty()) {
             throw invalidEvent("Device event envelope failed validation");
         }

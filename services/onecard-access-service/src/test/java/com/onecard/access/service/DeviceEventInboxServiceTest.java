@@ -1,8 +1,10 @@
 package com.onecard.access.service;
 
+import com.onecard.access.api.AccessDeviceEventRequestSignature;
 import com.onecard.access.mapper.DeviceEventInboxMapper;
 import com.onecard.access.mapper.AccessSecurityAuditEventMapper;
 import com.onecard.common.exception.BizException;
+import com.onecard.device.api.dto.DeviceEventDTO;
 import com.onecard.device.api.dto.DeviceEventType;
 import jakarta.validation.Validation;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,6 +51,33 @@ class DeviceEventInboxServiceTest {
 
         assertThat(result).isEqualTo(DeviceEventInboxService.Receipt.ACCEPTED);
         verify(inboxMapper).accept(any(), any(), anyString(), any(Instant.class));
+    }
+
+    @Test
+    void acceptsATenantBoundEventObjectWithItsSignedBodyDigest() throws Exception {
+        DeviceEventDTO request = JsonMapper.builder().build().readValue(
+                event(DeviceEventType.ACCESS, "{\"zone\":\"north\",\"result\":\"GRANTED\"}"),
+                DeviceEventDTO.class);
+        when(inboxMapper.accept(any(), any(), anyString(), any(Instant.class)))
+                .thenReturn(DeviceEventInboxMapper.Acceptance.ACCEPTED);
+
+        var result = service.acceptForTenant("school-a", request, DeviceEventType.ACCESS,
+                AccessDeviceEventRequestSignature.bodyDigest(request));
+
+        assertThat(result).isEqualTo(DeviceEventInboxService.Receipt.ACCEPTED);
+        verify(inboxMapper).accept(any(), any(), anyString(), any(Instant.class));
+    }
+
+    @Test
+    void rejectsATenantBoundEventWhenItsPathTenantDoesNotMatch() throws Exception {
+        DeviceEventDTO request = JsonMapper.builder().build().readValue(
+                event(DeviceEventType.ACCESS, "{\"zone\":\"north\"}"), DeviceEventDTO.class);
+
+        assertThatThrownBy(() -> service.acceptForTenant("school-b", request, DeviceEventType.ACCESS,
+                AccessDeviceEventRequestSignature.bodyDigest(request)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("request path or body");
+        verify(inboxMapper, never()).accept(any(), any(), anyString(), any(Instant.class));
     }
 
     @Test

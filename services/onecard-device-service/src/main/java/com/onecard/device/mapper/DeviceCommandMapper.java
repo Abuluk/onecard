@@ -4,7 +4,6 @@ import com.onecard.device.api.dto.DeviceCommandAckResult;
 import com.onecard.device.api.dto.DeviceCommandStatus;
 import com.onecard.device.entity.DeviceCommandDeliveryRecord;
 import com.onecard.device.entity.DeviceCommandRecord;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -246,13 +245,13 @@ public class DeviceCommandMapper {
     }
 
     public long ensureVersionCursor(String tenantId, String terminalId) {
-        try {
-            jdbc.update("INSERT INTO device_command_sequence (tenant_id, terminal_id, next_command_version, "
-                            + "create_time, update_time) VALUES (?, ?, 1, CURRENT_TIMESTAMP(6), CURRENT_TIMESTAMP(6))",
-                    tenantId, terminalId);
-        } catch (DuplicateKeyException ignored) {
-            // Another command transaction initialized this device cursor.
-        }
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbc.update("MERGE INTO device_command_sequence target "
+                        + "USING (VALUES (?, ?, ?)) source(tenant_id, terminal_id, changed_at) "
+                        + "ON target.tenant_id = source.tenant_id AND target.terminal_id = source.terminal_id "
+                        + "WHEN NOT MATCHED THEN INSERT (tenant_id, terminal_id, next_command_version, create_time, "
+                        + "update_time) VALUES (source.tenant_id, source.terminal_id, 1, source.changed_at, "
+                        + "source.changed_at)", tenantId, terminalId, now);
         Long nextVersion = jdbc.queryForObject("SELECT next_command_version FROM device_command_sequence "
                         + "WHERE tenant_id = ? AND terminal_id = ? FOR UPDATE", Long.class, tenantId, terminalId);
         if (nextVersion == null) throw new IllegalStateException("Device command version cursor is missing");

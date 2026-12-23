@@ -2,7 +2,6 @@ package com.onecard.device.mapper;
 
 import com.onecard.device.entity.DeviceShadowOperationRecord;
 import com.onecard.device.entity.DeviceShadowRecord;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -37,15 +36,17 @@ public class DeviceShadowMapper {
 
     public void ensureState(String tenantId, String terminalId, String emptyStateJson, String emptyDigest,
             Instant now) {
-        try {
-            jdbc.update("INSERT INTO device_shadow (tenant_id, terminal_id, desired_version, desired_state_json, "
-                            + "desired_digest, desired_updated_at, reported_version, reported_state_json, "
-                            + "reported_digest, create_time, update_time) VALUES (?, ?, 0, ?, ?, ?, 0, ?, ?, ?, ?)",
-                    tenantId, terminalId, emptyStateJson, emptyDigest, Timestamp.from(now), emptyStateJson, emptyDigest,
-                    Timestamp.from(now), Timestamp.from(now));
-        } catch (DuplicateKeyException ignored) {
-            // Device row locking serializes initialization and shadow writes.
-        }
+        Timestamp timestamp = Timestamp.from(now);
+        jdbc.update("MERGE INTO device_shadow target "
+                        + "USING (VALUES (?, ?, ?, ?, ?)) source(tenant_id, terminal_id, empty_state_json, "
+                        + "empty_digest, changed_at) "
+                        + "ON target.tenant_id = source.tenant_id AND target.terminal_id = source.terminal_id "
+                        + "WHEN NOT MATCHED THEN INSERT (tenant_id, terminal_id, desired_version, desired_state_json, "
+                        + "desired_digest, desired_updated_at, reported_version, reported_state_json, reported_digest, "
+                        + "create_time, update_time) VALUES (source.tenant_id, source.terminal_id, 0, "
+                        + "source.empty_state_json, source.empty_digest, source.changed_at, 0, source.empty_state_json, "
+                        + "source.empty_digest, source.changed_at, source.changed_at)",
+                tenantId, terminalId, emptyStateJson, emptyDigest, timestamp);
     }
 
     public int updateDesired(String tenantId, String terminalId, long expectedVersion, long newVersion,

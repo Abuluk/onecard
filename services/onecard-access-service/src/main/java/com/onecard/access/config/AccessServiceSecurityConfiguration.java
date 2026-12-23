@@ -1,6 +1,9 @@
 package com.onecard.access.config;
 
+import com.onecard.access.api.AccessDeviceEventRequestSignature;
 import com.onecard.common.security.ServletSecurityErrorHandlers;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,11 +28,14 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.Instant;
 import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
 public class AccessServiceSecurityConfiguration {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(AccessServiceSecurityConfiguration.class);
 
     @Bean
     JwtDecoder accessJwtDecoder(@Value("${onecard.security.issuer-uri}") String issuerUri,
@@ -58,6 +64,8 @@ public class AccessServiceSecurityConfiguration {
             @Value("${onecard.access.snapshot.management.enabled:false}") boolean snapshotManagementEnabled,
             @Value("${onecard.security.callers.access-snapshot-manage:}") List<String> snapshotManagers,
             @Value("${onecard.access.personnel-sync.enabled:false}") boolean personnelSyncEnabled,
+            @Value("${onecard.access.device-event-ingestion.enabled:false}") boolean deviceEventIngestionEnabled,
+            @Value("${onecard.access.device-event-ingestion.shared-secret:}") String deviceEventIngestionSharedSecret,
             @Value("${onecard.access.signing-key-rotation.enabled:false}") boolean signingKeyRotationEnabled,
             @Value("${onecard.security.callers.personnel-sync-write:}") List<String> personnelSyncCallers,
             @Value("${onecard.security.callers.signing-key-rotation-manage:}")
@@ -144,6 +152,11 @@ public class AccessServiceSecurityConfiguration {
                                         "/api/access/internal/v1/tenants/{tenantId}/personnel-events")
                                 .access(servicePermission("onecard.access.personnel-sync.write", personnelSyncCallers));
                     }
+                    if (deviceEventIngestionEnabled) {
+                        authorize.requestMatchers(HttpMethod.POST,
+                                        "/api/access/internal/v1/tenants/{tenantId}/device-events")
+                                .access(deviceEventIngestionPermission(deviceEventIngestionSharedSecret));
+                    }
                     if (signingKeyRotationEnabled) {
                         authorize.requestMatchers(HttpMethod.POST,
                                         "/api/access/management/v1/tenants/{tenantId}/signing-key-rotations")
@@ -194,6 +207,21 @@ public class AccessServiceSecurityConfiguration {
             boolean callerAllowed = caller != null && allowedCallers.contains(caller);
             return new AuthorizationDecision(hasScope && callerAllowed && pathTenant != null
                     && pathTenant.equals(tokenTenant));
+        };
+    }
+
+    private static AuthorizationManager<RequestAuthorizationContext> deviceEventIngestionPermission(String secret) {
+        return (authentication, context) -> {
+            var request = context.getRequest();
+            String failureReason = AccessDeviceEventRequestSignature.failureReason(secret,
+                    request.getHeader("X-OneCard-Access-Event-Timestamp"), request.getMethod(),
+                    request.getRequestURI(), request.getHeader("X-OneCard-Access-Event-Digest"),
+                    request.getHeader("X-OneCard-Access-Event-Signature"), Instant.now());
+            if (failureReason != null) {
+                LOGGER.warn("Device access event request signature rejected reason={} path={}", failureReason,
+                        request.getRequestURI());
+            }
+            return new AuthorizationDecision(failureReason == null);
         };
     }
 

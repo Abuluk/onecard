@@ -1,3 +1,6 @@
+springdoc:
+  api-docs:
+    enabled: true
 spring:
   cloud:
     nacos:
@@ -38,6 +41,9 @@ onecard:
     issuer-uri: ${ACCESS_OIDC_ISSUER_URI}
     audience: ${ACCESS_OIDC_AUDIENCE:onecard-api}
   access:
+    device-event-ingestion:
+      enabled: ${ACCESS_DEVICE_EVENT_INGESTION_ENABLED:true}
+      shared-secret: ${ACCESS_DEVICE_EVENT_SHARED_SECRET:}
     device-registry:
       client-registration-by-tenant:
         default: onecard-device-service

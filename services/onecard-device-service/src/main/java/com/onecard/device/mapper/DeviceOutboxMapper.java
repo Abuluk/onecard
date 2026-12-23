@@ -99,6 +99,10 @@ public class DeviceOutboxMapper {
                 Timestamp.from(now), Timestamp.from(now), limit);
     }
 
+    public List<Pending> pendingAccess(int limit, Instant now) {
+        return pendingType("ACCESS", limit, now);
+    }
+
     public List<Pending> pendingDeviceState(int limit, Instant now) {
         return pendingType("DEVICE_STATE", limit, now);
     }

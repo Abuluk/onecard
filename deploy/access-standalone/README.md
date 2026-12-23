@@ -10,7 +10,7 @@
 Copy-Item deploy/access-standalone/.env.example deploy/access-standalone/.env
 ```
 
-编辑 `.env`，填写数据库密码、身份提供方 issuer/JWK/token 地址，以及 Keycloak 中 `onecard-access-to-device` 客户端的 secret。服务端容器必须能访问身份提供方配置的地址。管理员浏览器令牌需要包含 `onecard-access-admin` 或 `onecard-admin` realm role，且租户 ID 与 `ONECARD_TENANT_ID` 一致。
+编辑 `.env`，填写数据库密码、身份提供方 issuer/JWK/token 地址，以及 Keycloak 中 `onecard-access-to-device` 客户端的 secret。为 `ACCESS_DEVICE_EVENT_SHARED_SECRET` 配置独立随机 32 字节密钥，用于设备 outbox 向门禁服务传送门禁事件的 HMAC 签名。服务端容器必须能访问身份提供方配置的地址。管理员浏览器令牌需要包含 `onecard-access-admin` 或 `onecard-admin` realm role，且租户 ID 与 `ONECARD_TENANT_ID` 一致。
 
 ```powershell
 .\mvnw.cmd -pl services/onecard-device-service,services/onecard-access-service -am -DskipTests package
@@ -64,7 +64,7 @@ docker stats --no-stream
 ## 迁移与验证边界
 
 - openGauss 初始管理员 `omm` 被禁止远程连接，该试验使用镜像初始化的 `gaussdb` 账号。正式环境应改用独立的迁移账号和应用账号，并限制 schema 权限。
-- 认证仍由外部 OIDC 服务提供。Compose 不包含 Keycloak，身份提供方需为 `onecard-access-to-device` 配置 client credentials 和 `onecard.device.registry.read`、`onecard.device.access-snapshot.manage`、`onecard.device.access-capability.manage` scope。
+- 认证仍由外部 OIDC 服务提供。Compose 不包含 Keycloak，身份提供方需为 `onecard-access-to-device` 配置 client credentials 和 `onecard.device.registry.read`、`onecard.device.access-snapshot.manage`、`onecard.device.access-capability.manage` scope。设备通行事件通过独立 HMAC 密钥签名投递，不依赖消息队列。
 - Compose 使用 openGauss 官方容器的 7.0.0-RC3 镜像。此配置用于部署验证，不能代替目标环境的生产版本认证和压力测试。
 - Flydb 内置 openGauss 方言。服务沿用 Spring Boot 创建的 PostgreSQL JDBC DataSource，profile 内通过 Flydb API 在 Spring 数据初始化依赖链中迁移。
 - 初始化脚本先创建两个服务 schema。迁移文件副本只将 MySQL 的 `LONGTEXT` 改成 PostgreSQL 兼容的 `TEXT`，原 MySQL/OceanBase 迁移保持不变。
