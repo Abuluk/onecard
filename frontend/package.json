@@ -7,6 +7,8 @@
     "dev": "vite",
     "dev:standalone": "vite --config vite.standalone.config.ts --mode standalone",
     "build": "run-p type-check \"build-only {@}\" --",
+    "build:standalone": "run-p type-check build-only:standalone",
+    "build-only:standalone": "vite build --config vite.standalone.config.ts --mode standalone",
     "preview": "vite preview",
     "test:unit": "vitest run",
     "build-only": "vite build",

@@ -6,6 +6,10 @@ const environment = loadEnv('standalone', process.cwd(), '')
 const defaultApiTarget = environment.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8081'
 
 export default mergeConfig(viteConfig, {
+  build: {
+    outDir: 'dist-standalone',
+    emptyOutDir: true,
+  },
   server: {
     proxy: {
       '/api/device': {

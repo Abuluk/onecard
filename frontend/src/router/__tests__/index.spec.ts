@@ -15,8 +15,10 @@ import { useSessionStore } from '@/stores/session'
 
 describe('workspace routes', () => {
   beforeEach(() => {
+    vi.clearAllMocks()
     setActivePinia(createPinia())
     vi.stubEnv('VITE_DEMO_MODE', 'true')
+    vi.stubEnv('VITE_PORTAL_MODE', 'portal')
     auth.initializeAccessAuth.mockResolvedValue(undefined)
     auth.isAuthenticated.mockReturnValue(true)
     auth.hasRole.mockImplementation((role: string) => role === 'onecard-access-admin')
@@ -49,5 +51,46 @@ describe('workspace routes', () => {
     await router.push('/access/groups')
 
     expect(auth.login).toHaveBeenCalledWith(`${window.location.origin}/access/groups`)
+  })
+
+  it('opens the admin workspace by default for an account with user and admin roles', async () => {
+    vi.stubEnv('VITE_DEMO_MODE', 'false')
+    auth.hasRole.mockImplementation((role: string) => role === 'onecard-user' || role === 'onecard-admin')
+
+    await router.push('/me/overview')
+
+    expect(router.currentRoute.value.path).toBe('/admin/overview')
+  })
+
+  it('opens the access workspace for an access-only account', async () => {
+    vi.stubEnv('VITE_DEMO_MODE', 'false')
+    auth.hasRole.mockImplementation((role: string) => role === 'onecard-access-admin')
+
+    await router.push('/me/overview')
+
+    expect(router.currentRoute.value.path).toBe('/access/overview')
+  })
+
+  it('blocks a user account from the admin workspace', async () => {
+    vi.stubEnv('VITE_DEMO_MODE', 'false')
+    auth.hasRole.mockImplementation((role: string) => role === 'onecard-user')
+
+    await router.push('/admin/overview')
+
+    expect(router.currentRoute.value.path).toBe('/forbidden')
+  })
+
+  it('routes the standalone portal directly to access and keeps portal routes out', async () => {
+    vi.stubEnv('VITE_PORTAL_MODE', 'access')
+    await router.push('/forbidden')
+
+    await router.push('/')
+
+    expect(router.currentRoute.value.path).toBe('/access/overview')
+    expect(auth.initializeAccessAuth).toHaveBeenCalled()
+
+    await router.push('/admin/accounts')
+
+    expect(router.currentRoute.value.path).toBe('/access/overview')
   })
 })

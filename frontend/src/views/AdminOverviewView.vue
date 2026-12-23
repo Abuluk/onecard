@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, ArrowUpRight, CircleDollarSign, Clock3, CreditCard, UsersRound } from '@lucide/vue'
+import { ArrowRight, ArrowUpRight, CircleDollarSign, Clock3, UsersRound } from '@lucide/vue'
 import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 
@@ -57,9 +57,9 @@ async function loadOverview(): Promise<void> {
     </PageHeading>
 
     <section class="admin-stat-grid">
-      <article class="admin-stat panel"><div class="admin-stat__top"><span>在用账户</span><span class="admin-stat__icon admin-stat__icon--green"><UsersRound :size="18" /></span></div><strong>7,842</strong><small><span class="stat-up"><ArrowUpRight :size="13" /> 2.4%</span> 较上月</small></article>
-      <article class="admin-stat panel"><div class="admin-stat__top"><span>今日交易额</span><span class="admin-stat__icon admin-stat__icon--blue"><CreditCard :size="18" /></span></div><strong>¥ 86,420</strong><small><span class="stat-up"><ArrowUpRight :size="13" /> 6.8%</span> 较昨日</small></article>
-      <article class="admin-stat panel"><div class="admin-stat__top"><span>待处理退款</span><span class="admin-stat__icon admin-stat__icon--amber"><CircleDollarSign :size="18" /></span></div><strong>3</strong><small>建议及时核对原支付流水</small></article>
+      <article class="admin-stat panel"><div class="admin-stat__top"><span>在用账户</span></div><strong>7,842</strong><small><span class="stat-up"><ArrowUpRight :size="13" /> 2.4%</span> 较上月</small></article>
+      <article class="admin-stat panel"><div class="admin-stat__top"><span>今日交易额</span></div><strong>¥ 86,420</strong><small><span class="stat-up"><ArrowUpRight :size="13" /> 6.8%</span> 较昨日</small></article>
+      <article class="admin-stat panel"><div class="admin-stat__top"><span>待处理退款</span></div><strong>3</strong><small>建议及时核对原支付流水</small></article>
     </section>
 
     <section class="admin-content-grid">
@@ -91,10 +91,10 @@ async function loadOverview(): Promise<void> {
     <section v-else-if="error" class="panel error-state" role="alert">{{ error }}</section>
     <template v-else-if="accountSummary && paymentSummary && transactionSummary">
       <section class="admin-stat-grid">
-        <article class="admin-stat panel"><div class="admin-stat__top"><span>在用账户</span><span class="admin-stat__icon admin-stat__icon--green"><UsersRound :size="18" /></span></div><strong>{{ accountSummary.activeAccounts }}</strong><small>共 {{ accountSummary.totalAccounts }} 个账户</small></article>
-        <article class="admin-stat panel"><div class="admin-stat__top"><span>今日消费</span><span class="admin-stat__icon admin-stat__icon--blue"><CreditCard :size="18" /></span></div><strong>¥ {{ transactionSummary.todayCompletedAmount }}</strong><small>{{ transactionSummary.todayCompletedCount }} 笔已完成</small></article>
-        <article class="admin-stat panel"><div class="admin-stat__top"><span>今日充值</span><span class="admin-stat__icon admin-stat__icon--green"><ArrowUpRight :size="18" /></span></div><strong>¥ {{ paymentSummary.todaySucceededAmount }}</strong><small>{{ paymentSummary.todaySucceededPayments }} 笔支付成功</small></article>
-        <article class="admin-stat panel"><div class="admin-stat__top"><span>待收敛退款</span><span class="admin-stat__icon admin-stat__icon--amber"><CircleDollarSign :size="18" /></span></div><strong>{{ paymentSummary.refundsAwaitingConvergence }}</strong><small>渠道状态或账户冲正待确认</small></article>
+        <article class="admin-stat panel"><div class="admin-stat__top"><span>在用账户</span></div><strong>{{ accountSummary.activeAccounts }}</strong><small>共 {{ accountSummary.totalAccounts }} 个账户</small></article>
+        <article class="admin-stat panel"><div class="admin-stat__top"><span>今日消费</span></div><strong>¥ {{ transactionSummary.todayCompletedAmount }}</strong><small>{{ transactionSummary.todayCompletedCount }} 笔已完成</small></article>
+        <article class="admin-stat panel"><div class="admin-stat__top"><span>今日充值</span></div><strong>¥ {{ paymentSummary.todaySucceededAmount }}</strong><small>{{ paymentSummary.todaySucceededPayments }} 笔支付成功</small></article>
+        <article class="admin-stat panel"><div class="admin-stat__top"><span>待收敛退款</span></div><strong>{{ paymentSummary.refundsAwaitingConvergence }}</strong><small>渠道状态或账户冲正待确认</small></article>
       </section>
       <section class="admin-content-grid">
         <article class="panel pending-panel">

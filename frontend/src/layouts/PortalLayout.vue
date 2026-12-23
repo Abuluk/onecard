@@ -32,14 +32,8 @@ const workspace = computed(() => route.path.startsWith('/access') ? 'access' : r
 const isAdmin = computed(() => workspace.value !== 'user')
 const isDemoWorkspace = computed(() => session.isDemo && workspace.value !== 'access')
 const displayName = computed(() => workspace.value === 'access' ? getUsername() ?? '校园用户' : session.displayName)
-const workspaces = [
-  { role: 'onecard-user' as const, label: '个人服务', path: '/me/overview' },
-  { role: 'onecard-admin' as const, label: '综合管理', path: '/admin/overview' },
-  { role: 'onecard-access-admin' as const, label: '门禁管理', path: '/access/overview' },
-]
-const availableWorkspaces = computed(() => workspaces.filter((item) =>
-  session.isDemo || session.canAccess(item.role) || (item.role === 'onecard-access-admin' && session.canAccess('onecard-admin')),
-))
+const workspaceTitle = computed(() => workspace.value === 'access' ? '门禁管理' : workspace.value === 'admin' ? '综合管理' : '个人服务')
+const workspaceRole = computed(() => workspace.value === 'access' ? '门禁管理员' : workspace.value === 'admin' ? '综合管理员' : '持卡人')
 
 interface NavigationItem {
   label: string
@@ -75,41 +69,25 @@ const accessNavigation: NavigationItem[] = [
   { label: '开发模拟器', to: '/access/simulator', icon: Settings2 },
 ]
 const navigation = computed(() => workspace.value === 'access' ? accessNavigation : workspace.value === 'admin' ? adminNavigation : userNavigation)
-
-function activateWorkspace(role: (typeof workspaces)[number]['role']): void {
-  if (session.isDemo && role !== 'onecard-access-admin') session.setDemoRole(role)
-}
-
-function workspaceLabel(role: (typeof workspaces)[number]['role']): string {
-  return role === 'onecard-user' ? '持卡人' : role === 'onecard-admin' ? '综合管理员' : '门禁管理员'
-}
 </script>
 
 <template>
   <div class="app-shell">
+    <a class="skip-link" href="#main-content">跳至主要内容</a>
     <header class="topbar">
-      <RouterLink class="brand" :to="workspace === 'access' ? '/access/overview' : isAdmin ? '/admin/overview' : '/me/overview'" aria-label="一卡通首页">
+      <RouterLink class="brand" to="/" aria-label="一卡通首页">
         <span class="brand-mark">1</span>
         <span class="brand-name">一卡通<span>服务平台</span></span>
       </RouterLink>
 
       <div class="topbar__right">
-        <nav class="workspace-tabs" aria-label="工作台切换">
-          <RouterLink
-            v-for="item in availableWorkspaces"
-            :key="item.role"
-            :to="item.path"
-            :class="['workspace-tab', { 'workspace-tab--active': (workspace === 'user' && item.role === 'onecard-user') || (workspace === 'admin' && item.role === 'onecard-admin') || (workspace === 'access' && item.role === 'onecard-access-admin') }]"
-            @click="activateWorkspace(item.role)"
-          >{{ item.label }}</RouterLink>
-        </nav>
-        <span class="topbar__divider" />
+        <span class="workspace-context">{{ workspaceTitle }}</span>
         <div class="profile-chip">
-          <span class="avatar">{{ workspace === 'user' ? '林' : workspace === 'access' ? '门' : '管' }}</span>
+          <span class="avatar">{{ displayName.slice(0, 1) }}</span>
           <span class="profile-chip__name">{{ displayName }}</span>
-          <span class="profile-chip__role">{{ workspaceLabel(workspace === 'user' ? 'onecard-user' : workspace === 'access' ? 'onecard-access-admin' : 'onecard-admin') }}</span>
+          <span class="profile-chip__role">{{ workspaceRole }}</span>
         </div>
-        <button v-if="!isDemoWorkspace" class="icon-button topbar__logout" type="button" title="退出登录" @click="logout">
+        <button v-if="!isDemoWorkspace" class="icon-button topbar__logout" type="button" aria-label="退出登录" title="退出登录" @click="logout">
           <LogOut :size="17" /><span>退出</span>
         </button>
       </div>
@@ -147,7 +125,7 @@ function workspaceLabel(role: (typeof workspaces)[number]['role']): string {
         </div>
       </aside>
 
-      <main class="main-content">
+      <main id="main-content" class="main-content" tabindex="-1">
         <DemoBanner v-if="isDemoWorkspace" />
         <RouterView />
         <footer class="page-footer">

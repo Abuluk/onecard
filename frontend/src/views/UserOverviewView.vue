@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, CircleHelp, ClipboardList, Clock3, CreditCard, Plus, WalletCards } from '@lucide/vue'
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, ClipboardList, CreditCard, Plus, WalletCards } from '@lucide/vue'
 import { onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 
@@ -30,8 +30,6 @@ const transactions = [
   { merchant: '校园卡充值', category: '账户充值', time: '12月15日 18:20', amount: '+200.00', icon: ArrowDownLeft },
 ]
 
-const weeklySpending = [31, 48, 37, 71, 52, 82, 43]
-const weekDays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 </script>
 
 <template>
@@ -51,12 +49,10 @@ const weekDays = ['周一', '周二', '周三', '周四', '周五', '周六', '�
           <span>校园卡 ···· 2086</span>
           <RouterLink to="/me/transactions">查看账单 <ArrowRight :size="14" /></RouterLink>
         </div>
-        <div class="balance-orbit balance-orbit--one" />
-        <div class="balance-orbit balance-orbit--two" />
       </article>
 
       <article class="quick-card panel">
-        <div class="section-title"><div><span class="eyebrow">快捷服务</span><h2>常用功能</h2></div><CircleHelp :size="18" /></div>
+        <div class="section-title"><div><span class="eyebrow">快捷服务</span><h2>常用功能</h2></div></div>
         <div class="quick-actions">
           <RouterLink class="quick-action" to="/me/recharge">
             <span class="quick-action__icon quick-action__icon--green"><Plus :size="19" /></span>
@@ -82,22 +78,7 @@ const weekDays = ['周一', '周二', '周三', '周四', '周五', '周六', '�
       </article>
     </section>
 
-    <section class="content-grid">
-      <article class="panel spending-panel">
-        <div class="section-title">
-          <div><span class="eyebrow">消费概况</span><h2>本周消费</h2></div>
-          <span class="period-select">近 7 天 <ArrowRight :size="14" /></span>
-        </div>
-        <div class="spending-summary"><strong>¥ 164.80</strong><span class="trend"><ArrowUpRight :size="14" /> 比上周少 8.4%</span></div>
-        <div class="chart" aria-label="近七天消费概况">
-          <div v-for="(value, index) in weeklySpending" :key="weekDays[index]" class="chart__column">
-            <span class="chart__value" :style="{ height: `${value}%` }" :class="{ 'chart__value--today': index === 6 }" />
-            <span class="chart__label">{{ weekDays[index] }}</span>
-          </div>
-        </div>
-        <div class="chart-note"><Clock3 :size="14" /> 数据更新于今天 12:06</div>
-      </article>
-
+    <section class="content-grid content-grid--single">
       <article class="panel recent-panel">
         <div class="section-title">
           <div><span class="eyebrow">账户动态</span><h2>最近记录</h2></div>

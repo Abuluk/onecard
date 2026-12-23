@@ -22,7 +22,7 @@ docker compose --project-name onecard-access-standalone-flydb --env-file deploy/
 
 ## 启动前端和门禁管理端
 
-前端保留个人服务、综合管理工作区的模拟流程。门禁管理工作区始终要求 Keycloak 登录并调用真实接口。设备模拟器保留真实 mTLS 联调能力，不加载门禁演示数据。
+独立前端只包含门禁管理工作区。它始终要求 Keycloak 登录并调用独立部署的门禁服务与设备服务，不加载个人服务、综合管理或门禁演示数据。
 
 在仓库根目录配置前端独立启动环境：
 
@@ -30,7 +30,7 @@ docker compose --project-name onecard-access-standalone-flydb --env-file deploy/
 Copy-Item frontend/.env.standalone.example frontend/.env.standalone.local
 ```
 
-示例配置保留 `VITE_DEMO_MODE=true` 供个人服务和综合管理演示流程使用。门禁管理端始终走 OIDC 认证和真实接口。Vite 代理将 `/api/*` 转发到门禁服务，将 `/api/device/*` 转发到设备服务，浏览器请求保持同源。
+示例配置将 `VITE_PORTAL_MODE=access` 和 `VITE_DEMO_MODE=false` 固定为独立门禁模式。Vite 代理将 `/api/*` 转发到门禁服务，将 `/api/device/*` 转发到设备服务，浏览器请求保持同源。
 
 门禁页面不再读写浏览器内的模拟门点、人员、门组、门卡或通行记录。页面通过接口查询和修改独立门禁服务数据，设备模拟器使用本机 mTLS 通道执行设备协议联调。
 
@@ -48,7 +48,9 @@ npm ci
 npm run dev:standalone
 ```
 
-打开 `http://127.0.0.1:5173/`，个人服务和综合管理工作区可使用演示流程。进入门禁管理时需要 Keycloak 登录并持有 `onecard-access-admin` 或 `onecard-admin` realm role。设备模拟器位于门禁管理菜单中，使用本机 mTLS 测试通道。
+打开 `http://127.0.0.1:5173/`，会直接进入门禁管理并要求 Keycloak 登录。浏览器令牌需持有 `onecard-access-admin` 或 `onecard-admin` realm role。设备模拟器位于门禁管理菜单中，使用本机 mTLS 测试通道。
+
+独立部署前端静态资源时运行 `npm run build:standalone`，生成的文件位于 `frontend/dist-standalone/`。Web 服务器需将单页应用路径回退到 `index.html`，并将 `/api` 与 `/api/device` 分别代理到上述门禁和设备服务。
 
 配置 `VITE_OIDC_URL`、realm 和 client ID。前端请求 `openid onecard-api`，令牌需要携带后端要求的 audience。后端服务客户端 `onecard-access-to-device` 需要启用 `onecard-api`、`onecard.device.registry.read`、`onecard.device.access-snapshot.manage` 和 `onecard.device.access-capability.manage` scope，并在令牌中包含 `tenant_id=default`。浏览器侧 `VITE_OIDC_URL` 与容器侧 JWK、token 地址可以分别使用可达地址，令牌中的 issuer 需与两个后端配置一致。
 

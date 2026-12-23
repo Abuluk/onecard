@@ -6,8 +6,12 @@ import { getUsername, hasRole } from '@/auth/keycloak'
 export type PortalRole = 'onecard-user' | 'onecard-admin' | 'onecard-access-admin'
 type DemoRole = Extract<PortalRole, 'onecard-user' | 'onecard-admin'>
 
+export function isAccessStandalonePortal(): boolean {
+  return import.meta.env.VITE_PORTAL_MODE === 'access' || import.meta.env.MODE === 'standalone'
+}
+
 export const useSessionStore = defineStore('session', () => {
-  const isDemo = import.meta.env.VITE_DEMO_MODE !== 'false'
+  const isDemo = !isAccessStandalonePortal() && import.meta.env.VITE_DEMO_MODE !== 'false'
   const demoRole = ref<DemoRole>('onecard-user')
 
   const displayName = computed(() => {
@@ -26,16 +30,9 @@ export const useSessionStore = defineStore('session', () => {
     return isDemo ? demoRole.value === role : hasRole(role)
   }
 
-  function switchDemoRole(): DemoRole {
-    const workspaces: DemoRole[] = ['onecard-user', 'onecard-admin']
-    const currentIndex = workspaces.indexOf(demoRole.value)
-    demoRole.value = workspaces[(currentIndex + 1) % workspaces.length] ?? 'onecard-user'
-    return demoRole.value
-  }
-
   function setDemoRole(role: DemoRole): void {
     demoRole.value = role
   }
 
-  return { isDemo, demoRole, displayName, canAccess, switchDemoRole, setDemoRole }
+  return { isDemo, demoRole, displayName, canAccess, setDemoRole }
 })
