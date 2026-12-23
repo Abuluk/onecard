@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Plus, RefreshCw } from '@lucide/vue'
+import { Plus, RefreshCw, X } from '@lucide/vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 
 import PageHeading from '@/components/PageHeading.vue'
@@ -19,6 +19,8 @@ const error = ref('')
 const message = ref('')
 const showForm = ref(false)
 const selected = ref<DeviceListItem>()
+const pendingLifecycle = ref<{ device: DeviceListItem; action: 'revoke' }>()
+const changingLifecycle = ref(false)
 const linkedDoors = ref<DoorAssetPage['items']>([])
 const linkedDoorTotal = ref(0)
 const linkedDoorPage = ref(0)
@@ -112,7 +114,15 @@ function resetDraft(): void {
 }
 
 async function changeLifecycle(item: DeviceListItem, action: 'suspend' | 'resume' | 'revoke'): Promise<void> {
-  if (action === 'revoke' && !window.confirm(`撤销设备“${item.terminalId}”后将无法继续接入协议服务，确定继续吗？`)) return
+  if (action === 'revoke') {
+    pendingLifecycle.value = { device: item, action }
+    return
+  }
+  await applyLifecycle(item, action)
+}
+
+async function applyLifecycle(item: DeviceListItem, action: 'suspend' | 'resume' | 'revoke'): Promise<void> {
+  changingLifecycle.value = true
   error.value = ''
   message.value = ''
   try {
@@ -122,7 +132,16 @@ async function changeLifecycle(item: DeviceListItem, action: 'suspend' | 'resume
     if (selected.value?.terminalId === item.terminalId) selected.value = devices.value.find((current) => current.terminalId === item.terminalId)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '设备状态更新失败。'
+  } finally {
+    changingLifecycle.value = false
   }
+}
+
+async function confirmLifecycleChange(): Promise<void> {
+  if (!pendingLifecycle.value) return
+  const { device, action } = pendingLifecycle.value
+  await applyLifecycle(device, action)
+  if (!error.value) pendingLifecycle.value = undefined
 }
 
 async function searchDevices(): Promise<void> {
@@ -168,7 +187,7 @@ function formatHeartbeat(value: string | null): string {
   <div class="access-page access-devices-page">
     <PageHeading eyebrow="门禁管理 / 设备注册表" title="设备管理" description="登记控制器与终端，检查最近心跳，并查看各设备负责的门点。">
       <button class="button button--secondary" type="button" :disabled="loading" @click="loadDevices"><RefreshCw :size="15" />刷新</button>
-      <button class="button button--primary" type="button" @click="showForm = !showForm"><Plus :size="15" />{{ showForm ? '取消登记' : '登记设备' }}</button>
+      <button class="button button--primary" type="button" @click="showForm = true"><Plus :size="15" />登记设备</button>
     </PageHeading>
     <p v-if="message" class="success-inline" role="status">{{ message }}</p><p v-if="error" class="error-inline" role="alert">{{ error }}</p>
 
@@ -178,19 +197,6 @@ function formatHeartbeat(value: string | null): string {
       <div><dt>离线</dt><dd>{{ offlineCount }}</dd><small>超过心跳期限</small></div>
       <div><dt>连接未知</dt><dd>{{ unconnectedCount }}</dd><small>尚无连接状态</small></div>
     </dl>
-
-    <section v-if="showForm" class="panel access-device-registration">
-      <header class="access-section-heading"><div><span class="eyebrow">设备注册</span><h2>登记设备身份</h2></div><span class="access-tenant-label">租户 <strong>{{ tenantId }}</strong></span></header>
-      <form class="access-device-form" @submit.prevent="registerDevice">
-        <label class="field-label">终端编号<input v-model="draft.terminalId" class="real-select" required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9._:-]*" /></label>
-        <label class="field-label">设备用途<select v-model="draft.deviceType" class="real-select"><option value="ACCESS">门禁控制器</option><option value="CONSUMPTION">消费终端</option><option value="VERIFICATION">核验终端</option></select></label>
-        <label class="field-label">连接协议<select v-model="draft.protocol" class="real-select"><option value="HTTP_JSON">HTTP JSON</option><option value="VENDOR_GATEWAY">厂商网关</option></select></label>
-        <label class="field-label access-device-form__wide">证书 SHA-256 指纹<input v-model="draft.certificateFingerprint" class="real-select" required minlength="64" maxlength="64" pattern="[A-Fa-f0-9]{64}" /></label>
-        <label class="field-label">证书序列号<input v-model="draft.certificateSerialNumber" class="real-select" required maxlength="128" pattern="[A-Za-z0-9:-]+" /></label>
-        <label class="field-label">证书有效期<input v-model="draft.certificateNotAfter" class="real-select" required type="datetime-local" /></label>
-        <footer><span>登记后仍需完成设备激活与首次心跳。</span><button class="button button--primary" type="submit" :disabled="saving">{{ saving ? '正在登记…' : '保存设备登记' }}</button></footer>
-      </form>
-    </section>
 
     <section class="panel access-device-registry">
       <header class="access-section-heading"><div><span class="eyebrow">租户 {{ tenantId }}</span><h2>终端列表 <span class="access-heading-count">{{ total }}</span></h2></div><span class="muted">每页 {{ pageSize }} 台</span></header>
@@ -217,4 +223,27 @@ function formatHeartbeat(value: string | null): string {
       <footer class="access-list-footer"><span>第 {{ linkedDoorPage + 1 }} / {{ linkedDoorPageCount }} 页</span><div class="pagination"><button type="button" :disabled="linkedDoorPage <= 0" @click="nextLinkedDoorPage(-1)">上一页</button><button type="button" :disabled="linkedDoorPage + 1 >= linkedDoorPageCount" @click="nextLinkedDoorPage(1)">下一页</button></div></footer>
     </section>
   </div>
+
+  <section v-if="showForm" class="access-dialog-backdrop">
+    <section class="access-dialog access-device-dialog panel" role="dialog" aria-modal="true" aria-labelledby="device-registration-title">
+      <header class="access-device-dialog__header"><div><span class="eyebrow">设备注册 · 租户 {{ tenantId }}</span><h2 id="device-registration-title">登记设备身份</h2><p>登记后仍需完成设备激活与首次心跳。</p></div><button type="button" aria-label="关闭设备登记" @click="showForm = false"><X :size="18" /></button></header>
+      <form class="access-device-form" @submit.prevent="registerDevice">
+        <label class="field-label">终端编号<input v-model="draft.terminalId" class="real-select" required maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9._:-]*" /></label>
+        <label class="field-label">设备用途<select v-model="draft.deviceType" class="real-select"><option value="ACCESS">门禁控制器</option><option value="CONSUMPTION">消费终端</option><option value="VERIFICATION">核验终端</option></select></label>
+        <label class="field-label">连接协议<select v-model="draft.protocol" class="real-select"><option value="HTTP_JSON">HTTP JSON</option><option value="VENDOR_GATEWAY">厂商网关</option></select></label>
+        <label class="field-label access-device-form__wide">证书 SHA-256 指纹<input v-model="draft.certificateFingerprint" class="real-select" required minlength="64" maxlength="64" pattern="[A-Fa-f0-9]{64}" /></label>
+        <label class="field-label">证书序列号<input v-model="draft.certificateSerialNumber" class="real-select" required maxlength="128" pattern="[A-Za-z0-9:-]+" /></label>
+        <label class="field-label">证书有效期<input v-model="draft.certificateNotAfter" class="real-select" required type="datetime-local" /></label>
+        <footer><button class="button button--secondary" type="button" @click="showForm = false">取消</button><button class="button button--primary" type="submit" :disabled="saving">{{ saving ? '正在登记…' : '保存设备登记' }}</button></footer>
+      </form>
+    </section>
+  </section>
+
+  <section v-if="pendingLifecycle" class="access-dialog-backdrop">
+    <section class="access-dialog access-confirm-dialog panel" role="alertdialog" aria-modal="true" aria-labelledby="device-lifecycle-title">
+      <header class="access-device-dialog__header"><div><span class="eyebrow">设备生命周期</span><h2 id="device-lifecycle-title">撤销设备</h2><p>{{ pendingLifecycle.device.terminalId }}</p></div><button type="button" aria-label="关闭确认框" :disabled="changingLifecycle" @click="pendingLifecycle = undefined"><X :size="18" /></button></header>
+      <p>撤销后该设备将无法继续接入协议服务。相关设备连接和命令将不再可用。</p>
+      <footer><button class="button button--secondary" type="button" :disabled="changingLifecycle" @click="pendingLifecycle = undefined">取消</button><button class="button button--primary access-button--danger" type="button" :disabled="changingLifecycle" @click="confirmLifecycleChange">{{ changingLifecycle ? '正在撤销…' : '确认撤销设备' }}</button></footer>
+    </section>
+  </section>
 </template>

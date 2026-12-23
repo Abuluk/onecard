@@ -31,6 +31,8 @@ const groupDialog = ref(false)
 const personDialog = ref(false)
 const cardDialog = ref(false)
 const memberDialog = ref(false)
+const pendingGroupAction = ref<{ type: 'retire'; group: DoorGroup } | { type: 'remove-member'; groupId: string; person: AccessPerson }>()
+const groupActionSaving = ref(false)
 const editingGroup = ref<DoorGroup>()
 const editingPerson = ref(false)
 const editingCard = ref<AccessCard>()
@@ -118,12 +120,36 @@ async function saveCard(): Promise<void> {
   const body = { maskedNumber: cardForm.maskedNumber, issuer: cardForm.issuer, validFrom: cardForm.validFrom ? new Date(cardForm.validFrom).toISOString() : undefined, validUntil: cardForm.validUntil ? new Date(cardForm.validUntil).toISOString() : null }
   try { if (editingCard.value) await portalApi.updateAccessPersonCard(tenantId, selectedPerson.value.personId, editingCard.value.cardId, body); else await portalApi.createAccessPersonCard(tenantId, selectedPerson.value.personId, { ...body, credentialRef: cardForm.credentialRef }); message.value = '门卡资料已保存。'; cardDialog.value = false; cards.value = await portalApi.getAccessPersonCards(tenantId, selectedPerson.value.personId); await loadWorkspace() } catch (cause) { error.value = cause instanceof Error ? cause.message : '门卡保存失败。' }
 }
-async function retireGroup(group: DoorGroup): Promise<void> { if (!window.confirm(`确定退役“${group.name}”吗？`)) return; try { await portalApi.retireDoorGroup(tenantId, group.groupId); message.value = '门组已退役。'; await loadWorkspace() } catch (cause) { error.value = cause instanceof Error ? cause.message : '门组退役失败。' } }
+function retireGroup(group: DoorGroup): void { pendingGroupAction.value = { type: 'retire', group } }
 async function saveDoors(): Promise<void> { if (!selectedGroupId.value) return; try { await portalApi.replaceDoorGroupDoors(tenantId, selectedGroupId.value, groupDoorIds.value); message.value = '门点关联已保存。'; await loadGroupDetail() } catch (cause) { error.value = cause instanceof Error ? cause.message : '门点关联保存失败。' } }
 async function addMember(): Promise<void> { if (!selectedGroupId.value || !memberId.value) return; error.value = ''; try { await portalApi.addDoorGroupMember(tenantId, selectedGroupId.value, memberId.value); memberId.value = ''; memberDialog.value = false; await loadGroupDetail() } catch (cause) { error.value = cause instanceof Error ? cause.message : '添加成员失败。' } }
-async function removeMember(person: AccessPerson): Promise<void> { if (!selectedGroupId.value || !window.confirm(`确定移除${person.displayName}吗？`)) return; try { await portalApi.removeDoorGroupMember(tenantId, selectedGroupId.value, person.personId); await loadGroupDetail() } catch (cause) { error.value = cause instanceof Error ? cause.message : '移除成员失败。' } }
+function removeMember(person: AccessPerson): void { if (selectedGroupId.value) pendingGroupAction.value = { type: 'remove-member', groupId: selectedGroupId.value, person } }
 async function setCardStatus(card: AccessCard, status: string): Promise<void> { if (!selectedPerson.value) return; try { await portalApi.updateAccessCardStatus(tenantId, selectedPerson.value.personId, card.cardId, status); cards.value = await portalApi.getAccessPersonCards(tenantId, selectedPerson.value.personId) } catch (cause) { error.value = cause instanceof Error ? cause.message : '门卡状态更新失败。' } }
 async function setPersonStatus(person: AccessPerson, status: string): Promise<void> { try { await portalApi.updateAccessPersonStatus(tenantId, person.personId, status); await loadWorkspace() } catch (cause) { error.value = cause instanceof Error ? cause.message : '人员状态更新失败。' } }
+
+async function confirmGroupAction(): Promise<void> {
+  const action = pendingGroupAction.value
+  if (!action) return
+  groupActionSaving.value = true
+  error.value = ''
+  message.value = ''
+  try {
+    if (action.type === 'retire') {
+      await portalApi.retireDoorGroup(tenantId, action.group.groupId)
+      message.value = '门组已退役。'
+      pendingGroupAction.value = undefined
+      await loadWorkspace()
+    } else {
+      await portalApi.removeDoorGroupMember(tenantId, action.groupId, action.person.personId)
+      pendingGroupAction.value = undefined
+      await loadGroupDetail()
+    }
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : action.type === 'retire' ? '门组退役失败。' : '移除成员失败。'
+  } finally {
+    groupActionSaving.value = false
+  }
+}
 </script>
 
 <template>
@@ -256,7 +282,7 @@ async function setPersonStatus(person: AccessPerson, status: string): Promise<vo
       <section v-else class="access-group-detail panel access-no-selection"><span class="eyebrow">授权范围</span><h2>{{ loading ? '正在读取门组' : '选择一个门组' }}</h2><p>{{ loading ? '请稍候。' : '从左侧目录选择门组，查看和编辑通行范围。' }}</p><button v-if="!loading" class="button button--primary" type="button" @click="openCreateGroup"><Plus :size="15" />新建门组</button></section>
     </div>
 
-    <section v-if="groupDialog || personDialog || cardDialog || memberDialog" class="access-dialog-backdrop" @click.self="groupDialog = false; personDialog = false; cardDialog = false; memberDialog = false">
+    <section v-if="groupDialog || personDialog || cardDialog || memberDialog" class="access-dialog-backdrop">
       <form v-if="groupDialog" class="access-dialog panel" @submit.prevent="saveGroup">
         <header><div><span class="eyebrow">门组信息</span><h2>{{ editingGroup ? '编辑门组' : '新建门组' }}</h2></div><button type="button" aria-label="关闭" @click="groupDialog = false"><X :size="18" /></button></header>
         <label class="field-label">门组名称<input v-model.trim="groupForm.name" class="real-select" required /></label><label class="field-label">所属区域<input v-model.trim="groupForm.building" class="real-select" required /></label><label class="field-label">通行策略<input v-model.trim="groupForm.policyRef" class="real-select" required /></label><label class="field-label">允许时段<input v-model.trim="groupForm.accessHours" class="real-select" required placeholder="例如 06:00-22:00" /></label>
@@ -277,6 +303,14 @@ async function setPersonStatus(person: AccessPerson, status: string): Promise<vo
         <label class="field-label">人员<select v-model="memberId" class="real-select" required><option value="" disabled>请选择人员</option><option v-for="person in availableMembers" :key="person.personId" :value="person.personId">{{ person.displayName }} · {{ person.personId }}</option></select></label>
         <footer><button class="button button--secondary" type="button" @click="memberDialog = false">取消</button><button class="button button--primary" type="submit">加入门组</button></footer>
       </form>
+    </section>
+
+    <section v-if="pendingGroupAction" class="access-dialog-backdrop">
+      <section class="access-dialog access-confirm-dialog panel" role="alertdialog" aria-modal="true" aria-labelledby="group-action-title">
+        <header><div><span class="eyebrow">{{ pendingGroupAction.type === 'retire' ? '门组管理' : pendingGroupAction.groupId }}</span><h2 id="group-action-title">{{ pendingGroupAction.type === 'retire' ? '退役门组' : '移除授权人员' }}</h2></div><button type="button" aria-label="关闭确认框" :disabled="groupActionSaving" @click="pendingGroupAction = undefined"><X :size="18" /></button></header>
+        <p>{{ pendingGroupAction.type === 'retire' ? `确定退役“${pendingGroupAction.group.name}”吗？` : `确定从当前门组移除${pendingGroupAction.person.displayName}吗？` }}</p>
+        <footer><button class="button button--secondary" type="button" :disabled="groupActionSaving" @click="pendingGroupAction = undefined">取消</button><button class="button button--primary access-button--danger" type="button" :disabled="groupActionSaving" @click="confirmGroupAction">{{ groupActionSaving ? '正在处理…' : '确认操作' }}</button></footer>
+      </section>
     </section>
   </div>
 </template>
