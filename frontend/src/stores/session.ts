@@ -11,11 +11,11 @@ export function isAccessStandalonePortal(): boolean {
 }
 
 export const useSessionStore = defineStore('session', () => {
-  const isDemo = !isAccessStandalonePortal() && import.meta.env.VITE_DEMO_MODE !== 'false'
+  const isDemo = ref(!isAccessStandalonePortal() && import.meta.env.VITE_DEMO_MODE !== 'false')
   const demoRole = ref<DemoRole>('onecard-user')
 
   const displayName = computed(() => {
-    if (isDemo) {
+    if (isDemo.value) {
       if (demoRole.value === 'onecard-admin') return '运营管理员'
       return '林同学'
     }
@@ -24,15 +24,16 @@ export const useSessionStore = defineStore('session', () => {
   })
 
   function canAccess(role: PortalRole): boolean {
-    if (role === 'onecard-access-admin') {
-      return hasRole('onecard-access-admin') || hasRole('onecard-admin')
-    }
-    return isDemo ? demoRole.value === role : hasRole(role)
+    return isDemo.value ? demoRole.value === role : hasRole(role)
   }
 
   function setDemoRole(role: DemoRole): void {
     demoRole.value = role
   }
 
-  return { isDemo, demoRole, displayName, canAccess, setDemoRole }
+  function useAuthenticatedSession(): void {
+    isDemo.value = false
+  }
+
+  return { isDemo, demoRole, displayName, canAccess, setDemoRole, useAuthenticatedSession }
 })

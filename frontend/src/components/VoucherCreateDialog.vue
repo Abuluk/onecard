@@ -5,6 +5,7 @@ import { reactive } from 'vue'
 import type { VoucherDraftInput } from '@/data/vouchers'
 
 const open = defineModel<boolean>('open', { required: true })
+const props = defineProps<{ saving?: boolean; demo?: boolean }>()
 const emit = defineEmits<{
   submit: [draft: VoucherDraftInput]
 }>()
@@ -131,11 +132,15 @@ function submitDraft(): void {
         </select></label
       >
       <p class="voucher-dialog-hint">
-        券种可按适用场景配置 POS 或车载终端核销。模拟发放不会向真实用户推送或扣减资金。
+        {{
+          props.demo
+            ? '券种可按适用场景配置 POS 或车载终端核销。模拟发放不会向真实用户推送或扣减资金。'
+            : '方案创建和审批记录已保存。领券发放与终端核销流水需要交易接口提供数据。'
+        }}
       </p>
       <div class="voucher-dialog-actions">
         <button class="button button--secondary" type="button" @click="open = false">取消</button
-        ><button class="button button--primary" type="submit">
+        ><button class="button button--primary" type="submit" :disabled="props.saving">
           <Check :size="15" /> {{ draft.approvalDepartment ? '提交审批' : '保存草稿' }}
         </button>
       </div>

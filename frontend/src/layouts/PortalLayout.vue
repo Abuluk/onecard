@@ -41,6 +41,25 @@ interface NavigationItem {
   icon: Component
 }
 
+interface WorkspaceItem {
+  id: 'user' | 'admin' | 'access'
+  label: string
+  to: string
+  role: 'onecard-user' | 'onecard-admin' | 'onecard-access-admin'
+}
+
+const workspaces = computed<WorkspaceItem[]>(() => [
+  ...(session.canAccess('onecard-user')
+    ? [{ id: 'user' as const, label: '自助台', to: '/me/overview', role: 'onecard-user' as const }]
+    : []),
+  ...(session.canAccess('onecard-admin')
+    ? [{ id: 'admin' as const, label: '综合管理', to: '/admin/overview', role: 'onecard-admin' as const }]
+    : []),
+  ...(session.canAccess('onecard-access-admin')
+    ? [{ id: 'access' as const, label: '门禁管理', to: '/access/overview', role: 'onecard-access-admin' as const }]
+    : []),
+])
+
 const userNavigation: NavigationItem[] = [
   { label: '服务总览', to: '/me/overview', icon: House },
   { label: '卡片服务', to: '/me/cards', icon: CreditCard },
@@ -81,7 +100,18 @@ const navigation = computed(() => workspace.value === 'access' ? accessNavigatio
       </RouterLink>
 
       <div class="topbar__right">
-        <span class="workspace-context">{{ workspaceTitle }}</span>
+        <nav v-if="workspaces.length > 1" class="workspace-switcher" aria-label="切换工作区">
+          <RouterLink
+            v-for="item in workspaces"
+            :key="item.role"
+            :to="item.to"
+            :class="['workspace-switcher__item', { 'workspace-switcher__item--active': workspace === item.id }]"
+            :aria-current="workspace === item.id ? 'page' : undefined"
+          >
+            {{ item.label }}
+          </RouterLink>
+        </nav>
+        <span v-else class="workspace-context">{{ workspaceTitle }}</span>
         <div class="profile-chip">
           <span class="avatar">{{ displayName.slice(0, 1) }}</span>
           <span class="profile-chip__name">{{ displayName }}</span>

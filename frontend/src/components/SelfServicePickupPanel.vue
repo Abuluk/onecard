@@ -1,21 +1,58 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
+
+import { portalApi } from '@/api/portal'
+import { useSessionStore } from '@/stores/session'
 
 const emit = defineEmits<{
   reservationCreated: [detail: string]
   pickupVerified: []
 }>()
+const session = useSessionStore()
+const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
 
 const application = reactive({
   cardType: '学生卡',
   pickupSite: '东区一卡通服务中心',
-  pickupDate: '2026-12-24',
+  pickupDate: today,
 })
 const reservationCode = ref('')
 const scanCode = ref('')
 const scanMessage = ref('')
+const saving = ref(false)
+const pendingOperationId = ref<string>()
 
-function createReservation(): void {
+watch(
+  () => [application.cardType, application.pickupSite, application.pickupDate],
+  () => {
+    pendingOperationId.value = undefined
+  },
+)
+
+async function createReservation(): Promise<void> {
+  scanMessage.value = ''
+  if (!session.isDemo) {
+    saving.value = true
+    pendingOperationId.value ??= crypto.randomUUID()
+    try {
+      const request = await portalApi.createSelfServiceRequest({
+        operationId: pendingOperationId.value,
+        requestType: 'CARD_PICKUP',
+        detail: `${application.cardType} · 校园卡预约领卡`,
+        pickupLocation: application.pickupSite,
+        pickupDate: application.pickupDate,
+      })
+      pendingOperationId.value = undefined
+      reservationCode.value = request.requestId
+      scanMessage.value = '预约申请已提交。请保留预约编号并按所选日期前往服务点。'
+      emit('reservationCreated', `${application.pickupSite} · ${application.pickupDate}`)
+    } catch (cause) {
+      scanMessage.value = cause instanceof Error ? cause.message : '预约申请提交失败。'
+    } finally {
+      saving.value = false
+    }
+    return
+  }
   reservationCode.value = 'YK-6A21-9048'
   scanMessage.value = ''
   emit('reservationCreated', `${application.pickupSite} · ${application.pickupDate}`)
@@ -41,7 +78,11 @@ function verifyPickupCode(): void {
       <span class="self-service-step-tag">自助办理</span>
     </div>
     <p class="self-service-lead">
-      提交领卡预约，系统生成一次性预约码。到校内自助终端后扫码并核验统一身份信息。
+      {{
+        session.isDemo
+          ? '提交领卡预约，系统生成一次性预约码。到校内自助终端后扫码并核验统一身份信息。'
+          : '提交领卡预约后，系统记录所选领取服务点和预约日期。'
+      }}
     </p>
     <div class="self-service-form-grid">
       <label class="field-label"
@@ -61,23 +102,24 @@ function verifyPickupCode(): void {
       <label class="field-label"
         >预约日期<input v-model="application.pickupDate" class="real-select" type="date"
       /></label>
-      <button class="button button--primary" type="button" @click="createReservation">
-        生成预约码
+      <button class="button button--primary" type="button" :disabled="saving" @click="createReservation">
+        {{ saving ? '正在提交' : session.isDemo ? '生成预约码' : '提交领卡预约' }}
       </button>
     </div>
     <div v-if="reservationCode" class="reservation-code-panel">
       <div>
-        <span class="eyebrow">本次预约码</span><strong>{{ reservationCode }}</strong
-        ><small>有效至 {{ application.pickupDate }} 23:59</small>
+        <span class="eyebrow">{{ session.isDemo ? '本次预约码' : '预约编号' }}</span>
+        <strong>{{ reservationCode }}</strong
+        ><small>{{ session.isDemo ? `有效至 ${application.pickupDate} 23:59` : '请保留此预约编号' }}</small>
       </div>
-      <label class="field-label"
+      <label v-if="session.isDemo" class="field-label"
         >终端扫码核验<input
           v-model="scanCode"
           class="real-select"
           placeholder="输入演示预约码"
           @keyup.enter="verifyPickupCode"
       /></label>
-      <button
+      <button v-if="session.isDemo"
         class="button button--secondary"
         type="button"
         :disabled="!scanCode"

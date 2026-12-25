@@ -4,7 +4,7 @@ import { computed, ref } from 'vue'
 
 import type { CampaignStatus, VoucherCampaign } from '@/data/vouchers'
 
-const props = defineProps<{ campaigns: VoucherCampaign[] }>()
+const props = defineProps<{ campaigns: VoucherCampaign[]; demo?: boolean }>()
 const emit = defineEmits<{ toggle: [campaignId: string] }>()
 
 const search = ref('')
@@ -106,7 +106,7 @@ function statusLabel(status: CampaignStatus): string {
       </table>
     </div>
     <div class="table-footer">
-      <span>演示数据 · 发放、暂停和审批仅影响当前页面</span
+      <span>{{ props.demo ? '演示数据 · 发放、暂停和审批仅影响当前页面' : '发放方案和审批结果已保存至服务端' }}</span
       ><span>{{ filteredCampaigns.length }} 个方案</span>
     </div>
   </section>

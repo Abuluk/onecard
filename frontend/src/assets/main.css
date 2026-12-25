@@ -4646,6 +4646,33 @@
   font-weight: 650;
 }
 
+.workspace-switcher {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+
+.workspace-switcher__item {
+  border-radius: 7px;
+  color: #74827a;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.workspace-switcher__item:hover {
+  background: #f2f6f2;
+  color: var(--green);
+}
+
+.workspace-switcher__item--active {
+  background: #eaf3eb;
+  color: #42674f;
+}
+
 .sidebar {
   width: 242px;
   border-right: 0;
@@ -7460,6 +7487,18 @@
 
   .topbar__right {
     gap: 10px;
+  }
+
+  .workspace-switcher {
+    max-width: 38vw;
+    gap: 2px;
+    padding-left: 7px;
+    overflow-x: auto;
+  }
+
+  .workspace-switcher__item {
+    padding: 7px 8px;
+    font-size: 11px;
   }
 
   .topbar__logout {

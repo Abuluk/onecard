@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 
-import { hasRole, initializeAccessAuth, isAuthenticated, login } from '@/auth/keycloak'
+import { initializeAccessAuth, isAuthenticated, login } from '@/auth/keycloak'
 import { isAccessStandalonePortal, useSessionStore, type PortalRole } from '@/stores/session'
 import PortalLayout from '@/layouts/PortalLayout.vue'
 
@@ -93,7 +93,8 @@ router.beforeEach(async (to) => {
       await login(`${window.location.origin}${to.fullPath}`)
       return false
     }
-    if (!hasRole('onecard-access-admin') && !hasRole('onecard-admin')) return '/forbidden'
+    session.useAuthenticatedSession()
+    if (!session.canAccess('onecard-access-admin')) return '/forbidden'
     return true
   }
 
@@ -109,9 +110,11 @@ router.beforeEach(async (to) => {
   }
 
   if (to.path === '/me/overview') {
-    if (session.canAccess('onecard-admin')) return '/admin/overview'
-    if (session.canAccess('onecard-access-admin')) return '/access/overview'
-    if (!session.canAccess('onecard-user')) return '/forbidden'
+    if (!session.canAccess('onecard-user')) {
+      if (session.canAccess('onecard-admin')) return '/admin/overview'
+      if (session.canAccess('onecard-access-admin')) return '/access/overview'
+      return '/forbidden'
+    }
   }
 
   if (requiredRole === 'onecard-access-admin') {

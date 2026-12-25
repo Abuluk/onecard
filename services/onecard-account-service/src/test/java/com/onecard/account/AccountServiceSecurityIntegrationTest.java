@@ -149,6 +149,43 @@ class AccountServiceSecurityIntegrationTest {
     }
 
     @Test
+    void selfServiceRequestsAreScopedToTheAuthenticatedAccountAndIdempotent() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        var account = accountService.createAccount(new CreateAccountDTO("self-service-account-" + suffix,
+                "test-directory", suffix, CurrencyCode.CNY), "fixture");
+        String user = "Bearer " + portalRoleToken(account.accountId().toString(), "onecard-user");
+        String operationId = UUID.randomUUID().toString();
+        String date = java.time.LocalDate.now().plusDays(1).toString();
+        String body = "{\"operationId\":\"" + operationId
+                + "\",\"requestType\":\"CARD_PICKUP\",\"detail\":\"学生卡 · 校园卡预约领卡\","
+                + "\"pickupLocation\":\"东区一卡通服务中心\",\"pickupDate\":\"" + date + "\"}";
+        String path = "/api/account/v1/me/service-requests";
+
+        mockMvc.perform(post(path).header("Authorization", user)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.requestType").value("CARD_PICKUP"))
+                .andExpect(jsonPath("$.data.status").value("RECEIVED"));
+        mockMvc.perform(post(path).header("Authorization", user)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated());
+        mockMvc.perform(get(path).header("Authorization", user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1));
+        mockMvc.perform(get(path).header("Authorization", "Bearer " + portalRoleToken(
+                        account.accountId().toString(), "onecard-admin")))
+                .andExpect(status().isForbidden());
+
+        String conflict = body.replace("校园卡预约领卡", "不同预约");
+        mockMvc.perform(post(path).header("Authorization", user)
+                        .contentType(MediaType.APPLICATION_JSON).content(conflict))
+                .andExpect(status().is4xxClientError())
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_self_service_request WHERE account_id = ?",
+                Integer.class, account.accountId().toString())).isEqualTo(1);
+    }
+
+    @Test
     void reviewRequiresAnAuthorizedPersonAndRecordsTheirSubject() throws Exception {
         String suffix = UUID.randomUUID().toString();
         var account = accountService.createAccount(new CreateAccountDTO("review-account-" + suffix,
@@ -395,7 +432,10 @@ class AccountServiceSecurityIntegrationTest {
                 .andExpect(content().string(containsString("afterCreatedAt")))
                 .andExpect(content().string(containsString("afterJournalId")))
                 .andExpect(content().string(containsString("serviceBearer")))
-                .andExpect(content().string(containsString(RECONCILIATION_SCOPE)));
+                .andExpect(content().string(containsString(RECONCILIATION_SCOPE)))
+                .andExpect(jsonPath("$.paths['/api/account/v1/me/service-requests'].get.security[0].bearerAuth")
+                        .isArray())
+                .andExpect(jsonPath("$.paths['/api/account/v1/me/service-requests'].post.requestBody").exists());
     }
 
     @Test

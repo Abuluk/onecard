@@ -104,6 +104,12 @@ public class AccountServiceSecurityConfiguration {
                     authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/me/balance")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     hasRealmRole(authentication.get(), "onecard-user")));
+                    authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/me/service-requests")
+                            .access((authentication, context) -> new AuthorizationDecision(
+                                    hasRealmRole(authentication.get(), "onecard-user")));
+                    authorize.requestMatchers(HttpMethod.POST, "/api/account/v1/me/service-requests")
+                            .access((authentication, context) -> new AuthorizationDecision(
+                                    hasRealmRole(authentication.get(), "onecard-user")));
                     authorize.requestMatchers(HttpMethod.GET,
                                     "/api/account/v1/admin/accounts",
                                     "/api/account/v1/admin/accounts/*",

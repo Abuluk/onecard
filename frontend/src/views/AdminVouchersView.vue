@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Check, CircleDollarSign, ClipboardList, Clock3, UsersRound } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { Check, ClipboardList, Clock3, UsersRound } from '@lucide/vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import VoucherApprovalSection from '@/components/VoucherApprovalSection.vue'
 import VoucherCampaignSection from '@/components/VoucherCampaignSection.vue'
@@ -8,6 +8,7 @@ import VoucherCreateDialog from '@/components/VoucherCreateDialog.vue'
 import VoucherRedemptionSection from '@/components/VoucherRedemptionSection.vue'
 import VoucherSettlementSection from '@/components/VoucherSettlementSection.vue'
 import PageHeading from '@/components/PageHeading.vue'
+import { portalApi } from '@/api/portal'
 import {
   demoVoucherApprovals,
   demoVoucherCampaigns,
@@ -27,10 +28,25 @@ const session = useSessionStore()
 const activeSection = ref<VoucherSection>('campaigns')
 const createDialogOpen = ref(false)
 const message = ref('')
+const error = ref('')
+const loading = ref(!session.isDemo)
+const saving = ref(false)
+const pendingOperationId = ref<string>()
 const campaigns = ref([...demoVoucherCampaigns])
 const approvalRequests = ref([...demoVoucherApprovals])
 const settlements = ref([...demoVoucherSettlements])
-const redemptions = demoVoucherRedemptions
+const redemptions = ref([...demoVoucherRedemptions])
+
+if (!session.isDemo) {
+  campaigns.value = []
+  approvalRequests.value = []
+  settlements.value = []
+  redemptions.value = []
+}
+
+watch(createDialogOpen, (isOpen) => {
+  if (!isOpen) pendingOperationId.value = undefined
+})
 
 const sections: { id: VoucherSection; label: string }[] = [
   { id: 'campaigns', label: '券包与发放' },
@@ -49,7 +65,44 @@ const redeemedTotal = computed(() =>
   campaigns.value.reduce((total, item) => total + item.redeemed, 0),
 )
 
-function toggleCampaign(campaignId: string): void {
+onMounted(() => {
+  if (!session.isDemo) void loadVoucherData()
+})
+
+async function loadVoucherData(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    const [campaignPage, approvals] = await Promise.all([
+      portalApi.getVoucherCampaigns(),
+      portalApi.getVoucherApprovals(),
+    ])
+    campaigns.value = campaignPage.items
+    approvalRequests.value = approvals.items
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '餐券数据加载失败。'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function toggleCampaign(campaignId: string): Promise<void> {
+  if (!session.isDemo) {
+    const campaign = campaigns.value.find((item) => item.id === campaignId)
+    if (!campaign) return
+    error.value = ''
+    try {
+      const updated = await portalApi.updateVoucherCampaignStatus(
+        campaignId,
+        campaign.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE',
+      )
+      campaigns.value = campaigns.value.map((item) => (item.id === campaignId ? updated : item))
+      message.value = `${updated.name}已${updated.status === 'ACTIVE' ? '启用' : '暂停'}。`
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : '餐券状态更新失败。'
+    }
+    return
+  }
   campaigns.value = campaigns.value.map((item) => {
     if (item.id !== campaignId) return item
     const status: CampaignStatus = item.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE'
@@ -58,7 +111,18 @@ function toggleCampaign(campaignId: string): void {
   })
 }
 
-function decideApproval(request: ApprovalRequest, approved: boolean): void {
+async function decideApproval(request: ApprovalRequest, approved: boolean): Promise<void> {
+  if (!session.isDemo) {
+    error.value = ''
+    try {
+      await portalApi.decideVoucherApproval(request.id, approved)
+      await loadVoucherData()
+      message.value = `${request.packageName}申请已${approved ? '通过' : '退回'}。`
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : '餐券审批处理失败。'
+    }
+    return
+  }
   approvalRequests.value = approvalRequests.value.map((item) =>
     item.id === request.id ? { ...item, status: approved ? '已通过' : '已退回' } : item,
   )
@@ -71,7 +135,7 @@ function decideApproval(request: ApprovalRequest, approved: boolean): void {
   )
 }
 
-function saveDraft(draft: VoucherDraftInput): void {
+async function saveDraft(draft: VoucherDraftInput): Promise<void> {
   const faceValue =
     draft.type === '满减券'
       ? `满 ¥${draft.threshold || '0'} 减 ¥${draft.value}`
@@ -90,6 +154,37 @@ function saveDraft(draft: VoucherDraftInput): void {
     redeemed: 0,
     expires: draft.validUntil,
     status: draft.approvalDepartment ? 'PENDING' : 'DRAFT',
+  }
+  if (!session.isDemo) {
+    saving.value = true
+    error.value = ''
+    pendingOperationId.value ??= crypto.randomUUID()
+    try {
+      await portalApi.createVoucherCampaign({
+        operationId: pendingOperationId.value,
+        name: draft.name.trim(),
+        type: draft.type,
+        value: draft.value,
+        threshold: draft.type === '满减券' ? draft.threshold : null,
+        quantity: Number(draft.quantity),
+        audience: draft.audience,
+        scene: draft.scene,
+        validUntil: draft.validUntil,
+        approvalDepartment: draft.approvalDepartment || null,
+      })
+      pendingOperationId.value = undefined
+      await loadVoucherData()
+      message.value = draft.approvalDepartment
+        ? `发放方案已提交至${draft.approvalDepartment}审批。`
+        : '发放方案已保存为草稿。'
+      activeSection.value = draft.approvalDepartment ? 'approvals' : 'campaigns'
+      createDialogOpen.value = false
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : '餐券方案保存失败。'
+    } finally {
+      saving.value = false
+    }
+    return
   }
   campaigns.value = [campaign, ...campaigns.value]
 
@@ -122,6 +217,7 @@ function saveDraft(draft: VoucherDraftInput): void {
 }
 
 function reconcileSettlement(row: VoucherSettlement): void {
+  if (!session.isDemo) return
   settlements.value = settlements.value.map((item) =>
     item.merchant === row.merchant ? { ...item, status: '已核对' } : item,
   )
@@ -153,7 +249,7 @@ function exportSettlement(): void {
 </script>
 
 <template>
-  <template v-if="session.isDemo">
+  <template>
     <PageHeading
       eyebrow="综合管理 / 餐券业务"
       title="餐券管理"
@@ -164,6 +260,8 @@ function exportSettlement(): void {
       </button>
     </PageHeading>
     <p v-if="message" class="success-inline" role="status">{{ message }}</p>
+    <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
+    <p v-if="loading" class="muted" role="status">正在加载餐券数据…</p>
 
     <section class="voucher-summary-grid">
       <article class="voucher-summary-card">
@@ -219,33 +317,28 @@ function exportSettlement(): void {
     <VoucherCampaignSection
       v-if="activeSection === 'campaigns'"
       :campaigns="campaigns"
+      :demo="session.isDemo"
       @toggle="toggleCampaign"
     />
     <VoucherApprovalSection
       v-else-if="activeSection === 'approvals'"
       :requests="approvalRequests"
+      :demo="session.isDemo"
       @decide="decideApproval"
     />
     <VoucherRedemptionSection v-else-if="activeSection === 'redemptions'" :records="redemptions" />
     <VoucherSettlementSection
       v-else
       :rows="settlements"
+      :demo="session.isDemo"
       @reconcile="reconcileSettlement"
       @export="exportSettlement"
     />
-    <VoucherCreateDialog v-model:open="createDialogOpen" @submit="saveDraft" />
-  </template>
-
-  <template v-else>
-    <PageHeading
-      eyebrow="综合管理 / 餐券业务"
-      title="餐券管理"
-      description="管理券种、发放、审批、核销和商户结算。"
+    <VoucherCreateDialog
+      v-model:open="createDialogOpen"
+      :saving="saving"
+      :demo="session.isDemo"
+      @submit="saveDraft"
     />
-    <section class="panel api-pending-state">
-      <CircleDollarSign :size="20" />
-      <h2>餐券服务尚未接入</h2>
-      <p>当前页面提供本地演示流程。正式身份下不会展示模拟券包、领取量或结算结果。</p>
-    </section>
   </template>
 </template>

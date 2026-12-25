@@ -10,7 +10,7 @@ Copy-Item .env.example .env.local
 npm run dev
 ```
 
-打开 `http://127.0.0.1:5173`。普通门户的演示模式为个人服务和综合管理提供本地样例数据，页面操作不会提交后端。真实登录后按角色进入默认工作区，`onecard-admin` 优先进入综合管理，只有 `onecard-access-admin` 的账户进入门禁管理。门禁路由仍要求 Keycloak 登录并校验角色。
+打开 `http://127.0.0.1:5173`。普通门户的演示模式为个人服务和综合管理提供本地样例数据，页面操作不会提交后端。真实登录后默认进入个人服务工作区，顶栏会列出当前账号具有的自助台、综合管理和门禁管理工作区，账号具有多个身份时可直接切换。综合管理要求 `onecard-admin`，门禁管理要求 `onecard-access-admin`，门禁路由仍要求 Keycloak 登录并校验角色。
 
 门禁服务独立部署时，复制 `.env.standalone.example` 为 `.env.standalone.local`，再运行 `npm run dev:standalone`。独立模式只生成门禁工作区，要求 Keycloak 登录并从独立门禁服务、设备服务读取和维护数据。门禁管理员需具有 `onecard-access-admin` 或 `onecard-admin` realm role，租户 ID 需与后端配置一致。设备注册表位于“设备管理”，开发协议联调位于单独的“开发模拟器”，后者保留本机 mTLS 协议测试和浏览器模拟控制器回执功能。
 

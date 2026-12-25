@@ -48,7 +48,8 @@ public class ClearingSecurityConfiguration {
             @Value("${onecard.clearing.review.approver-role:onecard-admin}") String approverRole) throws Exception {
         var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-clearing-service", json);
         var denied = ServletSecurityErrorHandlers.accessDeniedHandler("onecard-clearing-service", json);
-        return http.securityMatcher("/api/clearing/internal/v1/**").csrf(AbstractHttpConfigurer::disable)
+        return http.securityMatcher("/api/clearing/internal/v1/**", "/api/clearing/v1/admin/**")
+                .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable).httpBasic(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -63,6 +64,9 @@ public class ClearingSecurityConfiguration {
                                 "/api/clearing/internal/v1/reconciliation/reports/batches")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), readClients, "onecard.clearing.reconciliation.read")))
+                        .requestMatchers(HttpMethod.GET, "/api/clearing/v1/admin/reconciliation-batches")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
                         .requestMatchers(HttpMethod.POST,
                                 "/api/clearing/internal/v1/reconciliation/imports/*/differences/*/review")
                         .access((authentication, context) -> new AuthorizationDecision(
@@ -106,5 +110,13 @@ public class ClearingSecurityConfiguration {
         String client = token.getToken().getClaimAsString("azp");
         return client != null && clients.contains(client) && token.getAuthorities().stream()
                 .anyMatch(authority -> ("SCOPE_" + requiredScope).equals(authority.getAuthority()));
+    }
+
+    private static boolean hasRealmRole(org.springframework.security.core.Authentication authentication, String requiredRole) {
+        if (!(authentication instanceof JwtAuthenticationToken token)) return false;
+        Object realmAccessClaim = token.getToken().getClaims().get("realm_access");
+        if (!(realmAccessClaim instanceof java.util.Map<?, ?> realmAccess)) return false;
+        Object rolesClaim = realmAccess.get("roles");
+        return rolesClaim instanceof java.util.Collection<?> roles && roles.contains(requiredRole);
     }
 }

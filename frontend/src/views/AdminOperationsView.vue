@@ -13,7 +13,7 @@ import { useSessionStore } from '@/stores/session'
 type OperationsSection = 'merchants' | 'subsidies' | 'settlement' | 'permissions' | 'platform'
 
 const session = useSessionStore()
-const activeSection = ref<OperationsSection>('merchants')
+const activeSection = ref<OperationsSection>(session.isDemo ? 'merchants' : 'settlement')
 const message = ref('')
 const sections: { id: OperationsSection; label: string }[] = [
   { id: 'merchants', label: '商户与窗口' },
@@ -71,6 +71,22 @@ const sections: { id: OperationsSection; label: string }[] = [
       title="业务与平台"
       description="管理商户、补助、资金清算、角色授权和终端设备。"
     />
-    <ApiPendingState />
+    <nav class="voucher-tabs operations-tabs" aria-label="业务与平台模块">
+      <button
+        v-for="item in sections"
+        :key="item.id"
+        :class="['voucher-tab', { 'voucher-tab--active': activeSection === item.id }]"
+        type="button"
+        @click="activeSection = item.id"
+      >
+        {{ item.label }}
+      </button>
+    </nav>
+    <SettlementManagementSection
+      v-if="activeSection === 'settlement'"
+      :demo="false"
+      @status-change="message = $event"
+    />
+    <ApiPendingState v-else />
   </template>
 </template>

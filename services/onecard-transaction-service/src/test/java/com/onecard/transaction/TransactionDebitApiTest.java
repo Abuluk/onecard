@@ -14,7 +14,9 @@ import com.onecard.transaction.service.DeviceConsumptionDlqReplayService;
 import com.onecard.transaction.service.TransactionCreditService;
 import com.onecard.transaction.service.TransactionDebitService;
 import com.onecard.transaction.service.TransactionAdminService;
+import com.onecard.transaction.service.VoucherManagementService;
 import com.onecard.transaction.vo.TransactionAdminSummaryVO;
+import com.onecard.transaction.vo.VoucherCampaignPageVO;
 import com.onecard.transaction.vo.DeviceConsumptionDlqReplayVO;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -54,6 +56,7 @@ class TransactionDebitApiTest {
     @Autowired private MockMvc mvc;
     @MockitoBean private TransactionDebitService service;
     @MockitoBean private TransactionAdminService adminService;
+    @MockitoBean private VoucherManagementService vouchers;
     @MockitoBean private TransactionCreditService creditService;
     @MockitoBean private com.onecard.transaction.service.TransactionReconciliationService reconciliationService;
     @MockitoBean private DeviceConsumptionDlqReplayService dlqReplayService;
@@ -172,7 +175,15 @@ class TransactionDebitApiTest {
                 .andExpect(content().string(containsString("afterOperationId")))
                 .andExpect(content().string(containsString("reservationReleaseOperationId")))
                 .andExpect(content().string(containsString("serviceBearer")))
-                .andExpect(content().string(containsString("onecard.transaction.reconciliation.read")));
+                .andExpect(content().string(containsString("onecard.transaction.reconciliation.read")))
+                .andExpect(jsonPath("$.paths['/api/transactions/v1/admin/vouchers/campaigns'].get.parameters[*].name")
+                        .value(org.hamcrest.Matchers.containsInAnyOrder("page", "size", "search", "status")))
+                .andExpect(jsonPath("$.paths['/api/transactions/v1/admin/vouchers/campaigns'].get.security[0].bearerAuth")
+                        .isArray())
+                .andExpect(jsonPath("$.paths['/api/transactions/v1/admin/vouchers/campaigns'].post.requestBody")
+                        .exists())
+                .andExpect(jsonPath("$.paths['/api/transactions/v1/admin/vouchers/approvals/{approvalId}/decisions'].post")
+                        .exists());
     }
 
     @Test
@@ -253,6 +264,20 @@ class TransactionDebitApiTest {
         mvc.perform(get("/api/transactions/v1/admin/summary").header("Authorization", "Bearer admin-token"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.todayCompletedCount").value(3));
+    }
+
+    @Test
+    void voucherCampaignManagementRequiresAdministratorRole() throws Exception {
+        when(transactionJwtDecoder.decode("user-token")).thenReturn(portalToken("onecard-user"));
+        when(transactionJwtDecoder.decode("admin-token")).thenReturn(portalToken("onecard-admin"));
+        when(vouchers.campaigns(0, 20, null, null)).thenReturn(new VoucherCampaignPageVO(List.of(), 0, 20, 0));
+        String path = "/api/transactions/v1/admin/vouchers/campaigns";
+
+        mvc.perform(get(path).param("size", "20").header("Authorization", "Bearer user-token"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(path).param("size", "20").header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(0));
     }
 
     private static Jwt token(String client, String scope) {

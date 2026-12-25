@@ -198,6 +198,25 @@ class ClearingImportSecurityTest {
     }
 
     @Test
+    void reconciliationBatchReportIsAvailableOnlyToAdministrators() throws Exception {
+        when(clearingJwtDecoder.decode("admin"))
+                .thenReturn(userToken("browser", "", "onecard-admin"));
+        when(clearingJwtDecoder.decode("auditor"))
+                .thenReturn(userToken("browser", "", "onecard-auditor"));
+        when(reports.page(any(ReconciliationReportQuery.class)))
+                .thenReturn(new ReconciliationReportService.ReportPage(java.util.List.of(),
+                        Instant.parse("2026-12-25T00:00:00Z"), null, null, false));
+
+        String path = "/api/clearing/v1/admin/reconciliation-batches";
+        mvc.perform(get(path).param("limit", "20").header("Authorization", "Bearer auditor"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(path).param("limit", "20").header("Authorization", "Bearer admin"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items").isArray())
+                .andExpect(jsonPath("$.data.hasMore").value(false));
+    }
+
+    @Test
     void documentsTheBusinessDayAndRemovesItFromTheProcessingRequest() throws Exception {
         mvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
@@ -226,7 +245,13 @@ class ClearingImportSecurityTest {
                                 "registeredFrom", "registeredTo", "channelId", "status", "differenceCode",
                                 "businessDay", "registeredAtCutoff", "afterCreatedAt", "afterImportId", "limit")))
                 .andExpect(jsonPath("$.paths['/api/clearing/internal/v1/reconciliation/reports/batches']"
-                        + ".get.security[0].serviceBearer").isArray());
+                        + ".get.security[0].serviceBearer").isArray())
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/reconciliation-batches'].get.parameters[*].name")
+                        .value(org.hamcrest.Matchers.containsInAnyOrder(
+                                "registeredFrom", "registeredTo", "businessDay", "channelId", "status", "differenceCode",
+                                "registeredAtCutoff", "afterCreatedAt", "afterImportId", "limit")))
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/reconciliation-batches'].get.security[0].bearerAuth")
+                        .isArray());
         mvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.paths['/api/clearing/internal/v1/reconciliation/imports/{importId}/differences/{differenceId}/review'].post.security[0].serviceBearer")

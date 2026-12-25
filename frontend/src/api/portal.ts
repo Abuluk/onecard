@@ -1,5 +1,7 @@
 import { request } from './http'
 
+import type { ApprovalRequest, VoucherCampaign } from '@/data/vouchers'
+
 export interface BalanceSummary {
   availableBalance: string
   bookBalance: string
@@ -21,6 +23,82 @@ export interface TransactionPage {
   page: number
   size: number
   totalElements: number
+}
+
+export type SelfServiceRequestType =
+  | 'CARD_ACTIVATION'
+  | 'CARD_CORRECTION'
+  | 'SPENDING_LIMIT'
+  | 'TRADE_PASSWORD_CHANGE'
+  | 'CARD_PICKUP'
+
+export interface SelfServiceRequest {
+  requestId: string
+  requestType: SelfServiceRequestType
+  detail: string
+  status: string
+  pickupLocation: string | null
+  pickupDate: string | null
+  createdAt: string
+}
+
+export interface CreateSelfServiceRequest {
+  operationId: string
+  requestType: SelfServiceRequestType
+  detail: string
+  pickupLocation?: string
+  pickupDate?: string
+}
+
+export interface VoucherCampaignPage {
+  items: VoucherCampaign[]
+  page: number
+  size: number
+  totalElements: number
+}
+
+export interface VoucherApprovalPage {
+  items: ApprovalRequest[]
+  page: number
+  size: number
+  totalElements: number
+}
+
+export interface CreateVoucherCampaign {
+  operationId: string
+  name: string
+  type: string
+  value: string
+  threshold: string | null
+  quantity: number
+  audience: string
+  scene: string
+  validUntil: string
+  approvalDepartment: string | null
+}
+
+export interface ReconciliationReportBatch {
+  importId: string
+  channelId: string
+  batchId: string
+  status: string
+  registeredAt: string
+  businessDay: string
+  sourceRangeFrom: string | null
+  sourceRangeTo: string | null
+  sourceRowCount: number
+  matchedCount: number
+  billDifferenceCount: number
+  sourceDifferenceCount: number
+  differenceCategories: { recordType: string; differenceCode: string; count: number }[]
+}
+
+export interface ReconciliationReportPage {
+  items: ReconciliationReportBatch[]
+  registeredAtCutoff: string
+  nextCreatedAt: string | null
+  nextImportId: string | null
+  hasMore: boolean
 }
 
 export interface RechargeRequest {
@@ -654,6 +732,12 @@ export interface AccessSnapshotDelivery {
 
 export const portalApi = {
   getBalance: () => request<BalanceSummary>('/account/v1/me/balance'),
+  getSelfServiceRequests: () => request<SelfServiceRequest[]>('/account/v1/me/service-requests'),
+  createSelfServiceRequest: (body: CreateSelfServiceRequest) =>
+    request<SelfServiceRequest>('/account/v1/me/service-requests', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   getTransactions: (page = 0, size = 20) =>
     request<TransactionPage>(`/transactions/v1/me/transactions?page=${page}&size=${size}`),
   getRechargeOptions: () => request<RechargeOption[]>('/payments/v1/me/recharge-orders/options'),
@@ -688,6 +772,41 @@ export const portalApi = {
     if (search) query.set('search', search)
     if (status) query.set('status', status)
     return request<AdminAccountPage>(`/account/v1/admin/accounts?${query.toString()}`)
+  },
+  getVoucherCampaigns: (page = 0, size = 100, search = '', status = '') => {
+    const query = new URLSearchParams({ page: `${page}`, size: `${size}` })
+    if (search) query.set('search', search)
+    if (status) query.set('status', status)
+    return request<VoucherCampaignPage>(`/transactions/v1/admin/vouchers/campaigns?${query}`)
+  },
+  createVoucherCampaign: (body: CreateVoucherCampaign) =>
+    request<VoucherCampaign>('/transactions/v1/admin/vouchers/campaigns', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateVoucherCampaignStatus: (campaignId: string, status: 'ACTIVE' | 'PAUSED') =>
+    request<VoucherCampaign>(`/transactions/v1/admin/vouchers/campaigns/${encodeURIComponent(campaignId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  getVoucherApprovals: (page = 0, size = 100) =>
+    request<VoucherApprovalPage>(`/transactions/v1/admin/vouchers/approvals?page=${page}&size=${size}`),
+  decideVoucherApproval: (approvalId: string, approved: boolean) =>
+    request<void>(`/transactions/v1/admin/vouchers/approvals/${encodeURIComponent(approvalId)}/decisions`, {
+      method: 'POST',
+      body: JSON.stringify({ operationId: crypto.randomUUID(), approved }),
+    }),
+  getAdminReconciliationBatches: (query: {
+    limit?: number
+    registeredAtCutoff?: string
+    afterCreatedAt?: string
+    afterImportId?: string
+  } = {}) => {
+    const parameters = new URLSearchParams({ limit: `${query.limit ?? 100}` })
+    if (query.registeredAtCutoff) parameters.set('registeredAtCutoff', query.registeredAtCutoff)
+    if (query.afterCreatedAt) parameters.set('afterCreatedAt', query.afterCreatedAt)
+    if (query.afterImportId) parameters.set('afterImportId', query.afterImportId)
+    return request<ReconciliationReportPage>(`/clearing/v1/admin/reconciliation-batches?${parameters}`)
   },
   getAdminAccountCards: (accountId: string) =>
     request<AdminCard[]>(`/account/v1/admin/accounts/${encodeURIComponent(accountId)}/cards`),

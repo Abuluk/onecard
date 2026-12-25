@@ -1,0 +1,40 @@
+asyncapi: 3.0.0
+
+info:
+  title: Electronic Classboard Door Control
+  version: 1.0.0
+  description: >
+    Electronic classboard WebSocket door control protocol.
+
+servers:
+  production:
+    host: localhost:3000
+    protocol: ws
+    description: Door control WebSocket server
+
+channels:
+  doorControl:
+    address: /ws
+    messages:
+      open:
+        $ref: "#/components/messages/OpenDoor"
+
+operations:
+  sendOpenDoor:
+    action: send
+    summary: Request connected classboards to open the door
+    channel:
+      $ref: "#/channels/doorControl"
+    messages:
+      - $ref: "#/channels/doorControl/messages/open"
+
+components:
+  messages:
+    OpenDoor:
+      name: OpenDoor
+      title: Open door command
+      summary: Pulse the configured relay
+      contentType: text/plain
+      payload:
+        type: string
+        const: open

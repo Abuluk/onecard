@@ -4,7 +4,7 @@ import { computed } from 'vue'
 
 import type { VoucherSettlement } from '@/data/vouchers'
 
-const props = defineProps<{ rows: VoucherSettlement[] }>()
+const props = defineProps<{ rows: VoucherSettlement[]; demo?: boolean }>()
 const emit = defineEmits<{
   reconcile: [row: VoucherSettlement]
   export: []
@@ -84,11 +84,18 @@ const pendingCount = computed(() => props.rows.filter((item) => item.status === 
               ><span v-else class="muted">已完成</span>
             </td>
           </tr>
+          <tr v-if="!rows.length">
+            <td colspan="7" class="empty-state">暂无已导入的餐券核销结算记录。</td>
+          </tr>
         </tbody>
       </table>
     </div>
     <p class="voucher-inline-hint">
-      按时间、商户和券种查看消费与核销报表。核对状态为演示操作，不会触发真实资金结算。
+      {{
+        props.demo
+          ? '按时间、商户和券种查看消费与核销报表。核对状态为演示操作，不会触发真实资金结算。'
+          : '结算数据由餐券核销流水生成，商户资金划付状态在独立清算流程跟踪。'
+      }}
     </p>
   </section>
 </template>

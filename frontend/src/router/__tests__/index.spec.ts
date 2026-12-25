@@ -53,13 +53,26 @@ describe('workspace routes', () => {
     expect(auth.login).toHaveBeenCalledWith(`${window.location.origin}/access/groups`)
   })
 
-  it('opens the admin workspace by default for an account with user and admin roles', async () => {
+  it('keeps the self-service workspace as the default for an account with user and admin roles', async () => {
     vi.stubEnv('VITE_DEMO_MODE', 'false')
     auth.hasRole.mockImplementation((role: string) => role === 'onecard-user' || role === 'onecard-admin')
 
     await router.push('/me/overview')
 
-    expect(router.currentRoute.value.path).toBe('/admin/overview')
+    expect(router.currentRoute.value.path).toBe('/me/overview')
+    await router.push('/admin/accounts')
+    expect(router.currentRoute.value.path).toBe('/admin/accounts')
+  })
+
+  it('keeps both user and access workspaces available to an account with both identities', async () => {
+    vi.stubEnv('VITE_DEMO_MODE', 'false')
+    auth.hasRole.mockImplementation((role: string) => role === 'onecard-user' || role === 'onecard-access-admin')
+
+    await router.push('/me/overview')
+    expect(router.currentRoute.value.path).toBe('/me/overview')
+
+    await router.push('/access/overview')
+    expect(router.currentRoute.value.path).toBe('/access/overview')
   })
 
   it('opens the access workspace for an access-only account', async () => {
@@ -69,6 +82,16 @@ describe('workspace routes', () => {
     await router.push('/me/overview')
 
     expect(router.currentRoute.value.path).toBe('/access/overview')
+  })
+
+  it('keeps the access workspace separate from the comprehensive admin role', async () => {
+    vi.stubEnv('VITE_DEMO_MODE', 'false')
+    auth.hasRole.mockImplementation((role: string) => role === 'onecard-admin')
+
+    await router.push('/forbidden')
+    await router.push('/access/overview')
+
+    expect(router.currentRoute.value.path).toBe('/forbidden')
   })
 
   it('blocks a user account from the admin workspace', async () => {

@@ -3,7 +3,7 @@ import { ShieldCheck } from '@lucide/vue'
 
 import type { ApprovalRequest } from '@/data/vouchers'
 
-defineProps<{ requests: ApprovalRequest[] }>()
+defineProps<{ requests: ApprovalRequest[]; demo?: boolean }>()
 const emit = defineEmits<{
   decide: [request: ApprovalRequest, approved: boolean]
 }>()
@@ -81,6 +81,6 @@ const emit = defineEmits<{
         </tbody>
       </table>
     </div>
-    <p class="voucher-inline-hint">审批结果、经办人和预算调整在正式服务中需写入操作审计。</p>
+    <p v-if="demo" class="voucher-inline-hint">审批结果、经办人和预算调整在正式服务中需写入操作审计。</p>
   </section>
 </template>

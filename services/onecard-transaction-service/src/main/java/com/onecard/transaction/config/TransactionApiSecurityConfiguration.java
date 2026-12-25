@@ -63,6 +63,17 @@ public class TransactionApiSecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/transactions/v1/admin/transactions/*/reversals")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-admin")))
+                        .requestMatchers(HttpMethod.GET, "/api/transactions/v1/admin/vouchers/campaigns",
+                                "/api/transactions/v1/admin/vouchers/approvals")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
+                        .requestMatchers(HttpMethod.POST, "/api/transactions/v1/admin/vouchers/campaigns",
+                                "/api/transactions/v1/admin/vouchers/approvals/*/decisions")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
+                        .requestMatchers(HttpMethod.PATCH, "/api/transactions/v1/admin/vouchers/campaigns/*/status")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
                         .requestMatchers(HttpMethod.POST, "/api/transactions/internal/v1/debits")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), debitClients, "onecard.transaction.debit")))

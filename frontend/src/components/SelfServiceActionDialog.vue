@@ -4,7 +4,7 @@ import { Check } from '@lucide/vue'
 
 export type ServiceAction = 'activation' | 'correction' | 'limit' | 'password'
 
-const props = defineProps<{ action: ServiceAction }>()
+const props = defineProps<{ action: ServiceAction; demo?: boolean }>()
 const emit = defineEmits<{
   close: []
   submit: [result: { action: ServiceAction; detail: string }]
@@ -102,7 +102,13 @@ function submitAction(): void {
         /></label>
       </template>
       <template v-else>
-        <p class="service-dialog-copy">密码明文不会展示或提交到后端。演示只校验输入一致。</p>
+        <p class="service-dialog-copy">
+          {{
+            props.demo
+              ? '密码明文不会展示或提交到后端。演示只校验输入一致。'
+              : '系统仅登记交易密码变更申请，具体凭证更新由服务中心受理。'
+          }}
+        </p>
         <label class="field-label"
           >新交易密码<input
             v-model="form.password"
