@@ -1,6 +1,7 @@
 package com.onecard.risk.config;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.Customizer;
@@ -21,12 +22,15 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.Profiles;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import tools.jackson.databind.json.JsonMapper;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
@@ -37,6 +41,10 @@ public class RiskServiceSecurityConfiguration {
             @Value("${onecard.security.issuer-uri}") String issuerUri,
             @Value("${onecard.security.audience}") String audience,
             @Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwkSetUri) {
+        return decoder(issuerUri, audience, jwkSetUri);
+    }
+
+    private static JwtDecoder decoder(String issuerUri, String audience, String jwkSetUri) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
         OAuth2TokenValidator<Jwt> audienceValidator = jwt -> jwt.getAudience().contains(audience)
                 ? OAuth2TokenValidatorResult.success()
@@ -45,6 +53,49 @@ public class RiskServiceSecurityConfiguration {
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 JwtValidators.createDefaultWithIssuer(issuerUri), audienceValidator));
         return decoder;
+    }
+
+    @Bean
+    @Order(0)
+    @ConditionalOnProperty(name = "onecard.risk.api.enabled", havingValue = "true")
+    SecurityFilterChain riskPortalSecurityFilterChain(HttpSecurity http, JsonMapper jsonMapper,
+            @Value("${onecard.security.issuer-uri}") String issuerUri,
+            @Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwkSetUri,
+            @Value("${onecard.risk.portal.audience:onecard-api}") String audience,
+            @Value("${onecard.risk.portal.client-id:onecard-web}") String clientId,
+            @Value("${onecard.risk.portal.user-role:onecard-user}") String userRole,
+            @Value("${onecard.risk.management.admin-role:onecard-admin}") String adminRole) throws Exception {
+        var entry = ServletSecurityErrorHandlers.authenticationEntryPoint("onecard-risk-service", jsonMapper);
+        var denied = ServletSecurityErrorHandlers.accessDeniedHandler("onecard-risk-service", jsonMapper);
+        var management = new RiskManagementUserAuthorization(List.of(clientId), adminRole);
+        return http.securityMatcher("/api/risk/v1/**")
+                .csrf(AbstractHttpConfigurer::disable)
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(entry).accessDeniedHandler(denied))
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers(HttpMethod.GET, "/api/risk/v1/me/limits")
+                        .access((authentication, context) ->
+                                new AuthorizationDecision(portalUser(authentication.get(), clientId, userRole)))
+                        .requestMatchers(HttpMethod.GET, "/api/risk/v1/admin/rules", "/api/risk/v1/admin/blacklist")
+                        .access((authentication, context) -> new AuthorizationDecision(management.isAllowed(authentication.get())))
+                        .requestMatchers(HttpMethod.POST, "/api/risk/v1/admin/rules", "/api/risk/v1/admin/rules/*/rollback",
+                                "/api/risk/v1/admin/rules/drafts", "/api/risk/v1/admin/rules/*/activate",
+                                "/api/risk/v1/admin/blacklist", "/api/risk/v1/admin/blacklist/*/revoke")
+                        .access((authentication, context) -> new AuthorizationDecision(management.isAllowed(authentication.get())))
+                        .anyRequest().denyAll())
+                .oauth2ResourceServer(server -> server.authenticationEntryPoint(entry).accessDeniedHandler(denied)
+                        .jwt(jwt -> jwt.decoder(decoder(issuerUri, audience, jwkSetUri))))
+                .build();
+    }
+
+    private static boolean portalUser(org.springframework.security.core.Authentication authentication, String clientId,
+            String role) {
+        if (!(authentication instanceof JwtAuthenticationToken jwt)) return false;
+        var claims = jwt.getToken().getClaims();
+        return clientId.equals(claims.get("azp"))
+                && claims.get("sub") instanceof String subject && !subject.isBlank()
+                && claims.get("realm_access") instanceof Map<?, ?> access
+                && access.get("roles") instanceof Collection<?> roles && roles.contains(role);
     }
 
     @Bean

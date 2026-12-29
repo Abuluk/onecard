@@ -13,6 +13,7 @@ const preferences = reactive({ lowBalance: true, recharge: true, consumption: fa
 const realPreferences = ref<NotificationPreferences[]>([])
 const loading = ref(true)
 const error = ref('')
+const saving = reactive(new Set<string>())
 const defaultPreferences: NotificationPreferences[] = ['CONSUMPTION_RECEIPT', 'RISK_REVIEW_RESULT', 'PAYMENT_STATUS']
   .flatMap(eventType => ['SMS', 'PUSH'].map(channel => ({
     eventType: eventType as NotificationPreferences['eventType'],
@@ -36,10 +37,10 @@ onMounted(async () => {
   if (session.isDemo) return
   try {
     const saved = await portalApi.getNotificationPreferences()
-    realPreferences.value = defaultPreferences.map((preference) =>
-      saved.find((item) => item.eventType === preference.eventType && item.channel === preference.channel)
-        ?? preference,
-    )
+    realPreferences.value = [
+      ...saved,
+      ...defaultPreferences.filter((item) => !saved.some((preference) => preferenceKey(preference) === preferenceKey(item))),
+    ]
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '通知偏好读取失败，请稍后重试。'
   } finally {
@@ -52,13 +53,23 @@ function savePreferences(): void {
 }
 
 async function saveRealPreference(preference: NotificationPreferences): Promise<void> {
+  const key = preferenceKey(preference)
+  if (saving.has(key)) return
+  saving.add(key)
+  error.value = ''
   try {
     const saved = await portalApi.saveNotificationPreference(preference)
     const index = realPreferences.value.findIndex((item) => item.eventType === saved.eventType && item.channel === saved.channel)
     if (index >= 0) realPreferences.value[index] = saved
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '通知偏好保存失败，请稍后重试。'
+  } finally {
+    saving.delete(key)
   }
+}
+
+function preferenceKey(preference: NotificationPreferences): string {
+  return preference.eventType + ':' + preference.channel
 }
 </script>
 
@@ -92,12 +103,14 @@ async function saveRealPreference(preference: NotificationPreferences): Promise<
     <section v-if="loading" class="panel loading-state">正在读取通知偏好…</section>
     <section v-else-if="error && !realPreferences.length" class="panel error-state">{{ error }}</section>
     <section v-else class="panel real-preferences">
-      <div v-for="item in realPreferences" :key="item.eventType + item.channel" class="real-preference-row">
+      <div v-for="item in realPreferences" :key="preferenceKey(item)" class="real-preference-row">
         <div><strong>{{ eventLabel(item.eventType) }}</strong><small>{{ channelLabel(item.channel) }}</small></div>
         <button
           class="button button--quiet"
           type="button"
+          :aria-label="eventLabel(item.eventType) + ' · ' + channelLabel(item.channel)"
           :aria-pressed="item.enabled"
+          :disabled="saving.has(preferenceKey(item))"
           @click="saveRealPreference({ ...item, enabled: !item.enabled })"
         >{{ item.enabled ? '已启用' : '已关闭' }}</button>
       </div>

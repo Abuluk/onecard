@@ -47,6 +47,16 @@ public class RiskManagementService {
                 () -> risk.rollback(versionId, reason, actor));
     }
 
+    public RiskRuleVersionVO saveDraft(String operationId, PublishRiskRulesDTO request, String actor) {
+        return execute(operationId, "RULE_DRAFT", List.of(actor, request), RiskRuleVersionVO.class,
+                () -> risk.saveDraft(request, actor));
+    }
+
+    public RiskRuleVersionVO activate(String operationId, long versionId, String reason, String actor) {
+        return execute(operationId, "RULE_ACTIVATE", List.of(actor, versionId, reason), RiskRuleVersionVO.class,
+                () -> risk.activate(versionId, reason, actor));
+    }
+
     public BlacklistEntryVO addBlacklist(String operationId, AddBlacklistDTO request, String actor) {
         return execute(operationId, "BLACKLIST_ADD", List.of(actor, request), BlacklistEntryVO.class,
                 () -> risk.addBlacklist(request, actor));

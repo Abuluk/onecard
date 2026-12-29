@@ -394,7 +394,7 @@ function exportSettlement(): void {
       title="餐券管理"
       description="管理部门申请、券包发放、领取核销和商户结算。"
     >
-      <button class="button button--primary" type="button" @click="createDialogOpen = true">
+      <button v-if="activeSection === 'campaigns'" class="button button--primary" type="button" @click="createDialogOpen = true">
         新建发放方案
       </button>
     </PageHeading>
@@ -402,7 +402,7 @@ function exportSettlement(): void {
     <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
     <p v-if="loading" class="muted" role="status">正在加载餐券数据…</p>
 
-    <section class="voucher-summary-grid">
+    <section v-if="activeSection === 'campaigns' && !loading && !error" class="voucher-summary-grid">
       <article class="voucher-summary-card">
         <span class="voucher-summary-label"><ClipboardList :size="15" /> 进行中方案</span>
         <strong>{{ campaigns.filter((item) => item.status === 'ACTIVE').length }}</strong>
@@ -425,26 +425,12 @@ function exportSettlement(): void {
       </article>
     </section>
 
-    <section class="voucher-lifecycle" aria-label="餐券业务流程">
-      <span class="voucher-lifecycle-step"
-        ><i>1</i><span><strong>部门申请</strong><small>用途与预算</small></span></span
-      ><b aria-hidden="true">›</b>
-      <span class="voucher-lifecycle-step"
-        ><i>2</i><span><strong>分级审批</strong><small>额度与范围</small></span></span
-      ><b aria-hidden="true">›</b>
-      <span class="voucher-lifecycle-step"
-        ><i>3</i><span><strong>发放领取</strong><small>名单或身份认证</small></span></span
-      ><b aria-hidden="true">›</b>
-      <span class="voucher-lifecycle-step"
-        ><i>4</i><span><strong>核销结算</strong><small>商户对账留痕</small></span></span
-      >
-    </section>
-
     <nav class="voucher-tabs" aria-label="餐券管理模块">
       <button
         v-for="item in sections"
         :key="item.id"
         :class="['voucher-tab', { 'voucher-tab--active': activeSection === item.id }]"
+        :aria-pressed="activeSection === item.id"
         type="button"
         @click="activeSection = item.id"
       >

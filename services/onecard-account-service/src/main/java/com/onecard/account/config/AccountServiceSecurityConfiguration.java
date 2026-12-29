@@ -101,7 +101,7 @@ public class AccountServiceSecurityConfiguration {
                         authorize.requestMatchers(HttpMethod.GET, "/internal/dev/service-auth-probe")
                                 .access(servicePermission("onecard.account.balance.read", balanceReadCallers));
                     }
-                    authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/me/balance")
+                    authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/me/balance", "/api/account/v1/me/closure-preview")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     hasRealmRole(authentication.get(), "onecard-user")));
                     authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/me/service-requests")
@@ -128,6 +128,7 @@ public class AccountServiceSecurityConfiguration {
                                     "/api/account/v1/admin/accounts",
                                     "/api/account/v1/admin/accounts/*",
                                     "/api/account/v1/admin/accounts/*/cards",
+                                    "/api/account/v1/admin/accounts/*/closure-preview",
                                     "/api/account/v1/admin/summary",
                                     "/api/account/v1/admin/identity-provisioning",
                                     "/api/account/v1/admin/audit-records")
@@ -153,6 +154,8 @@ public class AccountServiceSecurityConfiguration {
                     authorize.requestMatchers(HttpMethod.GET,
                                     "/api/account/internal/v1/reconciliation/journals")
                             .access(servicePermission("onecard.account.reconciliation.read", reconciliationReadCallers));
+                    authorize.requestMatchers(HttpMethod.GET, "/api/account/internal/v1/accounts/*/posted-spending")
+                            .access(servicePermission("onecard.account.balance.read", fundsDebitCallers));
                     authorize.requestMatchers(HttpMethod.GET,
                                     "/api/account/internal/v1/accounts/*",
                                     "/api/account/internal/v1/accounts/*/balance",

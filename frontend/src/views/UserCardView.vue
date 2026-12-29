@@ -1,21 +1,26 @@
 <script setup lang="ts">
-import { BadgeCheck, CalendarDays, KeyRound, ShieldAlert, Smartphone } from '@lucide/vue'
-import { onMounted, ref } from 'vue'
+import { ArrowRight, CalendarDays, CreditCard, ShieldAlert } from '@lucide/vue'
+import { computed, onMounted, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 
 import { portalApi, type MyCard } from '@/api/portal'
 import PageHeading from '@/components/PageHeading.vue'
+import PortalDialog from '@/components/PortalDialog.vue'
 import { useSessionStore } from '@/stores/session'
-import { RouterLink } from 'vue-router'
 
 const session = useSessionStore()
-const suspended = ref(false)
-const confirmAction = ref<'suspend' | 'resume'>()
+const cards = ref<MyCard[]>(session.isDemo
+  ? [{ cardId: 'demo-2086', issuer: '校园一卡通服务中心', status: 'ACTIVE' }]
+  : [])
+const selectedId = ref(cards.value[0]?.cardId ?? '')
+const card = computed(() => cards.value.find(item => item.cardId === selectedId.value))
+const loading = ref(!session.isDemo)
+const saving = ref(false)
+const loadError = ref('')
+const actionError = ref('')
 const message = ref('')
-const cards = ref<MyCard[]>([])
-const loading = ref(true)
-const error = ref('')
-const savingCardId = ref('')
-const confirmedCard = ref<MyCard>()
+const confirmation = ref<{ cardId: string; targetStatus: 'ACTIVE' | 'LOST'; operationId: string }>()
+const labels: Record<MyCard['status'], string> = { ACTIVE: '正常', LOST: '已挂失', FROZEN: '已冻结', CANCELLED: '已注销' }
 
 onMounted(() => {
   if (!session.isDemo) void loadCards()
@@ -23,238 +28,183 @@ onMounted(() => {
 
 async function loadCards(): Promise<void> {
   loading.value = true
-  error.value = ''
+  loadError.value = ''
   try {
     cards.value = await portalApi.getMyCards()
+    if (!card.value) selectedId.value = cards.value[0]?.cardId ?? ''
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '卡片信息读取失败，请稍后重试。'
+    loadError.value = cause instanceof Error ? cause.message : '卡片信息读取失败。'
   } finally {
     loading.value = false
   }
 }
 
-async function changeRealCardStatus(): Promise<void> {
-  if (!confirmedCard.value) return
-  const targetStatus = confirmedCard.value.status === 'LOST' ? 'ACTIVE' : 'LOST'
-  savingCardId.value = confirmedCard.value.cardId
-  error.value = ''
-  message.value = ''
-  try {
-    const updated = await portalApi.changeMyCardStatus(confirmedCard.value.cardId, {
-      operationId: crypto.randomUUID(),
-      targetStatus,
-      reason: targetStatus === 'LOST' ? '持卡人自助挂失' : '持卡人自助解挂',
-    })
-    cards.value = cards.value.map((card) => card.cardId === updated.cardId ? updated : card)
-    message.value = targetStatus === 'LOST' ? '卡片已挂失，状态已同步到账户服务。' : '卡片已解除挂失。'
-    confirmedCard.value = undefined
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '卡片状态更新失败，请重试。'
-  } finally {
-    savingCardId.value = ''
+function cardSuffix(cardId: string): string {
+  return cardId.slice(session.isDemo ? -4 : -8).toUpperCase()
+}
+
+function requestCardAction(): void {
+  if (card.value?.status !== 'ACTIVE' && card.value?.status !== 'LOST') return
+  confirmation.value = {
+    cardId: card.value.cardId,
+    targetStatus: card.value.status === 'LOST' ? 'ACTIVE' : 'LOST',
+    operationId: crypto.randomUUID(),
   }
+  actionError.value = ''
+  message.value = ''
 }
 
-function statusLabel(status: MyCard['status']): string {
-  return { ACTIVE: '正常', LOST: '已挂失', FROZEN: '已冻结', CANCELLED: '已注销' }[status]
-}
-
-function applyCardAction(): void {
-  if (!confirmAction.value) return
-  suspended.value = confirmAction.value === 'suspend'
-  message.value = suspended.value
-    ? '演示卡已挂失，样例中的消费和通行状态已暂停。'
-    : '演示卡已解挂，可以继续模拟使用。'
-  confirmAction.value = undefined
+async function applyCardAction(): Promise<void> {
+  const action = confirmation.value
+  const current = card.value
+  if (!action || current?.cardId !== action.cardId || saving.value) return
+  const lost = action.targetStatus === 'LOST'
+  saving.value = true
+  actionError.value = ''
+  try {
+    const updated = session.isDemo
+      ? { ...current, status: action.targetStatus }
+      : await portalApi.changeMyCardStatus(action.cardId, {
+          operationId: action.operationId,
+          targetStatus: action.targetStatus,
+          reason: lost ? '持卡人自助挂失' : '持卡人自助解挂',
+        })
+    cards.value = cards.value.map(item => item.cardId === updated.cardId ? updated : item)
+    message.value = lost ? '卡片已挂失。' : '卡片已解除挂失。'
+    confirmation.value = undefined
+  } catch (cause) {
+    actionError.value = cause instanceof Error ? cause.message : '卡片状态更新失败，请重试。'
+  } finally {
+    saving.value = false
+  }
 }
 </script>
 
 <template>
-  <template v-if="session.isDemo">
-    <PageHeading
-      eyebrow="个人中心 / 校园卡"
-      title="卡片服务"
-      description="查看卡片状态、有效期与常用安全设置。"
-    />
-    <p v-if="message" class="success-inline" role="status">{{ message }}</p>
+  <PageHeading title="卡片服务" description="查看校园卡状态，办理挂失或解挂。" />
+  <p v-if="message" class="success-inline" role="status">{{ message }}</p>
 
-    <section class="user-card-workspace">
-      <article class="user-card-face" :class="{ 'user-card-face--suspended': suspended }">
-        <div class="user-card-face__top">
-          <span>校园一卡通</span><span class="user-card-seal">校</span>
-        </div>
-        <div class="user-card-face__name">林知远</div>
-        <div class="user-card-face__number">•••• &nbsp; •••• &nbsp; •••• &nbsp; 2086</div>
-        <div class="user-card-face__bottom">
-          <span>学生卡 · 本科生</span><span>有效期至 2028.06</span>
-        </div>
-        <div v-if="suspended" class="user-card-lock"><ShieldAlert :size="14" /> 已挂失</div>
-      </article>
+  <section v-if="loading" class="panel loading-state" aria-busy="true">正在读取校园卡…</section>
+  <section v-else-if="loadError" class="panel empty-state">
+    <p class="error-inline" role="alert">{{ loadError }}</p>
+    <button class="button button--secondary" type="button" @click="loadCards">重新加载</button>
+  </section>
+  <section v-else-if="card" class="user-card-workspace" aria-label="关联校园卡">
+    <article class="user-card-face" :class="{ 'user-card-face--suspended': card.status !== 'ACTIVE' }">
+      <div class="user-card-face__top">
+        <span>校园一卡通</span>
+        <span class="card-face-icon"><CreditCard :size="20" aria-hidden="true" /></span>
+      </div>
+      <div class="user-card-face__name">{{ card.issuer }}</div>
+      <p class="user-card-face__number">编号末尾 {{ cardSuffix(card.cardId) }}</p>
+      <div class="user-card-face__bottom">
+        <span>卡片状态</span>
+        <span class="card-face-status"><i aria-hidden="true" />{{ labels[card.status] }}</span>
+      </div>
+    </article>
 
-      <article class="panel user-card-summary">
-        <div class="section-title">
-          <div>
-            <span class="eyebrow">卡片状态</span>
-            <h2>{{ suspended ? '当前已挂失' : '卡片正常' }}</h2>
-          </div>
-          <span :class="['card-status-tag', { 'card-status-tag--suspended': suspended }]">{{
-            suspended ? '已暂停使用' : '正常使用'
-          }}</span>
-        </div>
-        <p>
-          {{
-            suspended
-              ? '实体卡和手机 NFC 凭证暂不可用于消费与通行。'
-              : '实体校园卡和已开通的手机 NFC 凭证均可正常使用。'
-          }}
-        </p>
-        <dl class="user-card-facts">
-          <div>
-            <dt>卡片类型</dt>
-            <dd>学生卡</dd>
-          </div>
-          <div>
-            <dt>发卡日期</dt>
-            <dd>2024 年 9 月 2 日</dd>
-          </div>
-          <div>
-            <dt>卡号</dt>
-            <dd>•••• 2086</dd>
-          </div>
-        </dl>
+    <article class="panel user-card-summary">
+      <h2>卡片管理</h2>
+      <label v-if="cards.length > 1" class="field-label card-picker">
+        选择卡片
+        <select v-model="selectedId" class="real-select" @change="message = ''">
+          <option v-for="item in cards" :key="item.cardId" :value="item.cardId">
+            {{ item.issuer }} · {{ cardSuffix(item.cardId) }} · {{ labels[item.status] }}
+          </option>
+        </select>
+      </label>
+      <p v-if="card.status === 'ACTIVE'">卡片遗失时可先挂失，暂停校园卡消费。</p>
+      <p v-else-if="card.status === 'LOST'">卡片已停止消费。找回卡片后，可在此解除挂失。</p>
+      <p v-else>如需继续使用校园卡，请联系一卡通服务中心。</p>
+      <div v-if="card.status === 'ACTIVE' || card.status === 'LOST'" class="card-management-actions">
         <button
-          v-if="!suspended"
-          class="button button--secondary user-card-danger-action"
+          :class="['button', card.status === 'ACTIVE' ? 'button--secondary user-card-danger-action' : 'button--primary']"
           type="button"
-          @click="confirmAction = 'suspend'"
+          @click="requestCardAction"
         >
-          挂失卡片
-        </button>
-        <button
-          v-else
-          class="button button--primary"
-          type="button"
-          @click="confirmAction = 'resume'"
-        >
-          解除挂失
-        </button>
-      </article>
-    </section>
-
-    <section class="user-card-details-grid">
-      <article class="panel user-card-detail-panel">
-        <div class="section-title">
-          <div>
-            <span class="eyebrow">使用方式</span>
-            <h2>手机 NFC 凭证</h2>
-          </div>
-          <Smartphone :size="18" />
-        </div>
-        <div class="credential-row">
-          <span class="credential-icon"><Smartphone :size="18" /></span>
-          <div><strong>校园卡 NFC</strong><small>已开通 · 最近使用今天 08:14</small></div>
-          <span class="credential-active"><i />可使用</span>
-        </div>
-        <div class="card-detail-hint">
-          <KeyRound :size="15" /><span>手机凭证与校园卡共用一个账户余额，无需单独充值。</span>
-        </div>
-      </article>
-
-      <article class="panel user-card-detail-panel">
-        <div class="section-title">
-          <div>
-            <span class="eyebrow">账户保护</span>
-            <h2>消费限额</h2>
-          </div>
-          <ShieldAlert :size="18" />
-        </div>
-        <div class="card-limit-row"><span>单笔消费提醒</span><strong>¥ 200.00</strong></div>
-        <div class="card-limit-row"><span>每日消费上限</span><strong>¥ 500.00</strong></div>
-        <p class="card-limit-note">当前样例中的限额来自学校账户策略。</p>
-      </article>
-    </section>
-
-    <section class="panel user-card-help">
-      <span class="user-card-help__icon"><CalendarDays :size="18" /></span>
-      <div>
-        <strong>需要补办校园卡？</strong>
-        <p>挂失后携带有效证件前往一卡通服务中心，或在开放服务的自助终端办理补卡。</p>
-      </div>
-      <BadgeCheck :size="17" />
-    </section>
-
-    <section
-      v-if="confirmAction"
-      class="panel user-card-confirm"
-      role="alertdialog"
-      aria-modal="true"
-      aria-labelledby="card-action-title"
-    >
-      <span class="user-card-confirm__icon"><ShieldAlert :size="19" /></span>
-      <div>
-        <h2 id="card-action-title">
-          {{ confirmAction === 'suspend' ? '确认挂失这张卡？' : '确认解除挂失？' }}
-        </h2>
-        <p>
-          {{
-            confirmAction === 'suspend'
-              ? '挂失后样例卡片将暂停消费和门禁通行。'
-              : '解挂后样例卡片将恢复消费和门禁通行。'
-          }}
-          此操作只更新演示页面状态。
-        </p>
-      </div>
-      <div class="user-card-confirm__actions">
-        <button class="button button--secondary" type="button" @click="confirmAction = undefined">
-          返回</button
-        ><button class="button button--primary" type="button" @click="applyCardAction">
-          {{ confirmAction === 'suspend' ? '确认挂失' : '确认解挂' }}
+          <ShieldAlert v-if="card.status === 'ACTIVE'" :size="15" aria-hidden="true" />
+          {{ card.status === 'ACTIVE' ? '挂失卡片' : '解除挂失' }}
         </button>
       </div>
-    </section>
-  </template>
-  <template v-else>
-    <PageHeading
-      eyebrow="个人中心 / 校园卡"
-      title="卡片服务"
-      description="查看卡片状态与使用信息。"
-    />
-    <p v-if="message" class="success-inline" role="status">{{ message }}</p>
-    <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
-    <section v-if="loading" class="panel loading-state">正在读取卡片信息…</section>
-    <section v-else-if="!cards.length" class="panel empty-state">
-      <h2>当前账户尚未绑定卡片</h2>
-      <p>可以在办事服务中提交领卡预约或卡务申请。</p>
-      <RouterLink class="button button--secondary" to="/me/services">打开办事服务</RouterLink>
-    </section>
-    <section v-else class="user-card-real-list">
-      <article v-for="card in cards" :key="card.cardId" class="panel user-card-real-item">
-        <div>
-          <span class="eyebrow">{{ card.issuer }} · 卡片编号末尾 {{ card.cardId.slice(-8) }}</span>
-          <h2>{{ statusLabel(card.status) }}</h2>
-          <p>{{ card.status === 'ACTIVE' ? '卡片可用于账户消费。' : card.status === 'LOST' ? '卡片已停用，解除挂失后可恢复使用。' : '请联系一卡通服务中心办理卡务。' }}</p>
-        </div>
-        <button
-          v-if="card.status === 'ACTIVE' || card.status === 'LOST'"
-          class="button"
-          :class="card.status === 'ACTIVE' ? 'button--secondary' : 'button--primary'"
-          type="button"
-          :disabled="savingCardId === card.cardId"
-          @click="confirmedCard = card"
-        >
-          {{ savingCardId === card.cardId ? '处理中…' : card.status === 'ACTIVE' ? '挂失卡片' : '解除挂失' }}
-        </button>
-      </article>
-    </section>
-    <section v-if="confirmedCard" class="panel user-card-confirm" role="alertdialog" aria-modal="true">
-      <div>
-        <h2>{{ confirmedCard.status === 'ACTIVE' ? '确认挂失这张卡？' : '确认解除挂失？' }}</h2>
-        <p>卡片状态将立即更新，后续消费将按新状态校验。</p>
-      </div>
-      <div class="user-card-confirm__actions">
-        <button class="button button--quiet" type="button" @click="confirmedCard = undefined">返回</button>
-        <button class="button button--primary" type="button" :disabled="Boolean(savingCardId)" @click="changeRealCardStatus">确认</button>
-      </div>
-    </section>
-  </template>
+    </article>
+  </section>
+  <section v-else class="panel empty-state">
+    <CreditCard :size="26" aria-hidden="true" />
+    <h2>尚未绑定校园卡</h2>
+    <p>可以提交领卡预约，办理后在此查看卡片。</p>
+    <RouterLink class="button button--primary" to="/me/services">预约领卡 <ArrowRight :size="15" aria-hidden="true" /></RouterLink>
+  </section>
+
+  <section v-if="card" class="panel user-card-help">
+    <span class="user-card-help__icon"><CalendarDays :size="19" aria-hidden="true" /></span>
+    <div>
+      <h2>领卡与补办</h2>
+      <p>在线预约领卡。补办实体卡可前往一卡通服务中心。</p>
+    </div>
+    <RouterLink class="text-link" to="/me/services">办事服务 <ArrowRight :size="15" aria-hidden="true" /></RouterLink>
+  </section>
+
+  <PortalDialog
+    v-if="confirmation"
+    :title="confirmation.targetStatus === 'LOST' ? '确认挂失卡片？' : '确认解除挂失？'"
+    alert
+    :busy="saving"
+    @close="confirmation = undefined"
+  >
+    <p class="card-dialog-copy">
+      {{ confirmation.targetStatus === 'LOST' ? '挂失后，这张校园卡将暂停消费。' : '解挂后，这张校园卡将恢复消费。' }}
+    </p>
+    <p v-if="actionError" class="error-inline" role="alert">{{ actionError }}</p>
+    <div class="card-dialog-actions">
+      <button class="button button--secondary" type="button" :disabled="saving" @click="confirmation = undefined">取消</button>
+      <button class="button button--primary" type="button" :disabled="saving" @click="applyCardAction">
+        {{ saving ? '正在处理…' : confirmation.targetStatus === 'LOST' ? '确认挂失' : '确认解挂' }}
+      </button>
+    </div>
+  </PortalDialog>
 </template>
+
+<style scoped>
+.user-card-workspace {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr);
+  gap: 20px;
+}
+.user-card-face { min-height: 220px; padding: 22px; }
+.card-face-icon { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 8px; background: rgb(255 255 255 / 12%); }
+.user-card-face__name { margin-top: 16px; font-size: 21px; letter-spacing: 0; overflow-wrap: anywhere; }
+.user-card-face__number { margin: 6px 0 18px; color: rgb(255 255 255 / 83%); font-size: 13px; }
+.user-card-face__bottom { min-height: 32px; }
+.card-face-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 13%);
+  color: white;
+  font-weight: 600;
+}
+.card-face-status i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.user-card-summary { display: flex; flex-direction: column; padding: 22px; }
+.user-card-summary h2 { margin: 0; font-size: 18px; }
+.user-card-summary > p { margin: 12px 0 20px; color: var(--ink-soft); font-size: 14px; }
+.card-picker { margin: 12px 0 0; color: var(--ink-soft); }
+.card-picker select { display: block; width: 100%; min-width: 0; margin: 5px 0 0; }
+.card-management-actions { margin-top: auto; }
+.user-card-help { gap: 12px; margin-top: 16px; padding: 14px 18px; }
+.user-card-help h2 { margin: 0; font-size: 15px; }
+.user-card-help p { margin: 3px 0 0; color: var(--ink-soft); font-size: 13px; }
+.user-card-help .text-link { flex-shrink: 0; }
+.card-dialog-copy { margin: 0 0 16px; color: var(--ink-soft); }
+.card-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 820px) {
+  .user-card-workspace { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
+@media (max-width: 480px) {
+  .user-card-face, .user-card-summary, .user-card-help { padding: 16px; }
+  .user-card-face { min-height: 196px; }
+  .user-card-help { flex-wrap: wrap; }
+  .user-card-help > div { flex-basis: calc(100% - 52px); }
+}
+</style>

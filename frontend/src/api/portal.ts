@@ -9,6 +9,16 @@ export interface BalanceSummary {
   currency: string
 }
 
+export interface AccountClosurePreview {
+  currency: string
+  bookBalance: string
+  reservedBalance: string
+  traceableRecharge: string
+  manualReview: string
+  traceComplete: boolean
+  rechargeSources: { paymentId: string; remainingAmount: string }[]
+}
+
 export interface TransactionRecord {
   operationId: string
   occurredAt: string
@@ -1020,7 +1030,90 @@ export interface AccessSnapshotDelivery {
   lastErrorCode: string | null
 }
 
+export interface SpendingLimits {
+  versionId: number
+  businessDate: string
+  accountSingle: string
+  accountDaily: string
+  cardSingle: string
+  cardDaily: string
+  usedToday: string
+  reservedToday: string
+  remainingToday: string
+}
+
+export interface RiskPolicyDraft {
+  accountSingle: string
+  accountDaily: string
+  accountCount: number
+  cardSingle: string
+  cardDaily: string
+  cardCount: number
+  reason: string
+}
+
+export interface RiskPolicy extends RiskPolicyDraft {
+  versionId: number
+  active: boolean
+  createdAt: string
+}
+
+export interface RiskBlacklistEntry {
+  entryId: string
+  subjectType: 'ACCOUNT' | 'CARD'
+  subjectId: string
+  status: 'ACTIVE' | 'SCHEDULED' | 'EXPIRED' | 'REVOKED'
+  activeFrom: string
+  activeUntil: string | null
+  reason: string
+}
+
+interface RiskPage<T> {
+  items: T[]
+  page: number
+  size: number
+  totalElements: number
+}
+
+export interface ConsumptionDiscount {
+  id: string
+  name: string
+  payPercent: string | null
+  reductionAmount: string | null
+  minimumSpend: string | null
+  windowDays: number | null
+  exclusive: boolean
+  startsAt: string
+  endsAt: string | null
+  status: 'ACTIVE' | 'SCHEDULED' | 'ENDED' | 'RETIRED'
+  canEnable: boolean
+}
+
 export const portalApi = {
+  getAccountClosurePreview: (accountId?: string) => request<AccountClosurePreview>(accountId
+    ? `/account/v1/admin/accounts/${encodeURIComponent(accountId)}/closure-preview`
+    : '/account/v1/me/closure-preview'),
+  getConsumptionDiscounts: (page: number, size: number) =>
+    request<RiskPage<ConsumptionDiscount>>(`/transactions/v1/admin/discounts?page=${page}&size=${size}`),
+  saveConsumptionDiscount: (body: Omit<ConsumptionDiscount, 'id' | 'status' | 'canEnable'> & { operationId: string }) =>
+    request<ConsumptionDiscount>('/transactions/v1/admin/discounts/drafts', { method: 'POST', body: JSON.stringify(body) }),
+  changeConsumptionDiscountStatus: (id: string, operationId: string, enabled: boolean) =>
+    request<ConsumptionDiscount>(`/transactions/v1/admin/discounts/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH', body: JSON.stringify({ operationId, enabled }),
+    }),
+  getSpendingLimits: () => request<SpendingLimits | null>('/risk/v1/me/limits'),
+  getRiskPolicies: (page = 0, size = 8) =>
+    request<RiskPage<RiskPolicy>>(`/risk/v1/admin/rules?page=${page}&size=${size}`),
+  saveRiskPolicy: (operationId: string, body: RiskPolicyDraft) =>
+    request<RiskPolicy>('/risk/v1/admin/rules/drafts', { method: 'POST', headers: { 'Idempotency-Key': operationId }, body: JSON.stringify(body) }),
+  activateRiskPolicy: (versionId: number, operationId: string, reason: string) =>
+    request<RiskPolicy>(`/risk/v1/admin/rules/${versionId}/activate`, { method: 'POST', headers: { 'Idempotency-Key': operationId }, body: JSON.stringify({ reason }) }),
+  getRiskBlacklist: (page = 0, size = 8) =>
+    request<RiskPage<RiskBlacklistEntry>>(`/risk/v1/admin/blacklist?page=${page}&size=${size}`),
+  addRiskBlacklistEntry: (operationId: string, body: Pick<RiskBlacklistEntry, 'subjectType' | 'subjectId' | 'activeFrom' | 'activeUntil' | 'reason'>) =>
+    request<RiskBlacklistEntry>('/risk/v1/admin/blacklist', { method: 'POST', headers: { 'Idempotency-Key': operationId }, body: JSON.stringify(body) }),
+  revokeRiskBlacklistEntry: (entryId: string, operationId: string, reason: string) =>
+    request<void>(`/risk/v1/admin/blacklist/${encodeURIComponent(entryId)}/revoke`, { method: 'POST', headers: { 'Idempotency-Key': operationId }, body: JSON.stringify({ reason }) }),
   getBalance: () => request<BalanceSummary>('/account/v1/me/balance'),
   getMyCards: () => request<MyCard[]>('/account/v1/me/cards'),
   changeMyCardStatus: (cardId: string, body: ChangeMyCardStatus) =>
@@ -1069,6 +1162,8 @@ export const portalApi = {
     if (status) query.set('status', status)
     return request<AdminAccountPage>(`/account/v1/admin/accounts?${query.toString()}`)
   },
+  getAdminAccount: (accountId: string) =>
+    request<AdminAccount>(`/account/v1/admin/accounts/${encodeURIComponent(accountId)}`),
   getSubsidyScopes: () => request<SubsidyScope[]>('/account/v1/admin/subsidies/scopes'),
   getSubsidyBatches: (page = 0, size = 20, search = '') => {
     const query = new URLSearchParams({ page: `${page}`, size: `${size}` })
@@ -1226,6 +1321,8 @@ export const portalApi = {
   }),
   getClearingAudit: (page = 0, size = 100) =>
     request<ClearingAdminAuditPage>(`/clearing/v1/admin/audit-records?page=${page}&size=${size}`),
+  getClearingMerchantAudit: (page = 0, size = 100) =>
+    request<ClearingAdminAuditPage>(`/clearing/v1/admin/merchants/audit-records?page=${page}&size=${size}`),
   getAdminAccountCards: (accountId: string) =>
     request<AdminCard[]>(`/account/v1/admin/accounts/${encodeURIComponent(accountId)}/cards`),
   issueAdminCard: (accountId: string, operationId: string, issuer: string, opaqueToken: string) =>

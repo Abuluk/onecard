@@ -38,7 +38,10 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     }
   }
 
-  const result = (await response.json()) as ApiResult<T>
+  const result = await response.json().catch(() => undefined) as ApiResult<T> | undefined
+  if (!result) {
+    throw new ApiError(response.status >= 500 ? '服务暂时不可用，请稍后重试。' : '服务响应异常。', response.status)
+  }
   if (!response.ok || result.code !== 'SUCCESS') {
     throw new ApiError(result.message || '请求失败，请稍后重试。', response.status, result.code)
   }

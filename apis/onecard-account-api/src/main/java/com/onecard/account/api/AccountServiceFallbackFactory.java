@@ -17,6 +17,9 @@ public class AccountServiceFallbackFactory implements FallbackFactory<AccountSer
             public Result<AccountVO> createAccount(CreateAccountDTO request) { return unavailable(); }
             public Result<AccountVO> getAccount(UUID accountId) { return unavailable(); }
             public Result<AccountBalanceVO> getAccountBalance(UUID accountId) { return unavailable(); }
+            public Result<AccountPostedSpendingVO> getPostedSpending(UUID accountId, AccountPostedSpendingQuery query) {
+                return unavailable();
+            }
             public Result<AccountVO> changeAccountStatus(UUID accountId, ChangeAccountStatusDTO request) { return unavailable(); }
             public Result<CardVO> registerCard(RegisterCardDTO request) { return unavailable(); }
             public Result<CardVO> getCard(UUID cardId) { return unavailable(); }

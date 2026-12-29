@@ -78,7 +78,7 @@ async function loadOverview(): Promise<void> {
         <RouterLink to="/admin/accounts" class="shortcut-link"><span class="shortcut-icon shortcut-icon--green"><UsersRound :size="17" /></span><span><strong>账户管理</strong><small>查询账户和卡片状态</small></span><ArrowRight :size="16" /></RouterLink>
         <RouterLink to="/admin/vouchers" class="shortcut-link"><span class="shortcut-icon shortcut-icon--amber"><CircleDollarSign :size="17" /></span><span><strong>餐券管理</strong><small>发放、审批、核销与结算</small></span><ArrowRight :size="16" /></RouterLink>
         <RouterLink to="/admin/refunds" class="shortcut-link"><span class="shortcut-icon shortcut-icon--amber"><CircleDollarSign :size="17" /></span><span><strong>退款处理</strong><small>核对并处理退款申请</small></span><ArrowRight :size="16" /></RouterLink>
-        <RouterLink to="/admin/operations" class="shortcut-link"><span class="shortcut-icon shortcut-icon--green"><UsersRound :size="17" /></span><span><strong>业务与平台</strong><small>商户、补助、清算和授权</small></span><ArrowRight :size="16" /></RouterLink>
+        <RouterLink to="/admin/operations" class="shortcut-link"><span class="shortcut-icon shortcut-icon--green"><UsersRound :size="17" /></span><span><strong>资金清算</strong><small>查询对账批次和差异</small></span><ArrowRight :size="16" /></RouterLink>
       </article>
     </section>
     <p class="admin-safety-note"><span /> 退款处理需核对原支付订单，并记录操作原因。</p>

@@ -31,16 +31,24 @@ public class DeviceConsumptionEventHandler {
     private final TransactionDebitService transactionService;
     private final OfflineReviewService offlineReviewService;
     private final VoucherRedemptionService voucherRedemptions;
+    private final ConsumptionDiscountService discounts;
 
     @Autowired
     public DeviceConsumptionEventHandler(JsonMapper jsonMapper, DeviceConsumptionInboxMapper inboxMapper,
             TransactionDebitService transactionService, OfflineReviewService offlineReviewService,
-            VoucherRedemptionService voucherRedemptions) {
+            VoucherRedemptionService voucherRedemptions, ConsumptionDiscountService discounts) {
         this.jsonMapper = jsonMapper;
         this.inboxMapper = inboxMapper;
         this.transactionService = transactionService;
         this.offlineReviewService = offlineReviewService;
         this.voucherRedemptions = voucherRedemptions;
+        this.discounts = discounts;
+    }
+
+    public DeviceConsumptionEventHandler(JsonMapper jsonMapper, DeviceConsumptionInboxMapper inboxMapper,
+            TransactionDebitService transactionService, OfflineReviewService offlineReviewService,
+            VoucherRedemptionService voucherRedemptions) {
+        this(jsonMapper, inboxMapper, transactionService, offlineReviewService, voucherRedemptions, null);
     }
 
     public DeviceConsumptionEventHandler(JsonMapper jsonMapper, DeviceConsumptionInboxMapper inboxMapper,
@@ -168,23 +176,33 @@ public class DeviceConsumptionEventHandler {
         }
 
         try {
+            TransactionDebit existing = transactionService.find(operationId);
+            boolean online = "ONLINE".equals(mode);
+            String purchaseAmount = amount;
+            if (discounts != null && online) {
+                purchaseAmount = discounts.quote(operationId, accountId, event.occurredAt(), amount(payload, "amount"), existing != null)
+                        .discountedAmount().toPlainString();
+            } else if (discounts != null && existing != null) {
+                purchaseAmount = discounts.quote(operationId, accountId, event.occurredAt(), amount(payload, "amount"), true)
+                        .discountedAmount().toPlainString();
+            }
             VoucherRedemptionVO redemption = reserveVoucher(payload, operationId, accountId, event.tenantId(),
-                    event.terminalId(), event.occurredAt());
+                    event.terminalId(), event.occurredAt(), purchaseAmount);
             if (redemption != null && new BigDecimal(redemption.accountAmount()).signum() == 0) {
                 inboxMapper.processed(event.messageId().toString(), Instant.now());
                 return HandleResult.PROCESSED;
             }
-            String debitAmount = redemption == null ? amount : redemption.accountAmount();
+            String debitAmount = redemption == null ? purchaseAmount : redemption.accountAmount();
             DebitFundsDTO onlineRequest = new DebitFundsDTO(operationId, accountId, cardId, debitAmount, currency,
                     "DEVICE_CONSUMPTION", sourceRef,
                     authorization == null ? null : authorization.reservationId(),
                     authorization == null ? null : event.terminalId(),
                     authorization == null ? null : authorization.tokenVersion());
-            if (transactionService.find(operationId) != null) {
+            if (existing != null) {
                 transactionService.submit(onlineRequest);
                 if ("OFFLINE".equals(mode)) {
                     OfflineAcceptedDTO offlineRequest = offlineRequest(event, payload, operationId, accountId, cardId,
-                            debitAmount, currency);
+                            amount, currency);
                     offlineReviewService.registerOnlineReconciliation(offlineRequest);
                     offlineReviewService.advance(operationId);
                 }
@@ -215,15 +233,14 @@ public class DeviceConsumptionEventHandler {
     }
 
     private VoucherRedemptionVO reserveVoucher(JsonNode payload, String operationId, UUID accountId,
-            String tenantId, String terminalId, Instant occurredAt) {
+            String tenantId, String terminalId, Instant occurredAt, String purchaseAmount) {
         if (!payload.hasNonNull("voucherClaimId")) return null;
         if (voucherRedemptions == null) {
             throw new BizException("VOUCHER_UNAVAILABLE", "Voucher redemption service is unavailable");
         }
         UUID claimId = uuid(payload, "voucherClaimId");
-        BigDecimal purchaseAmount = amount(payload, "purchaseAmount");
         return voucherRedemptions.reserve(operationId, claimId, accountId, tenantId, terminalId, occurredAt,
-                purchaseAmount);
+                new BigDecimal(purchaseAmount));
     }
 
     private static BigDecimal amount(JsonNode payload, String field) {

@@ -193,12 +193,22 @@ public class GatewaySecurityConfiguration {
                                 .pathMatchers(HttpMethod.PATCH, "/api/clearing/**").hasRole("ONECARD_ADMIN")
                                 .anyExchange().denyAll();
                     } else {
-                        authorize.pathMatchers(HttpMethod.GET, "/api/account/v1/me/balance")
+                        authorize.pathMatchers(HttpMethod.GET, "/api/risk/v1/me/limits")
+                                .hasRole("ONECARD_USER")
+                                .pathMatchers(HttpMethod.GET, "/api/risk/v1/admin/rules", "/api/risk/v1/admin/blacklist")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.POST, "/api/risk/v1/admin/rules",
+                                        "/api/risk/v1/admin/rules/drafts", "/api/risk/v1/admin/rules/*/activate",
+                                        "/api/risk/v1/admin/rules/*/rollback", "/api/risk/v1/admin/blacklist",
+                                        "/api/risk/v1/admin/blacklist/*/revoke")
+                                .hasRole("ONECARD_ADMIN")
+                                .pathMatchers(HttpMethod.GET, "/api/account/v1/me/balance", "/api/account/v1/me/closure-preview")
                                 .hasRole("ONECARD_USER")
                                 .pathMatchers(HttpMethod.GET,
                                         "/api/account/v1/admin/accounts",
                                         "/api/account/v1/admin/accounts/*",
                                         "/api/account/v1/admin/accounts/*/cards",
+                                        "/api/account/v1/admin/accounts/*/closure-preview",
                                         "/api/account/v1/admin/summary",
                                         "/api/account/v1/admin/identity-provisioning",
                                         "/api/account/v1/admin/audit-records",
@@ -237,18 +247,22 @@ public class GatewaySecurityConfiguration {
                                 .hasRole("ONECARD_USER")
                                 .pathMatchers(HttpMethod.GET, "/api/transactions/v1/admin/transactions",
                                         "/api/transactions/v1/admin/summary",
+                                        "/api/transactions/v1/admin/discounts",
                                         "/api/transactions/v1/admin/vouchers/campaigns",
                                         "/api/transactions/v1/admin/vouchers/approvals",
                                         "/api/transactions/v1/admin/vouchers/redemptions")
                                 .hasRole("ONECARD_ADMIN")
                                 .pathMatchers(HttpMethod.POST,
+                                        "/api/transactions/v1/admin/discounts",
+                                        "/api/transactions/v1/admin/discounts/drafts",
+                                        "/api/transactions/v1/admin/discounts/*/retire",
                                         "/api/transactions/v1/admin/vouchers/campaigns",
                                         "/api/transactions/v1/admin/vouchers/approvals/*/decisions")
                                 .hasRole("ONECARD_ADMIN")
-                                .pathMatchers(HttpMethod.PATCH, "/api/transactions/v1/admin/vouchers/campaigns/*/status")
+                                .pathMatchers(HttpMethod.PATCH, "/api/transactions/v1/admin/vouchers/campaigns/*/status",
+                                        "/api/transactions/v1/admin/discounts/*/status")
                                 .hasRole("ONECARD_ADMIN")
                                 .pathMatchers(HttpMethod.GET,
-                                        "/api/clearing/v1/admin/reconciliation-batches",
                                         "/api/clearing/v1/admin/merchants",
                                         "/api/clearing/v1/admin/merchants/*/terminals",
                                         "/api/clearing/v1/admin/merchants/audit-records",
@@ -258,6 +272,7 @@ public class GatewaySecurityConfiguration {
                                         "/api/clearing/v1/admin/voucher-settlements/*/payments")
                                 .hasRole("ONECARD_ADMIN")
                                 .pathMatchers(HttpMethod.GET,
+                                        "/api/clearing/v1/admin/reconciliation-batches",
                                         "/api/clearing/v1/admin/reconciliation-batches/*/differences",
                                         "/api/clearing/v1/admin/reconciliation-batches/*/differences/*/review",
                                         "/api/clearing/v1/admin/audit-records")

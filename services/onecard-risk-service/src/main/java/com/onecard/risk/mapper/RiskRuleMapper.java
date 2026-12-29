@@ -50,11 +50,27 @@ public class RiskRuleMapper {
     }
 
     public RiskRuleVersionVO view(long version) {
-        return jdbc.queryForObject("SELECT version_id, previous_version_id, account_single, account_daily, account_count, card_single, "
-                + "card_daily, card_count, actor_id, change_reason, create_time FROM risk_rule_version WHERE version_id = ?",
+        return jdbc.queryForObject("SELECT r.version_id, r.previous_version_id, r.account_single, r.account_daily, r.account_count, r.card_single, "
+                        + "r.card_daily, r.card_count, r.actor_id, r.change_reason, r.create_time, h.version_id "
+                        + "FROM risk_rule_version r LEFT JOIN risk_rule_head h ON h.head_id = 1 AND h.version_id = r.version_id WHERE r.version_id = ?",
                 (rs, n) -> new RiskRuleVersionVO(rs.getLong(1), rs.getObject(2, Long.class), rs.getBigDecimal(3), rs.getBigDecimal(4),
                         rs.getLong(5), rs.getBigDecimal(6), rs.getBigDecimal(7), rs.getLong(8), rs.getString(9), rs.getString(10),
-                        rs.getTimestamp(11).toInstant(), true), version);
+                        rs.getTimestamp(11).toInstant(), rs.getObject(12) != null), version);
+    }
+
+    public List<RiskRuleVersionVO> list(int size, int offset) {
+        return jdbc.query("SELECT r.version_id, r.previous_version_id, r.account_single, r.account_daily, r.account_count, "
+                        + "r.card_single, r.card_daily, r.card_count, r.actor_id, r.change_reason, r.create_time, h.version_id "
+                        + "FROM risk_rule_version r LEFT JOIN risk_rule_head h ON h.head_id = 1 AND h.version_id = r.version_id "
+                        + "ORDER BY CASE WHEN h.version_id IS NULL THEN 1 ELSE 0 END, r.version_id DESC LIMIT ? OFFSET ?",
+                (rs, n) -> new RiskRuleVersionVO(rs.getLong(1), rs.getObject(2, Long.class), rs.getBigDecimal(3),
+                        rs.getBigDecimal(4), rs.getLong(5), rs.getBigDecimal(6), rs.getBigDecimal(7), rs.getLong(8),
+                        rs.getString(9), rs.getString(10), rs.getTimestamp(11).toInstant(), rs.getObject(12) != null),
+                size, offset);
+    }
+
+    public long count() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM risk_rule_version", Long.class);
     }
 
     private RuleRow row(ResultSet rs, int n) throws SQLException {

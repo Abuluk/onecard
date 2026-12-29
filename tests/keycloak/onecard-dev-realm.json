@@ -96,14 +96,12 @@
       { "name": "onecard-admin", "description": "Approves clearing reconciliation dispositions" }
     ]
   },
-  "clientScopeMappings": {
-    "onecard-api": [
-      {
-        "client": "onecard-web",
-        "roles": ["onecard-access-admin"]
-      }
-    ]
-  },
+  "scopeMappings": [
+    {
+      "client": "onecard-web",
+      "roles": ["onecard-user", "onecard-admin", "onecard-auditor", "onecard-access-admin"]
+    }
+  ],
   "groups": [
     { "name": "clearing-reviewers", "realmRoles": ["onecard-auditor"] },
     { "name": "clearing-approvers", "realmRoles": ["onecard-admin"] }
@@ -501,7 +499,8 @@
         "openid",
         "profile",
         "email",
-        "roles"
+        "roles",
+        "onecard.risk.rules.manage"
       ],
       "optionalClientScopes": ["onecard-api"],
       "protocolMappers": [

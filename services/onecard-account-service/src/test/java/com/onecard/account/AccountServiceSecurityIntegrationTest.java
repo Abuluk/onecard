@@ -517,6 +517,22 @@ class AccountServiceSecurityIntegrationTest {
     }
 
     @Test
+    void postedSpendingRequiresTheTransactionCallerAndValidatesWindowDays() throws Exception {
+        String path = "/api/account/internal/v1/accounts/550e8400-e29b-41d4-a716-446655440000/posted-spending";
+        String before = Instant.now().toString();
+        Instant expires = Instant.now().plusSeconds(60);
+        String allowed = "Bearer " + token(SIGNING_KEY, ISSUER, AUDIENCE, BALANCE_SCOPE, expires);
+        String denied = "Bearer " + token(SIGNING_KEY, ISSUER, AUDIENCE, BALANCE_SCOPE, "onecard-risk-to-account", expires);
+        mockMvc.perform(get(path).param("before", before).param("days", "7", "30").header("Authorization", allowed))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.amountsByDays['7']").value(0))
+                .andExpect(jsonPath("$.data.amountsByDays['30']").value(0));
+        mockMvc.perform(get(path).param("before", before).param("days", "366").header("Authorization", allowed))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get(path).param("before", before).param("days", "7").header("Authorization", denied))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void journalSnapshotsRequireTheDedicatedScopeAndClearingCaller() throws Exception {
         String path = "/api/account/internal/v1/reconciliation/journals";
         String from = Instant.now().minusSeconds(60).toString();

@@ -14,6 +14,7 @@ const userRoutes: RouteRecordRaw[] = [
       { path: 'transactions', component: () => import('@/views/TransactionsView.vue'), meta: { role: 'onecard-user' } },
       { path: 'cards', component: () => import('@/views/UserCardView.vue'), meta: { role: 'onecard-user' } },
       { path: 'services', component: () => import('@/views/UserServicesView.vue'), meta: { role: 'onecard-user' } },
+      { path: 'closure', component: () => import('@/views/AccountClosureView.vue'), meta: { role: 'onecard-user' } },
       { path: 'recharge', component: () => import('@/views/RechargeView.vue'), meta: { role: 'onecard-user' } },
       { path: 'notifications', component: () => import('@/views/NotificationsView.vue'), meta: { role: 'onecard-user' } },
     ],
@@ -25,12 +26,25 @@ const adminRoutes: RouteRecordRaw[] = [
     path: '/admin',
     component: PortalLayout,
     children: [
-      { path: '', redirect: '/admin/overview' },
+      { path: '', redirect: () => {
+        const session = useSessionStore()
+        return !session.canAccess('onecard-admin') && session.canAccess('onecard-auditor')
+          ? '/admin/operations'
+          : '/admin/overview'
+      } },
       { path: 'overview', component: () => import('@/views/AdminOverviewView.vue'), meta: { role: 'onecard-admin' } },
       { path: 'accounts', component: () => import('@/views/AdminAccountsView.vue'), meta: { role: 'onecard-admin' } },
+      { path: 'accounts/:accountId', component: () => import('@/views/AdminAccountDetailView.vue'), props: true, meta: { role: 'onecard-admin' } },
+      { path: 'accounts/:accountId/closure', component: () => import('@/views/AccountClosureView.vue'), props: true, meta: { role: 'onecard-admin' } },
       { path: 'vouchers', component: () => import('@/views/AdminVouchersView.vue'), meta: { role: 'onecard-admin' } },
+      { path: 'discounts', component: () => import('@/views/AdminDiscountsView.vue'), meta: { role: 'onecard-admin' } },
       { path: 'operations', component: () => import('@/views/AdminOperationsView.vue'), meta: { roles: ['onecard-admin', 'onecard-auditor'] } },
+      { path: 'merchants', component: () => import('@/views/AdminOperationsView.vue'), props: { section: 'merchants' }, meta: { role: 'onecard-admin' } },
+      { path: 'subsidies', component: () => import('@/views/AdminOperationsView.vue'), props: { section: 'subsidies' }, meta: { role: 'onecard-admin' } },
+      { path: 'permissions', component: () => import('@/views/AdminOperationsView.vue'), props: { section: 'permissions' }, meta: { role: 'onecard-admin' } },
+      { path: 'platform', component: () => import('@/views/AdminOperationsView.vue'), props: { section: 'platform' }, meta: { role: 'onecard-admin' } },
       { path: 'refunds', component: () => import('@/views/AdminRefundsView.vue'), meta: { role: 'onecard-admin' } },
+      { path: 'risk', component: () => import('@/views/AdminRiskView.vue'), meta: { role: 'onecard-admin' } },
       { path: 'audit', component: () => import('@/views/AdminAuditView.vue'), meta: { role: 'onecard-admin' } },
       { path: 'channels', component: () => import('@/views/AdminChannelsView.vue'), meta: { role: 'onecard-admin' } },
       { path: 'doors', redirect: '/access/doors' },
@@ -108,7 +122,7 @@ router.beforeEach(async (to) => {
   }
 
   if (!isAuthenticated()) {
-    await login(`${window.location.origin}${to.fullPath}`)
+    await login(`${window.location.origin}${to.redirectedFrom?.fullPath ?? to.fullPath}`)
     return false
   }
 
@@ -116,6 +130,7 @@ router.beforeEach(async (to) => {
     if (!session.canAccess('onecard-user')) {
       if (session.canAccess('onecard-admin')) return '/admin/overview'
       if (session.canAccess('onecard-access-admin')) return '/access/overview'
+      if (session.canAccess('onecard-auditor')) return '/admin/operations'
       return '/forbidden'
     }
   }

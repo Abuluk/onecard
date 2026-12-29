@@ -4,7 +4,7 @@ import { Check } from '@lucide/vue'
 
 export type ServiceAction = 'activation' | 'correction' | 'limit' | 'password'
 
-const props = defineProps<{ action: ServiceAction; demo?: boolean }>()
+const props = defineProps<{ action: ServiceAction; demo?: boolean; submitting?: boolean; submitError?: string }>()
 const emit = defineEmits<{
   close: []
   submit: [result: { action: ServiceAction; detail: string }]
@@ -22,22 +22,23 @@ const actionTitle: Record<ServiceAction, string> = {
   activation: '旧卡激活',
   correction: '提交卡片校正申请',
   limit: '修改消费限额',
-  password: '修改交易密码',
+  password: '申请变更交易密码',
 }
 
 function submitAction(): void {
-  if (props.action === 'password' && form.password !== form.confirmPassword) {
+  if (props.submitting) return
+  if (props.action === 'password' && props.demo && form.password !== form.confirmPassword) {
     error.value = '两次输入的新密码不一致。'
     return
   }
   const detail =
     props.action === 'limit'
-      ? `每日消费上限设置为 ¥${form.value}`
+      ? `申请将每日消费上限调整为 ¥${form.value}`
       : props.action === 'activation'
         ? `校园卡尾号 ${form.cardLastFour} 的激活申请`
         : props.action === 'correction'
           ? `${form.reason} · ${form.value}`
-          : '交易密码变更申请已提交'
+          : '申请变更交易密码'
   emit('submit', { action: props.action, detail })
 }
 </script>
@@ -50,7 +51,7 @@ function submitAction(): void {
           <span class="eyebrow">自助服务</span>
           <h2>{{ actionTitle[action] }}</h2>
         </div>
-        <button class="icon-button" type="button" aria-label="关闭" @click="emit('close')">
+        <button class="icon-button" type="button" aria-label="关闭" :disabled="submitting" @click="emit('close')">
           ×
         </button>
       </div>
@@ -61,6 +62,7 @@ function submitAction(): void {
             v-model.trim="form.cardLastFour"
             class="real-select"
             inputmode="numeric"
+            pattern="[0-9]{4}"
             minlength="4"
             maxlength="4"
             required
@@ -84,12 +86,12 @@ function submitAction(): void {
             class="real-select"
             rows="3"
             required
-            maxlength="256"
+            :maxlength="256 - form.reason.length - ' · '.length"
           />
         </label>
       </template>
       <template v-else-if="action === 'limit'">
-        <p class="service-dialog-copy">提交后由账户策略校验。以下数值仅更新当前演示申请。</p>
+        <p class="service-dialog-copy">{{ demo ? '以下数值仅更新演示申请。' : '提交期望的每日限额，当前限额以实际办理结果为准。' }}</p>
         <label class="field-label"
           >每日消费上限（元）<input
             v-model="form.value"
@@ -109,7 +111,7 @@ function submitAction(): void {
               : '系统仅登记交易密码变更申请，具体凭证更新由服务中心受理。'
           }}
         </p>
-        <label class="field-label"
+        <label v-if="demo" class="field-label"
           >新交易密码<input
             v-model="form.password"
             class="real-select"
@@ -119,7 +121,7 @@ function submitAction(): void {
             maxlength="32"
             required
         /></label>
-        <label class="field-label"
+        <label v-if="demo" class="field-label"
           >再次输入新密码<input
             v-model="form.confirmPassword"
             class="real-select"
@@ -130,10 +132,10 @@ function submitAction(): void {
             required
         /></label>
       </template>
-      <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
+      <p v-if="error || submitError" class="error-inline" role="alert">{{ error || submitError }}</p>
       <div class="voucher-dialog-actions">
-        <button class="button button--secondary" type="button" @click="emit('close')">取消</button
-        ><button class="button button--primary" type="submit"><Check :size="15" /> 提交申请</button>
+        <button class="button button--secondary" type="button" :disabled="submitting" @click="emit('close')">取消</button
+        ><button class="button button--primary" type="submit" :disabled="submitting"><Check :size="15" /> {{ submitting ? '正在提交…' : '提交申请' }}</button>
       </div>
     </form>
   </section>

@@ -59,8 +59,8 @@ class GatewayBrowserAdminAuthorizationIntegrationTest {
         registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri",
                 () -> "http://127.0.0.1:" + JWKS_SERVER.getAddress().getPort() + "/jwks");
         String upstream = "http://127.0.0.1:" + UPSTREAM_SERVER.getAddress().getPort();
-        String[] paths = {"/api/account/**", "/api/transactions/**", "/api/payments/**", "/api/access/**",
-                "/api/device/management/**"};
+        String[] paths = {"/api/account/**", "/api/transactions/**", "/api/payments/**", "/api/clearing/**", "/api/access/**",
+                "/api/device/management/**", "/api/risk/**"};
         for (int index = 0; index < paths.length; index++) {
             int routeIndex = index;
             registry.add("spring.cloud.gateway.server.webflux.routes[" + routeIndex + "].id",
@@ -175,6 +175,48 @@ class GatewayBrowserAdminAuthorizationIntegrationTest {
                 .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
         client.get().uri("/api/account/internal/v1/accounts")
                 .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isForbidden();
+    }
+
+    @Test
+    void letsAuditorsOpenReconciliationBatchesWithoutGrantingAdministratorOperations() {
+        WebTestClient client = WebTestClient.bindToServer()
+                .baseUrl("http://127.0.0.1:" + serverPort)
+                .build();
+        String auditor = token("onecard-auditor");
+        String batches = "/api/clearing/v1/admin/reconciliation-batches";
+        String difference = batches + "/import-1/differences/difference-1";
+
+        client.get().uri(batches).headers(headers -> headers.setBearerAuth(auditor))
+                .exchange().expectStatus().isOk();
+        client.get().uri(batches).headers(headers -> headers.setBearerAuth(token("onecard-admin")))
+                .exchange().expectStatus().isOk();
+        client.get().uri(batches).headers(headers -> headers.setBearerAuth(token("onecard-user")))
+                .exchange().expectStatus().isForbidden();
+        client.post().uri(difference + "/review").headers(headers -> headers.setBearerAuth(auditor))
+                .exchange().expectStatus().isOk();
+        client.post().uri(difference + "/approval").headers(headers -> headers.setBearerAuth(auditor))
+                .exchange().expectStatus().isForbidden();
+        client.get().uri("/api/clearing/v1/admin/merchants").headers(headers -> headers.setBearerAuth(auditor))
+                .exchange().expectStatus().isForbidden();
+    }
+
+    @Test
+    void exposesOnlyRoleBoundPortalRiskRoutes() {
+        WebTestClient client = WebTestClient.bindToServer().baseUrl("http://127.0.0.1:" + serverPort).build();
+        String user = token("onecard-user");
+        String admin = token("onecard-admin");
+        client.get().uri("/api/risk/v1/me/limits").headers(headers -> headers.setBearerAuth(user))
+                .exchange().expectStatus().isOk();
+        client.get().uri("/api/risk/v1/me/limits").headers(headers -> headers.setBearerAuth(admin))
+                .exchange().expectStatus().isForbidden();
+        client.get().uri("/api/risk/v1/admin/blacklist").headers(headers -> headers.setBearerAuth(user))
+                .exchange().expectStatus().isForbidden();
+        client.post().uri("/api/risk/v1/admin/blacklist").headers(headers -> headers.setBearerAuth(admin))
+                .exchange().expectStatus().isOk();
+        client.get().uri("/api/risk/v1/admin/rules").headers(headers -> headers.setBearerAuth(admin))
+                .exchange().expectStatus().isOk();
+        client.post().uri("/api/risk/internal/v2/rules").headers(headers -> headers.setBearerAuth(admin))
+                .exchange().expectStatus().isForbidden();
     }
 
     private static HttpServer startJwksServer() {

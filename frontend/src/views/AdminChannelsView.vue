@@ -3,6 +3,7 @@ import { Check, CircleAlert, Plus, RefreshCw, Save, ShieldCheck } from '@lucide/
 import { computed, onMounted, reactive, ref } from 'vue'
 
 import PageHeading from '@/components/PageHeading.vue'
+import PortalDialog from '@/components/PortalDialog.vue'
 import { portalApi, type PaymentChannelConfiguration, type SavePaymentChannelConfiguration } from '@/api/portal'
 import { useSessionStore } from '@/stores/session'
 
@@ -14,6 +15,7 @@ const saving = ref(false)
 const error = ref('')
 const saveMessage = ref('')
 const isNewChannel = ref(false)
+const editorOpen = ref(false)
 
 const draft = reactive({
   channelId: '',
@@ -118,13 +120,14 @@ async function saveChannel(): Promise<void> {
     notifyUrl: draft.notifyUrl.trim(),
     refundPolicy: draft.refundPolicy.trim(),
     settlementRuleVersion: draft.settlementRuleVersion.trim(),
-    approvedTestAmount: draft.approvedTestAmount.trim(),
+    approvedTestAmount: String(draft.approvedTestAmount).trim(),
     enabled: draft.enabled,
     ...(draft.revision === undefined ? {} : { revision: draft.revision }),
   }
 
   try {
     const saved = await portalApi.savePaymentChannel(channelId, request)
+    editorOpen.value = false
     await loadChannels(saved.channelId)
     saveMessage.value = '渠道配置已保存。'
   } catch (cause) {
@@ -161,10 +164,10 @@ async function saveChannel(): Promise<void> {
     title="支付渠道"
     description="维护支付适配器使用的商户渠道参数。密钥由服务端环境配置管理。"
   >
-    <button class="button button--secondary" type="button" :disabled="loading" @click="loadChannels()">
+    <button class="button button--secondary" type="button" :disabled="loading || saving" @click="loadChannels()">
       <RefreshCw :size="16" /> 刷新
     </button>
-    <button class="button button--primary" type="button" @click="startNewChannel">
+    <button class="button button--primary" type="button" :disabled="loading || saving" @click="startNewChannel(); error = ''; editorOpen = true">
       <Plus :size="16" /> 添加渠道
     </button>
   </PageHeading>
@@ -175,7 +178,9 @@ async function saveChannel(): Promise<void> {
     <button class="button button--secondary" type="button" @click="loadChannels()">重试</button>
   </section>
 
-  <div v-else class="channel-management-layout">
+  <div v-else>
+    <p v-if="saveMessage" class="success-inline" role="status"><Check :size="15" /> {{ saveMessage }}</p>
+    <p v-if="error && !editorOpen" class="error-inline" role="alert">{{ error }}</p>
     <section class="panel channel-list-panel" aria-label="支付渠道列表">
       <div class="section-title">
         <div><span class="eyebrow">渠道目录</span><h2>支付渠道</h2></div>
@@ -188,7 +193,7 @@ async function saveChannel(): Promise<void> {
         class="channel-list-item"
         :class="{ 'channel-list-item--selected': !isNewChannel && selectedChannelId === channel.channelId }"
         type="button"
-        @click="selectChannel(channel.channelId)"
+        @click="selectChannel(channel.channelId); error = ''; editorOpen = true"
       >
         <span class="channel-provider-mark">支</span>
         <span class="channel-list-copy">
@@ -207,17 +212,10 @@ async function saveChannel(): Promise<void> {
       </div>
     </section>
 
-    <section class="panel channel-editor-panel" aria-label="渠道配置表单">
+  </div>
+  <PortalDialog v-if="editorOpen" :title="isNewChannel ? '添加支付宝沙箱渠道' : '渠道设置 · ' + draft.channelId"
+    :busy="saving" @close="editorOpen = false">
       <template v-if="isNewChannel || selectedChannel">
-        <div class="section-title">
-          <div>
-            <span class="eyebrow">{{ isNewChannel ? '新渠道' : '渠道设置' }}</span>
-            <h2>{{ isNewChannel ? '添加 Alipay Sandbox 渠道' : draft.channelId }}</h2>
-          </div>
-          <span v-if="selectedChannel && !selectedChannel.adapterAvailable" class="type-pill type-pill--pending">
-            适配器未实现
-          </span>
-        </div>
 
         <div v-if="selectedChannel && !selectedChannel.adapterAvailable" class="channel-inline-warning" role="status">
           <CircleAlert :size="17" />
@@ -292,7 +290,6 @@ async function saveChannel(): Promise<void> {
           </label>
 
           <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
-          <p v-if="saveMessage" class="channel-save-message" role="status"><Check :size="15" /> {{ saveMessage }}</p>
 
           <div class="channel-form-actions">
             <span v-if="selectedChannel" class="channel-revision">配置版本 {{ selectedChannel.revision || '尚未保存' }}</span>
@@ -306,7 +303,6 @@ async function saveChannel(): Promise<void> {
         </div>
       </template>
       <div v-else class="channel-empty-state"><p>选择一个支付渠道查看或编辑配置。</p></div>
-    </section>
-  </div>
+  </PortalDialog>
   </template>
 </template>

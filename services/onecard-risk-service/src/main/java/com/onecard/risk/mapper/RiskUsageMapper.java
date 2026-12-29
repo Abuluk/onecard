@@ -15,6 +15,14 @@ public class RiskUsageMapper {
         this.jdbc = jdbc;
     }
 
+    public UsageRow accountSnapshot(UUID accountId, LocalDate day) {
+        return jdbc.query("SELECT posted_amount, posted_count, reserved_amount, reserved_count FROM risk_usage_window "
+                        + "WHERE subject_type = 'ACCOUNT' AND subject_id = ? AND window_date = ?",
+                (rs, n) -> new UsageRow(rs.getBigDecimal(1), rs.getLong(2), rs.getBigDecimal(3), rs.getLong(4)),
+                accountId.toString(), day).stream().findFirst()
+                .orElseGet(() -> new UsageRow(BigDecimal.ZERO.setScale(2), 0, BigDecimal.ZERO.setScale(2), 0));
+    }
+
     public UsageRow lock(String type, UUID subject, LocalDate day) {
         jdbc.update("INSERT INTO risk_usage_window (subject_type, subject_id, window_date) VALUES (?, ?, ?) "
                 + "ON DUPLICATE KEY UPDATE update_time = update_time", type, subject.toString(), day);

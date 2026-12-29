@@ -94,6 +94,30 @@ describe('workspace routes', () => {
     expect(router.currentRoute.value.path).toBe('/forbidden')
   })
 
+  it('opens the reconciliation workspace from the portal and admin entrances for an auditor', async () => {
+    vi.stubEnv('VITE_DEMO_MODE', 'false')
+    auth.hasRole.mockImplementation((role: string) => role === 'onecard-auditor')
+
+    await router.push('/')
+    expect(router.currentRoute.value.path).toBe('/admin/operations')
+
+    await router.push('/admin/accounts')
+    expect(router.currentRoute.value.path).toBe('/forbidden')
+
+    await router.push('/admin')
+    expect(router.currentRoute.value.path).toBe('/admin/operations')
+  })
+
+  it('keeps the admin landing route as the return URL before the role is known', async () => {
+    vi.stubEnv('VITE_DEMO_MODE', 'false')
+    auth.isAuthenticated.mockReturnValue(false)
+    auth.hasRole.mockReturnValue(false)
+
+    await router.push('/admin')
+
+    expect(auth.login).toHaveBeenCalledWith(`${window.location.origin}/admin`)
+  })
+
   it('blocks a user account from the admin workspace', async () => {
     vi.stubEnv('VITE_DEMO_MODE', 'false')
     auth.hasRole.mockImplementation((role: string) => role === 'onecard-user')

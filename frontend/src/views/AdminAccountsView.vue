@@ -181,7 +181,10 @@ function totalPages(data: AdminAccountPage): number {
               <td class="align-right amount-cell">¥ {{ account.availableBalance }}</td>
               <td class="align-right muted">¥ {{ account.bookBalance }}</td>
               <td>{{ account.cardCount }}</td>
-              <td><button v-if="account.status !== 'CLOSED'" class="button button--quiet" type="button" @click="beginStatusChange(account.accountId, account.status)">{{ account.status === 'ACTIVE' ? '冻结' : '恢复' }}</button></td>
+              <td><div class="voucher-row-actions">
+                <RouterLink class="button button--quiet" :to="`/admin/accounts/${account.accountId}`">详情</RouterLink>
+                <button v-if="account.status !== 'CLOSED'" class="button button--quiet" type="button" @click="beginStatusChange(account.accountId, account.status)">{{ account.status === 'ACTIVE' ? '冻结' : '恢复' }}</button>
+              </div></td>
             </tr>
             <tr v-if="!accountPage.items.length"><td colspan="7" class="empty-state">没有符合条件的账户。</td></tr>
           </tbody>

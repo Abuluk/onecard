@@ -65,18 +65,22 @@ const workspaces = computed<WorkspaceItem[]>(() => [
 const userNavigation: NavigationItem[] = [
   { label: '服务总览', to: '/me/overview', icon: House },
   { label: '卡片服务', to: '/me/cards', icon: CreditCard },
-  { label: '办事服务', to: '/me/services', icon: ClipboardList },
-  { label: '消费记录', to: '/me/transactions', icon: ReceiptText },
   { label: '申请充值', to: '/me/recharge', icon: CircleDollarSign },
+  { label: '消费记录', to: '/me/transactions', icon: ReceiptText },
+  { label: '办事服务', to: '/me/services', icon: ClipboardList },
   { label: '通知偏好', to: '/me/notifications', icon: Bell },
 ]
 
 const adminNavigation: NavigationItem[] = [
   { label: '运营总览', to: '/admin/overview', icon: ChartNoAxesCombined },
   { label: '账户管理', to: '/admin/accounts', icon: UsersRound },
+  { label: '商户与窗口', to: '/admin/merchants', icon: Building2 },
+  { label: '补助发放', to: '/admin/subsidies', icon: CircleDollarSign },
   { label: '餐券管理', to: '/admin/vouchers', icon: CircleDollarSign },
-  { label: '业务与平台', to: '/admin/operations', icon: Settings2 },
+  { label: '消费折扣', to: '/admin/discounts', icon: CircleDollarSign },
+  { label: '资金清算', to: '/admin/operations', icon: ReceiptText },
   { label: '退款处理', to: '/admin/refunds', icon: ArrowRightLeft },
+  { label: '消费风控', to: '/admin/risk', icon: ShieldCheck },
   { label: '操作记录', to: '/admin/audit', icon: ClipboardList },
   { label: '支付渠道', to: '/admin/channels', icon: Settings2 },
 ]
@@ -93,7 +97,11 @@ const navigation = computed(() => workspace.value === 'access'
   ? accessNavigation
   : workspace.value === 'admin'
     ? session.canAccess('onecard-admin')
-      ? adminNavigation
+      ? (isDemoWorkspace.value ? [
+        ...adminNavigation,
+        { label: '权限演示', to: '/admin/permissions', icon: ShieldCheck },
+        { label: '系统演示', to: '/admin/platform', icon: Settings2 },
+      ] : adminNavigation)
       : adminNavigation.filter((item) => item.to === '/admin/operations')
     : userNavigation)
 </script>

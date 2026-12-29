@@ -5,13 +5,17 @@ import { RouterLink } from 'vue-router'
 
 import ApiPendingState from '@/components/ApiPendingState.vue'
 import PageHeading from '@/components/PageHeading.vue'
-import { portalApi, type BalanceSummary } from '@/api/portal'
+import { portalApi, type BalanceSummary, type TransactionRecord } from '@/api/portal'
 import { useSessionStore } from '@/stores/session'
 
 const session = useSessionStore()
 const balance = ref<BalanceSummary>()
 const loading = ref(true)
 const error = ref('')
+const recent = ref<TransactionRecord[]>([])
+const recentError = ref('')
+const recentLoading = ref(true)
+const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' })
 
 onMounted(async () => {
   if (session.isDemo) return
@@ -21,6 +25,17 @@ onMounted(async () => {
     error.value = cause instanceof Error ? cause.message : '余额读取失败，请稍后重试。'
   } finally {
     loading.value = false
+  }
+})
+
+onMounted(async () => {
+  if (session.isDemo) return
+  try {
+    recent.value = (await portalApi.getTransactions(0, 3)).items
+  } catch (cause) {
+    recentError.value = cause instanceof Error ? cause.message : '消费记录读取失败。'
+  } finally {
+    recentLoading.value = false
   }
 })
 
@@ -95,17 +110,39 @@ const transactions = [
     </section>
   </template>
   <template v-else>
-    <PageHeading eyebrow="个人中心" title="服务总览" description="查看校园卡余额和账户状态。" />
+    <PageHeading eyebrow="个人中心" title="服务总览" description="查看余额和最近消费。">
+      <RouterLink class="button button--primary" to="/me/recharge"><Plus :size="16" /> 申请充值</RouterLink>
+    </PageHeading>
     <section v-if="loading" class="panel loading-state">正在读取账户信息…</section>
     <section v-else-if="error" class="panel error-state">{{ error }}</section>
     <section v-else-if="balance" class="real-balance-grid">
       <article class="balance-card">
-        <div class="balance-card__top"><span class="balance-card__label"><WalletCards :size="16" /> 当前可用余额</span><span class="balance-card__status"><span /> {{ balance.availableBalance }}</span></div>
+        <div class="balance-card__top"><span class="balance-card__label"><WalletCards :size="16" /> 当前可用余额</span></div>
         <div class="balance-amount"><span>¥</span> {{ balance.availableBalance }}</div>
         <div class="balance-card__bottom"><span>{{ balance.currency }} 账户</span><RouterLink to="/me/transactions">查看账单 <ArrowRight :size="14" /></RouterLink></div>
       </article>
-      <article class="panel real-balance-details"><span class="eyebrow">账户明细</span><h2>余额构成</h2><dl><div><dt>账面余额</dt><dd>¥ {{ balance.bookBalance }}</dd></div><div><dt>可用余额</dt><dd>¥ {{ balance.availableBalance }}</dd></div><div><dt>预留余额</dt><dd>¥ {{ balance.reservedBalance }}</dd></div></dl><RouterLink class="button button--primary" to="/me/transactions">查看消费记录</RouterLink></article>
+      <article class="panel real-balance-details">
+        <h2>余额构成</h2>
+        <dl><div><dt>账面余额</dt><dd>¥ {{ balance.bookBalance }}</dd></div><div><dt>预留余额</dt><dd>¥ {{ balance.reservedBalance }}</dd></div></dl>
+        <div class="portal-pages">
+          <RouterLink class="button button--secondary" to="/me/cards">查看卡片</RouterLink>
+          <RouterLink class="button button--secondary" to="/me/services">查看限额</RouterLink>
+        </div>
+      </article>
     </section>
     <ApiPendingState v-else />
+    <section class="panel recent-panel">
+      <div class="section-title"><h2>最近消费</h2><RouterLink class="text-link" to="/me/transactions">全部记录 <ArrowRight :size="14" /></RouterLink></div>
+      <p v-if="recentLoading" class="muted" role="status">正在读取…</p>
+      <p v-else-if="recentError" class="error-inline" role="alert">{{ recentError }}</p>
+      <p v-else-if="!recent.length" class="empty-state">暂无消费记录。</p>
+      <div v-else class="transaction-list">
+        <div v-for="item in recent" :key="item.operationId" class="transaction-row">
+          <span class="transaction-row__icon"><ArrowUpRight :size="16" /></span>
+          <div class="transaction-row__detail"><strong>{{ date.format(new Date(item.occurredAt)) }}</strong></div>
+          <strong class="transaction-row__amount">−{{ item.currency === 'CNY' ? '¥' : item.currency }} {{ item.amount }}</strong>
+        </div>
+      </div>
+    </section>
   </template>
 </template>

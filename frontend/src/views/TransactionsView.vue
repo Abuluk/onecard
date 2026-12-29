@@ -8,13 +8,18 @@ import { useSessionStore } from '@/stores/session'
 import { portalApi, type TransactionPage } from '@/api/portal'
 
 const session = useSessionStore()
-const pageSize = 20
+const pageSize = 6
 const requestedPage = ref(0)
 const pageData = ref<TransactionPage>()
 const loading = ref(true)
 const error = ref('')
 const searchText = ref('')
 const selectedType = ref('全部类型')
+const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' })
+const sourceNames: Record<string, string> = {
+  DEVICE_CONSUMPTION: '终端消费',
+  VOUCHER_REDEMPTION: '餐券消费',
+}
 
 onMounted(() => {
   if (!session.isDemo) void loadPage(0)
@@ -86,7 +91,19 @@ const rows = [
     <section v-if="loading" class="panel loading-state">正在读取消费记录…</section>
     <section v-else-if="error" class="panel error-state">{{ error }} <button class="button button--quiet" type="button" @click="loadPage(requestedPage)">重试</button></section>
     <section v-else-if="pageData" class="panel table-panel">
-      <div class="table-scroll"><table class="data-table"><thead><tr><th>交易时间</th><th>来源</th><th>状态</th><th class="align-right">金额</th><th>币种</th></tr></thead><tbody><tr v-for="row in pageData.items" :key="row.operationId"><td class="muted">{{ row.occurredAt }}</td><td>{{ row.sourceType }}</td><td><span class="type-pill">{{ row.status }}</span></td><td class="align-right amount-cell">¥ {{ row.amount }}</td><td class="muted">{{ row.currency }}</td></tr></tbody></table></div>
+      <div v-if="pageData.items.length" class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>交易时间</th><th>来源</th><th class="align-right">实扣金额</th></tr></thead>
+          <tbody>
+            <tr v-for="row in pageData.items" :key="row.operationId">
+              <td class="muted">{{ date.format(new Date(row.occurredAt)) }}</td>
+              <td>{{ sourceNames[row.sourceType] ?? row.sourceType }}</td>
+              <td class="align-right amount-cell">{{ row.currency === 'CNY' ? '¥' : row.currency }} {{ row.amount }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else class="empty-state">暂无消费记录。</p>
       <div class="table-footer"><span>共 {{ pageData.totalElements }} 条记录</span><div class="pagination"><button type="button" :disabled="pageData.page === 0" @click="loadPage(pageData.page - 1)">上一页</button><span class="muted">第 {{ pageData.page + 1 }} / {{ totalPages(pageData) }} 页</span><button type="button" :disabled="pageData.page + 1 >= totalPages(pageData)" @click="loadPage(pageData.page + 1)">下一页</button></div></div>
     </section>
     <ApiPendingState v-else />

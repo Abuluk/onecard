@@ -1,20 +1,34 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowRight, BadgeCheck, CircleHelp, Smartphone } from '@lucide/vue'
-import { computed, onMounted, ref } from 'vue'
+import { ArrowLeft, ArrowRight, QrCode, WalletCards } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import QRCode from 'qrcode'
 import { ApiError } from '@/api/http'
 import { RouterLink } from 'vue-router'
 
 import PageHeading from '@/components/PageHeading.vue'
+import PortalDialog from '@/components/PortalDialog.vue'
+import RechargeOrders from '@/components/RechargeOrders.vue'
 import { useFeedbackStore } from '@/stores/feedback'
 import { useSessionStore } from '@/stores/session'
 import { portalApi, type RechargeOption, type RechargeOrder } from '@/api/portal'
 
 const session = useSessionStore()
 const feedback = useFeedbackStore()
+const demoOptions: RechargeOption[] = [
+  { channelId: 'WECHAT', provider: 'WECHAT_PAY', environment: 'DEMO' },
+  { channelId: 'ALIPAY', provider: 'ALIPAY', environment: 'DEMO' },
+]
+const demoOrder: RechargeOrder = {
+  orderId: 'DEMO-20261221-01', operationId: 'demo-1', amount: '100.00', currency: 'CNY',
+  channelId: 'ALIPAY', status: 'SUCCEEDED', channelStatus: 'SUCCEEDED', accountStatus: 'POSTED',
+  paymentPayload: null, expiresAt: '', updatedAt: '2026-12-21T10:20:00+08:00',
+}
+const demoHistory = [
+  demoOrder,
+  { ...demoOrder, orderId: 'DEMO-20261218-01', operationId: 'demo-2', channelId: 'WECHAT', amount: '50.00', updatedAt: '2026-12-18T13:40:00+08:00' },
+]
 const amount = ref('100')
-const existingOrderId = ref('')
-const channel = ref('WECHAT')
+const channel = ref(session.isDemo ? 'WECHAT' : '')
 const amounts = ['50', '100', '200', '500']
 const amountValue = computed(() => Number(amount.value) || 0)
 const normalizedAmount = computed(() => {
@@ -23,49 +37,95 @@ const normalizedAmount = computed(() => {
   const [integerPart, fractionPart = ''] = value.split('.')
   return `${integerPart}.${fractionPart.padEnd(2, '0')}`
 })
-const fee = computed(() => 0)
-const options = ref<RechargeOption[]>([])
+const canSubmit = computed(() => Boolean(channel.value && normalizedAmount.value) &&
+  (session.isDemo ? amountValue.value >= 10 && amountValue.value <= 2000 : amountValue.value >= 0.01))
+const options = ref<RechargeOption[]>(session.isDemo ? demoOptions : [])
+const labels: Record<string, string> = { ALIPAY: '支付宝', WECHAT_PAY: '微信支付', UNIONPAY: '银联' }
+const channelLabels = computed(() => Object.fromEntries(options.value.map(option =>
+  [option.channelId, labels[option.provider] ?? option.provider],
+)))
 const order = ref<RechargeOrder>()
-const orderHistory = ref<RechargeOrder[]>([])
+const availableBalance = ref(session.isDemo ? '286.50' : '')
+const balanceLoading = ref(!session.isDemo)
+const orderHistory = ref<RechargeOrder[]>(session.isDemo ? demoHistory : [])
 const orderHistoryPage = ref(0)
 const orderHistoryTotal = ref(0)
 const orderHistoryLoading = ref(false)
 const orderHistoryError = ref('')
-const orderHistoryPageSize = 20
-const hasPreviousOrdersPage = computed(() => orderHistoryPage.value > 0)
-const hasNextOrdersPage = computed(() => (orderHistoryPage.value + 1) * orderHistoryPageSize < orderHistoryTotal.value)
-const loading = ref(true)
+const orderHistoryPageSize = 5
+const orderHistoryPages = computed(() => Math.max(1, Math.ceil(orderHistoryTotal.value / orderHistoryPageSize)))
+const loading = ref(!session.isDemo)
+const channelError = ref('')
+const opening = ref(false)
 const refreshingOrder = ref(false)
 const recoveringQr = ref(false)
-const error = ref('')
+const submitError = ref('')
+const orderError = ref('')
 const qrImage = ref('')
 const showQrDialog = ref(false)
 const submitting = ref(false)
 const pendingOperationId = ref<string>()
+const paymentPollInterval = 5_000
+let paymentPoll: number | undefined
 
-onMounted(async () => {
+function awaitingPayment(value: RechargeOrder): boolean {
+  return ['PENDING', 'UNKNOWN'].includes(value.status) &&
+    !['SUCCEEDED', 'FAILED', 'CLOSED'].includes(value.channelStatus) && value.accountStatus !== 'POSTED'
+}
+
+function schedulePaymentPoll(): void {
+  window.clearTimeout(paymentPoll)
+  if (!showQrDialog.value) return
+  paymentPoll = window.setTimeout(async () => {
+    await refreshRealOrder(false)
+    schedulePaymentPoll()
+  }, paymentPollInterval)
+}
+
+watch(showQrDialog, schedulePaymentPoll)
+onBeforeUnmount(() => {
+  showQrDialog.value = false
+  window.clearTimeout(paymentPoll)
+})
+
+onMounted(() => {
   if (session.isDemo) return
+  void loadOptions()
+  void loadBalance()
   void loadOrderHistory(0)
+})
+
+async function loadOptions(): Promise<void> {
+  loading.value = true
+  channelError.value = ''
   try {
     options.value = await portalApi.getRechargeOptions()
-    if (options.value[0]) channel.value = options.value[0].channelId
+    channel.value = options.value[0]?.channelId ?? ''
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '充值渠道读取失败，请稍后重试。'
+    channelError.value = cause instanceof Error ? cause.message : '支付渠道读取失败。'
   } finally {
     loading.value = false
   }
-})
-
-function submitRequest(): void {
-  feedback.showMessage('演示模式下不会提交充值申请。')
 }
 
-async function submitRealRequest(): Promise<void> {
-  error.value = ''
-  if (!normalizedAmount.value || amountValue.value < 0.01) {
-    error.value = '请输入大于零且最多两位小数的金额。'
+async function loadBalance(): Promise<void> {
+  try {
+    availableBalance.value = (await portalApi.getBalance()).availableBalance
+  } catch {
+    availableBalance.value = ''
+  } finally {
+    balanceLoading.value = false
+  }
+}
+
+async function submitRecharge(): Promise<void> {
+  if (!canSubmit.value || submitting.value) return
+  if (session.isDemo) {
+    feedback.showMessage('演示模式下不会提交充值申请。')
     return
   }
+  submitError.value = ''
+  orderError.value = ''
   submitting.value = true
   pendingOperationId.value ??= crypto.randomUUID()
   try {
@@ -76,58 +136,64 @@ async function submitRealRequest(): Promise<void> {
     })
     pendingOperationId.value = undefined
     await showOrder(created)
+    if (created.accountStatus === 'POSTED') void loadBalance()
     await loadOrderHistory(0)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '充值订单创建失败，请稍后重试。'
+    submitError.value = cause instanceof Error ? cause.message : '充值订单创建失败，请稍后重试。'
     if (cause instanceof ApiError && cause.status < 500) pendingOperationId.value = undefined
   } finally {
     submitting.value = false
   }
 }
 
-async function refreshRealOrder(): Promise<void> {
-  if (!order.value) return
+async function refreshRealOrder(reportError = true): Promise<void> {
+  if (!order.value || refreshingOrder.value) return
 
-  error.value = ''
+  const previous = order.value
+  if (reportError) orderError.value = ''
   refreshingOrder.value = true
   try {
-    const updated = await portalApi.refreshRechargeOrder(order.value.orderId)
-    await showOrder(updated)
+    const updated = await portalApi.refreshRechargeOrder(previous.orderId)
+    if (updated.accountStatus === 'POSTED' && previous.accountStatus !== 'POSTED') void loadBalance()
+    if (order.value?.orderId === previous.orderId) await showOrder(updated, false)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '充值订单状态读取失败，请稍后重试。'
+    if (reportError) orderError.value = cause instanceof Error ? cause.message : '充值订单状态读取失败，请稍后重试。'
   } finally {
     refreshingOrder.value = false
   }
 }
 
 async function recoverRealQrCode(): Promise<void> {
-  if (!order.value) return
-  error.value = ''
+  if (!order.value || recoveringQr.value) return
+  const orderId = order.value.orderId
+  orderError.value = ''
   recoveringQr.value = true
   try {
-    await showOrder(await portalApi.refreshRechargeQrCode(order.value.orderId))
+    const updated = await portalApi.refreshRechargeQrCode(orderId)
+    if (order.value?.orderId === orderId) await showOrder(updated)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '二维码恢复失败，请先刷新订单状态。'
+    orderError.value = cause instanceof Error ? cause.message : '二维码恢复失败，请先刷新订单状态。'
   } finally {
     recoveringQr.value = false
   }
 }
 
-async function loadExistingOrder(): Promise<void> {
-  error.value = ''
+async function openOrder(orderId: string): Promise<void> {
+  if (opening.value) return
+  opening.value = true
+  orderError.value = ''
   try {
-    await showOrder(await portalApi.getRechargeOrder(existingOrderId.value.trim()), false)
+    const selected = session.isDemo
+      ? demoHistory.find(item => item.orderId === orderId)
+      : await portalApi.getRechargeOrder(orderId)
+    if (!selected) return
+    await showOrder(selected, false)
+    await nextTick()
+    document.getElementById('recharge-order-detail')?.focus()
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '充值订单读取失败。请确认订单号属于当前登录账户。'
-  }
-}
-
-async function openHistoryOrder(orderId: string): Promise<void> {
-  error.value = ''
-  try {
-    await showOrder(await portalApi.getRechargeOrder(orderId), false)
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '充值订单读取失败。'
+    orderError.value = cause instanceof Error ? cause.message : '充值订单读取失败。'
+  } finally {
+    opening.value = false
   }
 }
 
@@ -147,119 +213,232 @@ async function loadOrderHistory(page = orderHistoryPage.value): Promise<void> {
 }
 
 async function showOrder(value: RechargeOrder, openPaymentPayload = true): Promise<void> {
+  const previous = order.value
   order.value = value
   const existingIndex = orderHistory.value.findIndex(item => item.orderId === value.orderId)
   if (existingIndex >= 0) orderHistory.value[existingIndex] = value
-  qrImage.value = value.paymentPayload
-    ? await QRCode.toDataURL(value.paymentPayload, { errorCorrectionLevel: 'M', margin: 2, width: 280 })
-    : ''
-  showQrDialog.value = openPaymentPayload && Boolean(qrImage.value)
+  if (!awaitingPayment(value) || !value.paymentPayload) {
+    qrImage.value = ''
+    showQrDialog.value = false
+    return
+  }
+  if (previous?.orderId !== value.orderId) showQrDialog.value = false
+  if (!qrImage.value || previous?.paymentPayload !== value.paymentPayload) {
+    qrImage.value = ''
+    const image = await QRCode.toDataURL(value.paymentPayload, { errorCorrectionLevel: 'M', margin: 2, width: 280 })
+    if (order.value?.orderId !== value.orderId || order.value.paymentPayload !== value.paymentPayload || !awaitingPayment(order.value)) return
+    qrImage.value = image
+  }
+  if (openPaymentPayload) showQrDialog.value = true
 }
 </script>
 
 <template>
-  <template v-if="session.isDemo">
-    <PageHeading eyebrow="账户服务" title="申请充值" description="选择充值金额和支付渠道，提交后查询订单处理状态。">
-      <RouterLink class="text-link" to="/me/overview"><ArrowLeft :size="15" /> 返回总览</RouterLink>
-    </PageHeading>
+  <PageHeading title="申请充值" description="选择金额和支付方式，完成校园卡充值。">
+    <RouterLink class="text-link" to="/me/overview"><ArrowLeft :size="15" aria-hidden="true" /> 返回总览</RouterLink>
+  </PageHeading>
 
-    <div class="recharge-layout">
-      <section class="panel recharge-form">
-        <div class="form-section-heading"><span class="step-number">01</span><div><h2>选择充值金额</h2><p>单笔充值金额为 ¥10–¥2,000</p></div></div>
+  <div class="recharge-layout">
+    <form class="panel recharge-form" @submit.prevent="submitRecharge">
+      <section aria-labelledby="recharge-amount-title">
+        <h2 id="recharge-amount-title">选择金额</h2>
         <div class="amount-options" role="group" aria-label="快捷充值金额">
-          <button v-for="value in amounts" :key="value" class="amount-option" :class="{ 'amount-option--selected': amount === value }" type="button" @click="amount = value"><span>¥</span>{{ value }}</button>
+          <button
+            v-for="value in amounts"
+            :key="value"
+            class="amount-option"
+            :class="{ 'amount-option--selected': amountValue === Number(value) }"
+            :aria-pressed="amountValue === Number(value)"
+            type="button"
+            :disabled="submitting"
+            @click="amount = value"
+          ><span>¥</span>{{ value }}</button>
         </div>
-        <label class="field-label" for="custom-amount">其他金额</label>
-        <div class="money-input"><span>¥</span><input id="custom-amount" v-model="amount" type="number" min="10" max="2000" step="10" inputmode="decimal" /></div>
-
-        <div class="form-section-heading form-section-heading--spaced"><span class="step-number">02</span><div><h2>选择支付方式</h2><p>支付渠道由学校统一开通</p></div></div>
-        <div class="payment-options">
-          <label class="payment-option" :class="{ 'payment-option--selected': channel === 'WECHAT' }"><input v-model="channel" type="radio" value="WECHAT" /><span class="payment-logo payment-logo--wechat">微</span><span><strong>微信支付</strong><small>使用微信完成付款</small></span><span class="radio-dot" /></label>
-          <label class="payment-option" :class="{ 'payment-option--selected': channel === 'ALIPAY' }"><input v-model="channel" type="radio" value="ALIPAY" /><span class="payment-logo payment-logo--alipay">支</span><span><strong>支付宝</strong><small>使用支付宝完成付款</small></span><span class="radio-dot" /></label>
+        <label class="field-label" for="recharge-amount">充值金额</label>
+        <div class="money-input">
+          <span aria-hidden="true">¥</span>
+          <input
+            id="recharge-amount"
+            v-model="amount"
+            type="text"
+            inputmode="decimal"
+            autocomplete="off"
+            aria-describedby="recharge-amount-hint"
+            :disabled="submitting"
+          />
         </div>
+        <p id="recharge-amount-hint" class="recharge-hint">{{ session.isDemo ? '单笔 ¥10–¥2,000' : '最低 ¥0.01，最多两位小数。' }}</p>
       </section>
 
-      <aside class="recharge-aside">
-        <article class="balance-mini panel"><span>当前余额</span><strong>¥ 286.50</strong><div><span class="balance-mini__dot" /> 校园卡 ···· 2086</div></article>
-        <article class="panel payment-summary">
-          <div class="section-title"><h2>充值确认</h2><CircleHelp :size="17" /></div>
-          <div class="summary-line"><span>充值金额</span><strong>¥ {{ amountValue.toFixed(2) }}</strong></div>
-          <div class="summary-line"><span>服务费</span><strong>¥ {{ fee.toFixed(2) }}</strong></div>
-          <div class="summary-total"><span>实付金额</span><strong>¥ {{ (amountValue + fee).toFixed(2) }}</strong></div>
-          <button class="button button--primary button--wide" type="button" :disabled="amountValue < 10 || amountValue > 2000" @click="submitRequest">确认充值 <ArrowRight :size="16" /></button>
-          <p class="secure-note"><BadgeCheck :size="15" /> 交易由学校授权支付渠道处理</p>
-        </article>
-        <div class="recharge-help"><Smartphone :size="17" /><span>充值遇到问题？<a href="#help">查看充值说明</a></span></div>
-      </aside>
-    </div>
-  </template>
-  <template v-else>
-    <PageHeading eyebrow="账户服务" title="申请充值" description="从已启用的支付渠道创建充值订单。" />
-    <section class="panel recharge-order-history" aria-labelledby="recharge-history-title">
-      <div class="recharge-order-history__heading">
-        <div>
-          <h2 id="recharge-history-title">充值记录</h2>
-          <p>{{ orderHistoryTotal }} 笔订单</p>
+      <fieldset class="recharge-methods" :disabled="loading || submitting">
+        <legend>支付方式</legend>
+        <p v-if="loading" class="recharge-hint" role="status">正在读取支付渠道…</p>
+        <div v-else-if="channelError" class="recharge-channel-error">
+          <p class="error-inline" role="alert">{{ channelError }}</p>
+          <button class="button button--secondary" type="button" @click="loadOptions">重新加载</button>
         </div>
-        <button class="button button--quiet" type="button" :disabled="orderHistoryLoading" @click="loadOrderHistory(orderHistoryPage)">
-          {{ orderHistoryLoading ? '正在读取…' : '刷新记录' }}
+        <p v-else-if="!options.length" class="recharge-hint" role="status">暂无可用支付渠道。</p>
+        <div v-else class="payment-options">
+          <label
+            v-for="option in options"
+            :key="option.channelId"
+            class="payment-option"
+            :class="{ 'payment-option--selected': channel === option.channelId }"
+          >
+            <input v-model="channel" name="recharge-channel" type="radio" :value="option.channelId" />
+            <span
+              class="payment-logo"
+              :class="{ 'payment-logo--wechat': option.provider === 'WECHAT_PAY', 'payment-logo--alipay': option.provider === 'ALIPAY' }"
+              aria-hidden="true"
+            >{{ channelLabels[option.channelId]?.slice(0, 1) }}</span>
+            <span class="payment-option__label">
+              <strong>{{ channelLabels[option.channelId] }}</strong>
+              <span v-if="option.environment === 'SANDBOX'" class="payment-option__sandbox">沙箱</span>
+            </span>
+            <span class="radio-dot" aria-hidden="true" />
+          </label>
+        </div>
+      </fieldset>
+
+      <p v-if="submitError" class="error-inline" role="alert">{{ submitError }}</p>
+      <div class="recharge-submit">
+        <div><span>本次充值</span><strong>¥{{ normalizedAmount || '0.00' }}</strong></div>
+        <button class="button button--primary" type="submit" :disabled="!canSubmit || loading || submitting">
+          {{ submitting ? '正在创建…' : '确认充值' }} <ArrowRight :size="16" aria-hidden="true" />
         </button>
       </div>
-      <p v-if="orderHistoryError" class="error-inline">{{ orderHistoryError }}</p>
-      <p v-else-if="orderHistoryLoading && !orderHistory.length" class="muted">正在读取充值记录…</p>
-      <p v-else-if="!orderHistory.length" class="muted">还没有充值订单。</p>
-      <ul v-else class="recharge-order-history__list">
-        <li v-for="item in orderHistory" :key="item.orderId" class="recharge-order-history__item">
-          <div class="recharge-order-history__details">
-            <strong>¥ {{ item.amount }}</strong>
-            <span>{{ item.channelId }} · {{ item.status }} · 账户 {{ item.accountStatus }}</span>
-            <small>{{ item.orderId }}</small>
-          </div>
-          <button class="button button--quiet" type="button" @click="openHistoryOrder(item.orderId)">查看订单</button>
-        </li>
-      </ul>
-      <div v-if="orderHistoryTotal > orderHistoryPageSize" class="recharge-order-history__pagination">
-        <button class="button button--quiet" type="button" :disabled="!hasPreviousOrdersPage || orderHistoryLoading" @click="loadOrderHistory(orderHistoryPage - 1)">上一页</button>
-        <span>第 {{ orderHistoryPage + 1 }} 页</span>
-        <button class="button button--quiet" type="button" :disabled="!hasNextOrdersPage || orderHistoryLoading" @click="loadOrderHistory(orderHistoryPage + 1)">下一页</button>
-      </div>
-    </section>
-    <section v-if="loading" class="panel loading-state">正在读取充值渠道…</section>
-    <section v-else class="panel real-recharge-card">
-      <div v-if="!options.length" class="empty-state"><h2>当前没有已启用的充值渠道</h2><p>支付渠道配置完成后，这里会显示可用的充值方式。</p></div>
-      <template v-else>
-        <PageHeading eyebrow="账户服务" title="创建充值订单" description="充值金额按输入金额提交。支付结果以渠道和账户账务确认状态为准。" />
-        <div v-if="!order" class="existing-order-lookup">
-          <label class="field-label" for="existing-order-id">恢复已有充值订单</label>
-          <div class="existing-order-lookup__controls">
-            <input id="existing-order-id" v-model.trim="existingOrderId" class="channel-text-input" placeholder="粘贴之前返回的订单 UUID" />
-            <button class="button button--quiet" type="button" :disabled="!existingOrderId" @click="loadExistingOrder">读取订单</button>
-          </div>
+    </form>
+
+    <aside class="recharge-aside" aria-label="余额与订单">
+      <section class="panel recharge-balance">
+        <div>
+          <h2>当前可用余额</h2>
+          <p v-if="availableBalance" class="recharge-balance__amount">¥{{ availableBalance }}</p>
+          <p v-else class="recharge-hint" role="status">{{ balanceLoading ? '正在读取余额…' : '余额暂不可用' }}</p>
         </div>
-        <label class="field-label" for="real-amount">充值金额</label>
-        <div class="money-input"><span>¥</span><input id="real-amount" v-model="amount" type="text" inputmode="decimal" autocomplete="off" :disabled="submitting" /></div>
-        <label class="field-label" for="real-channel">支付渠道</label>
-        <select id="real-channel" v-model="channel" class="real-select" :disabled="submitting"><option v-for="item in options" :key="item.channelId" :value="item.channelId">{{ item.provider }} · {{ item.environment }}</option></select>
-        <button class="button button--primary" type="button" :disabled="submitting || !normalizedAmount || amountValue < 0.01" @click="submitRealRequest">{{ submitting ? '正在创建…' : '创建充值订单' }}</button>
-        <p v-if="error" class="error-inline">{{ error }}</p>
-        <div v-if="order" class="order-result">
-          <span class="eyebrow">订单状态 · {{ order.status }}</span>
-          <strong>{{ order.orderId }}</strong>
-          <p>渠道状态：{{ order.channelStatus }} · 账户状态：{{ order.accountStatus }}</p>
-          <p v-if="order.status === 'UNKNOWN'" class="muted">支付渠道仍在确认此订单。刷新状态前请勿重复支付。</p>
-          <button v-if="order.paymentPayload" class="button button--secondary" type="button" @click="showQrDialog = true">查看付款二维码</button>
-          <button v-else-if="order.status === 'PENDING' || order.status === 'UNKNOWN'" class="button button--secondary" type="button" :disabled="recoveringQr" @click="recoverRealQrCode">{{ recoveringQr ? '正在恢复二维码…' : '恢复付款二维码' }}</button>
-          <button class="button button--quiet" type="button" :disabled="refreshingOrder" @click="refreshRealOrder">{{ refreshingOrder ? '正在查询支付渠道…' : '刷新订单状态' }}</button>
-        </div>
-      </template>
-    </section>
-    <div v-if="showQrDialog && qrImage" class="qr-dialog-backdrop" @click.self="showQrDialog = false">
-      <section class="panel qr-dialog" role="dialog" aria-modal="true" aria-labelledby="recharge-qr-title">
-        <button class="button button--quiet qr-dialog__close" type="button" aria-label="关闭二维码" @click="showQrDialog = false">关闭</button>
-        <h2 id="recharge-qr-title">支付宝扫码支付</h2>
-        <img :src="qrImage" alt="支付宝充值付款二维码" width="280" height="280" />
-        <p>完成支付后刷新订单状态。到账以服务端确认结果为准。</p>
+        <span class="recharge-balance__icon"><WalletCards :size="21" aria-hidden="true" /></span>
       </section>
+
+      <RechargeOrders
+        :items="orderHistory"
+        :page="orderHistoryPage"
+        :pages="orderHistoryPages"
+        :channel-labels="channelLabels"
+        :order="order"
+        :loading="orderHistoryLoading"
+        :opening="opening"
+        :demo="session.isDemo"
+        :error="orderHistoryError"
+        :order-error="orderError"
+        @open="openOrder"
+        @page="loadOrderHistory"
+      >
+        <div v-if="order && !session.isDemo" class="recharge-order-actions">
+          <button v-if="qrImage" class="button button--primary" type="button" @click="showQrDialog = true">
+            <QrCode :size="15" aria-hidden="true" /> 查看付款二维码
+          </button>
+          <button
+            v-else-if="awaitingPayment(order) && !order.paymentPayload"
+            class="button button--secondary"
+            type="button"
+            :disabled="recoveringQr"
+            @click="recoverRealQrCode"
+          >{{ recoveringQr ? '正在恢复…' : '恢复付款二维码' }}</button>
+          <button class="button button--quiet" type="button" :disabled="refreshingOrder" @click="refreshRealOrder()">
+            {{ refreshingOrder ? '正在查询…' : '刷新订单状态' }}
+          </button>
+        </div>
+      </RechargeOrders>
+    </aside>
+  </div>
+
+  <PortalDialog v-if="showQrDialog && qrImage" title="支付宝扫码支付" close-label="关闭二维码" @close="showQrDialog = false">
+    <div class="recharge-qr">
+      <strong v-if="order">¥{{ order.amount }}</strong>
+      <img :src="qrImage" alt="支付宝充值付款二维码" width="280" height="280" />
+      <p>支付结果会自动更新，到账以服务端确认结果为准。</p>
     </div>
-  </template>
+  </PortalDialog>
 </template>
+
+<style scoped>
+.recharge-layout {
+  grid-template-columns: minmax(0, 1.27fr) minmax(0, 1fr);
+  gap: 20px;
+}
+
+.recharge-form {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+  padding: 24px;
+}
+
+.recharge-form h2, .recharge-methods legend {
+  margin: 0;
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.recharge-form .amount-options { margin: 12px 0 16px; }
+.recharge-form .amount-option { min-width: 0; }
+.recharge-form .field-label { margin-bottom: 6px; color: var(--ink-soft); font-size: 13px; }
+.recharge-form .money-input { height: 46px; }
+.recharge-form .money-input input { min-width: 0; font-size: 16px; }
+.recharge-hint { margin: 6px 0 0; color: var(--ink-soft); font-size: 13px; }
+
+.recharge-methods { min-width: 0; padding: 0; margin: 0; border: 0; }
+.recharge-methods legend { padding: 0; }
+.recharge-methods .payment-options { margin-top: 12px; }
+.recharge-methods .payment-option { min-height: 52px; }
+.recharge-methods .payment-option:focus-within { outline: 3px solid rgb(36 119 93 / 25%); outline-offset: 2px; }
+.recharge-methods .payment-option__label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.recharge-methods .payment-option strong { color: var(--ink); font-size: 14px; }
+.recharge-methods .payment-logo { flex: 0 0 33px; }
+.recharge-methods .radio-dot { flex-shrink: 0; }
+.payment-option__sandbox { color: var(--ink-soft); background: var(--canvas); border-radius: 4px; padding: 2px 6px; font-size: 12px; }
+.recharge-channel-error { margin-top: 8px; }
+
+.recharge-submit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.recharge-submit div { display: grid; gap: 2px; min-width: 0; }
+.recharge-submit span { color: var(--ink-soft); font-size: 13px; }
+.recharge-submit strong { color: var(--green-dark); font-size: 23px; overflow-wrap: anywhere; }
+.recharge-submit .button { min-width: 136px; }
+
+.recharge-aside { min-width: 0; gap: 16px; }
+.recharge-balance {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-color: #cfdfd5;
+  background: var(--green-soft);
+}
+.recharge-balance h2 { margin: 0; color: var(--ink-soft); font-size: 13px; font-weight: 600; }
+.recharge-balance__amount { margin: 2px 0 0; color: var(--green-dark); font-size: 25px; font-weight: 700; overflow-wrap: anywhere; }
+.recharge-balance__icon { display: grid; flex: 0 0 42px; height: 42px; place-items: center; border-radius: 10px; background: var(--paper); color: var(--green); }
+.recharge-order-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.recharge-qr { display: grid; justify-items: center; gap: 12px; text-align: center; }
+.recharge-qr strong { color: var(--green-dark); font-size: 24px; }
+.recharge-qr img { width: min(100%, 280px); height: auto; }
+.recharge-qr p { margin: 0; color: var(--ink-soft); font-size: 13px; }
+
+@media (max-width: 960px) {
+  .recharge-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
+  .recharge-form { gap: 20px; padding: 16px; }
+  .recharge-form .amount-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recharge-submit .button { width: 100%; }
+}
+</style>

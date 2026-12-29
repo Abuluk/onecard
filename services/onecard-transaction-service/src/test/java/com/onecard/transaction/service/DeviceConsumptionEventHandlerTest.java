@@ -17,6 +17,7 @@ import com.onecard.transaction.mapper.OfflineTransactionMapper;
 import com.onecard.transaction.dto.OfflineAcceptedDTO;
 import com.onecard.transaction.mapper.TransactionDebitMapper;
 import com.onecard.transaction.api.dto.TransactionDeviceConsumptionDTO;
+import com.onecard.transaction.entity.ConsumptionDiscountQuote;
 import com.onecard.transaction.vo.VoucherRedemptionVO;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +32,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.JsonNode;
 
 import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Duration;
@@ -93,6 +95,35 @@ class DeviceConsumptionEventHandlerTest {
                 .isEqualTo("school-a:terminal-a:33333333-3333-3333-3333-333333333333");
         org.assertj.core.api.Assertions.assertThat(request.getValue().sourceType()).isEqualTo("DEVICE_CONSUMPTION");
         verify(inboxMapper).processed(eq("33333333-3333-3333-3333-333333333333"), any());
+    }
+
+    @Test
+    void appliesDiscountBeforeVoucherAndDebitsOnlyTheRemainingAmount() {
+        var discounts = org.mockito.Mockito.mock(ConsumptionDiscountService.class);
+        var discountedHandler = new DeviceConsumptionEventHandler(JSON_MAPPER, inboxMapper, transactionService,
+                offlineReviewService, voucherRedemptions, discounts);
+        String operation = "school-a:terminal-a:33333333-3333-3333-3333-333333333333";
+        UUID accountId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        UUID claimId = UUID.fromString("55555555-5555-5555-5555-555555555555");
+        String body = event("""
+                {"accountId":"11111111-1111-1111-1111-111111111111",
+                 "cardId":"22222222-2222-2222-2222-222222222222","amount":"10.00","currency":"CNY",
+                 "voucherClaimId":"55555555-5555-5555-5555-555555555555","purchaseAmount":"10.00"}
+                """);
+        when(inboxMapper.claim(any(), any(), any(), anyLong(), any(), eq(operation), eq("ONLINE"), any()))
+                .thenReturn(DeviceConsumptionInboxMapper.Claim.NEW);
+        when(discounts.quote(eq(operation), eq(accountId), any(), eq(new BigDecimal("10.00")), eq(false)))
+                .thenReturn(new ConsumptionDiscountQuote(operation, new BigDecimal("10.00"), new BigDecimal("8.00"), UUID.randomUUID()));
+        var redemption = org.mockito.Mockito.mock(VoucherRedemptionVO.class);
+        when(redemption.accountAmount()).thenReturn("3.00");
+        when(voucherRedemptions.reserve(eq(operation), eq(claimId), eq(accountId), eq("school-a"), eq("terminal-a"),
+                any(), eq(new BigDecimal("8.00")))).thenReturn(redemption);
+
+        discountedHandler.handle(body.getBytes(StandardCharsets.UTF_8));
+
+        ArgumentCaptor<DebitFundsDTO> debit = ArgumentCaptor.forClass(DebitFundsDTO.class);
+        verify(transactionService).submit(debit.capture());
+        assertThat(debit.getValue().amount()).isEqualTo("3.00");
     }
 
     @Test

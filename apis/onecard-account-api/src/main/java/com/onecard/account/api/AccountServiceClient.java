@@ -4,6 +4,8 @@ import com.onecard.account.api.dto.AccountBalanceVO;
 import com.onecard.account.api.dto.AccountJournalSnapshotPageVO;
 import com.onecard.account.api.dto.AccountJournalSnapshotQuery;
 import com.onecard.account.api.dto.AccountOperationVO;
+import com.onecard.account.api.dto.AccountPostedSpendingQuery;
+import com.onecard.account.api.dto.AccountPostedSpendingVO;
 import com.onecard.account.api.dto.AccountVO;
 import com.onecard.account.api.dto.BindCardDTO;
 import com.onecard.account.api.dto.CardVO;
@@ -46,6 +48,10 @@ public interface AccountServiceClient {
 
     @GetMapping("/accounts/{accountId}/balance")
     Result<AccountBalanceVO> getAccountBalance(@PathVariable UUID accountId);
+
+    @GetMapping("/accounts/{accountId}/posted-spending")
+    Result<AccountPostedSpendingVO> getPostedSpending(@PathVariable UUID accountId,
+            @Valid @SpringQueryMap AccountPostedSpendingQuery query);
 
     @PatchMapping("/accounts/{accountId}/status")
     Result<AccountVO> changeAccountStatus(

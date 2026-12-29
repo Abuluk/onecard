@@ -64,11 +64,14 @@ public class TransactionApiSecurityConfiguration {
                         .requestMatchers(HttpMethod.POST, "/api/transactions/v1/me/vouchers/campaigns/*/claims")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-user")))
-                        .requestMatchers(HttpMethod.GET, "/api/transactions/v1/admin/transactions",
+                        .requestMatchers(HttpMethod.GET, "/api/transactions/v1/admin/discounts",
+                                "/api/transactions/v1/admin/transactions",
                                 "/api/transactions/v1/admin/summary")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-admin")))
-                        .requestMatchers(HttpMethod.POST, "/api/transactions/v1/admin/transactions/*/reversals")
+                        .requestMatchers(HttpMethod.POST, "/api/transactions/v1/admin/transactions/*/reversals",
+                                "/api/transactions/v1/admin/discounts", "/api/transactions/v1/admin/discounts/drafts",
+                                "/api/transactions/v1/admin/discounts/*/retire")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-admin")))
                         .requestMatchers(HttpMethod.GET, "/api/transactions/v1/admin/vouchers/campaigns",
@@ -80,7 +83,8 @@ public class TransactionApiSecurityConfiguration {
                                 "/api/transactions/v1/admin/vouchers/approvals/*/decisions")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-admin")))
-                        .requestMatchers(HttpMethod.PATCH, "/api/transactions/v1/admin/vouchers/campaigns/*/status")
+                        .requestMatchers(HttpMethod.PATCH, "/api/transactions/v1/admin/vouchers/campaigns/*/status",
+                                "/api/transactions/v1/admin/discounts/*/status")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-admin")))
                         .requestMatchers(HttpMethod.POST, "/api/transactions/internal/v1/debits")

@@ -11,6 +11,7 @@ const loading = ref(true)
 const error = ref('')
 const doorAuditUnavailable = ref(false)
 const doorAuditEnabled = import.meta.env.VITE_ACCESS_SERVICE_ENABLED === 'true'
+const auditScope = ref<'all' | 'merchants'>('all')
 const demoRecords = [
   { time: '2026-12-21 12:18:42', actor: '陈雨桐', action: '发放餐券', entity: '冬至午餐券 · 陈雨桐', reason: '学生福利活动', outcome: '成功' },
   { time: '2026-12-21 11:46:09', actor: '运营管理员', action: '核对退款', entity: '充值退款 · RF-20261221-018', reason: '重复扣款复核', outcome: '已核对' },
@@ -27,13 +28,14 @@ async function loadAudit(): Promise<void> {
   error.value = ''
   doorAuditUnavailable.value = false
   try {
-    const [accountAudit, paymentAudit, clearingAudit] = await Promise.all([
-      portalApi.getAccountAudit(),
-      portalApi.getPaymentAudit(),
-      portalApi.getClearingAudit(),
+    const merchantScope = auditScope.value === 'merchants'
+    const [accountRecords, paymentRecords, clearingAudit] = await Promise.all([
+      merchantScope ? [] : portalApi.getAccountAudit().then(({ items }) => items),
+      merchantScope ? [] : portalApi.getPaymentAudit().then(({ items }) => items),
+      merchantScope ? portalApi.getClearingMerchantAudit() : portalApi.getClearingAudit(),
     ])
     let doorRecords: AdminAuditRecord[] = []
-    if (doorAuditEnabled) {
+    if (!merchantScope && doorAuditEnabled) {
       try {
         const doorAudit = await portalApi.getDoorPolicyAudit(import.meta.env.VITE_ACCESS_TENANT_ID || 'default')
         doorRecords = doorAudit.items.map((event) => ({
@@ -69,7 +71,7 @@ async function loadAudit(): Promise<void> {
         ? `审批人 ${event.approverSubject}：${event.approverComment ?? ''}`
         : null,
     }))
-    records.value = [...accountAudit.items, ...paymentAudit.items, ...doorRecords, ...clearingRecords]
+    records.value = [...accountRecords, ...paymentRecords, ...doorRecords, ...clearingRecords]
       .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '操作记录读取失败。'
@@ -103,13 +105,17 @@ async function loadAudit(): Promise<void> {
   </template>
   <template v-else>
     <PageHeading eyebrow="合规与追溯" title="操作记录" description="查询账户、支付、清算、差异双人复核和门禁策略操作记录。">
+      <select v-model="auditScope" class="real-select" aria-label="审计范围" :disabled="loading" @change="loadAudit">
+        <option value="all">全部操作记录</option>
+        <option value="merchants">商户与清算审计</option>
+      </select>
       <button class="button button--quiet" type="button" :disabled="loading" @click="loadAudit">刷新</button>
     </PageHeading>
     <section v-if="loading" class="panel loading-state">正在读取操作记录…</section>
     <section v-else-if="error" class="panel error-state" role="alert">{{ error }}</section>
     <section v-else class="panel table-panel">
-      <p v-if="doorAuditUnavailable" class="muted">门禁审计服务当前未连接，已显示账户、支付与清算记录。</p>
-      <p v-else-if="!doorAuditEnabled" class="muted">门禁审计尚未启用，当前显示账户、支付与清算记录。</p>
+      <p v-if="auditScope === 'all' && doorAuditUnavailable" class="muted">门禁审计服务当前未连接，已显示账户、支付与清算记录。</p>
+      <p v-else-if="auditScope === 'all' && !doorAuditEnabled" class="muted">门禁审计尚未启用，当前显示账户、支付与清算记录。</p>
       <div class="table-scroll">
         <table class="data-table">
           <thead><tr><th>发生时间</th><th>操作人</th><th>操作</th><th>业务对象</th><th>操作原因 / 载荷</th><th>结果</th><th>审计哈希</th><th>追踪 ID</th></tr></thead>
@@ -128,7 +134,7 @@ async function loadAudit(): Promise<void> {
           </tbody>
         </table>
       </div>
-      <div class="table-footer"><span>当前载入 {{ records.length }} 条记录</span><span class="muted">账户、支付和清算服务各读取最近 100 条，门禁记录按服务可用性载入</span></div>
+      <div class="table-footer"><span>当前载入 {{ records.length }} 条记录</span><span class="muted">{{ auditScope === 'merchants' ? '最近 100 条商户与清算审计记录' : '账户、支付和清算服务各读取最近 100 条，门禁记录按服务可用性载入' }}</span></div>
     </section>
   </template>
 </template>

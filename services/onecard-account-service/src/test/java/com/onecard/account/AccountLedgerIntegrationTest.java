@@ -72,6 +72,9 @@ class AccountLedgerIntegrationTest {
     private AccountLedgerReconciliationService reconciliationService;
 
     @Autowired
+    private com.onecard.account.service.AccountPostedSpendingService postedSpending;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     @Autowired
@@ -114,6 +117,35 @@ class AccountLedgerIntegrationTest {
         jdbc.update("DELETE FROM ledger_account WHERE account_id IS NOT NULL");
         jdbc.update("DELETE FROM card_record");
         jdbc.update("DELETE FROM account_record");
+    }
+
+    @Test
+    void postedSpendingUsesWindowBoundariesAndDeductsOnlyConfirmedReversals() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        accountService.credit(new CreditFundsDTO("window-credit", account.accountId(), "90.00", CurrencyCode.CNY,
+                "TOP_UP", "window-top-up"), "payment-adapter");
+        accountService.debit(new DebitFundsDTO("window-first", account.accountId(), card.cardId(), "25.00",
+                CurrencyCode.CNY, "SALE", "window-first"), "transaction");
+        accountService.debit(new DebitFundsDTO("window-second", account.accountId(), card.cardId(), "40.00",
+                CurrencyCode.CNY, "SALE", "window-second"), "transaction");
+        accountService.reverse(reverse("window-reverse", account.accountId(), "window-second", "10.00", "window-refund"),
+                "transaction");
+        Instant cutoff = Instant.parse("2026-12-29T10:00:00Z");
+        jdbc.update("UPDATE account_journal SET created_at = ? WHERE operation_id = ?",
+                java.sql.Timestamp.from(cutoff.minusSeconds(7 * 86400)), "window-first");
+        jdbc.update("UPDATE account_journal SET created_at = ? WHERE operation_id = ?",
+                java.sql.Timestamp.from(cutoff.minusSeconds(3600)), "window-second");
+        jdbc.update("UPDATE account_journal SET created_at = ? WHERE operation_id = ?",
+                java.sql.Timestamp.from(cutoff.minusSeconds(60)), "window-reverse");
+
+        var totals = postedSpending.totals(account.accountId(),
+                new com.onecard.account.api.dto.AccountPostedSpendingQuery(cutoff, List.of(1, 7)));
+        assertThat(totals.amountsByDays().get(1)).isEqualByComparingTo("30.00");
+        assertThat(totals.amountsByDays().get(7)).isEqualByComparingTo("55.00");
+        var beforeLastDebit = postedSpending.totals(account.accountId(),
+                new com.onecard.account.api.dto.AccountPostedSpendingQuery(cutoff.minusSeconds(3600), List.of(7)));
+        assertThat(beforeLastDebit.amountsByDays().get(7)).isEqualByComparingTo("25.00");
     }
 
     @Test

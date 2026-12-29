@@ -36,7 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class RiskDecisionService {
 
-    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
+    static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
     private final RiskAuditMapper auditMapper;
     private final RiskBlacklistMapper blacklistMapper;
     private final RiskUsageMapper usageMapper;
@@ -148,14 +148,34 @@ public class RiskDecisionService {
     }
 
     public RiskRuleVersionVO publish(PublishRiskRulesDTO request, String actor) {
+        return createRule(request, actor, true);
+    }
+
+    public RiskRuleVersionVO saveDraft(PublishRiskRulesDTO request, String actor) {
+        return createRule(request, actor, false);
+    }
+
+    private RiskRuleVersionVO createRule(PublishRiskRulesDTO request, String actor, boolean enable) {
         return transaction.execute(status -> {
             Long previous = ruleMapper.lockHead();
             long next = ruleMapper.nextVersion();
             ruleMapper.insert(next, previous, request, actor, request.changeReason());
-            ruleMapper.setHead(next);
-            audit(null, actor, "RULE_PUBLISHED", "RULE", Long.toString(next), next,
+            if (enable) ruleMapper.setHead(next);
+            audit(null, actor, enable ? "RULE_PUBLISHED" : "RULE_DRAFT_SAVED", "RULE", Long.toString(next), next,
                     request.changeReason(), "SUCCESS");
             return ruleMapper.view(next);
+        });
+    }
+
+    public RiskRuleVersionVO activate(long versionId, String reason, String actor) {
+        return transaction.execute(status -> {
+            Long current = ruleMapper.lockHead();
+            if (ruleMapper.find(versionId) == null) throw new BizException("NOT_FOUND", "Risk rule version was not found");
+            if (current == null || current != versionId) {
+                ruleMapper.setHead(versionId);
+                audit(null, actor, "RULE_ACTIVATED", "RULE", Long.toString(versionId), versionId, reason, "SUCCESS");
+            }
+            return ruleMapper.view(versionId);
         });
     }
 
@@ -165,8 +185,10 @@ public class RiskDecisionService {
             RuleRow target = ruleMapper.find(versionId);
             if (target == null) throw new BizException("NOT_FOUND", "Risk rule version was not found");
             long next = ruleMapper.nextVersion();
+            String changeReason = "ROLLBACK: " + reason;
             ruleMapper.insert(next, versionId, new PublishRiskRulesDTO(target.accountSingle(), target.accountDaily(),
-                    target.accountCount(), target.cardSingle(), target.cardDaily(), target.cardCount(), reason), actor, "ROLLBACK: " + reason);
+                    target.accountCount(), target.cardSingle(), target.cardDaily(), target.cardCount(), reason), actor,
+                    changeReason.length() <= 256 ? changeReason : reason);
             ruleMapper.setHead(next);
             audit(null, actor, "RULE_ROLLED_BACK", "RULE", Long.toString(next), next, reason, "SUCCESS");
             return ruleMapper.view(next);

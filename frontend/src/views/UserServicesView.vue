@@ -4,14 +4,12 @@ import {
   BadgeCheck,
   CalendarDays,
   ClipboardCheck,
-  CreditCard,
   KeyRound,
   RefreshCw,
-  ShieldAlert,
   WalletCards,
 } from '@lucide/vue'
-import { onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 
 import PageHeading from '@/components/PageHeading.vue'
 import SelfServiceActionDialog, {
@@ -19,7 +17,7 @@ import SelfServiceActionDialog, {
 } from '@/components/SelfServiceActionDialog.vue'
 import SelfServicePickupPanel from '@/components/SelfServicePickupPanel.vue'
 import VoucherWalletSection from '@/components/VoucherWalletSection.vue'
-import { portalApi, type SelfServiceRequest, type SelfServiceRequestType } from '@/api/portal'
+import { portalApi, type SelfServiceRequest, type SelfServiceRequestType, type SpendingLimits } from '@/api/portal'
 import { useSessionStore } from '@/stores/session'
 
 interface RecentRequest {
@@ -35,9 +33,26 @@ interface PendingRequest {
 }
 
 const session = useSessionStore()
+const route = useRoute()
+const sections = [
+  { key: 'limits', label: '消费限额' },
+  { key: 'card', label: '卡务申请' },
+  { key: 'pickup', label: '预约领卡' },
+  { key: 'history', label: '办理进度' },
+  ...(!session.isDemo ? [{ key: 'vouchers', label: '我的餐券' }] : []),
+]
+const section = computed(() => sections.find((item) => item.key === route.query.section)?.key ?? 'limits')
+const limits = ref<SpendingLimits | null>(null)
+const limitsLoading = ref(false)
+const limitsError = ref('')
+const historyPage = ref(0)
+const historyPageSize = 5
+const money = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
 const dialogAction = ref<ServiceAction>()
 const message = ref('')
 const error = ref('')
+const actionError = ref('')
+const submittingAction = ref(false)
 const loadingRequests = ref(!session.isDemo)
 const recentRequests = ref<RecentRequest[]>(session.isDemo ? [
   {
@@ -62,9 +77,29 @@ const actionTitle: Record<ServiceAction, string> = {
   password: '修改交易密码',
 }
 
-onMounted(() => {
-  if (!session.isDemo) void loadRequests()
-})
+watch(section, (selected) => {
+  if (selected === 'limits') void loadLimits()
+  if (selected === 'history' && !session.isDemo) void loadRequests()
+}, { immediate: true })
+
+async function loadLimits(): Promise<void> {
+  limitsError.value = ''
+  if (session.isDemo) {
+    limits.value = {
+      versionId: 1, businessDate: '2026-12-29', accountSingle: '100', accountDaily: '500',
+      cardSingle: '100', cardDaily: '300', usedToday: '21.50', reservedToday: '0', remainingToday: '478.50',
+    }
+    return
+  }
+  limitsLoading.value = true
+  try {
+    limits.value = await portalApi.getSpendingLimits()
+  } catch (cause) {
+    limitsError.value = cause instanceof Error ? cause.message : '消费限额加载失败。'
+  } finally {
+    limitsLoading.value = false
+  }
+}
 
 function addRequest(name: string, detail: string, status: string): void {
   recentRequests.value = [{ time: '刚刚', name, detail, status }, ...recentRequests.value]
@@ -81,7 +116,7 @@ function requestName(type: SelfServiceRequestType): string {
 }
 
 function requestStatus(status: string): string {
-  return status === 'RECEIVED' ? '已受理' : status === 'PENDING_VERIFICATION' ? '待核验' : status
+  return status === 'RECEIVED' ? '已登记' : status === 'PENDING_VERIFICATION' ? '待核验' : status
 }
 
 function toRecentRequest(request: SelfServiceRequest): RecentRequest {
@@ -102,6 +137,7 @@ function toRecentRequest(request: SelfServiceRequest): RecentRequest {
 
 async function loadRequests(): Promise<void> {
   loadingRequests.value = true
+  historyPage.value = 0
   error.value = ''
   try {
     recentRequests.value = (await portalApi.getSelfServiceRequests()).map(toRecentRequest)
@@ -131,14 +167,17 @@ function verifyPickup(): void {
 }
 
 function closeActionDialog(): void {
+  if (submittingAction.value) return
   if (dialogAction.value) delete pendingRequests.value[dialogAction.value]
+  actionError.value = ''
   dialogAction.value = undefined
 }
 
 async function completeAction(result: { action: ServiceAction; detail: string }): Promise<void> {
   const title = actionTitle[result.action]
   if (!session.isDemo) {
-    error.value = ''
+    if (submittingAction.value) return
+    actionError.value = ''
     const requestType: Record<ServiceAction, SelfServiceRequestType> = {
       activation: 'CARD_ACTIVATION',
       correction: 'CARD_CORRECTION',
@@ -150,6 +189,7 @@ async function completeAction(result: { action: ServiceAction; detail: string })
       ? currentPending.operationId
       : crypto.randomUUID()
     pendingRequests.value[result.action] = { operationId, detail: result.detail }
+    submittingAction.value = true
     try {
       const created = await portalApi.createSelfServiceRequest({
         operationId,
@@ -160,8 +200,10 @@ async function completeAction(result: { action: ServiceAction; detail: string })
       recentRequests.value = [toRecentRequest(created), ...recentRequests.value]
       message.value = `${title}申请已提交。`
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : '自助服务申请提交失败。'
+      actionError.value = cause instanceof Error ? cause.message : '自助服务申请提交失败。'
       return
+    } finally {
+      submittingAction.value = false
     }
     dialogAction.value = undefined
     return
@@ -173,125 +215,102 @@ async function completeAction(result: { action: ServiceAction; detail: string })
 </script>
 
 <template>
-  <PageHeading
-    eyebrow="个人中心 / 自助服务"
-    title="办事服务"
-    description="在线办理校园卡业务，或使用预约码在自助终端完成领卡。"
-  />
+  <PageHeading eyebrow="个人中心" title="办事服务" description="查看当前限额、提交卡务申请和跟进办理进度。" />
+  <nav class="portal-sections" aria-label="办事服务分类">
+    <RouterLink
+      v-for="item in sections" :key="item.key"
+      :to="{ path: '/me/services', query: item.key === 'limits' ? {} : { section: item.key } }"
+      :aria-current="section === item.key ? 'page' : undefined"
+    >{{ item.label }}</RouterLink>
+  </nav>
   <p v-if="message" class="success-inline" role="status">{{ message }}</p>
-  <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
 
-    <section class="self-service-grid">
-      <SelfServicePickupPanel
-        @reservation-created="addReservation"
-        @pickup-verified="verifyPickup"
-      />
-      <article v-if="session.isDemo" class="panel self-service-card-status">
-        <div class="section-title">
-          <div>
-            <span class="eyebrow">当前校园卡</span>
-            <h2>服务状态</h2>
-          </div>
-          <CreditCard :size="18" />
-        </div>
-        <div class="self-service-card-row">
-          <span class="self-service-card-icon"><WalletCards :size="19" /></span>
-          <div>
-            <strong>林知远 · 学生卡</strong><small>卡号尾号 2086 · 有效期至 2028 年 6 月</small>
-          </div>
-          <span class="credential-active"><i />正常</span>
-        </div>
-        <div class="self-service-card-options">
-          <RouterLink to="/me/cards">卡片挂失、解挂与补办 <ArrowRight :size="14" /></RouterLink
-          ><RouterLink to="/me/transactions"
-            >查询余额与账户流水 <ArrowRight :size="14"
-          /></RouterLink>
-        </div>
-      </article>
-    </section>
+  <section v-if="section === 'limits'" class="panel service-content">
+    <div class="section-title">
+      <h2>当前消费限额</h2>
+      <button class="button button--secondary" type="button" @click="dialogAction = 'limit'">申请调整</button>
+    </div>
+    <p v-if="limitsLoading" class="muted" role="status">正在加载消费限额…</p>
+    <div v-else-if="limitsError">
+      <p class="error-inline" role="alert">{{ limitsError }}</p>
+      <button class="button button--secondary" type="button" @click="loadLimits">重新加载</button>
+    </div>
+    <template v-else-if="limits">
+      <p class="muted">{{ limits.businessDate }} · 本账户所有卡片共用账户限额</p>
+      <dl class="service-metrics">
+        <div><dt>账户每日上限</dt><dd>{{ money.format(Number(limits.accountDaily)) }}</dd></div>
+        <div><dt>今日账户剩余</dt><dd>{{ money.format(Number(limits.remainingToday)) }}</dd></div>
+        <div><dt>今日已消费</dt><dd>{{ money.format(Number(limits.usedToday)) }}</dd></div>
+        <div><dt>今日预留占用</dt><dd>{{ money.format(Number(limits.reservedToday)) }}</dd></div>
+        <div><dt>账户单笔上限</dt><dd>{{ money.format(Number(limits.accountSingle)) }}</dd></div>
+        <div><dt>每张卡单笔上限</dt><dd>{{ money.format(Number(limits.cardSingle)) }}</dd></div>
+        <div><dt>每张卡每日上限</dt><dd>{{ money.format(Number(limits.cardDaily)) }}</dd></div>
+      </dl>
+    </template>
+    <p v-else class="empty-state">暂无生效的消费限额可供查询。</p>
+  </section>
 
-    <VoucherWalletSection v-if="!session.isDemo" />
+  <section v-else-if="section === 'card'" class="panel service-content">
+    <div class="section-title"><h2>卡务申请</h2></div>
+    <div class="self-service-action-grid">
+      <button class="self-service-action" type="button" @click="dialogAction = 'activation'">
+        <span class="self-service-action-icon"><RefreshCw :size="18" /></span>
+        <span><strong>旧卡激活</strong></span><ArrowRight :size="15" />
+      </button>
+      <button class="self-service-action" type="button" @click="dialogAction = 'correction'">
+        <span class="self-service-action-icon"><ClipboardCheck :size="18" /></span>
+        <span><strong>卡片校正</strong></span><ArrowRight :size="15" />
+      </button>
+      <button class="self-service-action" type="button" @click="dialogAction = 'password'">
+        <span class="self-service-action-icon"><KeyRound :size="18" /></span>
+        <span><strong>交易密码</strong></span><ArrowRight :size="15" />
+      </button>
+      <RouterLink class="self-service-action" to="/me/cards">
+        <span class="self-service-action-icon"><WalletCards :size="18" /></span>
+        <span><strong>挂失与补办</strong></span><ArrowRight :size="15" />
+      </RouterLink>
+      <RouterLink v-if="!session.isDemo" class="self-service-action" to="/me/closure">
+        <span class="self-service-action-icon"><ClipboardCheck :size="18" /></span>
+        <span><strong>预览销户结算</strong></span><ArrowRight :size="15" />
+      </RouterLink>
+    </div>
+  </section>
 
-    <section class="panel self-service-actions-panel">
-      <div class="section-title">
-        <div>
-          <span class="eyebrow">常用业务</span>
-          <h2>卡务与账户服务</h2>
-        </div>
-        <span class="muted">{{ session.isDemo ? '演示操作仅保存在本页面' : '申请状态随服务端更新' }}</span>
+  <SelfServicePickupPanel
+    v-else-if="section === 'pickup'"
+    @reservation-created="addReservation"
+    @pickup-verified="verifyPickup"
+  />
+  <VoucherWalletSection v-else-if="section === 'vouchers'" />
+  <section v-else class="panel self-service-history">
+    <div class="section-title"><h2>最近申请</h2><CalendarDays :size="17" /></div>
+    <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
+    <p v-else-if="loadingRequests" class="muted" role="status">正在加载申请记录…</p>
+    <p v-else-if="!recentRequests.length" class="empty-state">暂无自助服务申请记录。</p>
+    <div v-else class="self-service-request-list">
+      <div
+        v-for="item in recentRequests.slice(historyPage * historyPageSize, (historyPage + 1) * historyPageSize)"
+        :key="item.name + item.time + item.detail" class="self-service-request"
+      >
+        <span class="self-service-request__icon"><BadgeCheck :size="16" /></span>
+        <div><strong>{{ item.name }}</strong><small>{{ item.detail }} · {{ item.time }}</small></div>
+        <span class="voucher-status" :class="item.status === '待核验' || item.status === '待领取'
+          ? 'voucher-status--pending' : 'voucher-status--active'">{{ item.status }}</span>
       </div>
-      <div class="self-service-action-grid">
-        <button class="self-service-action" type="button" @click="dialogAction = 'activation'">
-          <span class="self-service-action-icon"><RefreshCw :size="18" /></span
-          ><span><strong>旧卡激活</strong><small>恢复可用状态并同步账户</small></span
-          ><ArrowRight :size="15" />
-        </button>
-        <button class="self-service-action" type="button" @click="dialogAction = 'correction'">
-          <span class="self-service-action-icon"><ClipboardCheck :size="18" /></span
-          ><span><strong>卡片校正</strong><small>提交卡片信息或余额核对</small></span
-          ><ArrowRight :size="15" />
-        </button>
-        <button class="self-service-action" type="button" @click="dialogAction = 'limit'">
-          <span class="self-service-action-icon"><WalletCards :size="18" /></span
-          ><span><strong>消费限额</strong><small>申请调整单笔或每日限额</small></span
-          ><ArrowRight :size="15" />
-        </button>
-        <button class="self-service-action" type="button" @click="dialogAction = 'password'">
-          <span class="self-service-action-icon"><KeyRound :size="18" /></span
-          ><span><strong>修改交易密码</strong><small>更新校园卡交易凭证</small></span
-          ><ArrowRight :size="15" />
-        </button>
-        <RouterLink class="self-service-action" to="/me/recharge"
-          ><span class="self-service-action-icon"><CreditCard :size="18" /></span
-          ><span><strong>账户充值</strong><small>通过已启用渠道补充余额</small></span
-          ><ArrowRight :size="15"
-        /></RouterLink>
-        <RouterLink class="self-service-action" to="/me/cards"
-          ><span class="self-service-action-icon"><ShieldAlert :size="18" /></span
-          ><span><strong>挂失与补办</strong><small>保护卡内余额和通行权限</small></span
-          ><ArrowRight :size="15"
-        /></RouterLink>
-      </div>
-    </section>
-
-    <section class="panel self-service-history">
-      <div class="section-title">
-        <div>
-          <span class="eyebrow">办理进度</span>
-          <h2>最近申请</h2>
-        </div>
-        <CalendarDays :size="17" />
-      </div>
-      <div class="self-service-request-list">
-        <div
-          v-for="item in recentRequests"
-          :key="item.name + item.time"
-          class="self-service-request"
-        >
-          <span class="self-service-request__icon"><BadgeCheck :size="16" /></span>
-          <div>
-            <strong>{{ item.name }}</strong
-            ><small>{{ item.detail }} · {{ item.time }}</small>
-          </div>
-          <span
-            class="voucher-status"
-            :class="
-              item.status === '待核验' || item.status === '待领取'
-                ? 'voucher-status--pending'
-                : 'voucher-status--active'
-            "
-            >{{ item.status }}</span
-          >
-        </div>
-        <p v-if="loadingRequests" class="muted" role="status">正在加载申请记录…</p>
-        <p v-else-if="!recentRequests.length" class="empty-state">暂无自助服务申请记录。</p>
-      </div>
-    </section>
+    </div>
+    <div v-if="recentRequests.length > historyPageSize" class="portal-pages">
+      <button class="button button--secondary" type="button" :disabled="historyPage === 0" @click="historyPage--">上一页</button>
+      <span>第 {{ historyPage + 1 }} 页</span>
+      <button class="button button--secondary" type="button" :disabled="(historyPage + 1) * historyPageSize >= recentRequests.length" @click="historyPage++">下一页</button>
+    </div>
+  </section>
 
     <SelfServiceActionDialog
       v-if="dialogAction"
       :action="dialogAction"
       :demo="session.isDemo"
+      :submitting="submittingAction"
+      :submit-error="actionError"
       @close="closeActionDialog"
       @submit="completeAction"
     />

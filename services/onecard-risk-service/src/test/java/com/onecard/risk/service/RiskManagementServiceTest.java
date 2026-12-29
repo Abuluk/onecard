@@ -50,6 +50,28 @@ class RiskManagementServiceTest {
     }
 
     @Test
+    void savesInactiveRulesAndActivatesTheSelectedVersionWithoutCopyingIt() {
+        var original = service.publish("initial", rules("10.00"), "admin");
+        var draft = service.saveDraft("draft", rules("20.00"), "admin");
+        assertThat(draft.active()).isFalse();
+        assertThat(service.saveDraft("draft", rules("20.00"), "admin")).isEqualTo(draft);
+        assertThat(activeVersion()).isEqualTo(original.versionId());
+
+        assertThat(service.activate("activate", draft.versionId(), "use selected rule", "admin").active()).isTrue();
+        assertThat(activeVersion()).isEqualTo(draft.versionId());
+        service.activate("restore-original", original.versionId(), "restore previous selection", "admin");
+        service.activate("activate", draft.versionId(), "use selected rule", "admin");
+        assertThat(activeVersion()).isEqualTo(original.versionId());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM risk_rule_version", Integer.class)).isEqualTo(2);
+        assertThatThrownBy(() -> service.activate("missing", 999L, "missing version", "admin"))
+                .hasMessageContaining("not found");
+    }
+
+    private long activeVersion() {
+        return jdbc.queryForObject("SELECT version_id FROM risk_rule_head WHERE head_id = 1", Long.class);
+    }
+
+    @Test
     void blacklistWritesAreIdempotentAndBoundToActor() {
         var request = new AddBlacklistDTO(BlacklistSubjectType.CARD, UUID.randomUUID(),
                 Instant.parse("2026-11-19T00:00:00Z"), null, "lost card");
