@@ -3,7 +3,10 @@ package com.onecard.transaction.controller;
 import com.onecard.common.result.Result;
 import com.onecard.transaction.api.dto.TransactionReconciliationQuery;
 import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotPageVO;
+import com.onecard.transaction.api.dto.VoucherRedemptionSnapshotPageVO;
+import com.onecard.transaction.api.dto.VoucherRedemptionSnapshotQuery;
 import com.onecard.transaction.service.TransactionReconciliationService;
+import com.onecard.transaction.service.VoucherRedemptionSnapshotService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -25,9 +28,12 @@ import org.springframework.web.bind.annotation.RestController;
 @Validated
 public class TransactionReconciliationController {
     private final TransactionReconciliationService reconciliationService;
+    private final VoucherRedemptionSnapshotService voucherRedemptions;
 
-    public TransactionReconciliationController(TransactionReconciliationService reconciliationService) {
+    public TransactionReconciliationController(TransactionReconciliationService reconciliationService,
+            VoucherRedemptionSnapshotService voucherRedemptions) {
         this.reconciliationService = reconciliationService;
+        this.voucherRedemptions = voucherRedemptions;
     }
 
     @GetMapping("/snapshots")
@@ -37,5 +43,14 @@ public class TransactionReconciliationController {
     public Result<TransactionReconciliationSnapshotPageVO> findSnapshots(
             @Valid @ParameterObject @ModelAttribute TransactionReconciliationQuery query) {
         return Result.success(reconciliationService.findSnapshots(query));
+    }
+
+    @GetMapping("/voucher-redemptions")
+    @Operation(summary = "查询餐券核销对账快照",
+            description = "按 POS/车载终端发生时间范围返回已确认核销金额和稳定分页游标。固定 snapshotAt 用于生成不可覆盖的商户应结证据。需要 onecard.transaction.reconciliation.read scope。")
+    @SecurityRequirement(name = "serviceBearer")
+    public Result<VoucherRedemptionSnapshotPageVO> voucherRedemptions(
+            @Valid @ParameterObject @ModelAttribute VoucherRedemptionSnapshotQuery query) {
+        return Result.success(voucherRedemptions.page(query));
     }
 }

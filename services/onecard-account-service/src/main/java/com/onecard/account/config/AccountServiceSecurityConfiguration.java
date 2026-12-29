@@ -107,9 +107,23 @@ public class AccountServiceSecurityConfiguration {
                     authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/me/service-requests")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     hasRealmRole(authentication.get(), "onecard-user")));
+                    authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/me/cards")
+                            .access((authentication, context) -> new AuthorizationDecision(
+                                    hasRealmRole(authentication.get(), "onecard-user")));
                     authorize.requestMatchers(HttpMethod.POST, "/api/account/v1/me/service-requests")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     hasRealmRole(authentication.get(), "onecard-user")));
+                    authorize.requestMatchers(HttpMethod.PATCH, "/api/account/v1/me/cards/*/status")
+                            .access((authentication, context) -> new AuthorizationDecision(
+                                    hasRealmRole(authentication.get(), "onecard-user")));
+                    authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/admin/subsidies",
+                                    "/api/account/v1/admin/subsidies/**")
+                            .access((authentication, context) -> new AuthorizationDecision(
+                                    hasRealmRole(authentication.get(), "onecard-admin")));
+                    authorize.requestMatchers(HttpMethod.POST, "/api/account/v1/admin/subsidies",
+                                    "/api/account/v1/admin/subsidies/**")
+                            .access((authentication, context) -> new AuthorizationDecision(
+                                    hasRealmRole(authentication.get(), "onecard-admin")));
                     authorize.requestMatchers(HttpMethod.GET,
                                     "/api/account/v1/admin/accounts",
                                     "/api/account/v1/admin/accounts/*",

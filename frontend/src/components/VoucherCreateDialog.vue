@@ -2,10 +2,11 @@
 import { Check } from '@lucide/vue'
 import { reactive } from 'vue'
 
+import type { SubsidyScope } from '@/api/portal'
 import type { VoucherDraftInput } from '@/data/vouchers'
 
 const open = defineModel<boolean>('open', { required: true })
-const props = defineProps<{ saving?: boolean; demo?: boolean }>()
+const props = defineProps<{ saving?: boolean; demo?: boolean; scopeSources?: SubsidyScope[] }>()
 const emit = defineEmits<{
   submit: [draft: VoucherDraftInput]
 }>()
@@ -20,6 +21,9 @@ const draft = reactive<VoucherDraftInput>({
   scene: '全校食堂',
   validUntil: '2027-01-31',
   approvalDepartment: '',
+  scopeType: 'ALL',
+  subjectSource: '',
+  accountIds: '',
 })
 
 function submitDraft(): void {
@@ -34,6 +38,9 @@ function submitDraft(): void {
     scene: '全校食堂',
     validUntil: '2027-01-31',
     approvalDepartment: '',
+    scopeType: 'ALL',
+    subjectSource: '',
+    accountIds: '',
   })
 }
 </script>
@@ -123,6 +130,17 @@ function submitDraft(): void {
           maxlength="120"
           placeholder="食堂、商户、窗口或乘车场景"
       /></label>
+      <div class="voucher-form-grid">
+        <label class="field-label">发放范围<select v-model="draft.scopeType" class="real-select">
+          <option value="ALL">全部持卡人</option>
+          <option value="SUBJECT_SOURCE">按身份来源</option>
+          <option value="ACCOUNT_IDS">指定账户名单</option>
+        </select></label>
+        <label v-if="draft.scopeType === 'SUBJECT_SOURCE'" class="field-label">身份来源<select v-model="draft.subjectSource" class="real-select" required>
+          <option v-for="scope in props.scopeSources || []" :key="scope.subjectSource" :value="scope.subjectSource">{{ scope.subjectSource }} · {{ scope.activeAccounts }} 个在用账户</option>
+        </select></label>
+      </div>
+      <label v-if="draft.scopeType === 'ACCOUNT_IDS'" class="field-label">账户 UUID 清单<textarea v-model="draft.accountIds" class="real-select" rows="3" required placeholder="每行填写一个账户 UUID" /></label>
       <label class="field-label"
         >提交部门审批<select v-model="draft.approvalDepartment" class="real-select">
           <option value="">暂存为草稿</option>
@@ -135,7 +153,7 @@ function submitDraft(): void {
         {{
           props.demo
             ? '券种可按适用场景配置 POS 或车载终端核销。模拟发放不会向真实用户推送或扣减资金。'
-            : '方案创建和审批记录已保存。领券发放与终端核销流水需要交易接口提供数据。'
+            : '方案与发放范围会固定保存，领券、POS 核销和商户应结报表会按业务流水生成。'
         }}
       </p>
       <div class="voucher-dialog-actions">

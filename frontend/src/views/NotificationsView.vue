@@ -13,11 +13,33 @@ const preferences = reactive({ lowBalance: true, recharge: true, consumption: fa
 const realPreferences = ref<NotificationPreferences[]>([])
 const loading = ref(true)
 const error = ref('')
+const defaultPreferences: NotificationPreferences[] = ['CONSUMPTION_RECEIPT', 'RISK_REVIEW_RESULT', 'PAYMENT_STATUS']
+  .flatMap(eventType => ['SMS', 'PUSH'].map(channel => ({
+    eventType: eventType as NotificationPreferences['eventType'],
+    channel: channel as NotificationPreferences['channel'],
+    enabled: true,
+  })))
+
+function eventLabel(eventType: NotificationPreferences['eventType']): string {
+  return {
+    CONSUMPTION_RECEIPT: '消费提醒',
+    RISK_REVIEW_RESULT: '风险审核结果',
+    PAYMENT_STATUS: '充值与退款状态',
+  }[eventType]
+}
+
+function channelLabel(channel: NotificationPreferences['channel']): string {
+  return channel === 'SMS' ? '短信' : channel === 'PUSH' ? '站内推送' : '模板通知'
+}
 
 onMounted(async () => {
   if (session.isDemo) return
   try {
-    realPreferences.value = await portalApi.getNotificationPreferences()
+    const saved = await portalApi.getNotificationPreferences()
+    realPreferences.value = defaultPreferences.map((preference) =>
+      saved.find((item) => item.eventType === preference.eventType && item.channel === preference.channel)
+        ?? preference,
+    )
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '通知偏好读取失败，请稍后重试。'
   } finally {
@@ -69,6 +91,17 @@ async function saveRealPreference(preference: NotificationPreferences): Promise<
     <PageHeading eyebrow="消息管理" title="通知偏好" description="管理与当前账户绑定的通知设置。" />
     <section v-if="loading" class="panel loading-state">正在读取通知偏好…</section>
     <section v-else-if="error && !realPreferences.length" class="panel error-state">{{ error }}</section>
-    <section v-else class="panel real-preferences"><div v-for="item in realPreferences" :key="item.eventType + item.channel" class="real-preference-row"><div><strong>{{ item.eventType }}</strong><small>{{ item.channel }}</small></div><button class="button button--quiet" type="button" @click="saveRealPreference({ ...item, enabled: !item.enabled })">{{ item.enabled ? '已启用' : '已关闭' }}</button></div><p v-if="!realPreferences.length" class="muted">当前还没有保存的偏好。</p><p v-if="error" class="error-inline">{{ error }}</p></section>
+    <section v-else class="panel real-preferences">
+      <div v-for="item in realPreferences" :key="item.eventType + item.channel" class="real-preference-row">
+        <div><strong>{{ eventLabel(item.eventType) }}</strong><small>{{ channelLabel(item.channel) }}</small></div>
+        <button
+          class="button button--quiet"
+          type="button"
+          :aria-pressed="item.enabled"
+          @click="saveRealPreference({ ...item, enabled: !item.enabled })"
+        >{{ item.enabled ? '已启用' : '已关闭' }}</button>
+      </div>
+      <p v-if="error" class="error-inline">{{ error }}</p>
+    </section>
   </template>
 </template>

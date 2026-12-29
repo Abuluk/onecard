@@ -6,6 +6,9 @@ import com.onecard.clearing.service.ReconciliationImportService;
 import com.onecard.clearing.service.ReconciliationDifferenceQueryService;
 import com.onecard.clearing.service.ReconciliationDifferenceReviewService;
 import com.onecard.clearing.service.ReconciliationReportService;
+import com.onecard.clearing.service.ClearingMerchantService;
+import com.onecard.clearing.service.VoucherSettlementService;
+import com.onecard.clearing.vo.VoucherSettlementBatchPageVO;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -45,6 +48,8 @@ class ClearingImportSecurityTest {
     @MockitoBean private ReconciliationDifferenceQueryService differences;
     @MockitoBean private ReconciliationDifferenceReviewService reviews;
     @MockitoBean private ReconciliationReportService reports;
+    @MockitoBean private ClearingMerchantService merchants;
+    @MockitoBean private VoucherSettlementService voucherSettlements;
     @MockitoBean private JwtDecoder clearingJwtDecoder;
 
     @Test
@@ -209,11 +214,60 @@ class ClearingImportSecurityTest {
 
         String path = "/api/clearing/v1/admin/reconciliation-batches";
         mvc.perform(get(path).param("limit", "20").header("Authorization", "Bearer auditor"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isOk());
         mvc.perform(get(path).param("limit", "20").header("Authorization", "Bearer admin"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items").isArray())
                 .andExpect(jsonPath("$.data.hasMore").value(false));
+    }
+
+    @Test
+    void merchantSettlementAndAuditReportsRequireAdministratorRole() throws Exception {
+        when(clearingJwtDecoder.decode("admin"))
+                .thenReturn(userToken("browser", "", "onecard-admin"));
+        when(clearingJwtDecoder.decode("auditor"))
+                .thenReturn(userToken("browser", "", "onecard-auditor"));
+        when(voucherSettlements.list(null, 0, 20)).thenReturn(new VoucherSettlementBatchPageVO(
+                java.util.List.of(), 0, 20, 0));
+        when(merchants.audit(0, 20)).thenReturn(new com.onecard.clearing.vo.ClearingAdminAuditPageVO(
+                java.util.List.of(), 0, 20, 0));
+
+        mvc.perform(get("/api/clearing/v1/admin/voucher-settlements").param("page", "0").param("size", "20")
+                        .header("Authorization", "Bearer auditor"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/clearing/v1/admin/audit-records").param("page", "0").param("size", "20")
+                        .header("Authorization", "Bearer auditor"))
+                .andExpect(status().isOk());
+        for (String path : new String[] {"/api/clearing/v1/admin/voucher-settlements",
+                "/api/clearing/v1/admin/audit-records"}) {
+            mvc.perform(get(path).param("page", "0").param("size", "20")
+                            .header("Authorization", "Bearer admin"))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    void administratorDifferenceReviewSeparatesAuditorAndApproverRoles() throws Exception {
+        when(clearingJwtDecoder.decode("admin"))
+                .thenReturn(userToken("browser", "", "onecard-admin"));
+        when(clearingJwtDecoder.decode("auditor"))
+                .thenReturn(userToken("browser", "", "onecard-auditor"));
+        UUID importId = UUID.randomUUID();
+        UUID differenceId = UUID.randomUUID();
+        String base = "/api/clearing/v1/admin/reconciliation-batches/" + importId + "/differences/" + differenceId;
+
+        mvc.perform(post(base + "/review").param("recordType", "TRANSACTION")
+                        .header("Authorization", "Bearer admin").contentType("application/json").content("{}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(base + "/approval").param("recordType", "TRANSACTION")
+                        .header("Authorization", "Bearer auditor").contentType("application/json").content("{}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(base + "/review").param("recordType", "TRANSACTION")
+                        .header("Authorization", "Bearer auditor").contentType("application/json").content("{}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(base + "/approval").param("recordType", "TRANSACTION")
+                        .header("Authorization", "Bearer admin").contentType("application/json").content("{}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -237,6 +291,27 @@ class ClearingImportSecurityTest {
                 .andExpect(jsonPath("$.paths['/api/clearing/internal/v1/reconciliation/imports/{importId}/differences/{differenceId}/review'].post.security[0].serviceBearer")
                         .isArray())
                 .andExpect(jsonPath("$.paths['/api/clearing/internal/v1/reconciliation/imports/{importId}/differences/{differenceId}/approval'].post.security[0].serviceBearer")
+                        .isArray())
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/merchants'].post.requestBody").exists())
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/merchants'].post.security[0].bearerAuth")
+                        .isArray())
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/voucher-settlements'].get.parameters[*].name")
+                        .value(org.hamcrest.Matchers.containsInAnyOrder("businessDay", "page", "size")))
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/voucher-settlements'].post.requestBody")
+                        .exists())
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/voucher-settlements'].post.security[0].bearerAuth")
+                        .isArray())
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/voucher-settlements/{batchId}/items'].get")
+                        .exists())
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/voucher-settlements/items/{itemId}/payments'].post.requestBody")
+                        .exists())
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/audit-records'].get.security[0].bearerAuth")
+                        .isArray())
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/reconciliation-batches/{importId}/differences'].get.parameters[*].name")
+                        .value(org.hamcrest.Matchers.containsInAnyOrder("importId", "afterDifferenceId", "afterRecordType", "limit")))
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/reconciliation-batches/{importId}/differences/{differenceId}/review'].post.requestBody")
+                        .exists())
+                .andExpect(jsonPath("$.paths['/api/clearing/v1/admin/reconciliation-batches/{importId}/differences/{differenceId}/approval'].post.security[0].bearerAuth")
                         .isArray());
         mvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())

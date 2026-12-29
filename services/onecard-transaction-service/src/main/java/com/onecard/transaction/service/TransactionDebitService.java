@@ -38,28 +38,36 @@ public class TransactionDebitService {
     private final TransactionRiskGate risk;
     private final AccountServiceClient account;
     private final TransactionNotificationOutboxService notificationOutbox;
+    private final VoucherRedemptionService voucherRedemptions;
     private final Clock clock;
 
     @Autowired
     public TransactionDebitService(TransactionDebitMapper mapper, TransactionRiskGate risk, AccountServiceClient account,
-            TransactionNotificationOutboxService notificationOutbox) {
-        this(mapper, risk, account, notificationOutbox, Clock.systemUTC());
+            TransactionNotificationOutboxService notificationOutbox, VoucherRedemptionService voucherRedemptions) {
+        this(mapper, risk, account, notificationOutbox, voucherRedemptions, Clock.systemUTC());
     }
 
     public TransactionDebitService(TransactionDebitMapper mapper, TransactionRiskGate risk, AccountServiceClient account) {
-        this(mapper, risk, account, null, Clock.systemUTC());
+        this(mapper, risk, account, null, null, Clock.systemUTC());
     }
 
     TransactionDebitService(TransactionDebitMapper mapper, TransactionRiskGate risk, AccountServiceClient account, Clock clock) {
-        this(mapper, risk, account, null, clock);
+        this(mapper, risk, account, null, null, clock);
     }
 
     TransactionDebitService(TransactionDebitMapper mapper, TransactionRiskGate risk, AccountServiceClient account,
             TransactionNotificationOutboxService notificationOutbox, Clock clock) {
+        this(mapper, risk, account, notificationOutbox, null, clock);
+    }
+
+    TransactionDebitService(TransactionDebitMapper mapper, TransactionRiskGate risk, AccountServiceClient account,
+            TransactionNotificationOutboxService notificationOutbox, VoucherRedemptionService voucherRedemptions,
+            Clock clock) {
         this.mapper = mapper;
         this.risk = risk;
         this.account = account;
         this.notificationOutbox = notificationOutbox;
+        this.voucherRedemptions = voucherRedemptions;
         this.clock = clock;
     }
 
@@ -90,7 +98,10 @@ public class TransactionDebitService {
         if (current.state() == State.RISK_PENDING) {
             boolean moved = mapper.transition(current.operationId(), State.RISK_PENDING, State.REJECTED, null, null, reason,
                     clock.instant().truncatedTo(ChronoUnit.MICROS));
-            if (moved && notificationOutbox != null) notificationOutbox.record(current, State.REJECTED, reason);
+            if (moved) {
+                if (notificationOutbox != null) notificationOutbox.record(current, State.REJECTED, reason);
+                finishVoucher(current.operationId(), State.REJECTED);
+            }
         }
         return require(request.operationId());
     }
@@ -209,7 +220,14 @@ public class TransactionDebitService {
         if (moved && notificationOutbox != null) {
             notificationOutbox.record(current, next, riskReason);
         }
+        if (moved) finishVoucher(current.operationId(), next);
         return moved;
+    }
+
+    private void finishVoucher(String operationId, State state) {
+        if (voucherRedemptions == null) return;
+        if (state == State.COMPLETED) voucherRedemptions.complete(operationId);
+        else if (state == State.REJECTED) voucherRedemptions.release(operationId);
     }
 
     private TransactionDebit require(String operationId) {

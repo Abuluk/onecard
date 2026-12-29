@@ -5,6 +5,10 @@ spring:
     url: ${TRANSACTION_DB_URL}
     username: ${TRANSACTION_DB_USERNAME}
     password: ${TRANSACTION_DB_PASSWORD}
+    hikari:
+      data-source-properties:
+        connectionTimeZone: "+08:00"
+        forceConnectionTimeZoneToSession: true
   flyway:
     enabled: true
     url: ${TRANSACTION_DB_MIGRATION_URL:${TRANSACTION_DB_URL}}

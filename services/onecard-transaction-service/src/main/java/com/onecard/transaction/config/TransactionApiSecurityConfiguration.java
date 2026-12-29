@@ -56,6 +56,14 @@ public class TransactionApiSecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/transactions/v1/me/transactions")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-user")))
+                        .requestMatchers(HttpMethod.GET, "/api/transactions/v1/me/vouchers",
+                                "/api/transactions/v1/me/vouchers/campaigns",
+                                "/api/transactions/v1/me/vouchers/redemptions")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-user")))
+                        .requestMatchers(HttpMethod.POST, "/api/transactions/v1/me/vouchers/campaigns/*/claims")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-user")))
                         .requestMatchers(HttpMethod.GET, "/api/transactions/v1/admin/transactions",
                                 "/api/transactions/v1/admin/summary")
                         .access((authentication, context) -> new AuthorizationDecision(
@@ -64,7 +72,8 @@ public class TransactionApiSecurityConfiguration {
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-admin")))
                         .requestMatchers(HttpMethod.GET, "/api/transactions/v1/admin/vouchers/campaigns",
-                                "/api/transactions/v1/admin/vouchers/approvals")
+                                "/api/transactions/v1/admin/vouchers/approvals",
+                                "/api/transactions/v1/admin/vouchers/redemptions")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-admin")))
                         .requestMatchers(HttpMethod.POST, "/api/transactions/v1/admin/vouchers/campaigns",
@@ -92,7 +101,9 @@ public class TransactionApiSecurityConfiguration {
                         .requestMatchers(HttpMethod.GET, "/api/transactions/internal/v1/credits/*")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), creditClients, "onecard.transaction.credit")))
-                        .requestMatchers(HttpMethod.GET, "/api/transactions/internal/v1/reconciliation/snapshots")
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/transactions/internal/v1/reconciliation/snapshots",
+                                "/api/transactions/internal/v1/reconciliation/voucher-redemptions")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), reconciliationClients,
                                         "onecard.transaction.reconciliation.read")))

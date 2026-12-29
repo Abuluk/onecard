@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 
 import { getUsername, hasRole } from '@/auth/keycloak'
 
-export type PortalRole = 'onecard-user' | 'onecard-admin' | 'onecard-access-admin'
+export type PortalRole = 'onecard-user' | 'onecard-admin' | 'onecard-auditor' | 'onecard-access-admin'
 type DemoRole = Extract<PortalRole, 'onecard-user' | 'onecard-admin'>
 
 export function isAccessStandalonePortal(): boolean {
@@ -24,7 +24,10 @@ export const useSessionStore = defineStore('session', () => {
   })
 
   function canAccess(role: PortalRole): boolean {
-    return isDemo.value ? demoRole.value === role : hasRole(role)
+    if (isDemo.value) {
+      return demoRole.value === role || demoRole.value === 'onecard-admin' && role === 'onecard-auditor'
+    }
+    return hasRole(role)
   }
 
   function setDemoRole(role: DemoRole): void {

@@ -5,6 +5,7 @@ import {
   CalendarDays,
   ClipboardCheck,
   CreditCard,
+  KeyRound,
   RefreshCw,
   ShieldAlert,
   WalletCards,
@@ -17,6 +18,7 @@ import SelfServiceActionDialog, {
   type ServiceAction,
 } from '@/components/SelfServiceActionDialog.vue'
 import SelfServicePickupPanel from '@/components/SelfServicePickupPanel.vue'
+import VoucherWalletSection from '@/components/VoucherWalletSection.vue'
 import { portalApi, type SelfServiceRequest, type SelfServiceRequestType } from '@/api/portal'
 import { useSessionStore } from '@/stores/session'
 
@@ -171,14 +173,13 @@ async function completeAction(result: { action: ServiceAction; detail: string })
 </script>
 
 <template>
-  <template>
-    <PageHeading
-      eyebrow="个人中心 / 自助服务"
-      title="办事服务"
-      description="在线办理校园卡业务，或使用预约码在自助终端完成领卡。"
-    />
-    <p v-if="message" class="success-inline" role="status">{{ message }}</p>
-    <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
+  <PageHeading
+    eyebrow="个人中心 / 自助服务"
+    title="办事服务"
+    description="在线办理校园卡业务，或使用预约码在自助终端完成领卡。"
+  />
+  <p v-if="message" class="success-inline" role="status">{{ message }}</p>
+  <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
 
     <section class="self-service-grid">
       <SelfServicePickupPanel
@@ -208,6 +209,8 @@ async function completeAction(result: { action: ServiceAction; detail: string })
         </div>
       </article>
     </section>
+
+    <VoucherWalletSection v-if="!session.isDemo" />
 
     <section class="panel self-service-actions-panel">
       <div class="section-title">
@@ -292,5 +295,4 @@ async function completeAction(result: { action: ServiceAction; detail: string })
       @close="closeActionDialog"
       @submit="completeAction"
     />
-  </template>
 </template>

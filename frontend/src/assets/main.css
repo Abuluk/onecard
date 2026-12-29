@@ -5945,6 +5945,107 @@
   font-weight: 600;
 }
 
+.voucher-settlement-controls {
+  align-items: center;
+}
+
+.voucher-settlement-controls label,
+.voucher-recheck-row,
+.voucher-recheck-row > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.voucher-settlement-controls label,
+.voucher-recheck-row > span {
+  color: #89958e;
+  font-size: 12px;
+}
+
+.voucher-settlement-controls input,
+.voucher-settlement-controls select,
+.voucher-recheck-row input,
+.voucher-payment-form input {
+  min-height: 34px;
+  border: 1px solid #dce4df;
+  border-radius: 7px;
+  background: #fff;
+  color: #384f43;
+  padding: 6px 9px;
+  font: inherit;
+}
+
+.voucher-recheck-row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 8px 0 13px;
+}
+
+.voucher-payment-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(110px, 1fr));
+  gap: 6px;
+  min-width: 250px;
+  padding: 8px 0;
+}
+
+.voucher-payment-form .button {
+  grid-column: 1 / -1;
+}
+
+.voucher-payment-history {
+  min-width: 150px;
+  color: #64746b;
+  font-size: 11px;
+}
+
+.voucher-payment-history summary {
+  cursor: pointer;
+  color: #537565;
+}
+
+.voucher-payment-history article {
+  display: grid;
+  gap: 3px;
+  border-top: 1px solid #edf0ee;
+  margin-top: 5px;
+  padding: 5px 0;
+}
+
+.voucher-payment-history small {
+  color: #89958e;
+}
+
+.reconciliation-difference-panel {
+  margin-top: 14px;
+}
+
+.reconciliation-review-form {
+  display: grid;
+  gap: 9px;
+  border-top: 1px solid #edf0ee;
+  margin-top: 12px;
+  padding-top: 14px;
+}
+
+.reconciliation-review-form > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reconciliation-review-form select,
+.reconciliation-review-form textarea {
+  width: 100%;
+  border: 1px solid #dce4df;
+  border-radius: 7px;
+  background: #fff;
+  color: #384f43;
+  padding: 8px 10px;
+  font: inherit;
+}
+
 .voucher-dialog-backdrop {
   position: fixed;
   z-index: 100;

@@ -10,6 +10,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 public record CreateVoucherCampaignDTO(
@@ -22,5 +23,21 @@ public record CreateVoucherCampaignDTO(
         @NotBlank @Size(max = 128) String audience,
         @NotBlank @Size(max = 256) String scene,
         @NotNull LocalDate validUntil,
-        @Size(max = 128) String approvalDepartment) {
+        @Size(max = 128) String approvalDepartment,
+        VoucherScopeType scopeType,
+        @Size(max = 64) String subjectSource,
+        @Size(max = 5000) List<@NotNull UUID> accountIds) {
+
+    public CreateVoucherCampaignDTO(UUID operationId, String name, String type, BigDecimal value,
+            BigDecimal threshold, int quantity, String audience, String scene, LocalDate validUntil,
+            String approvalDepartment) {
+        this(operationId, name, type, value, threshold, quantity, audience, scene, validUntil,
+                approvalDepartment, VoucherScopeType.ALL, null, List.of());
+    }
+
+    public CreateVoucherCampaignDTO {
+        if (scopeType == null) scopeType = VoucherScopeType.ALL;
+        if (accountIds == null) accountIds = List.of();
+        else accountIds = List.copyOf(accountIds);
+    }
 }

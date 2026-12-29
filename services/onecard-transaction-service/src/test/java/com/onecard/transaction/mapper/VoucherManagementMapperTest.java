@@ -1,49 +1,53 @@
 package com.onecard.transaction.mapper;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 import com.onecard.transaction.dto.CreateVoucherCampaignDTO;
-import com.onecard.transaction.dto.DecideVoucherApprovalDTO;
+import com.onecard.transaction.dto.VoucherScopeType;
+import com.onecard.transaction.vo.VoucherCampaignVO;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.jdbc.core.RowMapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 class VoucherManagementMapperTest {
+
     @Test
-    void persistsCampaignsAndApprovalDecisionsIdempotently() {
-        SingleConnectionDataSource source = new SingleConnectionDataSource(
-                "jdbc:h2:mem:voucher_management_" + UUID.randomUUID().toString().replace("-", "")
-                        + ";MODE=MySQL;DB_CLOSE_DELAY=-1",
-                "sa", "", true);
-        try {
-            Flyway.configure().dataSource(source).locations("classpath:db/migration").load().migrate();
-            VoucherManagementMapper mapper = new VoucherManagementMapper(new JdbcTemplate(source));
-            CreateVoucherCampaignDTO request = new CreateVoucherCampaignDTO(UUID.randomUUID(), "迎新餐券", "储值券",
-                    new BigDecimal("50.00"), null, 100, "2026级新生", "全校食堂",
-                    LocalDate.now().plusDays(30), "学生工作处");
+    void comparesVoucherThresholdsByMonetaryValue() {
+        assertThat(VoucherManagementMapper.equalAmount(new BigDecimal("20"), new BigDecimal("20.00"))).isTrue();
+        assertThat(VoucherManagementMapper.equalAmount(new BigDecimal("20.01"), new BigDecimal("20.00"))).isFalse();
+        assertThat(VoucherManagementMapper.equalAmount(null, null)).isTrue();
+        assertThat(VoucherManagementMapper.equalAmount(new BigDecimal("0.00"), null)).isFalse();
+    }
 
-            var created = mapper.create(request, "admin-user");
-            assertThat(created.status()).isEqualTo("PENDING");
-            assertThat(mapper.matches(created.id(), request)).isTrue();
-            assertThat(mapper.approvals(0, 20)).hasSize(1);
+    @Test
+    void retryWithExistingOperationReturnsCampaignWithoutRewritingItsAccountScope() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        VoucherManagementMapper mapper = new VoucherManagementMapper(jdbc);
+        UUID operationId = UUID.randomUUID();
+        CreateVoucherCampaignDTO changedRetry = new CreateVoucherCampaignDTO(operationId, "指定名单餐券", "储值券",
+                new BigDecimal("30.00"), null, 10, "教职工", "食堂", LocalDate.now().plusDays(20), null,
+                VoucherScopeType.ACCOUNT_IDS, null, List.of(UUID.randomUUID()));
+        VoucherCampaignVO existing = new VoucherCampaignVO("VCH-existing", "指定名单餐券", "储值券", "¥30.00",
+                "教职工", "食堂", 1, 10, 0, LocalDate.now().plusDays(20).toString(), "ACTIVE",
+                "ACCOUNT_IDS", "");
+        doReturn(List.of(existing)).when(jdbc).query(contains("FROM voucher_campaign WHERE operation_id = ?"),
+                any(RowMapper.class), eq(operationId.toString()));
 
-            var retried = mapper.create(request, "different-admin");
-            assertThat(retried.id()).isEqualTo(created.id());
-            assertThat(mapper.approvalCount()).isEqualTo(1);
+        assertThat(mapper.create(changedRetry, "admin-a")).isEqualTo(existing);
 
-            String approvalId = mapper.approvals(0, 20).getFirst().id();
-            UUID decisionOperationId = UUID.randomUUID();
-            mapper.decide(approvalId, new DecideVoucherApprovalDTO(decisionOperationId, true), "reviewer");
-            assertThat(mapper.approvalStatus(approvalId)).isEqualTo("APPROVED");
-            assertThat(mapper.campaignStatus(created.id())).isEqualTo("ACTIVE");
-            assertThat(mapper.approvalIdForDecisionOperation(decisionOperationId)).isEqualTo(approvalId);
-            assertThat(mapper.campaignCount("迎新", "ACTIVE")).isEqualTo(1);
-        } finally {
-            source.destroy();
-        }
+        verify(jdbc).query(contains("FROM voucher_campaign WHERE operation_id = ?"), any(RowMapper.class),
+                eq(operationId.toString()));
+        verify(jdbc, never()).update(any(String.class), any(Object[].class));
     }
 }

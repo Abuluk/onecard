@@ -30,10 +30,14 @@ public class ClearingSecurityConfiguration {
             @Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwks) {
         var decoder = NimbusJwtDecoder.withJwkSetUri(jwks).build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer(issuer),
-                jwt -> jwt.getAudience().contains("onecard-clearing-service")
+                jwt -> hasSupportedAudience(jwt)
                         ? OAuth2TokenValidatorResult.success()
                         : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Required audience is missing", null))));
         return decoder;
+    }
+
+    static boolean hasSupportedAudience(org.springframework.security.oauth2.jwt.Jwt jwt) {
+        return jwt.getAudience().contains("onecard-clearing-service") || jwt.getAudience().contains("onecard-api");
     }
 
     @Bean
@@ -65,6 +69,48 @@ public class ClearingSecurityConfiguration {
                         .access((authentication, context) -> new AuthorizationDecision(
                                 allowed(authentication.get(), readClients, "onecard.clearing.reconciliation.read")))
                         .requestMatchers(HttpMethod.GET, "/api/clearing/v1/admin/reconciliation-batches")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")
+                                        || hasRealmRole(authentication.get(), "onecard-auditor")))
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/clearing/v1/admin/reconciliation-batches/*/differences",
+                                "/api/clearing/v1/admin/reconciliation-batches/*/differences/*/review")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")
+                                        || hasRealmRole(authentication.get(), "onecard-auditor")))
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/clearing/v1/admin/merchants",
+                                "/api/clearing/v1/admin/merchants/*/terminals",
+                                "/api/clearing/v1/admin/merchants/audit-records",
+                                "/api/clearing/v1/admin/voucher-settlements",
+                                "/api/clearing/v1/admin/voucher-settlements/*/items",
+                                "/api/clearing/v1/admin/voucher-settlements/*/payments")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
+                        .requestMatchers(HttpMethod.GET, "/api/clearing/v1/admin/audit-records")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")
+                                        || hasRealmRole(authentication.get(), "onecard-auditor")))
+                        .requestMatchers(HttpMethod.POST, "/api/clearing/v1/admin/merchants")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
+                        .requestMatchers(HttpMethod.PUT, "/api/clearing/v1/admin/merchants/*/terminals")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
+                        .requestMatchers(HttpMethod.PATCH, "/api/clearing/v1/admin/merchants/*/status")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/clearing/v1/admin/voucher-settlements",
+                                "/api/clearing/v1/admin/voucher-settlements/items/*/payments")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-admin")))
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/clearing/v1/admin/reconciliation-batches/*/differences/*/review")
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasRealmRole(authentication.get(), "onecard-auditor")))
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/clearing/v1/admin/reconciliation-batches/*/differences/*/approval")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-admin")))
                         .requestMatchers(HttpMethod.POST,

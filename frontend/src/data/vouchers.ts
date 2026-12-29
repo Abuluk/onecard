@@ -12,6 +12,8 @@ export interface VoucherCampaign {
   redeemed: number
   expires: string
   status: CampaignStatus
+  scopeType?: 'ALL' | 'SUBJECT_SOURCE' | 'ACCOUNT_IDS'
+  scopeValue?: string
 }
 
 export interface ApprovalRequest {
@@ -57,6 +59,9 @@ export interface VoucherDraftInput {
   scene: string
   validUntil: string
   approvalDepartment: string
+  scopeType: 'ALL' | 'SUBJECT_SOURCE' | 'ACCOUNT_IDS'
+  subjectSource: string
+  accountIds: string
 }
 
 export const demoVoucherCampaigns: VoucherCampaign[] = [

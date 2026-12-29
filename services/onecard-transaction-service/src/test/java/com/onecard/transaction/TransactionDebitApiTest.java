@@ -17,6 +17,8 @@ import com.onecard.transaction.service.TransactionAdminService;
 import com.onecard.transaction.service.VoucherManagementService;
 import com.onecard.transaction.vo.TransactionAdminSummaryVO;
 import com.onecard.transaction.vo.VoucherCampaignPageVO;
+import com.onecard.transaction.service.VoucherWalletService;
+import com.onecard.transaction.vo.VoucherRedemptionPageVO;
 import com.onecard.transaction.vo.DeviceConsumptionDlqReplayVO;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -57,6 +59,7 @@ class TransactionDebitApiTest {
     @MockitoBean private TransactionDebitService service;
     @MockitoBean private TransactionAdminService adminService;
     @MockitoBean private VoucherManagementService vouchers;
+    @MockitoBean private VoucherWalletService voucherWallet;
     @MockitoBean private TransactionCreditService creditService;
     @MockitoBean private com.onecard.transaction.service.TransactionReconciliationService reconciliationService;
     @MockitoBean private DeviceConsumptionDlqReplayService dlqReplayService;
@@ -183,7 +186,15 @@ class TransactionDebitApiTest {
                 .andExpect(jsonPath("$.paths['/api/transactions/v1/admin/vouchers/campaigns'].post.requestBody")
                         .exists())
                 .andExpect(jsonPath("$.paths['/api/transactions/v1/admin/vouchers/approvals/{approvalId}/decisions'].post")
-                        .exists());
+                        .exists())
+                .andExpect(jsonPath("$.paths['/api/transactions/v1/me/vouchers/campaigns'].get.security[0].bearerAuth")
+                        .isArray())
+                .andExpect(jsonPath("$.paths['/api/transactions/v1/me/vouchers/campaigns/{campaignId}/claims'].post.requestBody")
+                        .exists())
+                .andExpect(jsonPath("$.paths['/api/transactions/v1/me/vouchers/redemptions'].get.security[0].bearerAuth")
+                        .isArray())
+                .andExpect(jsonPath("$.paths['/api/transactions/internal/v1/reconciliation/voucher-redemptions'].get.security[0].serviceBearer")
+                        .isArray());
     }
 
     @Test
@@ -280,14 +291,39 @@ class TransactionDebitApiTest {
                 .andExpect(jsonPath("$.data.totalElements").value(0));
     }
 
+    @Test
+    void personalVoucherRedemptionsAreDocumentedAndRequireUserRole() throws Exception {
+        when(transactionJwtDecoder.decode("user-token")).thenReturn(portalToken(UUID.randomUUID().toString(), "onecard-user"));
+        when(transactionJwtDecoder.decode("admin-token")).thenReturn(portalToken("onecard-admin"));
+        when(voucherWallet.redemptions(any(UUID.class), eq(0), eq(20)))
+                .thenReturn(new VoucherRedemptionPageVO(List.of(), 0, 20, 0));
+        String path = "/api/transactions/v1/me/vouchers/redemptions";
+
+        mvc.perform(get(path).header("Authorization", "Bearer admin-token"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(path).header("Authorization", "Bearer user-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(0));
+        mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/transactions/v1/me/vouchers/redemptions'].get.parameters[*].name")
+                        .value(org.hamcrest.Matchers.containsInAnyOrder("page", "size")))
+                .andExpect(jsonPath("$.paths['/api/transactions/v1/me/vouchers/redemptions'].get.security[0].bearerAuth")
+                        .isArray());
+    }
+
     private static Jwt token(String client, String scope) {
         return Jwt.withTokenValue("token").header("alg", "RS256").subject("service")
                 .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(60)).claim("azp", client).claim("scope", scope).build();
     }
 
     private static Jwt portalToken(String role) {
+        return portalToken("local-test-user", role);
+    }
+
+    private static Jwt portalToken(String subject, String role) {
         Instant now = Instant.now();
-        return Jwt.withTokenValue("portal-token").header("alg", "RS256").subject("local-test-user")
+        return Jwt.withTokenValue("portal-token").header("alg", "RS256").subject(subject)
                 .claim("realm_access", java.util.Map.of("roles", java.util.List.of(role)))
                 .issuedAt(now).expiresAt(now.plusSeconds(60)).build();
     }

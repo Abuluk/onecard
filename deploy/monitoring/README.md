@@ -15,8 +15,9 @@ environment file is separate from the root
 while preserving the Compose volumes.
 
 To enable OceanBase, the eight business schemas, and Flyway migrations, run
-`.\scripts\start-docker.ps1 -IncludeOceanBase` with at least 16 GiB allocated
-to Docker. OceanBase startup is followed by an idempotent initializer that
+`.\scripts\start-docker.ps1 -IncludeOceanBase`. Compose applies per-container
+resource limits and the startup script does not impose a fixed Docker Engine
+memory threshold. OceanBase startup is followed by an idempotent initializer that
 creates an isolated schema and application/migration users for each business
 service. Each service applies its bundled Flyway migrations before becoming
 healthy. MySQL and Redis remain private dependencies for N9E only.
@@ -34,9 +35,8 @@ If the stack was started with `-IncludeOceanBase`, pass the same switch to
 `down` preserves named data volumes. `docker compose down --volumes` deletes
 the local database, broker, registry, and monitoring data.
 
-The OceanBase mode requires at least 16 GiB for the database, JVM services, and
-monitoring. OceanBase itself has a 10 GiB container limit and requires 9 GiB
-for its configured observer memory. The default database-disabled stack uses a
+The OceanBase container has a 10 GiB limit and 9 GiB configured observer memory.
+The default database-disabled stack uses a
 single development instance of each component. It publishes Gateway on
 `127.0.0.1:8081`, N9E on `127.0.0.1:17000`, and GreptimeDB on
 `127.0.0.1:4000`. Nacos, business databases, RocketMQ, and Valkey have no host

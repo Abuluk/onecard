@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 
-import { portalApi, type ReconciliationReportBatch } from '@/api/portal'
+import {
+  portalApi,
+  type ReconciliationDifference,
+  type ReconciliationDifferenceReview,
+  type ReconciliationReportBatch,
+} from '@/api/portal'
+import { useSessionStore } from '@/stores/session'
 
 interface DemoSettlement {
   id: string
@@ -14,6 +20,7 @@ interface DemoSettlement {
 }
 
 const props = defineProps<{ demo?: boolean }>()
+const session = useSessionStore()
 const emit = defineEmits<{ statusChange: [message: string] }>()
 const settlements = ref<DemoSettlement[]>([
   {
@@ -51,6 +58,15 @@ const hasMore = ref(false)
 const registeredAtCutoff = ref<string>()
 const nextCreatedAt = ref<string>()
 const nextImportId = ref<string>()
+const selectedImportId = ref('')
+const selectedDifference = ref<ReconciliationDifference>()
+const differences = ref<ReconciliationDifference[]>([])
+const differenceReviews = ref<Record<string, ReconciliationDifferenceReview | null>>({})
+const differenceHasMore = ref(false)
+const differenceCursor = ref<{ id: string; recordType: string }>()
+const reviewDisposition = ref<'ACCEPT_DIFFERENCE' | 'FOLLOW_UP'>('FOLLOW_UP')
+const reviewComment = ref('')
+const approvalComment = ref('')
 
 const batchDifferenceCount = computed(() =>
   batches.value.reduce((total, item) => total + item.billDifferenceCount + item.sourceDifferenceCount, 0),
@@ -88,6 +104,88 @@ async function loadNextPage(): Promise<void> {
     error.value = cause instanceof Error ? cause.message : '清算对账批次加载失败。'
   } finally {
     loading.value = false
+  }
+}
+
+async function toggleDifferences(batch: ReconciliationReportBatch): Promise<void> {
+  if (selectedImportId.value === batch.importId) {
+    selectedImportId.value = ''
+    selectedDifference.value = undefined
+    return
+  }
+  selectedImportId.value = batch.importId
+  selectedDifference.value = undefined
+  differences.value = []
+  differenceReviews.value = {}
+  differenceCursor.value = undefined
+  await loadDifferences()
+}
+
+async function loadDifferences(): Promise<void> {
+  if (!selectedImportId.value) return
+  loading.value = true
+  error.value = ''
+  try {
+    const page = await portalApi.getAdminReconciliationDifferences(selectedImportId.value, differenceCursor.value)
+    differences.value = [...differences.value, ...page.items]
+    differenceHasMore.value = page.hasMore
+    differenceCursor.value = page.hasMore && page.nextDifferenceId && page.nextRecordType
+      ? { id: page.nextDifferenceId, recordType: page.nextRecordType }
+      : undefined
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '清算差异明细加载失败。'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function selectDifference(difference: ReconciliationDifference): Promise<void> {
+  selectedDifference.value = difference
+  reviewComment.value = ''
+  approvalComment.value = ''
+  const key = `${difference.differenceId}:${difference.recordType}`
+  try {
+    differenceReviews.value[key] = await portalApi.getAdminReconciliationDifferenceReview(
+      selectedImportId.value,
+      difference.differenceId,
+      difference.recordType,
+    )
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '差异复核状态加载失败。'
+  }
+}
+
+async function submitDifferenceReview(): Promise<void> {
+  const difference = selectedDifference.value
+  if (!difference || !reviewComment.value.trim()) return
+  error.value = ''
+  try {
+    const review = await portalApi.reviewAdminReconciliationDifference(selectedImportId.value,
+      difference.differenceId, difference.recordType, {
+        disposition: reviewDisposition.value,
+        comment: reviewComment.value.trim(),
+      })
+    differenceReviews.value[`${difference.differenceId}:${difference.recordType}`] = review
+    reviewComment.value = ''
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '差异复核建议提交失败。'
+  }
+}
+
+async function decideDifference(decision: 'APPROVE' | 'REJECT'): Promise<void> {
+  const difference = selectedDifference.value
+  if (!difference || !approvalComment.value.trim()) return
+  error.value = ''
+  try {
+    const review = await portalApi.decideAdminReconciliationDifference(selectedImportId.value,
+      difference.differenceId, difference.recordType, {
+        decision,
+        comment: approvalComment.value.trim(),
+      })
+    differenceReviews.value[`${difference.differenceId}:${difference.recordType}`] = review
+    approvalComment.value = ''
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '差异审批提交失败。'
   }
 }
 
@@ -209,7 +307,7 @@ function exportReport(): void {
           <thead>
             <tr>
               <th>批次编号</th><th>渠道</th><th>业务日期</th><th>来源流水</th><th>已匹配</th>
-              <th>差异笔数</th><th>状态</th>
+              <th>差异笔数</th><th>状态</th><th>审计</th>
             </tr>
           </thead>
           <tbody>
@@ -227,9 +325,10 @@ function exportReport(): void {
                   >{{ statusLabel(row.status) }}</span
                 >
               </td>
+              <td><button v-if="row.billDifferenceCount + row.sourceDifferenceCount" class="table-action" type="button" @click="toggleDifferences(row)">{{ selectedImportId === row.importId ? '收起差异' : '查看差异' }}</button><span v-else class="muted">无差异</span></td>
             </tr>
             <tr v-if="!loading && !batches.length">
-              <td colspan="7" class="empty-state">暂无清算对账批次。</td>
+              <td colspan="8" class="empty-state">暂无清算对账批次。</td>
             </tr>
           </tbody>
         </table>
@@ -239,6 +338,43 @@ function exportReport(): void {
         <button v-if="hasMore" class="table-action" type="button" :disabled="loading" @click="loadNextPage">
           {{ loading ? '正在加载' : '加载更多' }}
         </button>
+      </div>
+    </section>
+    <section v-if="selectedImportId" class="panel operations-table-panel reconciliation-difference-panel">
+      <div class="section-title"><div><span class="eyebrow">{{ selectedImportId }}</span><h2>对账差异明细</h2></div></div>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>差异类别</th><th>差异代码</th><th>业务记录</th><th>来源金额</th><th>账户金额</th><th>窗口 / 终端</th><th>复核</th></tr></thead>
+          <tbody>
+            <tr v-for="difference in differences" :key="difference.differenceId + difference.recordType">
+              <td>{{ difference.recordType }}</td><td>{{ difference.differenceCode }}</td>
+              <td>{{ difference.operationId ?? difference.providerTradeNo ?? difference.merchantOrderNo ?? difference.differenceId }}</td>
+              <td>{{ difference.sourceAmount ?? difference.providerAmount ?? '—' }}</td><td>{{ difference.accountAmount ?? '—' }}</td>
+              <td>{{ difference.tenantId ?? '—' }} / {{ difference.terminalId ?? '—' }}</td>
+              <td><button class="table-action" type="button" @click="selectDifference(difference)">{{ differenceReviews[`${difference.differenceId}:${difference.recordType}`]?.status ?? '查看 / 复核' }}</button></td>
+            </tr>
+            <tr v-if="!differences.length"><td colspan="7" class="empty-state">{{ loading ? '正在加载差异…' : '此批次没有可查询差异。' }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <button v-if="differenceHasMore" class="table-action" type="button" :disabled="loading" @click="loadDifferences">加载更多差异</button>
+      <div v-if="selectedDifference" class="reconciliation-review-form">
+        <div><strong>{{ selectedDifference.differenceCode }} · {{ selectedDifference.recordType }}</strong><span class="muted">{{ selectedDifference.differenceId }}</span></div>
+        <p v-if="differenceReviews[`${selectedDifference.differenceId}:${selectedDifference.recordType}`]" class="muted">
+          复核人 {{ differenceReviews[`${selectedDifference.differenceId}:${selectedDifference.recordType}`]?.reviewerSubject }} ·
+          {{ differenceReviews[`${selectedDifference.differenceId}:${selectedDifference.recordType}`]?.reviewerComment }}
+          <span v-if="differenceReviews[`${selectedDifference.differenceId}:${selectedDifference.recordType}`]?.approverSubject"> · 审批人 {{ differenceReviews[`${selectedDifference.differenceId}:${selectedDifference.recordType}`]?.approverSubject }} · {{ differenceReviews[`${selectedDifference.differenceId}:${selectedDifference.recordType}`]?.approverComment }}</span>
+        </p>
+        <template v-if="session.canAccess('onecard-auditor') && (!differenceReviews[`${selectedDifference.differenceId}:${selectedDifference.recordType}`] || differenceReviews[`${selectedDifference.differenceId}:${selectedDifference.recordType}`]?.status === 'DECLINED')">
+          <select v-model="reviewDisposition" aria-label="处置建议"><option value="FOLLOW_UP">继续跟进</option><option value="ACCEPT_DIFFERENCE">接受差异</option></select>
+          <textarea v-model="reviewComment" rows="2" aria-label="复核备注" placeholder="填写复核依据" />
+          <button class="button button--secondary" type="button" :disabled="!reviewComment.trim()" @click="submitDifferenceReview">提交复核建议</button>
+        </template>
+        <template v-if="session.canAccess('onecard-admin') && differenceReviews[`${selectedDifference.differenceId}:${selectedDifference.recordType}`]?.status === 'PENDING_APPROVAL'">
+          <textarea v-model="approvalComment" rows="2" aria-label="审批备注" placeholder="填写审批依据" />
+          <div class="voucher-row-actions"><button class="button button--secondary" type="button" :disabled="!approvalComment.trim()" @click="decideDifference('APPROVE')">批准处置</button><button class="button button--quiet" type="button" :disabled="!approvalComment.trim()" @click="decideDifference('REJECT')">退回复核</button></div>
+        </template>
+        <p class="voucher-inline-hint">复核和审批须由不同登录账户完成。处置仅记录差异处理意见，不直接修改账务。</p>
       </div>
     </section>
   </template>

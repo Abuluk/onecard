@@ -8,6 +8,9 @@ spring:
     password: ${CLEARING_DB_PASSWORD:}
     hikari:
       initialization-fail-timeout: -1
+      data-source-properties:
+        connectionTimeZone: "+08:00"
+        forceConnectionTimeZoneToSession: true
   cloud:
     openfeign:
       oauth2:

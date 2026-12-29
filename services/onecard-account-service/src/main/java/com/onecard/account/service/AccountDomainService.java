@@ -167,6 +167,29 @@ public class AccountDomainService {
         return cardById(cardId);
     }
 
+    public List<CardVO> cards(UUID accountId) {
+        getAccount(accountId);
+        return accountQueryMapper.findCards(accountId);
+    }
+
+    public CardVO changeCardStatusForAccount(UUID accountId, UUID cardId, ChangeCardStatusDTO request, String actor) {
+        requireAllowed(request.targetStatus() == CardStatus.ACTIVE || request.targetStatus() == CardStatus.LOST,
+                "Cardholders may only report a card lost or restore a lost card");
+        return idempotent(request.operationId(), "CHANGE_OWN_CARD_STATUS", List.of(actor, accountId, cardId, request),
+                accountId.toString(), CardVO.class, operationId -> {
+                    lockAccount(accountId);
+                    CardVO current = lockCard(cardId);
+                    requireAllowed(accountId.equals(current.accountId()), "Card is not bound to the authenticated account");
+                    requireAllowed(cardStatusTransition(current.status(), request.targetStatus()),
+                            "Card status transition is invalid");
+                    dataMapper.updateCardStatus(cardId, request.targetStatus());
+                    CardVO result = cardById(cardId);
+                    audit(operationId, actor, "CARD_STATUS_CHANGED", "CARD", cardId, request.reason(), "SUCCESS");
+                    enqueue(operationId, "CARD_STATUS_CHANGED", "CARD", cardId.toString(), result);
+                    return new IdempotentResult<>(result, accountId, null, null);
+                }).value();
+    }
+
     public CardVO bindCard(UUID accountId, UUID cardId, BindCardDTO request, String actor) {
         return idempotent(request.operationId(), "BIND_CARD", List.of(actor, accountId, cardId, request),
                 accountId.toString(), CardVO.class, operationId -> {

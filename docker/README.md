@@ -7,7 +7,8 @@ local credentials, package the services, build their images, and start the
 application, RocketMQ, and monitoring containers without OceanBase.
 
 Add `-IncludeOceanBase` to start OceanBase and initialize the eight business
-schemas. This mode needs at least 16 GiB allocated to Docker.
+schemas. Compose applies per-container resource limits, and the startup script
+does not impose a fixed Docker Engine memory threshold.
 
 The Compose file also starts RocketMQ. Producers and consumers require the
 per-service ACL and TLS setup documented in `docs/ops/phase5-device.md` before

@@ -57,6 +57,17 @@ class VoucherManagementServiceTest {
     }
 
     @Test
+    void rejectsFractionalCountVoucherValue() {
+        CreateVoucherCampaignDTO request = new CreateVoucherCampaignDTO(UUID.randomUUID(), "乘车次卡", "次卡券",
+                new BigDecimal("2.50"), null, 100, "教职工", "校车", LocalDate.now().plusDays(7), null);
+
+        assertThatThrownBy(() -> service.create(request, "admin-subject"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("positive whole number");
+        verifyNoInteractions(vouchers);
+    }
+
+    @Test
     void rejectsExpiredCampaign() {
         CreateVoucherCampaignDTO request = new CreateVoucherCampaignDTO(UUID.randomUUID(), "迎新补贴", "储值券",
                 new BigDecimal("8.00"), null, 100, "新生", "食堂", LocalDate.now().minusDays(1), null);

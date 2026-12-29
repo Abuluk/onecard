@@ -8,6 +8,9 @@ spring:
     password: ${TRANSACTION_DB_PASSWORD:}
     hikari:
       initialization-fail-timeout: -1
+      data-source-properties:
+        connectionTimeZone: "+08:00"
+        forceConnectionTimeZoneToSession: true
   flyway:
     enabled: ${TRANSACTION_DB_ENABLED:false}
     url: ${TRANSACTION_DB_MIGRATION_URL:${TRANSACTION_DB_URL:jdbc:mysql://onecard-oceanbase:2881/onecard_transaction}}

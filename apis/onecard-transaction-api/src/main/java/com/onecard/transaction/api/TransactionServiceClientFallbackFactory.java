@@ -9,6 +9,8 @@ import com.onecard.transaction.api.dto.TransactionCreditOutcomeDTO;
 import com.onecard.transaction.api.dto.TransactionCreditVO;
 import com.onecard.transaction.api.dto.TransactionReconciliationQuery;
 import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotPageVO;
+import com.onecard.transaction.api.dto.VoucherRedemptionSnapshotQuery;
+import com.onecard.transaction.api.dto.VoucherRedemptionSnapshotPageVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import feign.FeignException;
@@ -60,6 +62,12 @@ public class TransactionServiceClientFallbackFactory implements FallbackFactory<
             @Override
             public Result<TransactionReconciliationSnapshotPageVO> findReconciliationSnapshots(
                     TransactionReconciliationQuery query) {
+                return unavailable();
+            }
+
+            @Override
+            public Result<VoucherRedemptionSnapshotPageVO> findVoucherRedemptionSnapshots(
+                    VoucherRedemptionSnapshotQuery query) {
                 return unavailable();
             }
 

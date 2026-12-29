@@ -9,6 +9,8 @@ import com.onecard.transaction.api.dto.TransactionCreditOutcomeDTO;
 import com.onecard.transaction.api.dto.TransactionCreditVO;
 import com.onecard.transaction.api.dto.TransactionReconciliationQuery;
 import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotPageVO;
+import com.onecard.transaction.api.dto.VoucherRedemptionSnapshotQuery;
+import com.onecard.transaction.api.dto.VoucherRedemptionSnapshotPageVO;
 import jakarta.validation.Valid;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.cloud.openfeign.SpringQueryMap;
@@ -42,4 +44,8 @@ public interface TransactionServiceClient {
     @GetMapping("/reconciliation/snapshots")
     Result<TransactionReconciliationSnapshotPageVO> findReconciliationSnapshots(
             @Valid @SpringQueryMap TransactionReconciliationQuery query);
+
+    @GetMapping("/reconciliation/voucher-redemptions")
+    Result<VoucherRedemptionSnapshotPageVO> findVoucherRedemptionSnapshots(
+            @Valid @SpringQueryMap VoucherRedemptionSnapshotQuery query);
 }

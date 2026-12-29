@@ -8,6 +8,8 @@ import com.onecard.common.result.Result;
 import com.onecard.transaction.api.TransactionServiceClient;
 import com.onecard.transaction.api.dto.TransactionReconciliationQuery;
 import com.onecard.transaction.api.dto.TransactionReconciliationSnapshotPageVO;
+import com.onecard.transaction.api.dto.VoucherRedemptionSnapshotPageVO;
+import com.onecard.transaction.api.dto.VoucherRedemptionSnapshotQuery;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -32,6 +34,14 @@ public class ReconciliationSourceSnapshotService {
         Result<TransactionReconciliationSnapshotPageVO> result = transactions.findReconciliationSnapshots(query);
         if (result == null || !"SUCCESS".equals(result.code()) || result.data() == null) {
             throw sourceUnavailable(result == null ? null : result.code(), "TRANSACTION_RECONCILIATION_UNAVAILABLE");
+        }
+        return result.data();
+    }
+
+    public VoucherRedemptionSnapshotPageVO voucherRedemptions(VoucherRedemptionSnapshotQuery query) {
+        Result<VoucherRedemptionSnapshotPageVO> result = transactions.findVoucherRedemptionSnapshots(query);
+        if (result == null || !"SUCCESS".equals(result.code()) || result.data() == null) {
+            throw sourceUnavailable(result == null ? null : result.code(), "VOUCHER_SETTLEMENT_SOURCE_UNAVAILABLE");
         }
         return result.data();
     }

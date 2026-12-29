@@ -1,15 +1,63 @@
 <script setup lang="ts">
 import { BadgeCheck, CalendarDays, KeyRound, ShieldAlert, Smartphone } from '@lucide/vue'
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 
-import ApiPendingState from '@/components/ApiPendingState.vue'
+import { portalApi, type MyCard } from '@/api/portal'
 import PageHeading from '@/components/PageHeading.vue'
 import { useSessionStore } from '@/stores/session'
+import { RouterLink } from 'vue-router'
 
 const session = useSessionStore()
 const suspended = ref(false)
 const confirmAction = ref<'suspend' | 'resume'>()
 const message = ref('')
+const cards = ref<MyCard[]>([])
+const loading = ref(true)
+const error = ref('')
+const savingCardId = ref('')
+const confirmedCard = ref<MyCard>()
+
+onMounted(() => {
+  if (!session.isDemo) void loadCards()
+})
+
+async function loadCards(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    cards.value = await portalApi.getMyCards()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '卡片信息读取失败，请稍后重试。'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function changeRealCardStatus(): Promise<void> {
+  if (!confirmedCard.value) return
+  const targetStatus = confirmedCard.value.status === 'LOST' ? 'ACTIVE' : 'LOST'
+  savingCardId.value = confirmedCard.value.cardId
+  error.value = ''
+  message.value = ''
+  try {
+    const updated = await portalApi.changeMyCardStatus(confirmedCard.value.cardId, {
+      operationId: crypto.randomUUID(),
+      targetStatus,
+      reason: targetStatus === 'LOST' ? '持卡人自助挂失' : '持卡人自助解挂',
+    })
+    cards.value = cards.value.map((card) => card.cardId === updated.cardId ? updated : card)
+    message.value = targetStatus === 'LOST' ? '卡片已挂失，状态已同步到账户服务。' : '卡片已解除挂失。'
+    confirmedCard.value = undefined
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : '卡片状态更新失败，请重试。'
+  } finally {
+    savingCardId.value = ''
+  }
+}
+
+function statusLabel(status: MyCard['status']): string {
+  return { ACTIVE: '正常', LOST: '已挂失', FROZEN: '已冻结', CANCELLED: '已注销' }[status]
+}
 
 function applyCardAction(): void {
   if (!confirmAction.value) return
@@ -171,6 +219,42 @@ function applyCardAction(): void {
       title="卡片服务"
       description="查看卡片状态与使用信息。"
     />
-    <ApiPendingState />
+    <p v-if="message" class="success-inline" role="status">{{ message }}</p>
+    <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
+    <section v-if="loading" class="panel loading-state">正在读取卡片信息…</section>
+    <section v-else-if="!cards.length" class="panel empty-state">
+      <h2>当前账户尚未绑定卡片</h2>
+      <p>可以在办事服务中提交领卡预约或卡务申请。</p>
+      <RouterLink class="button button--secondary" to="/me/services">打开办事服务</RouterLink>
+    </section>
+    <section v-else class="user-card-real-list">
+      <article v-for="card in cards" :key="card.cardId" class="panel user-card-real-item">
+        <div>
+          <span class="eyebrow">{{ card.issuer }} · 卡片编号末尾 {{ card.cardId.slice(-8) }}</span>
+          <h2>{{ statusLabel(card.status) }}</h2>
+          <p>{{ card.status === 'ACTIVE' ? '卡片可用于账户消费。' : card.status === 'LOST' ? '卡片已停用，解除挂失后可恢复使用。' : '请联系一卡通服务中心办理卡务。' }}</p>
+        </div>
+        <button
+          v-if="card.status === 'ACTIVE' || card.status === 'LOST'"
+          class="button"
+          :class="card.status === 'ACTIVE' ? 'button--secondary' : 'button--primary'"
+          type="button"
+          :disabled="savingCardId === card.cardId"
+          @click="confirmedCard = card"
+        >
+          {{ savingCardId === card.cardId ? '处理中…' : card.status === 'ACTIVE' ? '挂失卡片' : '解除挂失' }}
+        </button>
+      </article>
+    </section>
+    <section v-if="confirmedCard" class="panel user-card-confirm" role="alertdialog" aria-modal="true">
+      <div>
+        <h2>{{ confirmedCard.status === 'ACTIVE' ? '确认挂失这张卡？' : '确认解除挂失？' }}</h2>
+        <p>卡片状态将立即更新，后续消费将按新状态校验。</p>
+      </div>
+      <div class="user-card-confirm__actions">
+        <button class="button button--quiet" type="button" @click="confirmedCard = undefined">返回</button>
+        <button class="button button--primary" type="button" :disabled="Boolean(savingCardId)" @click="changeRealCardStatus">确认</button>
+      </div>
+    </section>
   </template>
 </template>

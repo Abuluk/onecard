@@ -3,6 +3,11 @@
   "enabled": true,
   "clientScopes": [
     {
+      "name": "onecard-api",
+      "protocol": "openid-connect",
+      "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
+    },
+    {
       "name": "onecard.account.balance.read",
       "protocol": "openid-connect",
       "attributes": { "display.on.consent.screen": "false", "include.in.token.scope": "true" }
@@ -86,8 +91,17 @@
   "roles": {
     "realm": [
       { "name": "onecard-user", "description": "Uses the OneCard self-service portal" },
+      { "name": "onecard-access-admin", "description": "Manages the OneCard access workspace" },
       { "name": "onecard-auditor", "description": "Reviews clearing reconciliation differences" },
       { "name": "onecard-admin", "description": "Approves clearing reconciliation dispositions" }
+    ]
+  },
+  "clientScopeMappings": {
+    "onecard-api": [
+      {
+        "client": "onecard-web",
+        "roles": ["onecard-access-admin"]
+      }
     ]
   },
   "groups": [

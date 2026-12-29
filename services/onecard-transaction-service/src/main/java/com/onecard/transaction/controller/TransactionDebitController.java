@@ -8,6 +8,7 @@ import com.onecard.transaction.api.dto.TransactionDebitVO;
 import com.onecard.transaction.entity.TransactionDebit;
 import com.onecard.transaction.service.TransactionDebitService;
 import com.onecard.transaction.service.TransactionDebitQueryService;
+import com.onecard.transaction.service.VoucherRedemptionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -15,6 +16,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -35,10 +37,18 @@ import com.onecard.common.exception.BizException;
 public class TransactionDebitController {
     private final TransactionDebitService transactions;
     private final TransactionDebitQueryService query;
+    private final VoucherRedemptionService vouchers;
 
-    public TransactionDebitController(TransactionDebitService transactions, TransactionDebitQueryService query) {
+    @Autowired
+    public TransactionDebitController(TransactionDebitService transactions, TransactionDebitQueryService query,
+            VoucherRedemptionService vouchers) {
         this.transactions = transactions;
         this.query = query;
+        this.vouchers = vouchers;
+    }
+
+    public TransactionDebitController(TransactionDebitService transactions, TransactionDebitQueryService query) {
+        this(transactions, query, null);
     }
 
     @PostMapping
@@ -58,6 +68,11 @@ public class TransactionDebitController {
             return Result.success(query.get(operationId));
         } catch (BizException exception) {
             if ("NOT_FOUND".equals(exception.getCode())) {
+                var redemption = vouchers == null ? null : vouchers.find(operationId);
+                if (redemption != null && "REDEEMED".equals(redemption.status())
+                        && new java.math.BigDecimal(redemption.accountAmount()).signum() == 0) {
+                    return Result.success(new TransactionDebitVO(operationId, "COMPLETED", null, null, null));
+                }
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND);
             }
             throw exception;

@@ -29,9 +29,11 @@ public class AdminReconciliationReportController {
 
     @GetMapping
     @Operation(summary = "查询结算对账批次", description = "返回清算服务已持久化的账单对账批次。分页使用稳定游标，后续页须原样传回 registeredAtCutoff、afterCreatedAt 和 afterImportId。")
-    public Result<ReconciliationReportPageVO> list(@Valid @ParameterObject @ModelAttribute ReconciliationReportQuery query) {
+    public Result<ReconciliationReportPageVO> list(
+            @Valid @ParameterObject @ModelAttribute ReconciliationReportQuery query) {
         var page = reports.page(query);
         return Result.success(new ReconciliationReportPageVO(page.items(), page.registeredAtCutoff(),
                 page.nextCreatedAt(), page.nextImportId(), page.hasMore()));
     }
+
 }

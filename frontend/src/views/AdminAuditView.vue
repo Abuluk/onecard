@@ -9,6 +9,7 @@ const session = useSessionStore()
 const records = ref<AdminAuditRecord[]>([])
 const loading = ref(true)
 const error = ref('')
+const doorAuditUnavailable = ref(false)
 const demoRecords = [
   { time: '2026-12-21 12:18:42', actor: '陈雨桐', action: '发放餐券', entity: '冬至午餐券 · 陈雨桐', reason: '学生福利活动', outcome: '成功' },
   { time: '2026-12-21 11:46:09', actor: '运营管理员', action: '核对退款', entity: '充值退款 · RF-20261221-018', reason: '重复扣款复核', outcome: '已核对' },
@@ -23,27 +24,49 @@ onMounted(() => {
 async function loadAudit(): Promise<void> {
   loading.value = true
   error.value = ''
+  doorAuditUnavailable.value = false
   try {
-    const [accountAudit, paymentAudit] = await Promise.all([
+    const [accountAudit, paymentAudit, clearingAudit] = await Promise.all([
       portalApi.getAccountAudit(),
       portalApi.getPaymentAudit(),
+      portalApi.getClearingAudit(),
     ])
-    const doorAudit = await portalApi.getDoorPolicyAudit(import.meta.env.VITE_ACCESS_TENANT_ID || 'default')
-    const doorRecords: AdminAuditRecord[] = doorAudit.items.map((event) => ({
-      auditId: event.eventId,
-      operationId: `序号 ${event.eventSequence} · 策略版本 ${event.policyVersion}`,
-      actor: event.actorId,
-      action: event.eventType,
-      entityType: '门禁策略',
-      entityId: `${event.tenantId}/${event.doorType}/${event.securityZone}`,
-      reason: null,
-      outcome: '已记录',
+    let doorRecords: AdminAuditRecord[] = []
+    try {
+      const doorAudit = await portalApi.getDoorPolicyAudit(import.meta.env.VITE_ACCESS_TENANT_ID || 'default')
+      doorRecords = doorAudit.items.map((event) => ({
+        auditId: event.eventId,
+        operationId: `序号 ${event.eventSequence} · 策略版本 ${event.policyVersion}`,
+        actor: event.actorId,
+        action: event.eventType,
+        entityType: '门禁策略',
+        entityId: `${event.tenantId}/${event.doorType}/${event.securityZone}`,
+        reason: null,
+        outcome: '已记录',
+        traceId: null,
+        occurredAt: event.occurredAt,
+        details: event.eventPayload,
+        integrityHash: event.eventHash,
+      }))
+    } catch {
+      doorAuditUnavailable.value = true
+    }
+    const clearingRecords: AdminAuditRecord[] = clearingAudit.items.map((event) => ({
+      auditId: event.auditId,
+      operationId: event.operationId,
+      actor: event.actorSubject,
+      action: event.action,
+      entityType: event.entityType,
+      entityId: event.entityId,
+      reason: event.reason,
+      outcome: event.outcome,
       traceId: null,
       occurredAt: event.occurredAt,
-      details: event.eventPayload,
-      integrityHash: event.eventHash,
+      details: event.approverSubject
+        ? `审批人 ${event.approverSubject}：${event.approverComment ?? ''}`
+        : null,
     }))
-    records.value = [...accountAudit.items, ...paymentAudit.items, ...doorRecords]
+    records.value = [...accountAudit.items, ...paymentAudit.items, ...doorRecords, ...clearingRecords]
       .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '操作记录读取失败。'
@@ -76,12 +99,13 @@ async function loadAudit(): Promise<void> {
     </section>
   </template>
   <template v-else>
-    <PageHeading eyebrow="合规与追溯" title="操作记录" description="查询账户、支付和门禁策略操作及门禁审计哈希链记录。">
+    <PageHeading eyebrow="合规与追溯" title="操作记录" description="查询账户、支付、清算、差异双人复核和门禁策略操作记录。">
       <button class="button button--quiet" type="button" :disabled="loading" @click="loadAudit">刷新</button>
     </PageHeading>
     <section v-if="loading" class="panel loading-state">正在读取操作记录…</section>
     <section v-else-if="error" class="panel error-state" role="alert">{{ error }}</section>
     <section v-else class="panel table-panel">
+      <p v-if="doorAuditUnavailable" class="muted">门禁审计服务当前未连接，已显示账户、支付与清算记录。</p>
       <div class="table-scroll">
         <table class="data-table">
           <thead><tr><th>发生时间</th><th>操作人</th><th>操作</th><th>业务对象</th><th>操作原因 / 载荷</th><th>结果</th><th>审计哈希</th><th>追踪 ID</th></tr></thead>
@@ -100,7 +124,7 @@ async function loadAudit(): Promise<void> {
           </tbody>
         </table>
       </div>
-      <div class="table-footer"><span>当前载入 {{ records.length }} 条记录</span><span class="muted">账户、支付和门禁服务各读取最近 100 条</span></div>
+      <div class="table-footer"><span>当前载入 {{ records.length }} 条记录</span><span class="muted">账户、支付和清算服务各读取最近 100 条，门禁记录按服务可用性载入</span></div>
     </section>
   </template>
 </template>

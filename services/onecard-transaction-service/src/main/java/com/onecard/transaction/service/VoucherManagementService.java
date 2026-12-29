@@ -4,6 +4,7 @@ import com.onecard.common.exception.BizException;
 import com.onecard.transaction.dto.CreateVoucherCampaignDTO;
 import com.onecard.transaction.dto.DecideVoucherApprovalDTO;
 import com.onecard.transaction.dto.UpdateVoucherCampaignStatusDTO;
+import com.onecard.transaction.dto.VoucherScopeType;
 import com.onecard.transaction.mapper.VoucherManagementMapper;
 import com.onecard.transaction.vo.VoucherApprovalPageVO;
 import com.onecard.transaction.vo.VoucherCampaignPageVO;
@@ -12,6 +13,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.HashSet;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,11 +27,21 @@ public class VoucherManagementService {
 
     @Transactional
     public VoucherCampaignVO create(CreateVoucherCampaignDTO request, String actor) {
+        validateScope(request);
         if ("满减券".equals(request.type()) && request.threshold() == null) {
             throw new BizException("VALIDATION_ERROR", "Threshold is required for a discount voucher");
         }
         if (!"满减券".equals(request.type()) && request.threshold() != null) {
             throw new BizException("VALIDATION_ERROR", "Threshold is only valid for a discount voucher");
+        }
+        if ("次卡券".equals(request.type())) {
+            try {
+                if (request.value().intValueExact() < 1) {
+                    throw new ArithmeticException("count must be positive");
+                }
+            } catch (ArithmeticException invalidCount) {
+                throw new BizException("VALIDATION_ERROR", "Count voucher value must be a positive whole number");
+            }
         }
         if (request.validUntil().isBefore(today())) {
             throw new BizException("VALIDATION_ERROR", "Voucher expiration date must not be in the past");
@@ -43,6 +55,25 @@ public class VoucherManagementService {
             throw new BizException("IDEMPOTENCY_CONFLICT", "operationId was already used for a different campaign");
         }
         return campaign;
+    }
+
+    private static void validateScope(CreateVoucherCampaignDTO request) {
+        if (request.scopeType() == VoucherScopeType.ALL
+                && ((request.subjectSource() != null && !request.subjectSource().isBlank())
+                        || !request.accountIds().isEmpty())) {
+            throw new BizException("VALIDATION_ERROR", "All-account voucher scope cannot include another account filter");
+        }
+        if (request.scopeType() == VoucherScopeType.SUBJECT_SOURCE
+                && (request.subjectSource() == null || request.subjectSource().isBlank()
+                        || !request.accountIds().isEmpty())) {
+            throw new BizException("VALIDATION_ERROR", "Select one identity source for the voucher scope");
+        }
+        if (request.scopeType() == VoucherScopeType.ACCOUNT_IDS
+                && ((request.subjectSource() != null && !request.subjectSource().isBlank())
+                        || request.accountIds().isEmpty()
+                        || new HashSet<>(request.accountIds()).size() != request.accountIds().size())) {
+            throw new BizException("VALIDATION_ERROR", "Select unique account IDs for the voucher scope");
+        }
     }
 
     @Transactional(readOnly = true)

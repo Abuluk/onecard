@@ -6,6 +6,7 @@ import com.onecard.account.api.dto.CardStatus;
 import com.onecard.account.api.dto.CardVO;
 import com.onecard.account.api.dto.CurrencyCode;
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -35,5 +36,14 @@ public class AccountQueryMapper {
                             CardStatus.valueOf(rs.getString("status")),
                             accountId == null ? null : UUID.fromString(accountId));
                 }, cardId.toString()).stream().findFirst();
+    }
+
+    public List<CardVO> findCards(UUID accountId) {
+        return jdbc.query("SELECT c.card_id, c.issuer, c.status, ac.account_id FROM account_card ac "
+                        + "JOIN card_record c ON c.card_id = ac.card_id WHERE ac.account_id = ? "
+                        + "ORDER BY ac.linked_at DESC, c.card_id ASC",
+                (rs, rowNum) -> new CardVO(UUID.fromString(rs.getString("card_id")),
+                        rs.getString("issuer"), CardStatus.valueOf(rs.getString("status")),
+                        UUID.fromString(rs.getString("account_id"))), accountId.toString());
     }
 }

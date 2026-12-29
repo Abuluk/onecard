@@ -108,6 +108,13 @@ public class ReconciliationDifferenceReviewService {
         return result;
     }
 
+    public ReconciliationDifferenceReview findOptional(UUID importId, UUID differenceId, String recordType) {
+        if (!reviews.differenceExists(importId, differenceId, recordType)) {
+            throw new BizException("NOT_FOUND", "Reconciliation difference was not found");
+        }
+        return reviews.findLatest(importId, differenceId, recordType, false);
+    }
+
     private java.time.Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MICROS);
     }

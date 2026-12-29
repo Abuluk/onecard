@@ -102,6 +102,24 @@ class GatewayBrowserAdminAuthorizationIntegrationTest {
                 .exchange().expectStatus().isOk();
         client.post().uri("/api/transactions/v1/admin/transactions/op-1/reversals")
                 .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
+        client.get().uri("/api/transactions/v1/admin/vouchers/campaigns")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
+        client.get().uri("/api/transactions/v1/admin/vouchers/approvals")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
+        client.post().uri("/api/transactions/v1/admin/vouchers/campaigns")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
+        client.post().uri("/api/transactions/v1/admin/vouchers/approvals/approval-1/decisions")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
+        client.patch().uri("/api/transactions/v1/admin/vouchers/campaigns/campaign-1/status")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
+        client.get().uri("/api/account/v1/me/service-requests")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isOk();
+        client.post().uri("/api/account/v1/me/service-requests")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isOk();
+        client.get().uri("/api/account/v1/me/cards")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isOk();
+        client.patch().uri("/api/account/v1/me/cards/card-1/status")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isOk();
         client.get().uri("/api/access/management/v1/tenants/default/doors")
                 .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isOk();
         client.get().uri("/api/access/management/v1/tenants/default/door-policy-audit-records")
@@ -128,6 +146,24 @@ class GatewayBrowserAdminAuthorizationIntegrationTest {
                 .exchange().expectStatus().isForbidden();
         client.post().uri("/api/transactions/v1/admin/transactions/op-1/reversals")
                 .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
+        client.get().uri("/api/transactions/v1/admin/vouchers/campaigns")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
+        client.get().uri("/api/transactions/v1/admin/vouchers/approvals")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
+        client.post().uri("/api/transactions/v1/admin/vouchers/campaigns")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
+        client.post().uri("/api/transactions/v1/admin/vouchers/approvals/approval-1/decisions")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
+        client.patch().uri("/api/transactions/v1/admin/vouchers/campaigns/campaign-1/status")
+                .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
+        client.get().uri("/api/account/v1/me/service-requests")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isForbidden();
+        client.post().uri("/api/account/v1/me/service-requests")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isForbidden();
+        client.get().uri("/api/account/v1/me/cards")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isForbidden();
+        client.patch().uri("/api/account/v1/me/cards/card-1/status")
+                .headers(headers -> headers.setBearerAuth(admin)).exchange().expectStatus().isForbidden();
         client.get().uri("/api/access/management/v1/tenants/default/doors")
                 .headers(headers -> headers.setBearerAuth(user)).exchange().expectStatus().isForbidden();
         client.get().uri("/api/access/management/v1/tenants/default/door-policy-audit-records")

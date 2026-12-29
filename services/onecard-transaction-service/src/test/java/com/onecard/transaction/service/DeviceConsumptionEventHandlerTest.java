@@ -17,6 +17,7 @@ import com.onecard.transaction.mapper.OfflineTransactionMapper;
 import com.onecard.transaction.dto.OfflineAcceptedDTO;
 import com.onecard.transaction.mapper.TransactionDebitMapper;
 import com.onecard.transaction.api.dto.TransactionDeviceConsumptionDTO;
+import com.onecard.transaction.vo.VoucherRedemptionVO;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,11 +63,15 @@ class DeviceConsumptionEventHandlerTest {
     @Mock
     private OfflineReviewService offlineReviewService;
 
+    @Mock
+    private VoucherRedemptionService voucherRedemptions;
+
     private DeviceConsumptionEventHandler handler;
 
     @BeforeEach
     void setUp() {
-        handler = new DeviceConsumptionEventHandler(JSON_MAPPER, inboxMapper, transactionService, offlineReviewService);
+        handler = new DeviceConsumptionEventHandler(JSON_MAPPER, inboxMapper, transactionService, offlineReviewService,
+                voucherRedemptions);
     }
 
     @Test
@@ -150,6 +155,44 @@ class DeviceConsumptionEventHandlerTest {
 
         verify(transactionService).submit(any(DebitFundsDTO.class));
         verify(inboxMapper).processed(eq(messageId.toString()), any());
+    }
+
+    @Test
+    void voucherPayloadRequiresBaseAmountToMatchPurchaseAmount() {
+        String payload = "{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
+                + "\"cardId\":\"22222222-2222-2222-2222-222222222222\",\"amount\":\"8.00\","
+                + "\"purchaseAmount\":\"10.00\",\"voucherClaimId\":\"44444444-4444-4444-8444-444444444444\","
+                + "\"currency\":\"CNY\",\"mode\":\"ONLINE\"}";
+
+        assertThatThrownBy(() -> handler.validate(event(payload).getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("must match the purchase amount");
+    }
+
+    @Test
+    void releasesVoucherReservationWhenNoDebitWasPersisted() {
+        String operationId = "school-a:terminal-a:33333333-3333-3333-3333-333333333333";
+        String claimId = "44444444-4444-4444-8444-444444444444";
+        String payload = "{\"accountId\":\"11111111-1111-1111-1111-111111111111\","
+                + "\"cardId\":\"22222222-2222-2222-2222-222222222222\",\"amount\":\"10.00\","
+                + "\"purchaseAmount\":\"10.00\",\"voucherClaimId\":\"" + claimId + "\","
+                + "\"currency\":\"CNY\",\"mode\":\"ONLINE\"}";
+        when(inboxMapper.claim(any(), any(), any(), anyLong(), any(), any(), any(), any()))
+                .thenReturn(DeviceConsumptionInboxMapper.Claim.NEW);
+        when(voucherRedemptions.reserve(eq(operationId), eq(UUID.fromString(claimId)), any(), any(), any(), any(), any()))
+                .thenReturn(new VoucherRedemptionVO(UUID.randomUUID(), operationId, UUID.fromString(claimId),
+                        "VCH-1", "餐券", UUID.randomUUID(), "school-a", "terminal-a", "10.00", "2.00",
+                        "8.00", "CNY", "PROCESSING", null));
+        when(transactionService.find(operationId)).thenReturn(null);
+        org.mockito.Mockito.doThrow(new IllegalStateException("debit registration failed"))
+                .when(transactionService).submit(any(DebitFundsDTO.class));
+
+        assertThatThrownBy(() -> handler.handle(event(payload).getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("debit registration failed");
+
+        verify(voucherRedemptions).release(operationId);
+        verify(inboxMapper).failed(eq("33333333-3333-3333-3333-333333333333"), any(), any());
     }
 
     @Test

@@ -65,6 +65,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -183,6 +184,129 @@ class AccountServiceSecurityIntegrationTest {
                 .andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT"));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_self_service_request WHERE account_id = ?",
                 Integer.class, account.accountId().toString())).isEqualTo(1);
+    }
+
+    @Test
+    void cardholdersCanListAndIdempotentlyToggleOnlyTheirOwnCardLossStatus() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        var account = accountService.createAccount(new CreateAccountDTO("self-card-account-" + suffix,
+                "test-directory", suffix, CurrencyCode.CNY), "fixture");
+        var card = accountService.registerCard(new RegisterCardDTO("self-card-register-" + suffix,
+                "test-issuer", "opaque-self-card-" + suffix), "fixture");
+        accountService.bindCard(account.accountId(), card.cardId(), new BindCardDTO("self-card-bind-" + suffix,
+                "fixture"), "fixture");
+
+        String user = "Bearer " + portalRoleToken(account.accountId().toString(), "onecard-user");
+        String cardsPath = "/api/account/v1/me/cards";
+        mockMvc.perform(get(cardsPath).header("Authorization", user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].cardId").value(card.cardId().toString()))
+                .andExpect(jsonPath("$.data[0].status").value("ACTIVE"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("tokenHash"))));
+        mockMvc.perform(get(cardsPath).header("Authorization", "Bearer "
+                        + portalRoleToken(account.accountId().toString(), "onecard-admin")))
+                .andExpect(status().isForbidden());
+
+        String lostOperationId = UUID.randomUUID().toString();
+        String lostBody = "{\"operationId\":\"" + lostOperationId
+                + "\",\"targetStatus\":\"LOST\",\"reason\":\"测试挂失\"}";
+        String statusPath = cardsPath + "/" + card.cardId() + "/status";
+        mockMvc.perform(patch(statusPath).header("Authorization", user)
+                        .contentType(MediaType.APPLICATION_JSON).content(lostBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("LOST"));
+        mockMvc.perform(patch(statusPath).header("Authorization", "Bearer "
+                        + portalRoleToken(account.accountId().toString(), "onecard-admin"))
+                        .contentType(MediaType.APPLICATION_JSON).content(lostBody))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(patch(statusPath).header("Authorization", user)
+                        .contentType(MediaType.APPLICATION_JSON).content(lostBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("LOST"));
+        mockMvc.perform(get(cardsPath).header("Authorization", user))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].status").value("LOST"));
+
+        String activeBody = "{\"operationId\":\"" + UUID.randomUUID()
+                + "\",\"targetStatus\":\"ACTIVE\",\"reason\":\"测试解挂\"}";
+        mockMvc.perform(patch(statusPath).header("Authorization", user)
+                        .contentType(MediaType.APPLICATION_JSON).content(activeBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"));
+        var otherAccount = accountService.createAccount(new CreateAccountDTO("self-card-other-account-" + suffix,
+                "test-directory", "other-" + suffix, CurrencyCode.CNY), "fixture");
+        mockMvc.perform(get(cardsPath).header("Authorization", "Bearer "
+                        + portalRoleToken(otherAccount.accountId().toString(), "onecard-user")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        assertThat(jdbc.queryForObject("SELECT status FROM card_record WHERE card_id = ?", String.class,
+                card.cardId().toString())).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void subsidyBatchRequiresTwoAdministratorsAndCreditsEachAccountIdempotently() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        String source = "student-" + suffix;
+        var firstAccount = accountService.createAccount(new CreateAccountDTO("subsidy-account-a-" + suffix,
+                source, "student-a-" + suffix, CurrencyCode.CNY), "fixture");
+        var secondAccount = accountService.createAccount(new CreateAccountDTO("subsidy-account-b-" + suffix,
+                source, "student-b-" + suffix, CurrencyCode.CNY), "fixture");
+        String adminA = "Bearer " + portalRoleToken("subsidy-admin-a-" + suffix, "onecard-admin");
+        String adminB = "Bearer " + portalRoleToken("subsidy-admin-b-" + suffix, "onecard-admin");
+        String user = "Bearer " + portalRoleToken("subsidy-user-" + suffix, "onecard-user");
+        String operationId = UUID.randomUUID().toString();
+        String createBody = "{\"operationId\":\"" + operationId
+                + "\",\"name\":\"冬季生活补助\",\"department\":\"学生工作处\","
+                + "\"scopeType\":\"SUBJECT_SOURCE\",\"subjectSource\":\"" + source + "\",\"accountIds\":[],"
+                + "\"amountPerRecipient\":\"200.00\",\"reason\":\"困难学生补助\"}";
+        String basePath = "/api/account/v1/admin/subsidies";
+
+        mockMvc.perform(get(basePath + "/scopes").header("Authorization", user))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(basePath).header("Authorization", user)
+                        .contentType(MediaType.APPLICATION_JSON).content(createBody))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(basePath).header("Authorization", adminA)
+                        .contentType(MediaType.APPLICATION_JSON).content(createBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("PENDING_APPROVAL"))
+                .andExpect(jsonPath("$.data.recipientCount").value(2))
+                .andExpect(jsonPath("$.data.totalAmount").value("400.00"));
+
+        UUID batchId = jdbc.queryForObject("SELECT batch_id FROM subsidy_batch WHERE operation_id = ?",
+                (rs, row) -> UUID.fromString(rs.getString("batch_id")), operationId);
+        String approvalOne = "{\"operationId\":\"" + UUID.randomUUID()
+                + "\",\"decision\":\"APPROVE\",\"comment\":\"名单核验完成\"}";
+        mockMvc.perform(post(basePath + "/" + batchId + "/approvals").header("Authorization", adminA)
+                        .contentType(MediaType.APPLICATION_JSON).content(approvalOne))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING_APPROVAL"))
+                .andExpect(jsonPath("$.data.approvedCount").value(1));
+
+        String approvalTwo = "{\"operationId\":\"" + UUID.randomUUID()
+                + "\",\"decision\":\"APPROVE\",\"comment\":\"预算复核通过\"}";
+        mockMvc.perform(post(basePath + "/" + batchId + "/approvals").header("Authorization", adminB)
+                        .contentType(MediaType.APPLICATION_JSON).content(approvalTwo))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("APPROVED"))
+                .andExpect(jsonPath("$.data.approvedCount").value(2));
+
+        String disbursement = basePath + "/" + batchId + "/recipients/" + firstAccount.accountId() + "/disbursements";
+        mockMvc.perform(post(disbursement).header("Authorization", adminA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ISSUED"))
+                .andExpect(jsonPath("$.data.journalId").isNotEmpty());
+        mockMvc.perform(post(disbursement).header("Authorization", adminA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ISSUED"));
+
+        assertThat(accountService.getBalance(firstAccount.accountId()).availableBalance()).isEqualTo("200.00");
+        assertThat(accountService.getBalance(secondAccount.accountId()).availableBalance()).isEqualTo("0.00");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_journal WHERE operation_id LIKE ?",
+                Integer.class, "subsidy:" + batchId + ":%" )).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM account_audit WHERE entity_type = 'SUBSIDY_BATCH' "
+                + "AND entity_id = ?", Integer.class, batchId.toString())).isEqualTo(4);
     }
 
     @Test
@@ -435,7 +559,10 @@ class AccountServiceSecurityIntegrationTest {
                 .andExpect(content().string(containsString(RECONCILIATION_SCOPE)))
                 .andExpect(jsonPath("$.paths['/api/account/v1/me/service-requests'].get.security[0].bearerAuth")
                         .isArray())
-                .andExpect(jsonPath("$.paths['/api/account/v1/me/service-requests'].post.requestBody").exists());
+                .andExpect(jsonPath("$.paths['/api/account/v1/me/service-requests'].post.requestBody").exists())
+                .andExpect(jsonPath("$.paths['/api/account/v1/me/cards'].get.security[0].bearerAuth").isArray())
+                .andExpect(jsonPath("$.paths['/api/account/v1/me/cards/{cardId}/status'].patch.requestBody")
+                        .exists());
     }
 
     @Test
@@ -705,7 +832,15 @@ class AccountServiceSecurityIntegrationTest {
                 .andExpect(jsonPath("$.paths['/api/account/v1/admin/accounts/{accountId}/reservations'].post.summary")
                         .value("为终端创建资金预留"))
                 .andExpect(jsonPath("$.paths['/api/account/v1/admin/reservations/{reservationId}/releases'].post.summary")
-                        .value("释放终端资金预留"));
+                        .value("释放终端资金预留"))
+                .andExpect(jsonPath("$.paths['/api/account/v1/admin/subsidies'].get.security[0].bearerAuth")
+                        .isArray())
+                .andExpect(jsonPath("$.paths['/api/account/v1/admin/subsidies'].post.requestBody")
+                        .exists())
+                .andExpect(jsonPath("$.paths['/api/account/v1/admin/subsidies/{batchId}/approvals'].post.requestBody")
+                        .exists())
+                .andExpect(jsonPath("$.paths['/api/account/v1/admin/subsidies/{batchId}/recipients/{accountId}/disbursements'].post")
+                        .exists());
     }
 
     @Test

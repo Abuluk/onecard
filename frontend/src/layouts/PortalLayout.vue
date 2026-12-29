@@ -33,7 +33,9 @@ const isAdmin = computed(() => workspace.value !== 'user')
 const isDemoWorkspace = computed(() => session.isDemo && workspace.value !== 'access')
 const displayName = computed(() => workspace.value === 'access' ? getUsername() ?? '校园用户' : session.displayName)
 const workspaceTitle = computed(() => workspace.value === 'access' ? '门禁管理' : workspace.value === 'admin' ? '综合管理' : '个人服务')
-const workspaceRole = computed(() => workspace.value === 'access' ? '门禁管理员' : workspace.value === 'admin' ? '综合管理员' : '持卡人')
+const workspaceRole = computed(() => workspace.value === 'access' ? '门禁管理员'
+  : workspace.value === 'admin' ? session.canAccess('onecard-admin') ? '综合管理员' : '清算审计员'
+    : '持卡人')
 
 interface NavigationItem {
   label: string
@@ -45,15 +47,15 @@ interface WorkspaceItem {
   id: 'user' | 'admin' | 'access'
   label: string
   to: string
-  role: 'onecard-user' | 'onecard-admin' | 'onecard-access-admin'
+  role: 'onecard-user' | 'onecard-admin' | 'onecard-auditor' | 'onecard-access-admin'
 }
 
 const workspaces = computed<WorkspaceItem[]>(() => [
   ...(session.canAccess('onecard-user')
     ? [{ id: 'user' as const, label: '自助台', to: '/me/overview', role: 'onecard-user' as const }]
     : []),
-  ...(session.canAccess('onecard-admin')
-    ? [{ id: 'admin' as const, label: '综合管理', to: '/admin/overview', role: 'onecard-admin' as const }]
+  ...(session.canAccess('onecard-admin') || session.canAccess('onecard-auditor')
+    ? [{ id: 'admin' as const, label: '综合管理', to: session.canAccess('onecard-admin') ? '/admin/overview' : '/admin/operations', role: session.canAccess('onecard-admin') ? 'onecard-admin' as const : 'onecard-auditor' as const }]
     : []),
   ...(session.canAccess('onecard-access-admin')
     ? [{ id: 'access' as const, label: '门禁管理', to: '/access/overview', role: 'onecard-access-admin' as const }]
@@ -87,7 +89,13 @@ const accessNavigation: NavigationItem[] = [
   { label: '通行记录', to: '/access/events', icon: ClipboardList },
   { label: '开发模拟器', to: '/access/simulator', icon: Settings2 },
 ]
-const navigation = computed(() => workspace.value === 'access' ? accessNavigation : workspace.value === 'admin' ? adminNavigation : userNavigation)
+const navigation = computed(() => workspace.value === 'access'
+  ? accessNavigation
+  : workspace.value === 'admin'
+    ? session.canAccess('onecard-admin')
+      ? adminNavigation
+      : adminNavigation.filter((item) => item.to === '/admin/operations')
+    : userNavigation)
 </script>
 
 <template>

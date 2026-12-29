@@ -64,17 +64,6 @@ try {
     }
 
     if ($Action -eq "up") {
-        if ($IncludeOceanBase) {
-            $dockerMemoryBytes = docker info --format '{{.MemTotal}}'
-            if ($LASTEXITCODE -ne 0 -or $dockerMemoryBytes -notmatch '^\d+$') {
-                throw "Unable to read the Docker Engine memory allocation."
-            }
-            if ([long]$dockerMemoryBytes -lt (16 * 1GB)) {
-                $availableGiB = [math]::Round(([double]$dockerMemoryBytes / 1GB), 1)
-                throw "Docker Engine has $availableGiB GiB available. The OceanBase stack requires at least 16 GiB for the database, application services, and monitoring. Increase the Docker Desktop memory allocation and retry."
-            }
-        }
-
         .\mvnw.cmd --batch-mode --no-transfer-progress clean package
         if ($LASTEXITCODE -ne 0) {
             throw "Maven package failed with exit code $LASTEXITCODE."

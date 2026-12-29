@@ -29,7 +29,7 @@ const adminRoutes: RouteRecordRaw[] = [
       { path: 'overview', component: () => import('@/views/AdminOverviewView.vue'), meta: { role: 'onecard-admin' } },
       { path: 'accounts', component: () => import('@/views/AdminAccountsView.vue'), meta: { role: 'onecard-admin' } },
       { path: 'vouchers', component: () => import('@/views/AdminVouchersView.vue'), meta: { role: 'onecard-admin' } },
-      { path: 'operations', component: () => import('@/views/AdminOperationsView.vue'), meta: { role: 'onecard-admin' } },
+      { path: 'operations', component: () => import('@/views/AdminOperationsView.vue'), meta: { roles: ['onecard-admin', 'onecard-auditor'] } },
       { path: 'refunds', component: () => import('@/views/AdminRefundsView.vue'), meta: { role: 'onecard-admin' } },
       { path: 'audit', component: () => import('@/views/AdminAuditView.vue'), meta: { role: 'onecard-admin' } },
       { path: 'channels', component: () => import('@/views/AdminChannelsView.vue'), meta: { role: 'onecard-admin' } },
@@ -82,8 +82,9 @@ router.beforeEach(async (to) => {
     return '/access/overview'
   }
 
+  const requiredRoles = to.meta.roles as PortalRole[] | undefined
   const requiredRole = to.meta.role as PortalRole | undefined
-  if (!requiredRole) return true
+  if (!requiredRole && !requiredRoles?.length) return true
 
   const session = useSessionStore()
   const accessRoute = to.path.startsWith('/access')
@@ -99,8 +100,10 @@ router.beforeEach(async (to) => {
   }
 
   if (session.isDemo) {
-    if (requiredRole === 'onecard-access-admin') return '/forbidden'
-    session.setDemoRole(requiredRole)
+    if (requiredRole === 'onecard-access-admin' || requiredRoles?.includes('onecard-access-admin')) return '/forbidden'
+    session.setDemoRole(requiredRole === 'onecard-auditor' || requiredRoles?.includes('onecard-admin')
+      ? 'onecard-admin'
+      : requiredRole ?? 'onecard-user')
     return true
   }
 
@@ -121,7 +124,10 @@ router.beforeEach(async (to) => {
     return session.canAccess('onecard-access-admin') ? true : '/forbidden'
   }
 
-  return session.canAccess(requiredRole) ? true : '/forbidden'
+  const allowed = requiredRole
+    ? session.canAccess(requiredRole)
+    : requiredRoles?.some((role) => session.canAccess(role))
+  return allowed ? true : '/forbidden'
 })
 
 export default router

@@ -5,9 +5,11 @@ import com.onecard.transaction.dto.CreateVoucherCampaignDTO;
 import com.onecard.transaction.dto.DecideVoucherApprovalDTO;
 import com.onecard.transaction.dto.UpdateVoucherCampaignStatusDTO;
 import com.onecard.transaction.service.VoucherManagementService;
+import com.onecard.transaction.service.VoucherRedemptionService;
 import com.onecard.transaction.vo.VoucherApprovalPageVO;
 import com.onecard.transaction.vo.VoucherCampaignPageVO;
 import com.onecard.transaction.vo.VoucherCampaignVO;
+import com.onecard.transaction.vo.VoucherRedemptionPageVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -35,9 +37,11 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 @RequestMapping("/api/transactions/v1/admin/vouchers")
 public class VoucherManagementController {
     private final VoucherManagementService vouchers;
+    private final VoucherRedemptionService redemptions;
 
-    public VoucherManagementController(VoucherManagementService vouchers) {
+    public VoucherManagementController(VoucherManagementService vouchers, VoucherRedemptionService redemptions) {
         this.vouchers = vouchers;
+        this.redemptions = redemptions;
     }
 
     @GetMapping("/campaigns")
@@ -70,6 +74,14 @@ public class VoucherManagementController {
             @RequestParam(defaultValue = "0") @Min(0) @Max(100_000) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
         return Result.success(vouchers.approvals(page, size));
+    }
+
+    @GetMapping("/redemptions")
+    @Operation(summary = "分页查询餐券核销流水", description = "返回已完成的 POS 和车载终端餐券核销金额，供财务清算生成商户应结报表。")
+    public Result<VoucherRedemptionPageVO> redemptions(
+            @RequestParam(defaultValue = "0") @Min(0) @Max(100_000) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return Result.success(redemptions.page(page, size));
     }
 
     @PostMapping("/approvals/{approvalId}/decisions")

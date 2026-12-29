@@ -13,15 +13,18 @@ import { useSessionStore } from '@/stores/session'
 type OperationsSection = 'merchants' | 'subsidies' | 'settlement' | 'permissions' | 'platform'
 
 const session = useSessionStore()
-const activeSection = ref<OperationsSection>(session.isDemo ? 'merchants' : 'settlement')
+const activeSection = ref<OperationsSection>(session.isDemo && session.canAccess('onecard-admin') ? 'merchants' : 'settlement')
 const message = ref('')
-const sections: { id: OperationsSection; label: string }[] = [
+const allSections: { id: OperationsSection; label: string }[] = [
   { id: 'merchants', label: '商户与窗口' },
   { id: 'subsidies', label: '补助发放' },
   { id: 'settlement', label: '资金清算' },
   { id: 'permissions', label: '权限与子系统' },
   { id: 'platform', label: '终端与系统' },
 ]
+const sections = session.canAccess('onecard-admin')
+  ? allSections
+  : allSections.filter((item) => item.id === 'settlement')
 </script>
 
 <template>
@@ -82,8 +85,18 @@ const sections: { id: OperationsSection; label: string }[] = [
         {{ item.label }}
       </button>
     </nav>
+    <MerchantManagementSection
+      v-if="activeSection === 'merchants'"
+      :demo="false"
+      @status-change="message = $event"
+    />
+    <SubsidyManagementSection
+      v-else-if="activeSection === 'subsidies'"
+      :demo="false"
+      @status-change="message = $event"
+    />
     <SettlementManagementSection
-      v-if="activeSection === 'settlement'"
+      v-else-if="activeSection === 'settlement'"
       :demo="false"
       @status-change="message = $event"
     />

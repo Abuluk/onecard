@@ -10,8 +10,11 @@ import com.onecard.transaction.api.dto.TransactionDeviceConsumptionDTO;
 import com.onecard.transaction.entity.TransactionDebit;
 import com.onecard.transaction.mapper.DeviceConsumptionInboxMapper;
 import com.onecard.transaction.dto.OfflineAcceptedDTO;
+import com.onecard.transaction.vo.VoucherRedemptionVO;
 import jakarta.validation.Valid;
+import java.math.BigDecimal;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -27,13 +30,22 @@ public class DeviceConsumptionEventHandler {
     private final DeviceConsumptionInboxMapper inboxMapper;
     private final TransactionDebitService transactionService;
     private final OfflineReviewService offlineReviewService;
+    private final VoucherRedemptionService voucherRedemptions;
 
+    @Autowired
     public DeviceConsumptionEventHandler(JsonMapper jsonMapper, DeviceConsumptionInboxMapper inboxMapper,
-            TransactionDebitService transactionService, OfflineReviewService offlineReviewService) {
+            TransactionDebitService transactionService, OfflineReviewService offlineReviewService,
+            VoucherRedemptionService voucherRedemptions) {
         this.jsonMapper = jsonMapper;
         this.inboxMapper = inboxMapper;
         this.transactionService = transactionService;
         this.offlineReviewService = offlineReviewService;
+        this.voucherRedemptions = voucherRedemptions;
+    }
+
+    public DeviceConsumptionEventHandler(JsonMapper jsonMapper, DeviceConsumptionInboxMapper inboxMapper,
+            TransactionDebitService transactionService, OfflineReviewService offlineReviewService) {
+        this(jsonMapper, inboxMapper, transactionService, offlineReviewService, null);
     }
 
     public HandleResult handle(byte[] body) {
@@ -49,6 +61,17 @@ public class DeviceConsumptionEventHandler {
         }
         String operationId = operationId(event);
         process(event, true);
+        TransactionDebit debit = transactionService.find(operationId);
+        if (debit != null) return debit;
+        VoucherRedemptionVO redemption = voucherRedemptions == null ? null : voucherRedemptions.find(operationId);
+        if (redemption != null && "REDEEMED".equals(redemption.status())
+                && new BigDecimal(redemption.accountAmount()).signum() == 0) {
+            JsonNode payload = event.payload();
+            return new TransactionDebit(operationId, uuid(payload, "accountId"), uuid(payload, "cardId"),
+                    BigDecimal.ZERO.setScale(2), currency(payload, "currency"), "VOUCHER_REDEMPTION",
+                    uuid(payload, "voucherClaimId").toString(), event.occurredAt(), TransactionDebit.State.COMPLETED,
+                    null, null, TransactionDebit.AccountProtocol.COMMAND, null);
+        }
         return transactionService.get(operationId);
     }
 
@@ -96,7 +119,17 @@ public class DeviceConsumptionEventHandler {
         if (sourceRef.isBlank() || sourceRef.length() > 128) {
             throw new BizException("DEVICE_EVENT_CONFLICT", "Consumption source reference is invalid");
         }
-        mode(payload);
+        String mode = mode(payload);
+        if (payload.hasNonNull("voucherClaimId")) {
+            uuid(payload, "voucherClaimId");
+            if (!"ONLINE".equals(mode)) {
+                throw new BizException("VOUCHER_OFFLINE_UNAVAILABLE", "Voucher redemption requires an online transaction");
+            }
+            if (amount(payload, "amount").compareTo(amount(payload, "purchaseAmount")) != 0) {
+                throw new BizException("DEVICE_EVENT_CONFLICT",
+                        "Consumption amount must match the purchase amount when a voucher is presented");
+            }
+        }
         return event;
     }
 
@@ -135,7 +168,14 @@ public class DeviceConsumptionEventHandler {
         }
 
         try {
-            DebitFundsDTO onlineRequest = new DebitFundsDTO(operationId, accountId, cardId, amount, currency,
+            VoucherRedemptionVO redemption = reserveVoucher(payload, operationId, accountId, event.tenantId(),
+                    event.terminalId(), event.occurredAt());
+            if (redemption != null && new BigDecimal(redemption.accountAmount()).signum() == 0) {
+                inboxMapper.processed(event.messageId().toString(), Instant.now());
+                return HandleResult.PROCESSED;
+            }
+            String debitAmount = redemption == null ? amount : redemption.accountAmount();
+            DebitFundsDTO onlineRequest = new DebitFundsDTO(operationId, accountId, cardId, debitAmount, currency,
                     "DEVICE_CONSUMPTION", sourceRef,
                     authorization == null ? null : authorization.reservationId(),
                     authorization == null ? null : event.terminalId(),
@@ -144,12 +184,12 @@ public class DeviceConsumptionEventHandler {
                 transactionService.submit(onlineRequest);
                 if ("OFFLINE".equals(mode)) {
                     OfflineAcceptedDTO offlineRequest = offlineRequest(event, payload, operationId, accountId, cardId,
-                            amount, currency);
+                            debitAmount, currency);
                     offlineReviewService.registerOnlineReconciliation(offlineRequest);
                     offlineReviewService.advance(operationId);
                 }
             } else if ("OFFLINE".equals(mode)) {
-                offlineReviewService.register(offlineRequest(event, payload, operationId, accountId, cardId, amount,
+                offlineReviewService.register(offlineRequest(event, payload, operationId, accountId, cardId, debitAmount,
                         currency));
             } else if (offlineReviewService.find(operationId) != null) {
                 throw new BizException("IDEMPOTENCY_CONFLICT", "Operation identity belongs to an offline transaction");
@@ -159,8 +199,40 @@ public class DeviceConsumptionEventHandler {
             inboxMapper.processed(event.messageId().toString(), Instant.now());
             return HandleResult.PROCESSED;
         } catch (RuntimeException exception) {
+            if (payload.hasNonNull("voucherClaimId")) releaseVoucherWhenNoDebitExists(operationId, exception);
             inboxMapper.failed(event.messageId().toString(), exception.getClass().getSimpleName(), Instant.now());
             throw exception;
+        }
+    }
+
+    private void releaseVoucherWhenNoDebitExists(String operationId, RuntimeException originalFailure) {
+        if (voucherRedemptions == null) return;
+        try {
+            if (transactionService.find(operationId) == null) voucherRedemptions.release(operationId);
+        } catch (RuntimeException releaseFailure) {
+            originalFailure.addSuppressed(releaseFailure);
+        }
+    }
+
+    private VoucherRedemptionVO reserveVoucher(JsonNode payload, String operationId, UUID accountId,
+            String tenantId, String terminalId, Instant occurredAt) {
+        if (!payload.hasNonNull("voucherClaimId")) return null;
+        if (voucherRedemptions == null) {
+            throw new BizException("VOUCHER_UNAVAILABLE", "Voucher redemption service is unavailable");
+        }
+        UUID claimId = uuid(payload, "voucherClaimId");
+        BigDecimal purchaseAmount = amount(payload, "purchaseAmount");
+        return voucherRedemptions.reserve(operationId, claimId, accountId, tenantId, terminalId, occurredAt,
+                purchaseAmount);
+    }
+
+    private static BigDecimal amount(JsonNode payload, String field) {
+        try {
+            BigDecimal value = new BigDecimal(text(payload, field));
+            if (value.signum() <= 0) throw new NumberFormatException();
+            return value;
+        } catch (NumberFormatException invalidAmount) {
+            throw new BizException("DEVICE_EVENT_CONFLICT", "Consumption amount is invalid: " + field);
         }
     }
 

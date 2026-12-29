@@ -5,6 +5,10 @@ spring:
     url: ${CLEARING_DB_URL}
     username: ${CLEARING_DB_USERNAME}
     password: ${CLEARING_DB_PASSWORD}
+    hikari:
+      data-source-properties:
+        connectionTimeZone: "+08:00"
+        forceConnectionTimeZoneToSession: true
   flyway:
     enabled: true
     url: ${CLEARING_DB_MIGRATION_URL:${CLEARING_DB_URL}}
