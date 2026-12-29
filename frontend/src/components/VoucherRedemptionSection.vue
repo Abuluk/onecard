@@ -13,18 +13,29 @@ const filteredRecords = computed(() =>
       .includes(search.value.trim().toLowerCase()),
   ),
 )
+const redemptionCount = computed(() => props.records.length)
+const voucherAmountTotal = computed(() => sumAmount(props.records.map((item) => item.faceValue)))
+const accountAmountTotal = computed(() => sumAmount(props.records.map((item) => item.paid)))
+
+function sumAmount(amounts: string[]): string {
+  const total = amounts.reduce((sum, amount) => {
+    const value = Number(amount.replace(/[^\d.-]/g, ''))
+    return Number.isFinite(value) ? sum + value : sum
+  }, 0)
+  return `¥ ${total.toFixed(2)}`
+}
 </script>
 
 <template>
   <section class="voucher-redemption-summary">
     <article class="panel">
-      <span>今日领取</span><strong>1,286</strong><small>身份认证 1,102 · 定向名单 184</small>
+      <span>当前载入核销</span><strong>{{ redemptionCount }}</strong><small>来自在线终端消费记录</small>
     </article>
     <article class="panel">
-      <span>今日核销</span><strong>2,745</strong><small>POS 2,531 · 车载终端 214</small>
+      <span>券抵扣合计</span><strong>{{ voucherAmountTotal }}</strong><small>当前载入的核销记录</small>
     </article>
     <article class="panel">
-      <span>核销金额</span><strong>¥ 38,420.00</strong><small>按券种和商户记录</small>
+      <span>持卡人支付合计</span><strong>{{ accountAmountTotal }}</strong><small>当前载入的核销记录</small>
     </article>
   </section>
   <section class="panel voucher-table-panel">

@@ -6,7 +6,6 @@ import MerchantManagementSection from '@/components/MerchantManagementSection.vu
 import SettlementManagementSection from '@/components/SettlementManagementSection.vue'
 import SubsidyManagementSection from '@/components/SubsidyManagementSection.vue'
 import SystemPlatformSection from '@/components/SystemPlatformSection.vue'
-import ApiPendingState from '@/components/ApiPendingState.vue'
 import PageHeading from '@/components/PageHeading.vue'
 import { useSessionStore } from '@/stores/session'
 
@@ -100,6 +99,9 @@ const sections = session.canAccess('onecard-admin')
       :demo="false"
       @status-change="message = $event"
     />
-    <ApiPendingState v-else />
+    <section class="panel empty-state" role="status">
+      <h2>{{ activeSection === 'permissions' ? '权限与子系统管理接口尚未接入' : '终端与系统管理接口尚未接入' }}</h2>
+      <p>当前环境没有对应的后端读写接口，无法保存或发布管理变更。</p>
+    </section>
   </template>
 </template>
