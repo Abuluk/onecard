@@ -1,13 +1,28 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 
 import { portalApi, type AdminAccount, type AdminCard } from '@/api/portal'
 import AdminReservationSection from '@/components/AdminReservationSection.vue'
+import PortalDialog from '@/components/PortalDialog.vue'
+import PaymentRecordsView from './PaymentRecordsView.vue'
 import PageHeading from '@/components/PageHeading.vue'
 import { useSessionStore } from '@/stores/session'
 
 const { accountId } = defineProps<{ accountId: string }>()
 const session = useSessionStore()
+const route = useRoute()
+const tabs = [
+  { id: 'cards', label: '关联卡片' },
+  { id: 'recharge', label: '充值订单' },
+  { id: 'reservations', label: '资金预留' },
+]
+const section = computed(() => tabs.find((tab) => tab.id === route.query.section)?.id ?? 'cards')
+const statusLabels: Record<string, string> = {
+  ACTIVE: '正常', FROZEN: '已冻结', CLOSED: '已销户', LOST: '已挂失', INACTIVE: '未激活',
+}
+const issueOpen = ref(false)
+const cardsError = ref('')
 const account = ref<AdminAccount>()
 const cards = ref<AdminCard[]>([])
 const loading = ref(false)
@@ -27,6 +42,8 @@ watch(() => accountId, async (id, _, onCleanup) => {
   onCleanup(() => { current = false })
   account.value = undefined
   cards.value = []
+  cardsError.value = ''
+  issueOpen.value = false
   issuer.value = ''
   opaqueToken.value = ''
   operationId.value = ''
@@ -37,10 +54,12 @@ watch(() => accountId, async (id, _, onCleanup) => {
   loadError.value = ''
   loading.value = true
   try {
-    const [detail, linkedCards] = await Promise.all([portalApi.getAdminAccount(id), portalApi.getAdminAccountCards(id)])
+    const [detail, linkedCards] = await Promise.allSettled([portalApi.getAdminAccount(id), portalApi.getAdminAccountCards(id)])
+    if (detail.status === 'rejected') throw detail.reason
     if (current) {
-      account.value = detail
-      cards.value = linkedCards
+      account.value = detail.value
+      if (linkedCards.status === 'fulfilled') cards.value = linkedCards.value
+      else cardsError.value = '关联卡片读取失败，请重新打开页面。'
     }
   } catch (cause) {
     if (current) loadError.value = cause instanceof Error ? cause.message : '账户详情读取失败。'
@@ -94,31 +113,39 @@ async function issueCard(): Promise<void> {
   <p v-else-if="loading" class="panel loading-state">正在读取账户详情…</p>
   <p v-else-if="loadError" class="panel error-state" role="alert">{{ loadError }}</p>
   <template v-else-if="account">
-    <section class="panel admin-status-panel" aria-label="账户资料">
+    <section class="panel service-content" aria-label="账户资料">
       <h2>账户资料</h2>
       <p v-if="balanceError" class="error-inline" role="alert">{{ balanceError }}</p>
-      <dl>
-        <dt>账户 UUID</dt><dd>{{ account.accountId }}</dd>
-        <dt>身份来源与外部编号</dt><dd>{{ account.subjectSource }} / {{ account.subjectRef }}</dd>
-        <dt>账户状态</dt><dd>{{ account.status }}</dd>
-        <dt>账面余额</dt><dd>{{ account.bookBalance }} {{ account.currency }}</dd>
-        <dt>可用余额</dt><dd>{{ account.availableBalance }} {{ account.currency }}</dd>
-        <dt>预留余额</dt><dd>{{ account.reservedBalance }} {{ account.currency }}</dd>
+      <dl class="service-metrics">
+        <div><dt>可用余额</dt><dd>{{ account.availableBalance }} {{ account.currency }}</dd></div>
+        <div><dt>账面余额</dt><dd>{{ account.bookBalance }} {{ account.currency }}</dd></div>
+        <div><dt>预留余额</dt><dd>{{ account.reservedBalance }} {{ account.currency }}</dd></div>
+        <div><dt>账户状态</dt><dd>{{ statusLabels[account.status] ?? account.status }}</dd></div>
       </dl>
+      <p class="muted account-identity">账户编号 <span class="file-reference">{{ account.accountId }}</span> · {{ account.subjectSource }} / {{ account.subjectRef }}</p>
     </section>
-    <section class="panel table-panel" aria-label="关联卡片">
-      <div class="table-scroll">
+    <nav class="portal-sections" aria-label="账户详情分类">
+      <RouterLink v-for="tab in tabs" :key="tab.id" :to="{ query: tab.id === 'cards' ? {} : { section: tab.id } }"
+        :aria-current="section === tab.id ? 'page' : undefined">{{ tab.label }}</RouterLink>
+    </nav>
+    <PaymentRecordsView v-if="section === 'recharge'" :key="accountId" admin :account-id="accountId" />
+    <section v-if="section === 'cards'" class="panel table-panel" aria-label="关联卡片">
+      <div class="section-title">
+        <h2>关联卡片</h2>
+        <button v-if="account.status === 'ACTIVE'" class="button button--primary" type="button" @click="issueOpen = true">登记卡片</button>
+      </div>
+      <p v-if="cardsError" class="error-inline" role="alert">{{ cardsError }}</p>
+      <div v-else class="table-scroll">
         <table class="data-table">
           <thead><tr><th>关联卡片 UUID</th><th>发卡方</th><th>状态</th></tr></thead>
           <tbody>
-            <tr v-for="card in cards" :key="card.cardId"><td>{{ card.cardId }}</td><td>{{ card.issuer }}</td><td>{{ card.status }}</td></tr>
+            <tr v-for="card in cards" :key="card.cardId"><td class="file-reference">{{ card.cardId }}</td><td>{{ card.issuer }}</td><td>{{ statusLabels[card.status] ?? card.status }}</td></tr>
             <tr v-if="!cards.length"><td colspan="3" class="empty-state">暂无关联卡片。</td></tr>
           </tbody>
         </table>
       </div>
     </section>
-    <details v-if="account.status === 'ACTIVE'" class="panel admin-create-panel">
-      <summary>登记并发放卡片</summary>
+    <PortalDialog v-if="issueOpen" title="登记并发放卡片" :busy="saving" @close="issueOpen = false">
       <p v-if="issued" class="success-inline" role="status">卡片已登记到该账户。</p>
       <p v-if="issueError" class="error-inline" role="alert">{{ issueError }}</p>
       <form class="admin-form-grid" @submit.prevent="issueCard">
@@ -129,7 +156,12 @@ async function issueCard(): Promise<void> {
           <button v-if="operationId" class="button button--quiet" type="button" :disabled="saving" @click="operationId = ''">编辑卡片资料</button>
         </div>
       </form>
-    </details>
-    <AdminReservationSection v-if="account.status === 'ACTIVE'" :key="account.accountId" :account-id="account.accountId" :cards="cards" @changed="refreshBalance" />
+    </PortalDialog>
+    <AdminReservationSection v-if="section === 'reservations' && account.status === 'ACTIVE'" :key="account.accountId" :account-id="account.accountId" :cards="cards" @changed="refreshBalance" />
+    <p v-else-if="section === 'reservations'" class="panel empty-state">当前账户状态不支持操作资金预留。</p>
   </template>
 </template>
+
+<style scoped>
+.account-identity { overflow-wrap: anywhere; }
+</style>

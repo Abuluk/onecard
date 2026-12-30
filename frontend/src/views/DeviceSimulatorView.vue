@@ -54,6 +54,7 @@ const form = reactive({
   debitMessageId: '',
   debitSequence: '',
   amount: '1.00',
+  voucherClaimId: '',
   doorId: 'sim-door-01',
   subjectRef: 'local-test-subject',
   accessOutcome: 'ACCEPTED' as 'ACCEPTED' | 'REJECTED',
@@ -220,8 +221,9 @@ async function submitDebit(mode: 'ONLINE' | 'OFFLINE'): Promise<void> {
       ...identity.value,
       accountId: form.accountId.trim(),
       cardId: form.cardId.trim(),
-      amount: form.amount,
+      amount: String(form.amount),
       mode,
+      ...(mode === 'ONLINE' && form.voucherClaimId.trim() ? { voucherClaimId: form.voucherClaimId.trim() } : {}),
     })
     debitResult.value = result
     const charge = objectValue(result.charge)
@@ -234,8 +236,12 @@ async function submitDebit(mode: 'ONLINE' | 'OFFLINE'): Promise<void> {
       message.value = '离线消费已在终端本地受理，尚未完成平台入账。联网后点击“联网补传并核对状态”。'
     } else if (mode === 'OFFLINE') {
       message.value = '离线消费未受理，请核对离线预留剩余金额、单笔上限和有效期。'
+    } else if (charge?.state === 'COMPLETED') {
+      message.value = form.voucherClaimId ? '餐券核销已完成。' : '在线扣款已完成。'
+    } else if (charge?.state === 'REJECTED') {
+      error.value = '终端拒绝了本次交易，请核对校验结果。'
     } else {
-      message.value = '已收到终端消费结果，请核对下方状态及账户流水。'
+      message.value = '交易结果待确认。请先核对该流水，再提交下一笔交易。'
     }
   })
 }
@@ -704,9 +710,12 @@ function snapshotVersionDigest(value: unknown, prefix: 'credential' | 'consumpti
         <label class="field-label">金额（CNY）<input v-model="form.amount" class="real-select" type="number" min="0.01" step="0.01" /></label>
         <button class="button button--quiet" type="button" :disabled="busy || !form.accountId || !form.cardId" @click="queryOfflinePolicy">预载离线策略</button>
       </div>
+      <label class="field-label">餐券领取编号（选填，仅在线）
+        <input v-model.trim="form.voucherClaimId" class="real-select" autocomplete="off" :disabled="busy || offlineRecoveryPending" />
+      </label>
       <div class="simulator-actions">
-        <button class="button button--primary" type="button" :disabled="busy || offlineRecoveryPending || !device || !form.accountId || !form.cardId" @click="submitDebit('ONLINE')">在线扣款</button>
-        <button class="button button--quiet" type="button" :disabled="busy || !device || !form.accountId || !form.cardId" @click="submitDebit('OFFLINE')">模拟离线消费</button>
+        <button class="button button--primary" type="button" :disabled="busy || offlineRecoveryPending || !device || !form.accountId || !form.cardId" @click="submitDebit('ONLINE')">{{ form.voucherClaimId ? '在线核销餐券' : '在线扣款' }}</button>
+        <button class="button button--quiet" type="button" :disabled="busy || !device || !form.accountId || !form.cardId || !!form.voucherClaimId" @click="submitDebit('OFFLINE')">模拟离线消费</button>
         <button class="button button--quiet" type="button" :disabled="busy || !device || !form.accountId || !form.cardId" @click="recoverOfflineDebit">联网补传并核对状态</button>
       </div>
       <div class="simulator-form-row">

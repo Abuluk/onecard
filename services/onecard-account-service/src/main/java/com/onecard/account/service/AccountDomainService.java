@@ -246,6 +246,7 @@ public class AccountDomainService {
                 request.sourceRef(), null, actor, () -> {
                     AccountStatus status = lockAccount(request.accountId());
                     requireAllowed(status == AccountStatus.ACTIVE, "Account must be active for a debit");
+                    requireAllowed(dataMapper.activeClosureRefund(request.accountId()) == null, "Closure refund is pending");
                     CardVO card = lockCard(request.cardId());
                     requireAllowed(card.status() == CardStatus.ACTIVE, "Card must be active for a debit");
                     requireAllowed(request.accountId().equals(card.accountId()), "Card is not bound to the account");
@@ -293,6 +294,8 @@ public class AccountDomainService {
                     String reason = null;
                     if (status != AccountStatus.ACTIVE) {
                         reason = "ACCOUNT_INACTIVE";
+                    } else if (dataMapper.activeClosureRefund(request.accountId()) != null) {
+                        reason = "ACCOUNT_CLOSURE_REFUND_PENDING";
                     } else {
                         CardVO card = lockCard(request.cardId());
                         if (card.status() != CardStatus.ACTIVE) reason = "CARD_INACTIVE";
@@ -393,7 +396,17 @@ public class AccountDomainService {
         return postFunds(request.operationId(), "CREDIT_REVERSAL", request, request.accountId(), amount,
                 request.sourceType(), request.sourceRef(), request.originalOperationId(), actor, () -> {
                     AccountStatus status = lockAccount(request.accountId());
-                    requireAllowed(status == AccountStatus.ACTIVE, "Account must be active for a credit reversal");
+                    var hold = dataMapper.activeClosureRefund(request.accountId());
+                    boolean closureRefund = "ACCOUNT_CLOSURE_REFUND".equals(request.sourceType());
+                    if (closureRefund) {
+                        requireAllowed(hold != null && hold.operationId().equals(request.operationId())
+                                && hold.originalOperationId().equals(request.originalOperationId())
+                                && hold.amount().compareTo(amount) == 0 && status != AccountStatus.CLOSED,
+                                "Matching closure refund hold is required");
+                    } else {
+                        requireAllowed(status == AccountStatus.ACTIVE && hold == null,
+                                "Account must be active and have no pending closure refund for a credit reversal");
+                    }
                     AccountOperationVO original = dataMapper.findOperation(request.originalOperationId(), false, true);
                     if (original == null) throw notFound("Original credit operation was not found");
                     requireAllowed(original.operationType() == AccountOperationType.CREDIT
@@ -416,6 +429,7 @@ public class AccountDomainService {
                     audit(request.operationId(), actor, "FUNDS_CREDIT_REVERSED", "ACCOUNT", request.accountId(),
                             request.reason(), "SUCCESS");
                     enqueue(request.operationId(), "FUNDS_CREDIT_REVERSED", "ACCOUNT", request.accountId().toString(), result);
+                    if (closureRefund) dataMapper.finishClosureRefund(request.accountId(), request.operationId(), "COMPLETED");
                     return result;
                 });
     }
@@ -434,6 +448,7 @@ public class AccountDomainService {
                 ReservationVO.class, operationId -> {
             AccountStatus accountStatus = lockAccount(request.accountId());
             requireAllowed(accountStatus == AccountStatus.ACTIVE, "Account must be active for a new reservation");
+            requireAllowed(dataMapper.activeClosureRefund(request.accountId()) == null, "Closure refund is pending");
             CardVO card = lockCard(request.cardId());
             requireAllowed(card.status() == CardStatus.ACTIVE, "Card must be active for a new reservation");
             requireAllowed(request.accountId().equals(card.accountId()), "Card is not bound to the reservation account");

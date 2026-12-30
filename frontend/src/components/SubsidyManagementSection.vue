@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 
+import PortalDialog from '@/components/PortalDialog.vue'
 import { portalApi, type SubsidyBatch, type SubsidyRecipient, type SubsidyScope } from '@/api/portal'
 
 const props = withDefaults(defineProps<{ demo?: boolean }>(), { demo: true })
@@ -44,6 +45,8 @@ const recipientPage = ref(0)
 const selectedBatchId = ref('')
 const loading = ref(false)
 const saving = ref(false)
+const createOpen = ref(false)
+const createError = ref('')
 const error = ref('')
 const message = ref('')
 const approvalComment = ref('补助范围和预算已核验。')
@@ -99,8 +102,9 @@ function accountIds(): string[] {
 }
 
 async function createBatch(): Promise<void> {
+  if (saving.value) return
   saving.value = true
-  error.value = ''
+  createError.value = ''
   message.value = ''
   pendingOperationId.value ||= crypto.randomUUID()
   try {
@@ -123,9 +127,10 @@ async function createBatch(): Promise<void> {
       amountPerRecipient: '',
       reason: '',
     })
+    createOpen.value = false
     await loadWorkspace()
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '补助申请提交失败。'
+    createError.value = cause instanceof Error ? cause.message : '补助申请提交失败。'
   } finally {
     saving.value = false
   }
@@ -241,8 +246,7 @@ function statusLabel(status: string): string {
   <template v-else>
     <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
     <p v-if="message" class="success-inline" role="status">{{ message }}</p>
-    <section class="panel admin-create-panel">
-      <h2>申请补助批次</h2>
+    <PortalDialog v-if="createOpen" title="申请补助批次" :busy="saving" @close="createOpen = false">
       <form class="admin-form-grid" @submit.prevent="createBatch">
         <label class="field-label">项目名称<input v-model="draft.name" class="real-select" required maxlength="128" /></label>
         <label class="field-label">申请部门<input v-model="draft.department" class="real-select" required maxlength="128" /></label>
@@ -260,10 +264,14 @@ function statusLabel(status: string): string {
         <div class="admin-form-actions"><button class="button button--primary" type="submit" :disabled="saving">{{ saving ? '正在提交' : '提交审批' }}</button></div>
       </form>
       <p class="voucher-inline-hint">提交时会固定符合范围的在用账户快照。批次需由两名不同管理员批准后才能逐账户入账。</p>
-    </section>
+      <p v-if="createError" class="error-inline" role="alert">{{ createError }}</p>
+    </PortalDialog>
 
     <section class="panel operations-table-panel">
-      <div class="section-title"><div><span class="eyebrow">双人审批与入账追踪</span><h2>补助批次</h2></div><button class="button button--quiet" type="button" :disabled="loading" @click="loadWorkspace">刷新</button></div>
+      <div class="section-title"><div><span class="eyebrow">双人审批与入账追踪</span><h2>补助批次</h2></div><div class="voucher-row-actions">
+        <button class="button button--quiet" type="button" :disabled="loading" @click="loadWorkspace">刷新</button>
+        <button class="button button--primary" type="button" @click="createOpen = true; createError = ''">申请补助</button>
+      </div></div>
       <label class="field-label">审批意见<input v-model="approvalComment" class="real-select" maxlength="2000" /></label>
       <div class="table-scroll">
         <table class="data-table">

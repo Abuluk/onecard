@@ -132,7 +132,7 @@ async function applyCardAction(): Promise<void> {
     <CreditCard :size="26" aria-hidden="true" />
     <h2>尚未绑定校园卡</h2>
     <p>可以提交领卡预约，办理后在此查看卡片。</p>
-    <RouterLink class="button button--primary" to="/me/services">预约领卡 <ArrowRight :size="15" aria-hidden="true" /></RouterLink>
+    <RouterLink class="button button--primary" to="/me/services?section=pickup">预约领卡 <ArrowRight :size="15" aria-hidden="true" /></RouterLink>
   </section>
 
   <section v-if="card" class="panel user-card-help">
@@ -141,7 +141,7 @@ async function applyCardAction(): Promise<void> {
       <h2>领卡与补办</h2>
       <p>在线预约领卡。补办实体卡可前往一卡通服务中心。</p>
     </div>
-    <RouterLink class="text-link" to="/me/services">办事服务 <ArrowRight :size="15" aria-hidden="true" /></RouterLink>
+    <RouterLink class="button button--secondary" to="/me/services?section=pickup">预约领卡 <ArrowRight :size="15" aria-hidden="true" /></RouterLink>
   </section>
 
   <PortalDialog
@@ -157,7 +157,7 @@ async function applyCardAction(): Promise<void> {
     <p v-if="actionError" class="error-inline" role="alert">{{ actionError }}</p>
     <div class="card-dialog-actions">
       <button class="button button--secondary" type="button" :disabled="saving" @click="confirmation = undefined">取消</button>
-      <button class="button button--primary" type="button" :disabled="saving" @click="applyCardAction">
+      <button class="button" :class="confirmation.targetStatus === 'LOST' ? 'button--danger' : 'button--primary'" type="button" :disabled="saving" @click="applyCardAction">
         {{ saving ? '正在处理…' : confirmation.targetStatus === 'LOST' ? '确认挂失' : '确认解挂' }}
       </button>
     </div>

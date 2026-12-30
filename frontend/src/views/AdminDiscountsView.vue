@@ -159,9 +159,9 @@ async function submit(): Promise<void> {
           <small>{{ thresholdLabel(rule) }}</small>
           <small>{{ rule.exclusive ? '覆盖生效' : '参与择优' }} · {{ date.format(new Date(rule.startsAt)) }}{{ rule.endsAt ? ' 至 ' + lastDay(rule.endsAt) : ' 起长期' }}</small>
         </div>
-        <span>{{ rule.status === 'RETIRED' && !rule.canEnable ? '已到期' : states[rule.status] }}</span>
-        <button v-if="rule.canEnable" class="button button--secondary" type="button" @click="open(rule)">启用</button>
-        <button v-if="rule.status === 'ACTIVE' || rule.status === 'SCHEDULED'" class="button button--secondary" type="button" @click="open(rule)">停用</button>
+        <span class="portal-status" :class="{ 'portal-status--positive': rule.status === 'ACTIVE', 'portal-status--pending': rule.status === 'SCHEDULED' }">{{ rule.status === 'RETIRED' && !rule.canEnable ? '已到期' : states[rule.status] }}</span>
+        <button v-if="rule.canEnable" class="button button--secondary" type="button" :aria-label="`启用 ${rule.name}`" @click="open(rule)">启用</button>
+        <button v-if="rule.status === 'ACTIVE' || rule.status === 'SCHEDULED'" class="button button--quiet" type="button" :aria-label="`停用 ${rule.name}`" @click="open(rule)">停用</button>
       </li>
     </ul>
     <div v-if="total > size && !error" class="portal-pages">

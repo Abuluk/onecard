@@ -12,5 +12,11 @@ public record SelfServiceRequestVO(
         String status,
         String pickupLocation,
         LocalDate pickupDate,
-        Instant createdAt) {
+        Instant createdAt,
+        String resultNote,
+        UUID fulfilledCardId) {
+    public SelfServiceRequestVO(UUID requestId, SelfServiceRequestType requestType, String detail, String status,
+            String pickupLocation, LocalDate pickupDate, Instant createdAt) {
+        this(requestId, requestType, detail, status, pickupLocation, pickupDate, createdAt, null, null);
+    }
 }

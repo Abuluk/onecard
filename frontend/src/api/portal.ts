@@ -9,14 +9,22 @@ export interface BalanceSummary {
   currency: string
 }
 
+export interface AccountClosureState {
+  status: AccountStatus
+  cardCount: number
+}
+
 export interface AccountClosurePreview {
   currency: string
   bookBalance: string
   reservedBalance: string
   traceableRecharge: string
+  subsidyBalance: string
   manualReview: string
+  unclassifiedBalance: string
+  crossOrderRefund: string
   traceComplete: boolean
-  rechargeSources: { paymentId: string; remainingAmount: string }[]
+  rechargeSources: { paymentId: string; originalAmount: string; spentAmount: string; refundFundingAmount: string; remainingAmount: string }[]
 }
 
 export interface TransactionRecord {
@@ -49,8 +57,17 @@ export interface SelfServiceRequest {
   status: string
   pickupLocation: string | null
   pickupDate: string | null
+  resultNote?: string | null
+  fulfilledCardId?: string | null
   createdAt: string
 }
+
+export interface AdminSelfServiceRequest {
+  accountId: string
+  request: SelfServiceRequest
+}
+
+export type SelfServiceHandlingAction = 'VERIFY_AT_COUNTER' | 'RECORD_VERIFICATION' | 'REJECT' | 'ISSUE_PICKUP_CARD'
 
 export interface CreateSelfServiceRequest {
   operationId: string
@@ -579,6 +596,36 @@ export interface AdminTransactionPage {
   totalElements: number
 }
 
+export interface AdminRechargeOrder {
+  paymentId: string
+  accountId: string
+  merchantOrderNo: string
+  channelId: string
+  amount: string
+  currency: string
+  platformStatus: string
+  accountStatus: string
+  createdAt: string
+}
+
+export interface OwnRechargeRefund {
+  refundId: string
+  paymentId: string
+  merchantOrderNo: string
+  channelId: string
+  amount: string
+  currency: string
+  refundStatus: string
+  accountStatus: string
+  createdAt: string
+  updatedAt: string
+}
+
+interface PaymentRecordPage<T> {
+  items: T[]
+  totalElements: number
+}
+
 export interface AdminPaymentRefund {
   refundId: string
   paymentId: string
@@ -645,6 +692,18 @@ export interface AdminCreatePaymentRefundRequest {
   amount: string
   currency: 'CNY'
   reason: string
+}
+
+export interface AdminClosureRefundQuote {
+  paymentId: string
+  merchantOrderNo: string
+  channelId: string
+  originalAmount: string
+  unusedAmount: string
+  channelRemainingAmount: string
+  refundableAmount: string
+  currency: 'CNY'
+  unavailableReason: string | null
 }
 
 export interface AdminTransactionReversal {
@@ -1090,6 +1149,15 @@ export interface ConsumptionDiscount {
 }
 
 export const portalApi = {
+  getAdminClosureRefundQuote: (paymentId: string) =>
+    request<AdminClosureRefundQuote>(`/payments/v1/admin/closure-refunds/${encodeURIComponent(paymentId)}/quote`),
+  createAdminClosureRefund: (body: AdminCreatePaymentRefundRequest) =>
+    request<AdminPaymentRefund>('/payments/v1/admin/closure-refunds', { method: 'POST', body: JSON.stringify(body) }),
+  getMyAccountClosureState: () => request<AccountClosureState>('/account/v1/me/closure'),
+  closeMyAccount: (operationId: string, reason: string) =>
+    request<AccountClosureState>('/account/v1/me/closure', {
+      method: 'POST', body: JSON.stringify({ operationId, reason }),
+    }),
   getAccountClosurePreview: (accountId?: string) => request<AccountClosurePreview>(accountId
     ? `/account/v1/admin/accounts/${encodeURIComponent(accountId)}/closure-preview`
     : '/account/v1/me/closure-preview'),
@@ -1121,6 +1189,20 @@ export const portalApi = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  getAdminSelfServiceRequests: (page: number, size: number, status: string, requestId: string) => {
+    const query = new URLSearchParams({ page: String(page), size: String(size) })
+    if (status) query.set('status', status)
+    if (requestId) query.set('requestId', requestId)
+    return request<{ items: AdminSelfServiceRequest[]; totalElements: number }>(`/account/v1/admin/service-requests?${query}`)
+  },
+  getAdminSelfServiceHistory: (id: string) => request<{
+    action: SelfServiceHandlingAction; actor: string; note: string; createdAt: string
+  }[]>(`/account/v1/admin/service-requests/${encodeURIComponent(id)}/actions`),
+  handleAdminSelfServiceRequest: (id: string, body: {
+    operationId: string; action: SelfServiceHandlingAction; note: string; issuer?: string; opaqueToken?: string
+  }) => request<AdminSelfServiceRequest>(`/account/v1/admin/service-requests/${encodeURIComponent(id)}/actions`, {
+    method: 'POST', body: JSON.stringify(body),
+  }),
   getSelfServiceRequests: () => request<SelfServiceRequest[]>('/account/v1/me/service-requests'),
   createSelfServiceRequest: (body: CreateSelfServiceRequest) =>
     request<SelfServiceRequest>('/account/v1/me/service-requests', {
@@ -1129,6 +1211,14 @@ export const portalApi = {
     }),
   getTransactions: (page = 0, size = 20) =>
     request<TransactionPage>(`/transactions/v1/me/transactions?page=${page}&size=${size}`),
+  getOwnRechargeRefunds: (page: number, size: number) =>
+    request<PaymentRecordPage<OwnRechargeRefund>>(`/payments/v1/me/recharge-orders/refunds?page=${page}&size=${size}`),
+  getAdminRechargeOrders: (page: number, size: number, status: string, accountId: string) => {
+    const query = new URLSearchParams({ page: String(page), size: String(size) })
+    if (status) query.set('status', status)
+    if (accountId) query.set('accountId', accountId)
+    return request<PaymentRecordPage<AdminRechargeOrder>>(`/payments/v1/admin/recharge-orders?${query}`)
+  },
   getRechargeOptions: () => request<RechargeOption[]>('/payments/v1/me/recharge-orders/options'),
   getRechargeOrders: (page = 0, size = 20) =>
     request<RechargeOrderPage>(`/payments/v1/me/recharge-orders?page=${page}&size=${size}`),
@@ -1549,6 +1639,7 @@ export const portalApi = {
     cardId: string
     amount: string
     mode?: 'ONLINE' | 'OFFLINE'
+    voucherClaimId?: string
   }) =>
     fetch('/__local/device-simulator/debit', localSimulatorPost(body)).then(readLocalSimulatorResponse<DeviceSimulatorDebitResult>),
   recoverSimulatedOfflineDebit: (body: DeviceSimulatorIdentity & { accountId: string; cardId: string }) =>

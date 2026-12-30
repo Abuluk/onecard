@@ -262,6 +262,10 @@ function consumptionPayload(transaction, mode) {
     sourceRef: transaction.sourceRef,
     mode,
   };
+  if (transaction.voucherClaimId) {
+    payload.voucherClaimId = transaction.voucherClaimId;
+    payload.purchaseAmount = transaction.amount;
+  }
   if (transaction.offlineAuthorization) {
     payload.reservationId = transaction.offlineAuthorization.reservationId;
     payload.tokenVersion = transaction.offlineAuthorization.tokenVersion;

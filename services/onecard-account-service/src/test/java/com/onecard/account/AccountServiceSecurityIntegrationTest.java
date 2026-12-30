@@ -960,6 +960,90 @@ class AccountServiceSecurityIntegrationTest {
                 .andExpect(jsonPath("$.message").value("An unexpected error occurred"));
     }
 
+    @Test
+    void onlyTheHolderCanCloseAnEligibleAccountAndRetryTheSameOperation() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        var account = accountService.createAccount(new CreateAccountDTO(
+                "close-holder-" + suffix, "LOCAL_TEST", "close-holder-" + suffix, CurrencyCode.CNY), "test");
+        var other = accountService.createAccount(new CreateAccountDTO(
+                "other-holder-" + suffix, "LOCAL_TEST", "other-holder-" + suffix, CurrencyCode.CNY), "test");
+        String admin = "Bearer " + portalRoleToken(account.accountId().toString(), "onecard-admin");
+        String user = "Bearer " + portalRoleToken(account.accountId().toString(), "onecard-user");
+        String request = """
+                {"operationId":"%s","reason":"Self-service test"}
+                """.formatted(UUID.randomUUID());
+        mockMvc.perform(post("/api/account/v1/me/closure").header("Authorization", admin)
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/account/v1/me/closure").header("Authorization", user))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("ACTIVE"));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mockMvc.perform(post("/api/account/v1/me/closure").header("Authorization", user)
+                            .contentType(MediaType.APPLICATION_JSON).content(request))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("CLOSED"));
+        }
+        assertThat(accountService.getAccount(other.accountId()).status().name()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void verifiesAnAppointmentBeforeIssuingExactlyOneCard() throws Exception {
+        String suffix = UUID.randomUUID().toString();
+        var account = accountService.createAccount(new CreateAccountDTO(
+                "pickup-account-" + suffix, "LOCAL_TEST", "pickup-account-" + suffix, CurrencyCode.CNY), "test");
+        String user = "Bearer " + portalRoleToken(account.accountId().toString(), "onecard-user");
+        String admin = "Bearer " + portalRoleToken("counter-admin", "onecard-admin");
+        String appointment = """
+                {"operationId":"%s","requestType":"CARD_PICKUP","detail":"Student card", "pickupLocation":"Counter",
+                "pickupDate":"%s"}
+                """.formatted(UUID.randomUUID(), java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")));
+        String body = mockMvc.perform(post("/api/account/v1/me/service-requests").header("Authorization", user)
+                        .contentType(MediaType.APPLICATION_JSON).content(appointment))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String requestId = tools.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(body).path("data").path("requestId").asText();
+        String actionPath = "/api/account/v1/admin/service-requests/" + requestId + "/actions";
+        String issue = """
+                {"operationId":"%s","action":"ISSUE_PICKUP_CARD","note":"Card provided at counter",
+                "issuer":"Counter test","opaqueToken":"counter-token-%s"}
+                """.formatted(UUID.randomUUID(), suffix);
+        mockMvc.perform(post(actionPath).header("Authorization", user)
+                        .contentType(MediaType.APPLICATION_JSON).content(issue))
+                .andExpect(status().isForbidden());
+
+        for (String action : List.of("VERIFY_AT_COUNTER", "RECORD_VERIFICATION")) {
+            String decision = """
+                    {"operationId":"%s","action":"%s","note":"Identity check recorded"}
+                    """.formatted(UUID.randomUUID(), action);
+            mockMvc.perform(post(actionPath).header("Authorization", admin)
+                            .contentType(MediaType.APPLICATION_JSON).content(decision))
+                    .andExpect(status().isOk());
+        }
+        String firstCard = null;
+        for (int retry = 0; retry < 2; retry++) {
+            String handled = mockMvc.perform(post(actionPath).header("Authorization", admin)
+                            .contentType(MediaType.APPLICATION_JSON).content(issue))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.request.status").value("COMPLETED"))
+                    .andReturn().getResponse().getContentAsString();
+            String cardId = tools.jackson.databind.json.JsonMapper.builder().build()
+                    .readTree(handled).path("data").path("request").path("fulfilledCardId").asText();
+            if (firstCard == null) firstCard = cardId;
+            else assertThat(cardId).isEqualTo(firstCard);
+        }
+        mockMvc.perform(get("/api/account/v1/me/service-requests").header("Authorization", user))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].status").value("COMPLETED"))
+                .andExpect(jsonPath("$.data[0].fulfilledCardId").value(firstCard));
+        mockMvc.perform(get("/api/account/v1/admin/service-requests").param("requestId", requestId)
+                        .header("Authorization", admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.items[0].request.status").value("COMPLETED"));
+        mockMvc.perform(get(actionPath).header("Authorization", admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(3));
+        mockMvc.perform(get(actionPath).header("Authorization", user))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/account/v1/me/cards").header("Authorization", user))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()").value(1));
+    }
+
     private org.springframework.test.web.servlet.ResultActions requestWithToken(String token) throws Exception {
         return mockMvc.perform(get("/test/service-auth").header("Authorization", "Bearer " + token));
     }

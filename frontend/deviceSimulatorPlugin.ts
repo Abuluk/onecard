@@ -33,6 +33,7 @@ interface DeviceSimulatorDebitRequest extends DeviceSimulatorRequest {
   cardId: string
   amount: string
   mode?: 'ONLINE' | 'OFFLINE'
+  voucherClaimId?: string
 }
 
 interface SimulatorCertificate {
@@ -322,15 +323,21 @@ async function simulateDebit(
 ) {
   validateUuid(request.accountId, 'accountId')
   validateUuid(request.cardId, 'cardId')
+  if (typeof request.amount !== 'string' || !/^\d{1,17}(?:\.\d{1,2})?$/.test(request.amount)) {
+    throw new SimulatorRequestError(400, 'INVALID_AMOUNT', 'Amount must be positive with no more than two decimal places.')
+  }
   const [wholeAmount, fractionalAmount = ''] = request.amount.split('.')
-  if (!/^\d{1,17}(?:\.\d{1,2})?$/.test(request.amount)
-      || BigInt(wholeAmount + fractionalAmount.padEnd(2, '0')) <= 0n) {
+  if (BigInt(wholeAmount + fractionalAmount.padEnd(2, '0')) <= 0n) {
     throw new SimulatorRequestError(400, 'INVALID_AMOUNT', 'Amount must be positive with no more than two decimal places.')
   }
 
   const mode = request.mode ?? 'ONLINE'
   if (mode !== 'ONLINE' && mode !== 'OFFLINE') {
     throw new SimulatorRequestError(400, 'INVALID_MODE', 'mode must be ONLINE or OFFLINE.')
+  }
+  if (request.voucherClaimId !== undefined) {
+    validateUuid(request.voucherClaimId, 'voucherClaimId')
+    if (mode !== 'ONLINE') throw new SimulatorRequestError(400, 'VOUCHER_REQUIRES_ONLINE', '餐券仅支持在线核销。')
   }
   let terminal = session.terminal
   const sameTerminalCard = Boolean(terminal && session.terminalAccountId === request.accountId
@@ -397,6 +404,7 @@ async function simulateDebit(
     currency: 'CNY',
     direction: 'OUTBOUND',
     occurredAt: new Date().toISOString(),
+    ...(request.voucherClaimId ? { voucherClaimId: request.voucherClaimId } : {}),
   }
   const charge = mode === 'OFFLINE'
     ? await terminal.chargeOffline(debit)

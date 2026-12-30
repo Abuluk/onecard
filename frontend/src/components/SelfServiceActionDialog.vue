@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
 import { Check } from '@lucide/vue'
+import PortalDialog from '@/components/PortalDialog.vue'
 
 export type ServiceAction = 'activation' | 'correction' | 'limit' | 'password'
 
@@ -44,17 +45,8 @@ function submitAction(): void {
 </script>
 
 <template>
-  <section class="voucher-dialog-backdrop" @click.self="emit('close')">
-    <form class="panel service-action-dialog" @submit.prevent="submitAction">
-      <div class="section-title">
-        <div>
-          <span class="eyebrow">自助服务</span>
-          <h2>{{ actionTitle[action] }}</h2>
-        </div>
-        <button class="icon-button" type="button" aria-label="关闭" :disabled="submitting" @click="emit('close')">
-          ×
-        </button>
-      </div>
+  <PortalDialog :title="actionTitle[action]" :busy="submitting" @close="emit('close')">
+    <form class="portal-dialog-form" @submit.prevent="submitAction">
       <template v-if="action === 'activation'">
         <p class="service-dialog-copy">为以前领取、尚未启用的实体卡提交激活申请。</p>
         <label class="field-label"
@@ -133,10 +125,10 @@ function submitAction(): void {
         /></label>
       </template>
       <p v-if="error || submitError" class="error-inline" role="alert">{{ error || submitError }}</p>
-      <div class="voucher-dialog-actions">
+      <div class="portal-dialog-actions">
         <button class="button button--secondary" type="button" :disabled="submitting" @click="emit('close')">取消</button
         ><button class="button button--primary" type="submit" :disabled="submitting"><Check :size="15" /> {{ submitting ? '正在提交…' : '提交申请' }}</button>
       </div>
     </form>
-  </section>
+  </PortalDialog>
 </template>

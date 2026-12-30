@@ -28,15 +28,20 @@ onMounted(async () => {
   }
 })
 
-onMounted(async () => {
-  if (session.isDemo) return
+async function loadRecent(): Promise<void> {
+  recentLoading.value = true
+  recentError.value = ''
   try {
     recent.value = (await portalApi.getTransactions(0, 3)).items
-  } catch (cause) {
-    recentError.value = cause instanceof Error ? cause.message : '消费记录读取失败。'
+  } catch {
+    recentError.value = '暂时无法读取消费记录。'
   } finally {
     recentLoading.value = false
   }
+}
+
+onMounted(() => {
+  if (!session.isDemo) void loadRecent()
 })
 
 const transactions = [
@@ -124,17 +129,21 @@ const transactions = [
       <article class="panel real-balance-details">
         <h2>余额构成</h2>
         <dl><div><dt>账面余额</dt><dd>¥ {{ balance.bookBalance }}</dd></div><div><dt>预留余额</dt><dd>¥ {{ balance.reservedBalance }}</dd></div></dl>
-        <div class="portal-pages">
-          <RouterLink class="button button--secondary" to="/me/cards">查看卡片</RouterLink>
-          <RouterLink class="button button--secondary" to="/me/services">查看限额</RouterLink>
-        </div>
       </article>
     </section>
     <ApiPendingState v-else />
+    <nav class="overview-task-links" aria-label="常用自助服务">
+      <RouterLink class="panel overview-task" to="/me/cards"><CreditCard :size="18" /><strong>卡片服务</strong><ArrowRight :size="15" /></RouterLink>
+      <RouterLink class="panel overview-task" to="/me/services"><WalletCards :size="18" /><strong>消费限额</strong><ArrowRight :size="15" /></RouterLink>
+      <RouterLink class="panel overview-task" to="/me/services?section=history"><ClipboardList :size="18" /><strong>办理进度</strong><ArrowRight :size="15" /></RouterLink>
+    </nav>
     <section class="panel recent-panel">
       <div class="section-title"><h2>最近消费</h2><RouterLink class="text-link" to="/me/transactions">全部记录 <ArrowRight :size="14" /></RouterLink></div>
       <p v-if="recentLoading" class="muted" role="status">正在读取…</p>
-      <p v-else-if="recentError" class="error-inline" role="alert">{{ recentError }}</p>
+      <div v-else-if="recentError">
+        <p class="error-inline" role="alert">{{ recentError }}</p>
+        <button class="button button--secondary" type="button" @click="loadRecent">重新加载</button>
+      </div>
       <p v-else-if="!recent.length" class="empty-state">暂无消费记录。</p>
       <div v-else class="transaction-list">
         <div v-for="item in recent" :key="item.operationId" class="transaction-row">

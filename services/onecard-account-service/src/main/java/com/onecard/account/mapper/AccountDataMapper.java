@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+@org.springframework.stereotype.Repository
 public class AccountDataMapper {
     private final JdbcTemplate jdbc;
 
@@ -229,6 +230,40 @@ public class AccountDataMapper {
 
     public record LockedBalance(BigDecimal book, BigDecimal available, BigDecimal reserved) {
     }
+
+    public ClosureRefundGuard activeClosureRefund(UUID accountId) {
+        return jdbc.query("SELECT operation_id, payment_id, original_operation_id, amount, state, failure_code "
+                        + "FROM account_closure_refund_guard WHERE account_id = ? AND state = 'HELD' FOR UPDATE",
+                (rs, row) -> new ClosureRefundGuard(rs.getString(1), UUID.fromString(rs.getString(2)),
+                        rs.getString(3), rs.getBigDecimal(4), rs.getString(5), rs.getString(6)), accountId.toString())
+                .stream().findFirst().orElse(null);
+    }
+
+    public ClosureRefundGuard closureRefund(UUID accountId, String operationId) {
+        return jdbc.query("SELECT operation_id, payment_id, original_operation_id, amount, state, failure_code "
+                        + "FROM account_closure_refund_guard WHERE account_id = ? AND operation_id = ? FOR UPDATE",
+                (rs, row) -> new ClosureRefundGuard(rs.getString(1), UUID.fromString(rs.getString(2)),
+                        rs.getString(3), rs.getBigDecimal(4), rs.getString(5), rs.getString(6)), accountId.toString(), operationId)
+                .stream().findFirst().orElse(null);
+    }
+
+    public void recordClosureRefund(UUID accountId, UUID paymentId, String operationId, String originalId, BigDecimal amount,
+            String failureCode) {
+        jdbc.update("INSERT INTO account_closure_refund_guard "
+                        + "(account_id, payment_id, operation_id, original_operation_id, amount, state, failure_code) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                accountId.toString(), paymentId.toString(), operationId, originalId, amount,
+                failureCode == null ? "HELD" : "REJECTED", failureCode);
+    }
+
+    public void finishClosureRefund(UUID accountId, String operationId, String state) {
+        jdbc.update("UPDATE account_closure_refund_guard SET state = ?, update_time = CURRENT_TIMESTAMP(6) "
+                        + "WHERE account_id = ? AND operation_id = ? AND state = 'HELD'",
+                state, accountId.toString(), operationId);
+    }
+
+    public record ClosureRefundGuard(String operationId, UUID paymentId, String originalOperationId, BigDecimal amount,
+            String state, String failureCode) { }
 
     public record ReservationRecord(ReservationVO view, BigDecimal settledAmount, BigDecimal releasedAmount) {
     }

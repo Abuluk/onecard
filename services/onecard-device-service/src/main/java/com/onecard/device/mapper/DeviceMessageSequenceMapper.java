@@ -60,12 +60,10 @@ public class DeviceMessageSequenceMapper {
 
     private void ensureCursor(String tenantId, String terminalId, Instant now) {
         Timestamp timestamp = Timestamp.from(now);
-        jdbc.update("MERGE INTO device_event_sequence target "
-                        + "USING (VALUES (?, ?, ?)) source(tenant_id, terminal_id, changed_at) "
-                        + "ON target.tenant_id = source.tenant_id AND target.terminal_id = source.terminal_id "
-                        + "WHEN NOT MATCHED THEN INSERT (tenant_id, terminal_id, next_expected_local_seq_no, "
-                        + "create_time, update_time) VALUES (source.tenant_id, source.terminal_id, 1, "
-                        + "source.changed_at, source.changed_at)", tenantId, terminalId, timestamp);
+        jdbc.update("INSERT INTO device_event_sequence (tenant_id, terminal_id, next_expected_local_seq_no, "
+                        + "create_time, update_time) VALUES (?, ?, 1, ?, ?) "
+                        + "ON DUPLICATE KEY UPDATE terminal_id = terminal_id",
+                tenantId, terminalId, timestamp, timestamp);
     }
 
     private Cursor findCursorForUpdate(String tenantId, String terminalId) {
@@ -79,7 +77,7 @@ public class DeviceMessageSequenceMapper {
     private long findFirstMissing(String tenantId, String terminalId, long startAt) {
         // Candidate successors let the query inspect only the unfilled range after the cursor.
         Long expected = jdbc.queryForObject("SELECT COALESCE(MIN(candidate.local_seq_no), ?) "
-                        + "FROM (SELECT CAST(? AS BIGINT) AS local_seq_no UNION ALL "
+                        + "FROM (SELECT ? + 0 AS local_seq_no UNION ALL "
                         + "SELECT local_seq_no + 1 FROM device_message_sequence "
                         + "WHERE tenant_id = ? AND terminal_id = ? AND local_seq_no >= ? AND local_seq_no < ?) candidate "
                         + "LEFT JOIN device_message_sequence reserved ON reserved.tenant_id = ? "

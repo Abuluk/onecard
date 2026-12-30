@@ -3,9 +3,11 @@ import { ArrowDownLeft, ArrowUpRight, Download, Search } from '@lucide/vue'
 import { onMounted, ref } from 'vue'
 
 import ApiPendingState from '@/components/ApiPendingState.vue'
+import AccountActivityNav from '@/components/AccountActivityNav.vue'
 import PageHeading from '@/components/PageHeading.vue'
+import PortalDialog from '@/components/PortalDialog.vue'
 import { useSessionStore } from '@/stores/session'
-import { portalApi, type TransactionPage } from '@/api/portal'
+import { portalApi, type TransactionPage, type TransactionRecord } from '@/api/portal'
 
 const session = useSessionStore()
 const pageSize = 6
@@ -13,6 +15,7 @@ const requestedPage = ref(0)
 const pageData = ref<TransactionPage>()
 const loading = ref(true)
 const error = ref('')
+const selected = ref<TransactionRecord>()
 const searchText = ref('')
 const selectedType = ref('全部类型')
 const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' })
@@ -88,17 +91,19 @@ const rows = [
   </template>
   <template v-else>
     <PageHeading eyebrow="账户明细" title="消费记录" description="按时间查看校园卡已完成的消费记录。" />
+    <AccountActivityNav />
     <section v-if="loading" class="panel loading-state">正在读取消费记录…</section>
     <section v-else-if="error" class="panel error-state">{{ error }} <button class="button button--quiet" type="button" @click="loadPage(requestedPage)">重试</button></section>
     <section v-else-if="pageData" class="panel table-panel">
       <div v-if="pageData.items.length" class="table-scroll">
         <table class="data-table">
-          <thead><tr><th>交易时间</th><th>来源</th><th class="align-right">实扣金额</th></tr></thead>
+          <thead><tr><th>交易时间</th><th>来源</th><th class="align-right">实扣金额</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="row in pageData.items" :key="row.operationId">
-              <td class="muted">{{ date.format(new Date(row.occurredAt)) }}</td>
+              <td class="muted table-date">{{ date.format(new Date(row.occurredAt)) }}</td>
               <td>{{ sourceNames[row.sourceType] ?? row.sourceType }}</td>
               <td class="align-right amount-cell">{{ row.currency === 'CNY' ? '¥' : row.currency }} {{ row.amount }}</td>
+              <td><button class="button button--quiet" type="button" @click="selected = row">查看详情</button></td>
             </tr>
           </tbody>
         </table>
@@ -107,5 +112,17 @@ const rows = [
       <div class="table-footer"><span>共 {{ pageData.totalElements }} 条记录</span><div class="pagination"><button type="button" :disabled="pageData.page === 0" @click="loadPage(pageData.page - 1)">上一页</button><span class="muted">第 {{ pageData.page + 1 }} / {{ totalPages(pageData) }} 页</span><button type="button" :disabled="pageData.page + 1 >= totalPages(pageData)" @click="loadPage(pageData.page + 1)">下一页</button></div></div>
     </section>
     <ApiPendingState v-else />
+    <PortalDialog v-if="selected" title="消费详情" @close="selected = undefined">
+      <dl class="service-metrics">
+        <div><dt>实扣金额</dt><dd>{{ selected.currency === 'CNY' ? '¥' : selected.currency }} {{ selected.amount }}</dd></div>
+        <div><dt>消费来源</dt><dd>{{ sourceNames[selected.sourceType] ?? selected.sourceType }}</dd></div>
+      </dl>
+      <p class="muted">交易时间 {{ date.format(new Date(selected.occurredAt)) }}</p>
+      <p class="muted transaction-identifier">流水编号 <span class="file-reference">{{ selected.operationId }}</span></p>
+    </PortalDialog>
   </template>
 </template>
+
+<style scoped>
+.transaction-identifier { overflow-wrap: anywhere; }
+</style>

@@ -106,6 +106,7 @@ class AccountLedgerIntegrationTest {
     @BeforeEach
     void clearBusinessData() {
         jdbc.update("DELETE FROM account_outbox");
+        jdbc.update("DELETE FROM account_closure_refund_guard");
         jdbc.update("DELETE FROM account_audit");
         jdbc.update("DELETE FROM account_review_hold");
         jdbc.update("DELETE FROM account_reservation");
@@ -118,6 +119,35 @@ class AccountLedgerIntegrationTest {
         jdbc.update("DELETE FROM card_record");
         jdbc.update("DELETE FROM account_record");
     }
+
+    @Test
+    void closureRefundHoldsOnlyUnusedOriginalFundsAndBlocksConcurrentSpending() {
+        var account = createAccount();
+        var card = registerAndBind(account.accountId());
+        UUID paymentId = UUID.randomUUID();
+        accountService.credit(new CreditFundsDTO("closure-credit", account.accountId(), "100.00", CurrencyCode.CNY,
+                "PAYMENT_CHANNEL", "PAYMENT_INTENT:" + paymentId), "payment-adapter");
+        accountService.debit(new DebitFundsDTO("closure-spend", account.accountId(), card.cardId(), "35.00",
+                CurrencyCode.CNY, "SALE", "closure-sale"), "transaction");
+        assertThat(closureRefunds.limit(account.accountId(), paymentId).unusedAmount()).isEqualTo("65.00");
+        var tooMuch = new com.onecard.account.api.dto.PrepareClosureRefundDTO(paymentId, "closure-excess", "closure-credit", "100.00");
+        assertThat(closureRefunds.prepare(account.accountId(), tooMuch).failureCode()).isEqualTo("CLOSURE_REFUND_EXCEEDS_UNUSED");
+        var exact = new com.onecard.account.api.dto.PrepareClosureRefundDTO(paymentId, "closure-refund", "closure-credit", "65.00");
+        assertThat(closureRefunds.prepare(account.accountId(), exact).prepared()).isTrue();
+        assertThat(closureRefunds.prepare(account.accountId(), exact).prepared()).isTrue();
+        var attemptedDebit = accountService.debitCommand(new DebitFundsDTO("while-refunding", account.accountId(), card.cardId(),
+                "1.00", CurrencyCode.CNY, "SALE", "held-sale"), "transaction");
+        assertThat(attemptedDebit.reason()).isEqualTo("ACCOUNT_CLOSURE_REFUND_PENDING");
+        var reversal = new ReverseCreditFundsDTO("closure-refund", account.accountId(), "closure-credit",
+                "65.00", CurrencyCode.CNY, "ACCOUNT_CLOSURE_REFUND", "closure-1", "Closing account");
+        var refunded = accountService.reverseCredit(reversal, "payment-adapter");
+        assertThat(accountService.reverseCredit(reversal, "payment-adapter")).isEqualTo(refunded);
+        assertThat(accountService.getBalance(account.accountId()).bookBalance()).isEqualTo("0.00");
+        assertThat(closureRefunds.limit(account.accountId(), paymentId).unusedAmount()).isEqualTo("0.00");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.onecard.account.service.AccountClosureRefundService closureRefunds;
 
     @Test
     void postedSpendingUsesWindowBoundariesAndDeductsOnlyConfirmedReversals() {

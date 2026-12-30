@@ -25,6 +25,8 @@ interface RecentRequest {
   name: string
   detail: string
   status: string
+  resultNote?: string | null
+  fulfilledCardId?: string | null
 }
 
 interface PendingRequest {
@@ -116,7 +118,11 @@ function requestName(type: SelfServiceRequestType): string {
 }
 
 function requestStatus(status: string): string {
-  return status === 'RECEIVED' ? '已登记' : status === 'PENDING_VERIFICATION' ? '待核验' : status
+  const labels: Record<string, string> = {
+    RECEIVED: '已受理', PENDING_VERIFICATION: '待柜台核验', VERIFIED: '已核验 · 待办理',
+    REJECTED: '已驳回', COMPLETED: '已办理',
+  }
+  return labels[status] ?? status
 }
 
 function toRecentRequest(request: SelfServiceRequest): RecentRequest {
@@ -132,6 +138,8 @@ function toRecentRequest(request: SelfServiceRequest): RecentRequest {
       ? `${request.detail} · ${request.pickupLocation} · ${request.pickupDate}`
       : request.detail,
     status: requestStatus(request.status),
+    resultNote: request.resultNote,
+    fulfilledCardId: request.fulfilledCardId,
   }
 }
 
@@ -215,7 +223,9 @@ async function completeAction(result: { action: ServiceAction; detail: string })
 </script>
 
 <template>
-  <PageHeading eyebrow="个人中心" title="办事服务" description="查看当前限额、提交卡务申请和跟进办理进度。" />
+  <PageHeading eyebrow="个人中心" title="办事服务" description="查看当前限额、提交卡务申请和跟进办理进度。">
+    <RouterLink v-if="!session.isDemo" class="button button--secondary" to="/me/recharge/refunds">充值退款记录</RouterLink>
+  </PageHeading>
   <nav class="portal-sections" aria-label="办事服务分类">
     <RouterLink
       v-for="item in sections" :key="item.key"
@@ -225,10 +235,10 @@ async function completeAction(result: { action: ServiceAction; detail: string })
   </nav>
   <p v-if="message" class="success-inline" role="status">{{ message }}</p>
 
-  <section v-if="section === 'limits'" class="panel service-content">
+  <section v-if="section === 'limits'" class="panel service-content limit-overview">
     <div class="section-title">
       <h2>当前消费限额</h2>
-      <button class="button button--secondary" type="button" @click="dialogAction = 'limit'">申请调整</button>
+      <button class="button button--primary" type="button" @click="dialogAction = 'limit'">申请调整限额</button>
     </div>
     <p v-if="limitsLoading" class="muted" role="status">正在加载消费限额…</p>
     <div v-else-if="limitsError">
@@ -237,11 +247,14 @@ async function completeAction(result: { action: ServiceAction; detail: string })
     </div>
     <template v-else-if="limits">
       <p class="muted">{{ limits.businessDate }} · 本账户所有卡片共用账户限额</p>
-      <dl class="service-metrics">
+      <dl class="service-metrics limit-overview__today" aria-label="今日账户额度">
+        <div class="portal-metric-focus"><dt>今日剩余额度</dt><dd>{{ money.format(Number(limits.remainingToday)) }}</dd></div>
         <div><dt>账户每日上限</dt><dd>{{ money.format(Number(limits.accountDaily)) }}</dd></div>
-        <div><dt>今日账户剩余</dt><dd>{{ money.format(Number(limits.remainingToday)) }}</dd></div>
         <div><dt>今日已消费</dt><dd>{{ money.format(Number(limits.usedToday)) }}</dd></div>
         <div><dt>今日预留占用</dt><dd>{{ money.format(Number(limits.reservedToday)) }}</dd></div>
+      </dl>
+      <h3>账户与单卡限制</h3>
+      <dl class="service-metrics limit-overview__rule">
         <div><dt>账户单笔上限</dt><dd>{{ money.format(Number(limits.accountSingle)) }}</dd></div>
         <div><dt>每张卡单笔上限</dt><dd>{{ money.format(Number(limits.cardSingle)) }}</dd></div>
         <div><dt>每张卡每日上限</dt><dd>{{ money.format(Number(limits.cardDaily)) }}</dd></div>
@@ -255,15 +268,15 @@ async function completeAction(result: { action: ServiceAction; detail: string })
     <div class="self-service-action-grid">
       <button class="self-service-action" type="button" @click="dialogAction = 'activation'">
         <span class="self-service-action-icon"><RefreshCw :size="18" /></span>
-        <span><strong>旧卡激活</strong></span><ArrowRight :size="15" />
+        <span><strong>申请旧卡激活</strong></span><ArrowRight :size="15" />
       </button>
       <button class="self-service-action" type="button" @click="dialogAction = 'correction'">
         <span class="self-service-action-icon"><ClipboardCheck :size="18" /></span>
-        <span><strong>卡片校正</strong></span><ArrowRight :size="15" />
+        <span><strong>申请卡片校正</strong></span><ArrowRight :size="15" />
       </button>
       <button class="self-service-action" type="button" @click="dialogAction = 'password'">
         <span class="self-service-action-icon"><KeyRound :size="18" /></span>
-        <span><strong>交易密码</strong></span><ArrowRight :size="15" />
+        <span><strong>申请修改交易密码</strong></span><ArrowRight :size="15" />
       </button>
       <RouterLink class="self-service-action" to="/me/cards">
         <span class="self-service-action-icon"><WalletCards :size="18" /></span>
@@ -284,7 +297,10 @@ async function completeAction(result: { action: ServiceAction; detail: string })
   <VoucherWalletSection v-else-if="section === 'vouchers'" />
   <section v-else class="panel self-service-history">
     <div class="section-title"><h2>最近申请</h2><CalendarDays :size="17" /></div>
-    <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
+    <div v-if="error">
+      <p class="error-inline" role="alert">{{ error }}</p>
+      <button class="button button--secondary" type="button" @click="loadRequests">重新加载</button>
+    </div>
     <p v-else-if="loadingRequests" class="muted" role="status">正在加载申请记录…</p>
     <p v-else-if="!recentRequests.length" class="empty-state">暂无自助服务申请记录。</p>
     <div v-else class="self-service-request-list">
@@ -293,9 +309,15 @@ async function completeAction(result: { action: ServiceAction; detail: string })
         :key="item.name + item.time + item.detail" class="self-service-request"
       >
         <span class="self-service-request__icon"><BadgeCheck :size="16" /></span>
-        <div><strong>{{ item.name }}</strong><small>{{ item.detail }} · {{ item.time }}</small></div>
-        <span class="voucher-status" :class="item.status === '待核验' || item.status === '待领取'
-          ? 'voucher-status--pending' : 'voucher-status--active'">{{ item.status }}</span>
+        <div><strong>{{ item.name }}</strong><small>{{ item.detail }} · {{ item.time }}</small>
+          <small v-if="item.resultNote">{{ item.resultNote }}</small>
+          <small v-if="item.fulfilledCardId" class="file-reference">已发卡 {{ item.fulfilledCardId }}</small>
+        </div>
+        <span class="portal-status" :class="{
+          'portal-status--pending': item.status.includes('待') || item.status === '已受理',
+          'portal-status--danger': item.status === '已驳回',
+          'portal-status--positive': item.status === '已办理',
+        }">{{ item.status }}</span>
       </div>
     </div>
     <div v-if="recentRequests.length > historyPageSize" class="portal-pages">

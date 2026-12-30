@@ -45,11 +45,24 @@ public class PaymentAdminService {
     }
 
     public AdminPaymentRefundVO createRefund(AdminCreatePaymentRefundDTO request, String actor) {
+        return createRefund(request, actor, false);
+    }
+
+    public AdminPaymentRefundVO createClosureRefund(AdminCreatePaymentRefundDTO request, String actor) {
+        return createRefund(request, actor, true);
+    }
+
+    public com.onecard.payment.vo.AdminClosureRefundQuoteVO closureRefundQuote(UUID paymentId) {
+        return refunds.closureQuote(paymentId);
+    }
+
+    private AdminPaymentRefundVO createRefund(AdminCreatePaymentRefundDTO request, String actor, boolean closureRefund) {
         UUID refundId = UUID.nameUUIDFromBytes((request.paymentId() + ":" + request.refundRequestNo())
                 .getBytes(StandardCharsets.UTF_8));
         PaymentRefundDTO command = new PaymentRefundDTO(refundId, request.paymentId(), request.refundRequestNo(),
                 request.amount(), request.currency(), request.reason());
-        refunds.create(command, actor);
+        if (closureRefund) refunds.createClosureRefund(command, actor);
+        else refunds.create(command, actor);
         return requireRefund(refundId);
     }
 

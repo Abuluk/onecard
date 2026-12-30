@@ -131,6 +131,7 @@ class Phase6Terminal {
     validateTransactionInput(input);
     if (this.mode === 'RECONCILING') return { state: 'RETRY_LATER' };
     const startedOnline = !forceOffline && this.mode === 'ONLINE';
+    if (input.voucherClaimId && !startedOnline) return { state: 'ONLINE_REQUIRED', reason: 'VOUCHER_REQUIRES_ONLINE' };
     const transaction = await this.exclusive(async () => {
       const messageId = this.idFactory();
       const localSeqNo = this.sequenceFactory ? await this.sequenceFactory() : this.nextSequence;
@@ -147,7 +148,11 @@ class Phase6Terminal {
         currency: input.currency,
         sourceRef: messageId
       };
-      if (this.policy?.offlineAuthorization) {
+      if (input.voucherClaimId) {
+        payload.voucherClaimId = input.voucherClaimId;
+        payload.purchaseAmount = input.amount;
+      }
+      if (!input.voucherClaimId && this.policy?.offlineAuthorization) {
         payload.reservationId = this.policy.offlineAuthorization.reservationId;
         payload.tokenVersion = this.policy.offlineAuthorization.tokenVersion;
       }
@@ -172,7 +177,8 @@ class Phase6Terminal {
         deliveryStatus: 'NOT_QUEUED',
         freezeHits: [],
         reason: null,
-        offlineAuthorization: this.policy?.offlineAuthorization
+        ...(input.voucherClaimId ? { voucherClaimId: input.voucherClaimId } : {}),
+        offlineAuthorization: !input.voucherClaimId && this.policy?.offlineAuthorization
           ? structuredClone(this.policy.offlineAuthorization)
           : null,
         offlineReservedMinor: '0',
@@ -399,6 +405,11 @@ class Phase6Terminal {
   async queueOffline(transaction, reason = null, mayHaveReachedServer) {
     return this.exclusive(async () => {
       const current = this.requireTransaction(transaction.operationId);
+      if (current.voucherClaimId) {
+        const state = mayHaveReachedServer ? 'PENDING_CONFIRMATION' : 'ONLINE_REQUIRED';
+        await this.updateTransaction(current.operationId, { state, reason: 'VOUCHER_REQUIRES_ONLINE' });
+        return { state, operationId: current.operationId, localSeqNo: current.localSeqNo, reason: 'VOUCHER_REQUIRES_ONLINE' };
+      }
       const pendingCount = Array.from(this.transactions.values())
         .filter(item => item.operationId !== current.operationId && !TERMINAL_STATES.has(item.state))
         .length;
@@ -778,6 +789,9 @@ function policyExpired(policy, now) {
 function validateTransactionInput(input) {
   if (!input || !/^[0-9a-f-]{36}$/i.test(input.accountId) || !/^[0-9a-f-]{36}$/i.test(input.cardId)) {
     throw new Error('accountId and cardId must be UUIDs');
+  }
+  if (input.voucherClaimId !== undefined && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.voucherClaimId)) {
+    throw new Error('voucherClaimId must be a UUID');
   }
   toMinorUnits(input.amount);
   if (!/^[A-Z]{3}$/.test(input.currency)) throw new Error('currency must be a three-letter code');

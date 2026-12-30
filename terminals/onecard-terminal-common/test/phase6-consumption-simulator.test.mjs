@@ -253,6 +253,28 @@ test('an online-only terminal keeps an uncertain debit pending instead of replay
   });
 });
 
+test('a voucher redemption never uses the offline reserve after an uncertain online result', async () => {
+  const claim = '77777777-7777-4777-8777-777777777777';
+  const submissions = [];
+  await withTerminal({
+    transport: {
+      submitOnlineDebit: async transaction => {
+        submissions.push(transaction);
+        return new Promise(() => {});
+      }
+    }
+  }, async terminal => {
+    assert.equal((await terminal.chargeOffline(sale({ voucherClaimId: claim }))).state, 'ONLINE_REQUIRED');
+    assert.equal(terminal.snapshot().transactions.length, 0);
+    const result = await terminal.charge(sale({ voucherClaimId: claim }));
+    assert.equal(result.state, 'PENDING_CONFIRMATION');
+    assert.equal(submissions[0].voucherClaimId, claim);
+    assert.equal(submissions[0].offlineAuthorization, null);
+    assert.equal(terminal.snapshot().policy.remainingMinor, BASE_POLICY.remainingMinor);
+    assert.equal(terminal.snapshot().transactions[0].state, 'PENDING_CONFIRMATION');
+  });
+});
+
 test('a second card request waits for the first timeout before deciding whether it is online', async () => {
   let onlineAttempts = 0;
   await withTerminal({

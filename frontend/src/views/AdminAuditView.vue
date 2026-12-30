@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import PageHeading from '@/components/PageHeading.vue'
+import PortalDialog from '@/components/PortalDialog.vue'
 import { portalApi, type AdminAuditRecord } from '@/api/portal'
 import { useSessionStore } from '@/stores/session'
 
@@ -12,6 +13,34 @@ const error = ref('')
 const doorAuditUnavailable = ref(false)
 const doorAuditEnabled = import.meta.env.VITE_ACCESS_SERVICE_ENABLED === 'true'
 const auditScope = ref<'all' | 'merchants'>('all')
+const search = ref('')
+const onlyAttention = ref(false)
+const selected = ref<AdminAuditRecord>()
+const date = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Shanghai',
+})
+
+function resultTone(outcome: string): string {
+  if (/FAIL|ERROR|DENIED|DECLINED|REJECT|TIMEOUT|失败|拒绝|超时/i.test(outcome)) return 'danger'
+  if (/PENDING|DIFFERENCE|MANUAL_REVIEW|待处理|待复核|差异/i.test(outcome)) return 'pending'
+  return 'neutral'
+}
+
+const filteredRecords = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  return records.value.filter((record) => (
+    (!onlyAttention.value || resultTone(record.outcome) !== 'neutral')
+    && (!query || [record.actor, record.action, record.operationId, record.entityId, record.traceId]
+      .some((value) => value?.toLowerCase().includes(query)))
+  ))
+})
+
+function formatTime(value: string): string {
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? value : date.format(parsed)
+}
+
 const demoRecords = [
   { time: '2026-12-21 12:18:42', actor: '陈雨桐', action: '发放餐券', entity: '冬至午餐券 · 陈雨桐', reason: '学生福利活动', outcome: '成功' },
   { time: '2026-12-21 11:46:09', actor: '运营管理员', action: '核对退款', entity: '充值退款 · RF-20261221-018', reason: '重复扣款复核', outcome: '已核对' },
@@ -72,7 +101,7 @@ async function loadAudit(): Promise<void> {
         : null,
     }))
     records.value = [...accountRecords, ...paymentRecords, ...doorRecords, ...clearingRecords]
-      .sort((left, right) => right.occurredAt.localeCompare(left.occurredAt))
+      .sort((left, right) => Date.parse(right.occurredAt) - Date.parse(left.occurredAt))
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '操作记录读取失败。'
   } finally {
@@ -104,7 +133,7 @@ async function loadAudit(): Promise<void> {
     </section>
   </template>
   <template v-else>
-    <PageHeading eyebrow="合规与追溯" title="操作记录" description="查询账户、支付、清算、差异双人复核和门禁策略操作记录。">
+    <PageHeading eyebrow="合规与追溯" title="操作记录" description="查询账户、支付、清算与门禁审计。按发生时间倒序，时间为 UTC+8。">
       <select v-model="auditScope" class="real-select" aria-label="审计范围" :disabled="loading" @change="loadAudit">
         <option value="all">全部操作记录</option>
         <option value="merchants">商户与清算审计</option>
@@ -116,25 +145,52 @@ async function loadAudit(): Promise<void> {
     <section v-else class="panel table-panel">
       <p v-if="auditScope === 'all' && doorAuditUnavailable" class="muted">门禁审计服务当前未连接，已显示账户、支付与清算记录。</p>
       <p v-else-if="auditScope === 'all' && !doorAuditEnabled" class="muted">门禁审计尚未启用，当前显示账户、支付与清算记录。</p>
-      <div class="table-scroll">
+      <div class="filter-row">
+        <div class="search-field">
+          <input v-model="search" type="search" data-portal-search aria-label="搜索审计记录" aria-keyshortcuts="/" placeholder="操作人、编号或追踪 ID" />
+          <kbd class="audit-key" aria-hidden="true">/</kbd>
+        </div>
+        <label class="audit-filter"><input v-model="onlyAttention" type="checkbox" /> 仅异常与待处理</label>
+      </div>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="操作记录表格">
         <table class="data-table">
-          <thead><tr><th>发生时间</th><th>操作人</th><th>操作</th><th>业务对象</th><th>操作原因 / 载荷</th><th>结果</th><th>审计哈希</th><th>追踪 ID</th></tr></thead>
+          <thead><tr><th scope="col">发生时间</th><th scope="col">操作人</th><th scope="col">操作 / 编号</th><th scope="col">业务对象</th><th scope="col">结果</th><th scope="col">详情</th></tr></thead>
           <tbody>
-            <tr v-for="record in records" :key="record.auditId">
-              <td class="muted">{{ record.occurredAt }}</td>
-              <td>{{ record.actor }}</td>
-              <td>{{ record.action }}<small v-if="record.operationId" class="cell-subtext">{{ record.operationId }}</small></td>
-              <td>{{ record.entityType }}<small class="cell-subtext">{{ record.entityId }}</small></td>
-              <td class="muted">{{ record.reason || '—' }}<details v-if="record.details" class="audit-details"><summary>查看载荷</summary><pre>{{ record.details }}</pre></details></td>
-              <td><span class="type-pill">{{ record.outcome }}</span></td>
-              <td class="muted">{{ record.integrityHash || '—' }}</td>
-              <td class="muted">{{ record.traceId || '—' }}</td>
+            <tr v-for="record in filteredRecords" :key="record.auditId">
+              <td class="muted table-date">{{ formatTime(record.occurredAt) }}</td>
+              <td class="file-reference">{{ record.actor }}</td>
+              <td>{{ record.action }}<small v-if="record.operationId" class="cell-subtext file-reference">{{ record.operationId }}</small></td>
+              <td>{{ record.entityType }}<small class="cell-subtext file-reference">{{ record.entityId }}</small></td>
+              <td><span :class="['portal-status', 'portal-status--' + resultTone(record.outcome)]">{{ record.outcome }}</span></td>
+              <td><button class="button button--quiet" type="button" @click="selected = record">查看详情</button></td>
             </tr>
-            <tr v-if="!records.length"><td colspan="8" class="empty-state">暂无操作记录。</td></tr>
+            <tr v-if="!filteredRecords.length"><td colspan="6" class="empty-state">{{ records.length ? '没有符合筛选条件的记录。' : '暂无操作记录。' }}</td></tr>
           </tbody>
         </table>
       </div>
-      <div class="table-footer"><span>当前载入 {{ records.length }} 条记录</span><span class="muted">{{ auditScope === 'merchants' ? '最近 100 条商户与清算审计记录' : '账户、支付和清算服务各读取最近 100 条，门禁记录按服务可用性载入' }}</span></div>
+      <div class="table-footer">
+        <span>显示 {{ filteredRecords.length }} / {{ records.length }} 条</span>
+        <span class="muted">在当前载入的审计记录中筛选</span>
+      </div>
     </section>
+    <PortalDialog v-if="selected" title="审计记录详情" @close="selected = undefined">
+      <dl class="audit-facts">
+        <div><dt>编号</dt><dd class="file-reference">{{ selected.auditId }}</dd></div>
+        <div><dt>操作原因</dt><dd>{{ selected.reason || '未记录' }}</dd></div>
+        <div v-if="selected.traceId"><dt>追踪 ID</dt><dd class="file-reference">{{ selected.traceId }}</dd></div>
+        <div v-if="selected.integrityHash"><dt>审计哈希</dt><dd class="file-reference">{{ selected.integrityHash }}</dd></div>
+      </dl>
+      <pre v-if="selected.details" class="audit-payload">{{ selected.details }}</pre>
+    </PortalDialog>
   </template>
 </template>
+
+<style scoped>
+.audit-filter { display: inline-flex; align-items: center; gap: 6px; }
+.audit-key { color: var(--muted); border: 1px solid var(--line); padding-inline: 4px; font-size: 11px; }
+.audit-facts { margin: 0; }
+.audit-facts > div { display: grid; grid-template-columns: 6em 1fr; gap: 8px; padding-block: 7px; border-bottom: 1px solid var(--line); }
+.audit-facts dt { color: var(--muted); }
+.audit-facts dd { margin: 0; overflow-wrap: anywhere; }
+.audit-payload { max-height: 30vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; background: var(--portal-rail); }
+</style>

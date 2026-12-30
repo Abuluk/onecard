@@ -3,6 +3,8 @@ package com.onecard.payment.service;
 import com.onecard.account.api.AccountServiceClient;
 import com.onecard.account.api.dto.AccountOperationType;
 import com.onecard.account.api.dto.AccountOperationVO;
+import com.onecard.account.api.dto.ClosureRefundLimitVO;
+import com.onecard.account.api.dto.ClosureRefundPreparationVO;
 import com.onecard.account.api.dto.CurrencyCode;
 import com.onecard.account.api.dto.OperationStatus;
 import com.onecard.common.result.Result;
@@ -43,6 +45,77 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class PaymentRefundServiceTest {
+    @Test
+    void sendsExactlyTheHeldUnusedAmountToTheOriginalPaymentProvider() {
+        var payment = payment("100.00");
+        var refunds = mock(PaymentRefundMapper.class);
+        var payments = mock(PaymentIntentMapper.class);
+        var channels = mock(PaymentChannelRegistry.class);
+        var attempts = mock(PaymentChannelAttemptMapper.class);
+        var account = mock(AccountServiceClient.class);
+        var adapter = mock(PaymentProviderAdapter.class);
+        var profile = profile();
+        var service = service(refunds, payments, channels, attempts, account, null);
+        Instant now = Instant.parse("2026-12-11T00:00:00Z");
+        var refund = new PaymentRefund(UUID.randomUUID(), payment.paymentId(), "closure-partial",
+                new BigDecimal("65.00"), PaymentCreditCurrency.CNY, PaymentRefundStatus.REFUND_REQUESTED,
+                PaymentAccountStatus.NOT_SUBMITTED, null, null, "Closure", now, now, true);
+        var hold = new com.onecard.account.api.dto.PrepareClosureRefundDTO(payment.paymentId(),
+                PaymentRefundService.accountReversalOperationId(refund), payment.operationId(), "65.00");
+        when(payments.findById(payment.paymentId())).thenReturn(payment);
+        when(channels.requireEnabled(payment.channelId())).thenReturn(profile);
+        when(channels.requireAdapter(profile)).thenReturn(adapter);
+        when(account.prepareClosureRefund(payment.accountId(), hold))
+                .thenReturn(Result.success(new ClosureRefundPreparationVO(true, null)));
+        when(refunds.claimProviderAttempt(eq(refund.refundId()), eq(PaymentRefundStatus.REFUND_REQUESTED), any(), any())).thenReturn(true);
+        when(adapter.refund(profile, payment, refund.refundRequestNo(), new BigDecimal("65.00")))
+                .thenReturn(new PaymentProviderAdapter.ProviderPaymentResult(null, null, PaymentProviderOutcome.UNKNOWN, null));
+        when(refunds.find(refund.refundId())).thenReturn(refund);
+
+        service.submitProviderRefund(refund, false);
+
+        var order = org.mockito.Mockito.inOrder(account, adapter);
+        order.verify(account).prepareClosureRefund(payment.accountId(), hold);
+        order.verify(adapter).refund(profile, payment, refund.refundRequestNo(), new BigDecimal("65.00"));
+        verify(account, never()).releaseClosureRefund(any(), any());
+        verify(account, never()).reverseCredit(any());
+    }
+
+    @Test
+    void closureQuoteUsesUnusedFundsAndRejectsFullOriginalAmountBeforeCallingProvider() {
+        var payment = payment("100.00");
+        var refunds = mock(PaymentRefundMapper.class);
+        var payments = mock(PaymentIntentMapper.class);
+        var channels = mock(PaymentChannelRegistry.class);
+        var attempts = mock(PaymentChannelAttemptMapper.class);
+        var account = mock(AccountServiceClient.class);
+        var adapter = mock(PaymentProviderAdapter.class);
+        var profile = profile();
+        var service = service(refunds, payments, channels, attempts, account, null);
+        when(payments.findById(payment.paymentId())).thenReturn(payment);
+        when(refunds.totalRequested(payment.paymentId())).thenReturn(BigDecimal.ZERO);
+        when(account.getClosureRefundLimit(payment.accountId(), payment.paymentId()))
+                .thenReturn(Result.success(new ClosureRefundLimitVO("65.00", "65.00", false, false)));
+        assertThat(service.closureQuote(payment.paymentId()).refundableAmount()).isEqualTo("65.00");
+
+        UUID id = UUID.randomUUID();
+        Instant now = Instant.parse("2026-12-11T00:00:00Z");
+        var requested = new PaymentRefund(id, payment.paymentId(), "closure-test", new BigDecimal("100.00"),
+                PaymentCreditCurrency.CNY, PaymentRefundStatus.REFUND_REQUESTED, PaymentAccountStatus.NOT_SUBMITTED,
+                null, null, "Closure", now, now, true);
+        var rejected = new PaymentRefund(id, payment.paymentId(), "closure-test", new BigDecimal("100.00"),
+                PaymentCreditCurrency.CNY, PaymentRefundStatus.REFUND_FAILED, PaymentAccountStatus.NOT_SUBMITTED,
+                null, "CLOSURE_REFUND_EXCEEDS_UNUSED", "Closure", now, now, true);
+        when(channels.requireEnabled(payment.channelId())).thenReturn(profile);
+        when(channels.requireAdapter(profile)).thenReturn(adapter);
+        when(account.prepareClosureRefund(eq(payment.accountId()), any())).thenReturn(Result.success(
+                new ClosureRefundPreparationVO(false, "CLOSURE_REFUND_EXCEEDS_UNUSED")));
+        when(refunds.find(id)).thenReturn(rejected);
+        assertThat(service.submitProviderRefund(requested, false).failureCode()).isEqualTo("CLOSURE_REFUND_EXCEEDS_UNUSED");
+        verify(adapter, never()).refund(any(), any(), any(), any());
+        verify(account, never()).reverseCredit(any());
+    }
+
     @Test
     void rejectsPartialRefundThatWouldExceedTheOriginalPaymentBeforeCallingAlipay() {
         PaymentIntent payment = payment();

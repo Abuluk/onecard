@@ -23,6 +23,7 @@ export interface Phase6Terminal {
     currency: string
     direction?: string
     occurredAt: string
+    voucherClaimId?: string
   }): Promise<{ state: string; operationId?: string; localSeqNo?: number; reason?: string }>
   chargeOffline(input: {
     accountId: string

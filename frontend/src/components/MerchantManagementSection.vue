@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 
+import PortalDialog from '@/components/PortalDialog.vue'
 import { portalApi, type ClearingMerchant, type ClearingMerchantTerminal } from '@/api/portal'
 
 const props = withDefaults(defineProps<{ demo?: boolean}>(), { demo: true })
@@ -18,6 +19,8 @@ const terminals = ref<ClearingMerchantTerminal[]>([])
 const selectedMerchantId = ref('')
 const loading = ref(false)
 const saving = ref(false)
+const createOpen = ref(false)
+const createError = ref('')
 const error = ref('')
 const message = ref('')
 const pendingOperationId = ref('')
@@ -61,8 +64,9 @@ async function loadMerchants(): Promise<void> {
 }
 
 async function createMerchant(): Promise<void> {
+  if (saving.value) return
   saving.value = true
-  error.value = ''
+  createError.value = ''
   pendingOperationId.value ||= crypto.randomUUID()
   try {
     const merchant = await portalApi.createClearingMerchant({
@@ -72,9 +76,10 @@ async function createMerchant(): Promise<void> {
     pendingOperationId.value = ''
     Object.assign(merchantDraft, { merchantId: '', name: '', category: '', area: '', tenantId: '', terminalId: '', windowName: '' })
     message.value = `商户“${merchant.name}”及首个窗口映射已登记。`
+    createOpen.value = false
     await loadMerchants()
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '商户登记失败。'
+    createError.value = cause instanceof Error ? cause.message : '商户登记失败。'
   } finally {
     saving.value = false
   }
@@ -159,8 +164,7 @@ function statusLabel(status: string): string {
   <template v-else>
     <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
     <p v-if="message" class="success-inline" role="status">{{ message }}</p>
-    <section class="panel admin-create-panel">
-      <h2>登记商户和首个窗口</h2>
+    <PortalDialog v-if="createOpen" title="登记商户和首个窗口" :busy="saving" @close="createOpen = false">
       <form class="admin-form-grid" @submit.prevent="createMerchant">
         <label class="field-label">商户编号<input v-model.trim="merchantDraft.merchantId" class="real-select" required maxlength="64" /></label>
         <label class="field-label">商户名称<input v-model.trim="merchantDraft.name" class="real-select" required maxlength="128" /></label>
@@ -172,9 +176,13 @@ function statusLabel(status: string): string {
         <div class="admin-form-actions"><button class="button button--primary" type="submit" :disabled="saving">{{ saving ? '正在登记' : '登记商户' }}</button></div>
       </form>
       <p class="voucher-inline-hint">设备事件按 tenantId 和 terminalId 映射到应结商户。登记和映射操作会写入清算审计记录。</p>
-    </section>
+      <p v-if="createError" class="error-inline" role="alert">{{ createError }}</p>
+    </PortalDialog>
     <section class="panel operations-table-panel">
-      <div class="section-title"><div><span class="eyebrow">餐券清算主体</span><h2>商户目录</h2></div><button class="button button--quiet" type="button" :disabled="loading" @click="loadMerchants">刷新</button></div>
+      <div class="section-title"><div><span class="eyebrow">餐券清算主体</span><h2>商户目录</h2></div><div class="voucher-row-actions">
+        <button class="button button--quiet" type="button" :disabled="loading" @click="loadMerchants">刷新</button>
+        <button class="button button--primary" type="button" @click="createOpen = true; createError = ''">登记商户</button>
+      </div></div>
       <div class="table-scroll"><table class="data-table"><thead><tr><th>商户 / 编号</th><th>经营类型</th><th>区域</th><th>窗口</th><th>状态</th><th>操作</th></tr></thead><tbody>
         <tr v-for="merchant in merchants" :key="merchant.merchantId"><td><strong>{{ merchant.name }}</strong><small class="cell-subtext">{{ merchant.merchantId }}</small></td><td>{{ merchant.category }}</td><td>{{ merchant.area }}</td><td>{{ merchant.windowCount }}</td><td><span class="voucher-status" :class="merchant.status === 'ACTIVE' ? 'voucher-status--active' : 'voucher-status--pending'">{{ statusLabel(merchant.status) }}</span></td><td class="voucher-row-actions"><button class="table-action table-action--quiet" type="button" @click="openTerminals(merchant)">窗口映射</button><button class="table-action" type="button" @click="changeStatus(merchant)">{{ merchant.status === 'ACTIVE' ? '暂停' : '恢复' }}</button></td></tr>
         <tr v-if="!loading && !merchants.length"><td colspan="6" class="empty-state">暂无商户。</td></tr>

@@ -55,6 +55,7 @@ public class PaymentAdapterSecurityConfiguration {
                         .requestMatchers(HttpMethod.GET,
                                 "/api/payments/v1/me/recharge-orders",
                                 "/api/payments/v1/me/recharge-orders/options",
+                                "/api/payments/v1/me/recharge-orders/refunds",
                                 "/api/payments/v1/me/recharge-orders/*")
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-user")))
@@ -70,7 +71,9 @@ public class PaymentAdapterSecurityConfiguration {
                         .requestMatchers(HttpMethod.GET,
                                 "/api/payments/v1/admin/channels",
                                 "/api/payments/v1/admin/payments",
+                                "/api/payments/v1/admin/recharge-orders",
                                 "/api/payments/v1/admin/refunds",
+                                "/api/payments/v1/admin/closure-refunds/*/quote",
                                 "/api/payments/v1/admin/summary",
                                 "/api/payments/v1/admin/audit-records")
                         .access((authentication, context) -> new AuthorizationDecision(
@@ -79,6 +82,7 @@ public class PaymentAdapterSecurityConfiguration {
                         .access((authentication, context) -> new AuthorizationDecision(
                                 hasRealmRole(authentication.get(), "onecard-admin")))
                         .requestMatchers(HttpMethod.POST, "/api/payments/v1/admin/refunds",
+                                "/api/payments/v1/admin/closure-refunds",
                                 "/api/payments/v1/admin/refunds/*/refresh")
                                 .access((authentication, context) -> new AuthorizationDecision(
                                         hasRealmRole(authentication.get(), "onecard-admin")))

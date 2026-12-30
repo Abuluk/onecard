@@ -185,7 +185,7 @@ function move(offset: number): void {
           <small>{{ date.format(new Date(entry.activeFrom)) }} 至 {{ entry.activeUntil ? date.format(new Date(entry.activeUntil)) : '长期' }}</small>
           <small>{{ entry.reason }}</small>
         </div>
-        <span>{{ states[entry.status] }}</span>
+        <span class="portal-status" :class="{ 'portal-status--positive': entry.status === 'ACTIVE', 'portal-status--pending': entry.status === 'SCHEDULED' }">{{ states[entry.status] }}</span>
         <button v-if="entry.status === 'ACTIVE' || entry.status === 'SCHEDULED'" class="button button--secondary"
           type="button" @click="open({ kind: 'revoke', entry })">撤销</button>
       </li>
@@ -193,11 +193,12 @@ function move(offset: number): void {
     <ul v-else class="risk-list">
       <li v-for="policy in policies" :key="policy.versionId">
         <div>
-          <strong>版本 {{ policy.versionId }} · {{ policy.active ? '当前生效' : '未启用' }}</strong>
+          <strong>版本 {{ policy.versionId }}</strong>
           <small>账户单笔 {{ cny.format(Number(policy.accountSingle)) }} · 每日 {{ cny.format(Number(policy.accountDaily)) }} / {{ policy.accountCount }} 笔</small>
           <small>单卡单笔 {{ cny.format(Number(policy.cardSingle)) }} · 每日 {{ cny.format(Number(policy.cardDaily)) }} / {{ policy.cardCount }} 笔</small>
           <small>{{ date.format(new Date(policy.createdAt)) }} · {{ policy.reason }}</small>
         </div>
+        <span class="portal-status" :class="{ 'portal-status--positive': policy.active }">{{ policy.active ? '当前生效' : '未启用' }}</span>
         <button v-if="!policy.active" class="button button--secondary" type="button"
           :aria-label="`启用版本 ${policy.versionId}`" @click="open({ kind: 'activate', version: policy.versionId })">启用</button>
       </li>

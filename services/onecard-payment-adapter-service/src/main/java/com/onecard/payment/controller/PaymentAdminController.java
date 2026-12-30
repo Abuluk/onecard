@@ -7,6 +7,7 @@ import com.onecard.payment.dto.AdminRefundablePaymentQuery;
 import com.onecard.payment.service.PaymentAdminService;
 import com.onecard.payment.vo.AdminPaymentRefundPageVO;
 import com.onecard.payment.vo.AdminPaymentRefundVO;
+import com.onecard.payment.vo.AdminClosureRefundQuoteVO;
 import com.onecard.payment.vo.AdminPaymentSummaryVO;
 import com.onecard.payment.vo.AdminRefundablePaymentPageVO;
 import com.onecard.payment.vo.PaymentAdminAuditPageVO;
@@ -68,6 +69,20 @@ public class PaymentAdminController {
     public Result<AdminPaymentRefundVO> refreshRefund(
             @PathVariable UUID refundId, JwtAuthenticationToken authentication) {
         return Result.success(service.refreshRefund(refundId, actor(authentication)));
+    }
+
+    @GetMapping("/closure-refunds/{paymentId}/quote")
+    @Operation(summary = "查询销户原单退款上限", description = "上限取原单未使用资金与支付渠道剩余可退金额的较小值。")
+    public Result<AdminClosureRefundQuoteVO> closureRefundQuote(@PathVariable UUID paymentId) {
+        return Result.success(service.closureRefundQuote(paymentId));
+    }
+
+    @PostMapping("/closure-refunds")
+    @Operation(summary = "按原单剩余资金发起销户退款",
+            description = "发起渠道退款前核对并锁定原单未使用资金。重复提交复用 refundRequestNo。")
+    public Result<AdminPaymentRefundVO> createClosureRefund(
+            @Valid @RequestBody AdminCreatePaymentRefundDTO request, JwtAuthenticationToken authentication) {
+        return Result.success(service.createClosureRefund(request, actor(authentication)));
     }
 
     @GetMapping("/summary")

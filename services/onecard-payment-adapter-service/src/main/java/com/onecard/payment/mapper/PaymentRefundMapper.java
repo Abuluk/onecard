@@ -16,7 +16,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class PaymentRefundMapper {
     private static final String COLUMNS = "refund_id, payment_id, refund_request_no, amount, currency, refund_status, "
-            + "account_status, channel_refund_no, failure_code, reason, create_time, update_time";
+            + "account_status, channel_refund_no, failure_code, reason, create_time, update_time, closure_refund";
     private final JdbcTemplate jdbc;
 
     public PaymentRefundMapper(JdbcTemplate jdbc) {
@@ -24,11 +24,28 @@ public class PaymentRefundMapper {
     }
 
     public void insert(PaymentRefundDTO request, Instant now) {
+        insert(request, now, false);
+    }
+
+    public void insert(PaymentRefundDTO request, Instant now, boolean closureRefund) {
         jdbc.update("INSERT INTO payment_refund (refund_id, payment_id, refund_request_no, amount, currency, "
-                        + "refund_status, account_status, reason, create_time, update_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        + "refund_status, account_status, reason, create_time, update_time, closure_refund) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 request.refundId().toString(), request.paymentId().toString(), request.refundRequestNo(),
                 new BigDecimal(request.amount()), request.currency().name(), PaymentRefundStatus.REFUND_REQUESTED.name(),
-                PaymentAccountStatus.NOT_SUBMITTED.name(), request.reason(), Timestamp.from(now), Timestamp.from(now));
+                PaymentAccountStatus.NOT_SUBMITTED.name(), request.reason(), Timestamp.from(now), Timestamp.from(now), closureRefund);
+    }
+
+    public void lockRegistration() {
+        jdbc.queryForObject("SELECT lock_id FROM payment_refund_registration_lock WHERE lock_id = 1 FOR UPDATE", Integer.class);
+    }
+
+    public boolean hasPendingRefund(UUID accountId, boolean onlyClosure) {
+        String sql = "SELECT COUNT(1) FROM payment_refund r JOIN payment_intent p ON r.payment_id = p.payment_id "
+                + "WHERE p.account_id = ? AND (r.refund_status NOT IN ('REFUND_FAILED', 'REVERSED') "
+                + "OR (r.closure_refund = TRUE AND r.refund_status = 'REFUND_FAILED' AND r.account_status = 'UNKNOWN'))";
+        if (onlyClosure) sql += " AND r.closure_refund = TRUE";
+        return jdbc.queryForObject(sql, Long.class, accountId.toString()) > 0;
     }
 
     public PaymentRefund find(UUID refundId) {
@@ -90,10 +107,12 @@ public class PaymentRefundMapper {
 
     public List<PaymentRefund> nextForProvider(Instant staleSubmissionBefore, int limit) {
         return jdbc.query("SELECT " + COLUMNS + " FROM payment_refund "
-                        + "WHERE refund_status = 'REFUND_REQUESTED' "
+                        + "WHERE (refund_status = 'REFUND_REQUESTED' AND (closure_refund = FALSE OR update_time <= ?)) "
                         + "OR (refund_status IN ('REFUND_PENDING', 'REFUND_SUCCEEDED', 'REFUND_UNKNOWN') AND update_time <= ?) "
                         + "OR (refund_status = 'REFUND_SUBMITTED' AND update_time <= ?) "
+                        + "OR (closure_refund = TRUE AND refund_status = 'REFUND_FAILED' AND account_status = 'UNKNOWN' AND update_time <= ?) "
                         + "ORDER BY update_time ASC, refund_id ASC LIMIT ?", PaymentRefundMapper::map,
+                Timestamp.from(staleSubmissionBefore), Timestamp.from(staleSubmissionBefore),
                 Timestamp.from(staleSubmissionBefore), Timestamp.from(staleSubmissionBefore), limit);
     }
 
@@ -116,6 +135,12 @@ public class PaymentRefundMapper {
                 channelRefundNo, failureCode, Timestamp.from(now), refundId.toString()) == 1;
     }
 
+    public void rejectClosurePreparation(UUID refundId, String code, Instant now) {
+        jdbc.update("UPDATE payment_refund SET refund_status = 'REFUND_FAILED', failure_code = ?, update_time = ? "
+                        + "WHERE refund_id = ? AND refund_status = 'REFUND_REQUESTED'",
+                code, Timestamp.from(now), refundId.toString());
+    }
+
     private static PaymentRefund map(java.sql.ResultSet rs, int rowNumber) throws java.sql.SQLException {
         return new PaymentRefund(UUID.fromString(rs.getString("refund_id")), UUID.fromString(rs.getString("payment_id")),
                 rs.getString("refund_request_no"), rs.getBigDecimal("amount"),
@@ -123,7 +148,7 @@ public class PaymentRefundMapper {
                 PaymentRefundStatus.valueOf(rs.getString("refund_status")),
                 PaymentAccountStatus.valueOf(rs.getString("account_status")), rs.getString("channel_refund_no"),
                 rs.getString("failure_code"), rs.getString("reason"), rs.getTimestamp("create_time").toInstant(),
-                rs.getTimestamp("update_time").toInstant());
+                rs.getTimestamp("update_time").toInstant(), rs.getBoolean("closure_refund"));
     }
 
     private static Object[] appendParameters(List<UUID> paymentIds, Instant from, Instant to, Instant snapshotAt) {

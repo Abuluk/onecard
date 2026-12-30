@@ -11,6 +11,9 @@ import com.onecard.account.api.dto.BindCardDTO;
 import com.onecard.account.api.dto.CardVO;
 import com.onecard.account.api.dto.ChangeAccountStatusDTO;
 import com.onecard.account.api.dto.ChangeCardStatusDTO;
+import com.onecard.account.api.dto.ClosureRefundLimitVO;
+import com.onecard.account.api.dto.ClosureRefundPreparationVO;
+import com.onecard.account.api.dto.PrepareClosureRefundDTO;
 import com.onecard.account.api.dto.CreateAccountDTO;
 import com.onecard.account.api.dto.CreateReservationDTO;
 import com.onecard.account.api.dto.CreditFundsDTO;
@@ -48,6 +51,15 @@ public interface AccountServiceClient {
 
     @GetMapping("/accounts/{accountId}/balance")
     Result<AccountBalanceVO> getAccountBalance(@PathVariable UUID accountId);
+
+    @GetMapping("/accounts/{accountId}/closure-refunds/{paymentId}/limit")
+    Result<ClosureRefundLimitVO> getClosureRefundLimit(@PathVariable UUID accountId, @PathVariable UUID paymentId);
+
+    @PostMapping("/accounts/{accountId}/closure-refund-holds")
+    Result<ClosureRefundPreparationVO> prepareClosureRefund(@PathVariable UUID accountId, @Valid @RequestBody PrepareClosureRefundDTO request);
+
+    @DeleteMapping("/accounts/{accountId}/closure-refund-holds/{reversalOperationId}")
+    Result<Void> releaseClosureRefund(@PathVariable UUID accountId, @PathVariable String reversalOperationId);
 
     @GetMapping("/accounts/{accountId}/posted-spending")
     Result<AccountPostedSpendingVO> getPostedSpending(@PathVariable UUID accountId,

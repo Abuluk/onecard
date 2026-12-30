@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { Check } from '@lucide/vue'
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
+import PortalDialog from '@/components/PortalDialog.vue'
 
 import type { SubsidyScope } from '@/api/portal'
 import type { VoucherDraftInput } from '@/data/vouchers'
 
 const open = defineModel<boolean>('open', { required: true })
-const props = defineProps<{ saving?: boolean; demo?: boolean; scopeSources?: SubsidyScope[] }>()
+const props = defineProps<{ saving?: boolean; demo?: boolean; scopeSources?: SubsidyScope[]; submitError?: string }>()
 const emit = defineEmits<{
   submit: [draft: VoucherDraftInput]
 }>()
 
-const draft = reactive<VoucherDraftInput>({
+const initialDraft: VoucherDraftInput = {
   name: '',
   type: '满减券',
   value: '',
@@ -24,41 +25,21 @@ const draft = reactive<VoucherDraftInput>({
   scopeType: 'ALL',
   subjectSource: '',
   accountIds: '',
+}
+const draft = reactive<VoucherDraftInput>({ ...initialDraft })
+
+watch(open, (isOpen) => {
+  if (!isOpen) Object.assign(draft, initialDraft)
 })
 
 function submitDraft(): void {
-  emit('submit', { ...draft })
-  Object.assign(draft, {
-    name: '',
-    type: '满减券',
-    value: '',
-    threshold: '',
-    quantity: '',
-    audience: '统一身份认证领取',
-    scene: '全校食堂',
-    validUntil: '2027-01-31',
-    approvalDepartment: '',
-    scopeType: 'ALL',
-    subjectSource: '',
-    accountIds: '',
-  })
+  if (!props.saving) emit('submit', { ...draft })
 }
 </script>
 
 <template>
-  <section v-if="open" class="voucher-dialog-backdrop" @click.self="open = false">
-    <form
-      class="panel voucher-create-dialog"
-      aria-labelledby="voucher-create-title"
-      @submit.prevent="submitDraft"
-    >
-      <div class="section-title">
-        <div>
-          <span class="eyebrow">餐券发放 / 新建</span>
-          <h2 id="voucher-create-title">发放方案</h2>
-        </div>
-        <button class="icon-button" type="button" aria-label="关闭" @click="open = false">×</button>
-      </div>
+  <PortalDialog v-if="open" class="voucher-create-modal" title="新建餐券发放方案" :busy="saving" @close="open = false">
+    <form class="portal-dialog-form" @submit.prevent="submitDraft">
       <label class="field-label"
         >方案名称<input
           v-model.trim="draft.name"
@@ -86,8 +67,8 @@ function submitDraft(): void {
             v-model="draft.value"
             class="real-select"
             type="number"
-            min="1"
-            step="0.01"
+            :min="draft.type === '次卡券' ? 1 : 0.01"
+            :step="draft.type === '次卡券' ? 1 : 0.01"
             required
         /></label>
       </div>
@@ -99,7 +80,9 @@ function submitDraft(): void {
           min="0"
           step="0.01"
           required
-      /></label>
+        />
+        <small class="muted">券抵扣后，持卡人支付金额不会低于此门槛。</small>
+      </label>
       <div class="voucher-form-grid">
         <label class="field-label"
           >发放数量<input
@@ -156,12 +139,20 @@ function submitDraft(): void {
             : '方案与发放范围会固定保存，领券、POS 核销和商户应结报表会按业务流水生成。'
         }}
       </p>
-      <div class="voucher-dialog-actions">
-        <button class="button button--secondary" type="button" @click="open = false">取消</button
+      <p v-if="submitError" class="error-inline" role="alert">{{ submitError }}</p>
+      <div class="portal-dialog-actions">
+        <button class="button button--secondary" type="button" :disabled="saving" @click="open = false">取消</button
         ><button class="button button--primary" type="submit" :disabled="props.saving">
           <Check :size="15" /> {{ draft.approvalDepartment ? '提交审批' : '保存草稿' }}
         </button>
       </div>
     </form>
-  </section>
+  </PortalDialog>
 </template>
+
+<style scoped>
+.voucher-create-modal { width: min(560px, calc(100% - 32px)); }
+.voucher-form-grid > .field-label { min-width: 0; }
+.voucher-create-modal .real-select { width: 100%; }
+@media (max-width: 520px) { .voucher-form-grid { grid-template-columns: minmax(0, 1fr); } }
+</style>

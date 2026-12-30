@@ -5,7 +5,7 @@ import { RouterLink, useRoute } from 'vue-router'
 
 import PageHeading from '@/components/PageHeading.vue'
 import PortalDialog from '@/components/PortalDialog.vue'
-import { portalApi, type AdminPaymentRefund, type AdminRefundablePayment, type AdminTransaction, type AdminTransactionReversalRequest } from '@/api/portal'
+import { portalApi, type AdminClosureRefundQuote, type AdminPaymentRefund, type AdminRefundablePayment, type AdminTransaction, type AdminTransactionReversalRequest } from '@/api/portal'
 import { useSessionStore } from '@/stores/session'
 
 const session = useSessionStore()
@@ -16,6 +16,31 @@ const tabs = [
   { id: 'reversal', label: '消费冲正' },
 ] as const
 const section = computed(() => tabs.find((tab) => tab.id === route.query.section)?.id ?? 'records')
+const closurePayment = computed(() => section.value === 'recharge' && typeof route.query.payment === 'string'
+  ? route.query.payment : '')
+const closureQuote = ref<AdminClosureRefundQuote>()
+const closureConfirm = ref(false)
+const closureError = ref('')
+const refundLabels: Record<string, string> = {
+  REFUND_REQUESTED: '已登记', REFUND_SUBMITTED: '已提交渠道', REFUND_PENDING: '渠道处理中',
+  REFUND_SUCCEEDED: '渠道已退款', REFUND_FAILED: '退款失败', REFUND_UNKNOWN: '待确认', REVERSED: '退款已完成',
+}
+const ledgerLabels: Record<string, string> = {
+  NOT_SUBMITTED: '待提交', POSTED: '已入账', REJECTED: '入账失败', UNKNOWN: '待确认',
+}
+const refundTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' })
+
+function refundTone(status: string): string {
+  if (status === 'REVERSED') return 'positive'
+  if (status === 'REFUND_FAILED') return 'danger'
+  return 'pending'
+}
+
+const blockedReasons: Record<string, string> = {
+  ACCOUNT_HAS_RESERVATIONS: '此账户仍有终端资金预留，请先结清。',
+  CLOSURE_REFUND_BLOCKED: '此账户有退款正在处理。',
+  PAYMENT_NOT_REFUNDABLE: '原单当前不支持退款。',
+}
 const pageSize = 6
 const searchText = ref('')
 const paymentRefunds = ref<AdminPaymentRefund[]>([])
@@ -41,7 +66,12 @@ const refunds = [
 let loadVersion = 0
 watch([section, () => route.query.payment], ([selected, payment]) => {
   message.value = ''
-  if (selected === 'recharge' && typeof payment === 'string') refundablePaymentSearch.value = payment
+  closureQuote.value = undefined
+  closureConfirm.value = false
+  closureError.value = ''
+  if (selected === 'recharge' && typeof payment === 'string') {
+    Object.assign(paymentRefundDraft, { paymentId: '', refundRequestNo: '', amount: '', reason: '' })
+  }
   if (!session.isDemo) void loadRefundWorkspace(0)
 }, { immediate: true })
 
@@ -50,7 +80,12 @@ async function loadRefundWorkspace(page = currentPage.value): Promise<void> {
   loading.value = true
   error.value = ''
   try {
-    if (section.value === 'recharge') {
+    if (closurePayment.value) {
+      const quote = await portalApi.getAdminClosureRefundQuote(closurePayment.value)
+      if (version !== loadVersion) return
+      closureQuote.value = quote
+      total.value = 0
+    } else if (section.value === 'recharge') {
       const data = await portalApi.getAdminRefundablePayments(page, pageSize, refundablePaymentSearch.value)
       if (version !== loadVersion) return
       refundablePayments.value = data.items
@@ -74,6 +109,29 @@ async function loadRefundWorkspace(page = currentPage.value): Promise<void> {
     if (version === loadVersion) error.value = cause instanceof Error ? cause.message : '记录读取失败。'
   } finally {
     if (version === loadVersion) loading.value = false
+  }
+}
+
+async function submitClosureRefund(): Promise<void> {
+  const quote = closureQuote.value
+  if (saving.value || !quote || Number(quote.refundableAmount) <= 0 || !paymentRefundDraft.reason.trim()) return
+  if (!paymentRefundDraft.refundRequestNo) paymentRefundDraft.refundRequestNo = crypto.randomUUID()
+  saving.value = true
+  closureError.value = ''
+  try {
+    const refund = await portalApi.createAdminClosureRefund({
+      paymentId: quote.paymentId, refundRequestNo: paymentRefundDraft.refundRequestNo,
+      amount: quote.refundableAmount, currency: quote.currency, reason: paymentRefundDraft.reason.trim(),
+    })
+    closureConfirm.value = false
+    Object.assign(paymentRefundDraft, { refundRequestNo: '', reason: '' })
+    await loadRefundWorkspace(0)
+    if (refund.refundStatus === 'REFUND_FAILED') error.value = '本次退款未完成。请查阅退款记录并核对最新可退金额。'
+    else message.value = '销户退款已提交，请在退款记录查看渠道和账户处理结果。'
+  } catch (cause) {
+    closureError.value = cause instanceof Error ? cause.message : '销户退款请求失败。'
+  } finally {
+    saving.value = false
   }
 }
 
@@ -175,7 +233,24 @@ async function refreshRefund(refundId: string): Promise<void> {
     </nav>
     <p v-if="message" class="success-inline" role="status">{{ message }}</p>
     <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
-    <section v-if="section === 'recharge'" class="panel admin-create-panel">
+    <section v-if="closurePayment" class="panel service-content">
+      <div class="section-title"><h2>核对销户退款原单</h2></div>
+      <p v-if="loading" role="status">正在核对可退款金额…</p>
+      <template v-else-if="closureQuote && !error">
+        <p>商户订单号 {{ closureQuote.merchantOrderNo }} · {{ closureQuote.channelId }}</p>
+        <dl class="service-metrics">
+          <div><dt>原充值金额</dt><dd>¥{{ closureQuote.originalAmount }}</dd></div>
+          <div><dt>原单未使用金额</dt><dd>¥{{ closureQuote.unusedAmount }}</dd></div>
+          <div><dt>渠道剩余可退</dt><dd>¥{{ closureQuote.channelRemainingAmount }}</dd></div>
+          <div class="portal-metric-focus"><dt>本次最多可退</dt><dd>¥{{ closureQuote.refundableAmount }}</dd></div>
+        </dl>
+        <p v-if="closureQuote.unavailableReason">{{ blockedReasons[closureQuote.unavailableReason] ?? '暂不可退款。' }}</p>
+        <p v-else-if="Number(closureQuote.refundableAmount) <= 0">此单当前没有可退的未使用余额。</p>
+        <button v-else type="button" class="button button--primary" :disabled="saving" @click="closureConfirm = true">核对并退款</button>
+      </template>
+      <button v-else type="button" class="button button--secondary" @click="loadRefundWorkspace(0)">重新核对</button>
+    </section>
+    <section v-else-if="section === 'recharge'" class="panel admin-create-panel">
       <h2>发起充值原路退款</h2>
       <div class="search-field admin-refund-payment-search"><Search :size="17" /><input v-model="refundablePaymentSearch" aria-label="搜索可退款充值" placeholder="支付单 UUID、账户 UUID 或商户订单号" @keyup.enter="searchRefundablePayments" /><button class="button button--quiet" type="button" @click="searchRefundablePayments">查询</button></div>
       <form class="admin-form-grid" @submit.prevent="createPaymentRefund">
@@ -192,16 +267,16 @@ async function refreshRefund(refundId: string): Promise<void> {
       <div v-if="loading" class="loading-state">正在读取退款记录…</div>
       <div v-else class="table-scroll">
         <table class="data-table">
-          <thead><tr><th>支付单 / 退款单</th><th>账户</th><th>支付渠道</th><th>退款金额</th><th>渠道状态</th><th>账务状态</th><th>处理时间</th><th>操作</th></tr></thead>
+          <thead><tr><th>支付单 / 退款单</th><th>账户</th><th>支付渠道</th><th>退款金额</th><th>渠道状态</th><th>账务状态</th><th>处理时间（UTC+8）</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="refund in paymentRefunds" :key="refund.refundId">
-              <td><strong>{{ refund.merchantOrderNo }}</strong><small class="cell-subtext">{{ refund.refundId }}</small></td>
-              <td class="muted">{{ refund.accountId }}</td>
+              <td><strong class="file-reference">{{ refund.merchantOrderNo }}</strong><small class="cell-subtext file-reference">{{ refund.refundId }}</small></td>
+              <td class="muted file-reference">{{ refund.accountId }}</td>
               <td>{{ refund.channelId }}</td>
               <td class="amount-cell">¥ {{ refund.amount }}</td>
-              <td><span class="type-pill">{{ refund.refundStatus }}</span></td>
-              <td><span class="type-pill">{{ refund.accountStatus }}</span></td>
-              <td class="muted">{{ refund.updatedAt }}</td>
+              <td><span :class="['portal-status', 'portal-status--' + refundTone(refund.refundStatus)]">{{ refundLabels[refund.refundStatus] ?? refund.refundStatus }}</span></td>
+              <td><span class="portal-status" :class="{ 'portal-status--danger': refund.accountStatus === 'REJECTED' }">{{ ledgerLabels[refund.accountStatus] ?? refund.accountStatus }}</span></td>
+              <td class="muted table-date">{{ refundTime.format(new Date(refund.updatedAt)) }}</td>
               <td><button class="button button--quiet" type="button" @click="refreshRefund(refund.refundId)">刷新状态</button></td>
             </tr>
             <tr v-if="!paymentRefunds.length"><td colspan="8" class="empty-state">暂无充值退款记录。</td></tr>
@@ -236,6 +311,14 @@ async function refreshRefund(refundId: string): Promise<void> {
       <span>第 {{ currentPage + 1 }} 页 · 共 {{ total }} 条</span>
       <button class="button button--secondary" type="button" :disabled="(currentPage + 1) * pageSize >= total" @click="loadRefundWorkspace(currentPage + 1)">下一页</button>
     </div>
+    <PortalDialog v-if="closureConfirm && closureQuote" title="确认销户原路退款" :busy="saving" @close="closureConfirm = false">
+      <form class="transaction-reversal-form" @submit.prevent="submitClosureRefund">
+        <p>订单 {{ closureQuote.merchantOrderNo }} 将原路退回 <strong>¥{{ closureQuote.refundableAmount }}</strong>。</p>
+        <label class="field-label">处理原因<textarea v-model="paymentRefundDraft.reason" class="real-select" required maxlength="256" :readonly="!!paymentRefundDraft.refundRequestNo" /></label>
+        <p v-if="closureError" class="error-inline" role="alert">{{ closureError }}</p>
+        <button type="submit" class="button button--danger" :disabled="saving">确认原路退款</button>
+      </form>
+    </PortalDialog>
     <PortalDialog v-if="transactionRefund" title="冲正消费交易" :busy="saving" @close="transactionRefund = undefined">
       <form class="transaction-reversal-form" @submit.prevent="createTransactionReversal">
       <p class="muted">{{ transactionRefund.original.operationId }}</p>

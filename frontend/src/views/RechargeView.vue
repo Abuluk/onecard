@@ -5,6 +5,7 @@ import QRCode from 'qrcode'
 import { ApiError } from '@/api/http'
 import { RouterLink } from 'vue-router'
 
+import AccountActivityNav from '@/components/AccountActivityNav.vue'
 import PageHeading from '@/components/PageHeading.vue'
 import PortalDialog from '@/components/PortalDialog.vue'
 import RechargeOrders from '@/components/RechargeOrders.vue'
@@ -235,9 +236,11 @@ async function showOrder(value: RechargeOrder, openPaymentPayload = true): Promi
 
 <template>
   <PageHeading title="申请充值" description="选择金额和支付方式，完成校园卡充值。">
+    <RouterLink v-if="session.isDemo" class="button button--secondary" to="/me/recharge/refunds">退款记录</RouterLink>
     <RouterLink class="text-link" to="/me/overview"><ArrowLeft :size="15" aria-hidden="true" /> 返回总览</RouterLink>
   </PageHeading>
 
+  <AccountActivityNav v-if="!session.isDemo" />
   <div class="recharge-layout">
     <form class="panel recharge-form" @submit.prevent="submitRecharge">
       <section aria-labelledby="recharge-amount-title">

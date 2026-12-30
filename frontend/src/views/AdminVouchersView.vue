@@ -394,7 +394,7 @@ function exportSettlement(): void {
       title="餐券管理"
       description="管理部门申请、券包发放、领取核销和商户结算。"
     >
-      <button v-if="activeSection === 'campaigns'" class="button button--primary" type="button" @click="createDialogOpen = true">
+      <button v-if="activeSection === 'campaigns'" class="button button--primary" type="button" @click="error = ''; createDialogOpen = true">
         新建发放方案
       </button>
     </PageHeading>
@@ -475,6 +475,7 @@ function exportSettlement(): void {
       :saving="saving"
       :demo="session.isDemo"
       :scope-sources="voucherScopes"
+      :submit-error="error"
       @submit="saveDraft"
     />
 </template>

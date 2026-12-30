@@ -104,13 +104,15 @@ public class AccountServiceSecurityConfiguration {
                     authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/me/balance", "/api/account/v1/me/closure-preview")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     hasRealmRole(authentication.get(), "onecard-user")));
-                    authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/me/service-requests")
+                    authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/me/service-requests",
+                            "/api/account/v1/me/closure")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     hasRealmRole(authentication.get(), "onecard-user")));
                     authorize.requestMatchers(HttpMethod.GET, "/api/account/v1/me/cards")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     hasRealmRole(authentication.get(), "onecard-user")));
-                    authorize.requestMatchers(HttpMethod.POST, "/api/account/v1/me/service-requests")
+                    authorize.requestMatchers(HttpMethod.POST, "/api/account/v1/me/service-requests",
+                            "/api/account/v1/me/closure")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     hasRealmRole(authentication.get(), "onecard-user")));
                     authorize.requestMatchers(HttpMethod.PATCH, "/api/account/v1/me/cards/*/status")
@@ -129,6 +131,8 @@ public class AccountServiceSecurityConfiguration {
                                     "/api/account/v1/admin/accounts/*",
                                     "/api/account/v1/admin/accounts/*/cards",
                                     "/api/account/v1/admin/accounts/*/closure-preview",
+                                    "/api/account/v1/admin/service-requests",
+                                    "/api/account/v1/admin/service-requests/*/actions",
                                     "/api/account/v1/admin/summary",
                                     "/api/account/v1/admin/identity-provisioning",
                                     "/api/account/v1/admin/audit-records")
@@ -137,7 +141,8 @@ public class AccountServiceSecurityConfiguration {
                     authorize.requestMatchers(HttpMethod.POST, "/api/account/v1/admin/accounts")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     hasRealmRole(authentication.get(), "onecard-admin")));
-                    authorize.requestMatchers(HttpMethod.POST, "/api/account/v1/admin/accounts/*/cards")
+                    authorize.requestMatchers(HttpMethod.POST, "/api/account/v1/admin/accounts/*/cards",
+                                    "/api/account/v1/admin/service-requests/*/actions")
                             .access((authentication, context) -> new AuthorizationDecision(
                                     hasRealmRole(authentication.get(), "onecard-admin")));
                     authorize.requestMatchers(HttpMethod.POST,
@@ -187,6 +192,12 @@ public class AccountServiceSecurityConfiguration {
                             .access(servicePermission("onecard.account.funds.reverse", fundsReverseCallers));
                     authorize.requestMatchers(HttpMethod.POST, "/api/account/internal/v1/funds/credit-reversals")
                             .access(servicePermission("onecard.account.funds.reverse", fundsReverseCallers));
+                    authorize.requestMatchers(HttpMethod.GET, "/api/account/internal/v1/accounts/*/closure-refunds/*/limit")
+                            .access(servicePermission("onecard.account.funds.reverse", fundsCreditCallers));
+                    authorize.requestMatchers(HttpMethod.POST, "/api/account/internal/v1/accounts/*/closure-refund-holds")
+                            .access(servicePermission("onecard.account.funds.reverse", fundsCreditCallers));
+                    authorize.requestMatchers(HttpMethod.DELETE, "/api/account/internal/v1/accounts/*/closure-refund-holds/*")
+                            .access(servicePermission("onecard.account.funds.reverse", fundsCreditCallers));
                     authorize.requestMatchers(HttpMethod.POST,
                                     "/api/account/internal/v1/reservations",
                                     "/api/account/internal/v1/reservations/*/settlements",

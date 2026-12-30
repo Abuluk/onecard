@@ -21,20 +21,23 @@ const defaultPreferences: NotificationPreferences[] = ['CONSUMPTION_RECEIPT', 'R
     enabled: true,
   })))
 
-function eventLabel(eventType: NotificationPreferences['eventType']): string {
-  return {
-    CONSUMPTION_RECEIPT: '消费提醒',
-    RISK_REVIEW_RESULT: '风险审核结果',
-    PAYMENT_STATUS: '充值与退款状态',
-  }[eventType]
-}
+const notificationGroups = [
+  { type: 'CONSUMPTION_RECEIPT', title: '消费提醒', description: '查看校园卡交易结果', icon: BellRing },
+  { type: 'PAYMENT_STATUS', title: '充值与退款状态', description: '跟进支付、入账和退款进度', icon: MessageSquareText },
+  { type: 'RISK_REVIEW_RESULT', title: '风险审核结果', description: '接收风险审核决定', icon: Mail },
+] as const
 
 function channelLabel(channel: NotificationPreferences['channel']): string {
   return channel === 'SMS' ? '短信' : channel === 'PUSH' ? '站内推送' : '模板通知'
 }
 
-onMounted(async () => {
-  if (session.isDemo) return
+onMounted(() => {
+  if (!session.isDemo) void loadPreferences()
+})
+
+async function loadPreferences(): Promise<void> {
+  loading.value = true
+  error.value = ''
   try {
     const saved = await portalApi.getNotificationPreferences()
     realPreferences.value = [
@@ -46,7 +49,7 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
 
 function savePreferences(): void {
   feedback.showMessage('演示模式下，通知偏好只在当前页面生效。')
@@ -61,6 +64,7 @@ async function saveRealPreference(preference: NotificationPreferences): Promise<
     const saved = await portalApi.saveNotificationPreference(preference)
     const index = realPreferences.value.findIndex((item) => item.eventType === saved.eventType && item.channel === saved.channel)
     if (index >= 0) realPreferences.value[index] = saved
+    feedback.showMessage('通知设置已保存')
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '通知偏好保存失败，请稍后重试。'
   } finally {
@@ -99,22 +103,37 @@ function preferenceKey(preference: NotificationPreferences): string {
     <p class="privacy-note">通知中不会包含完整卡号、密码或其他敏感凭据。</p>
   </template>
   <template v-else>
-    <PageHeading eyebrow="消息管理" title="通知偏好" description="管理与当前账户绑定的通知设置。" />
-    <section v-if="loading" class="panel loading-state">正在读取通知偏好…</section>
-    <section v-else-if="error && !realPreferences.length" class="panel error-state">{{ error }}</section>
-    <section v-else class="panel real-preferences">
-      <div v-for="item in realPreferences" :key="preferenceKey(item)" class="real-preference-row">
-        <div><strong>{{ eventLabel(item.eventType) }}</strong><small>{{ channelLabel(item.channel) }}</small></div>
-        <button
-          class="button button--quiet"
-          type="button"
-          :aria-label="eventLabel(item.eventType) + ' · ' + channelLabel(item.channel)"
-          :aria-pressed="item.enabled"
-          :disabled="saving.has(preferenceKey(item))"
-          @click="saveRealPreference({ ...item, enabled: !item.enabled })"
-        >{{ item.enabled ? '已启用' : '已关闭' }}</button>
-      </div>
-      <p v-if="error" class="error-inline">{{ error }}</p>
+    <PageHeading eyebrow="消息管理" title="通知偏好" description="按提醒类型选择接收渠道，修改后自动保存。" />
+    <section v-if="loading" class="panel loading-state" role="status">正在读取通知偏好…</section>
+    <section v-else-if="error && !realPreferences.length" class="panel error-state">
+      <p role="alert">{{ error }}</p>
+      <button class="button button--secondary" type="button" @click="loadPreferences">重新加载</button>
     </section>
+    <template v-else>
+      <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
+      <div class="notification-groups">
+        <section v-for="group in notificationGroups" :key="group.type" class="panel settings-panel">
+          <div class="settings-section-head">
+            <span class="settings-icon settings-icon--blue"><component :is="group.icon" :size="19" aria-hidden="true" /></span>
+            <div><h2>{{ group.title }}</h2><p>{{ group.description }}</p></div>
+          </div>
+          <label v-for="item in realPreferences.filter(row => row.eventType === group.type)"
+            :key="preferenceKey(item)" class="setting-row">
+            <span><strong>{{ channelLabel(item.channel) }}</strong><small>{{ saving.has(preferenceKey(item)) ? '正在保存…' : item.enabled ? '已启用' : '已关闭' }}</small></span>
+            <span class="switch">
+              <input type="checkbox" role="switch" :checked="item.enabled" :aria-label="group.title + ' · ' + channelLabel(item.channel)"
+                :disabled="saving.has(preferenceKey(item))" @click.prevent="saveRealPreference({ ...item, enabled: !item.enabled })" />
+              <i aria-hidden="true" />
+            </span>
+          </label>
+        </section>
+      </div>
+    </template>
   </template>
 </template>
+
+<style scoped>
+.notification-groups { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.notification-groups .switch input { inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.notification-groups .switch input:focus-visible + i { outline: 3px solid #427dcd; outline-offset: 3px; }
+</style>

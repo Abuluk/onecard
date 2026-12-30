@@ -3,6 +3,7 @@ import { Plus, Search, UserRound } from '@lucide/vue'
 import { onMounted, reactive, ref } from 'vue'
 
 import PageHeading from '@/components/PageHeading.vue'
+import PortalDialog from '@/components/PortalDialog.vue'
 import { portalApi, type AdminAccountCreateRequest, type AdminAccountPage, type AdminAccountSummary, type AdminIdentityCapabilities, type AccountStatus } from '@/api/portal'
 import { useSessionStore } from '@/stores/session'
 
@@ -16,7 +17,13 @@ const loading = ref(true)
 const saving = ref(false)
 const error = ref('')
 const saveMessage = ref('')
-const pageSize = 20
+const createOpen = ref(false)
+const createError = ref('')
+const capabilityError = ref('')
+let listRequest = 0
+const statusError = ref('')
+const pageSize = 8
+const statusLabels: Record<AccountStatus, string> = { ACTIVE: '正常', FROZEN: '已冻结', CLOSED: '已关闭' }
 const createDraft = reactive({ username: '', email: '', subjectSource: 'LOCAL', subjectRef: '', temporaryPassword: '' })
 const createRequest = ref<AdminAccountCreateRequest>()
 const statusChange = ref<{ accountId: string; operationId: string; targetStatus: AccountStatus; reason: string }>()
@@ -33,57 +40,57 @@ onMounted(() => {
 })
 
 async function loadWorkspace(): Promise<void> {
-  loading.value = true
-  error.value = ''
-  try {
-    const [summary, capability] = await Promise.all([
-      portalApi.getAdminAccountSummary(),
-      portalApi.getAdminIdentityCapabilities(),
-    ])
-    accountSummary.value = summary
-    identityCapabilities.value = capability
-    await loadAccounts(0)
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '账户管理数据读取失败。'
-  } finally {
-    loading.value = false
-  }
+  const summary = portalApi.getAdminAccountSummary()
+    .then((value) => { accountSummary.value = value })
+    .catch(() => { accountSummary.value = undefined })
+  const capability = portalApi.getAdminIdentityCapabilities()
+    .then((value) => { identityCapabilities.value = value })
+    .catch(() => { capabilityError.value = '开户配置读取失败，请刷新后重试。' })
+  await Promise.all([summary, capability, loadAccounts(0)])
 }
 
 async function loadAccounts(page: number): Promise<void> {
+  const version = ++listRequest
   loading.value = true
   error.value = ''
   try {
-    accountPage.value = await portalApi.getAdminAccounts(page, pageSize, searchText.value, statusFilter.value)
+    const result = await portalApi.getAdminAccounts(page, pageSize, searchText.value, statusFilter.value)
+    if (version === listRequest) accountPage.value = result
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '账户列表读取失败。'
+    if (version === listRequest) {
+      accountPage.value = undefined
+      error.value = cause instanceof Error ? cause.message : '账户列表读取失败。'
+    }
   } finally {
-    loading.value = false
+    if (version === listRequest) loading.value = false
   }
 }
 
 async function submitCreateAccount(): Promise<void> {
+  if (saving.value || !identityCapabilities.value?.accountProvisioningEnabled) return
   if (!createRequest.value) {
     createRequest.value = { ...createDraft, operationId: crypto.randomUUID() }
   }
 
   saving.value = true
-  error.value = ''
+  createError.value = ''
   saveMessage.value = ''
   try {
     await portalApi.createAdminAccount(createRequest.value)
     saveMessage.value = '账户和 Keycloak 登录身份已创建，首次登录需要修改临时密码。'
     Object.assign(createDraft, { username: '', email: '', subjectSource: 'LOCAL', subjectRef: '', temporaryPassword: '' })
     createRequest.value = undefined
+    createOpen.value = false
     await loadAccounts(0)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '账户创建失败。可使用相同请求重试。'
+    createError.value = cause instanceof Error ? cause.message : '账户创建失败。可使用相同请求重试。'
   } finally {
     saving.value = false
   }
 }
 
 function beginStatusChange(accountId: string, currentStatus: AccountStatus): void {
+  statusError.value = ''
   statusChange.value = {
     accountId,
     operationId: crypto.randomUUID(),
@@ -96,15 +103,15 @@ async function submitStatusChange(): Promise<void> {
   if (!statusChange.value) return
 
   statusSaving.value = true
-  error.value = ''
+  statusError.value = ''
   try {
     await portalApi.changeAdminAccountStatus(statusChange.value.accountId, statusChange.value.operationId,
       statusChange.value.targetStatus, statusChange.value.reason)
     statusChange.value = undefined
     await loadAccounts(accountPage.value?.page ?? 0)
-    accountSummary.value = await portalApi.getAdminAccountSummary()
+    accountSummary.value = await portalApi.getAdminAccountSummary().catch(() => undefined)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '账户状态变更失败。'
+    statusError.value = cause instanceof Error ? cause.message : '账户状态变更失败。'
   } finally {
     statusSaving.value = false
   }
@@ -130,7 +137,9 @@ function totalPages(data: AdminAccountPage): number {
     <p class="privacy-note">演示数据仅展示管理列表结构，新增、冻结和余额调整操作尚未接入。</p>
   </template>
   <template v-else>
-    <PageHeading eyebrow="账户管理" title="账户列表" description="查询账户余额和状态，管理账户登录身份及冻结状态。" />
+    <PageHeading eyebrow="账户管理" title="账户列表" description="查询账户余额、身份和关联卡片。">
+      <button class="button button--primary" type="button" @click="createOpen = true"><Plus :size="16" /> 新增账户</button>
+    </PageHeading>
     <section v-if="accountSummary" class="admin-stat-grid">
       <article class="admin-stat panel"><div class="admin-stat__top"><span>全部账户</span></div><strong>{{ accountSummary.totalAccounts }}</strong></article>
       <article class="admin-stat panel"><div class="admin-stat__top"><span>正常账户</span></div><strong>{{ accountSummary.activeAccounts }}</strong></article>
@@ -138,9 +147,9 @@ function totalPages(data: AdminAccountPage): number {
       <article class="admin-stat panel"><div class="admin-stat__top"><span>可用余额合计</span></div><strong>¥ {{ accountSummary.totalAvailableBalance }}</strong></article>
     </section>
 
-    <details class="panel admin-create-panel">
-      <summary><Plus :size="16" /> 新增账户</summary>
-      <p v-if="identityCapabilities && !identityCapabilities.accountProvisioningEnabled" class="error-inline">
+    <PortalDialog v-if="createOpen" title="新增账户" :busy="saving" @close="createOpen = false">
+      <p v-if="capabilityError" class="error-inline" role="alert">{{ capabilityError }}</p>
+      <p v-else-if="identityCapabilities && !identityCapabilities.accountProvisioningEnabled" class="error-inline">
         账户开通需要配置 Keycloak 专用服务身份，当前环境尚未启用。
       </p>
       <form class="admin-form-grid" @submit.prevent="submitCreateAccount">
@@ -157,16 +166,17 @@ function totalPages(data: AdminAccountPage): number {
         </div>
       </form>
       <p class="muted">服务端创建禁用的 Keycloak 用户、建立同 UUID 账户并启用身份。首次登录需要修改临时密码。</p>
-    </details>
+      <p v-if="createError" class="error-inline" role="alert">{{ createError }}</p>
+    </PortalDialog>
 
     <section class="panel table-panel">
-      <div class="filter-row">
-        <div class="search-field"><Search :size="17" /><input v-model="searchText" aria-label="搜索账户" placeholder="账户 UUID、身份来源或外部身份编号" @keyup.enter="loadAccounts(0)" /></div>
-        <select v-model="statusFilter" class="real-select" aria-label="账户状态">
+      <form class="filter-row" @submit.prevent="loadAccounts(0)">
+        <div class="search-field"><Search :size="17" /><input v-model="searchText" aria-label="搜索账户" aria-keyshortcuts="/" data-portal-search placeholder="账户 UUID、身份来源或外部身份编号" /><kbd class="search-shortcut" aria-hidden="true">/</kbd></div>
+        <select v-model="statusFilter" class="real-select" aria-label="账户状态" @change="loadAccounts(0)">
           <option value="">全部状态</option><option value="ACTIVE">正常</option><option value="FROZEN">冻结</option><option value="CLOSED">已关闭</option>
         </select>
-        <button class="button button--quiet" type="button" @click="loadAccounts(0)">查询</button>
-      </div>
+        <button class="button button--secondary" type="submit" :disabled="loading">查询</button>
+      </form>
       <p v-if="saveMessage" class="success-inline" role="status">{{ saveMessage }}</p>
       <p v-if="error" class="error-inline" role="alert">{{ error }}</p>
       <div v-if="loading" class="loading-state">正在读取账户…</div>
@@ -175,9 +185,9 @@ function totalPages(data: AdminAccountPage): number {
           <thead><tr><th>账户 UUID</th><th>身份来源 / 外部编号</th><th>状态</th><th class="align-right">可用余额</th><th class="align-right">账面余额</th><th>关联卡数</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="account in accountPage.items" :key="account.accountId">
-              <td class="muted">{{ account.accountId }}</td>
+              <td class="muted file-reference">{{ account.accountId }}</td>
               <td><strong>{{ account.subjectSource }}</strong><small class="cell-subtext">{{ account.subjectRef }}</small></td>
-              <td><span class="status-pill" :class="account.status === 'ACTIVE' ? 'status-pill--active' : ''"><i /> {{ account.status }}</span></td>
+              <td><span class="status-pill" :class="account.status === 'ACTIVE' ? 'status-pill--active' : ''"><i /> {{ statusLabels[account.status] }}</span></td>
               <td class="align-right amount-cell">¥ {{ account.availableBalance }}</td>
               <td class="align-right muted">¥ {{ account.bookBalance }}</td>
               <td>{{ account.cardCount }}</td>
@@ -200,13 +210,22 @@ function totalPages(data: AdminAccountPage): number {
       </div>
     </section>
 
-    <section v-if="statusChange" class="panel admin-status-panel">
-      <h2>{{ statusChange.targetStatus === 'FROZEN' ? '冻结账户' : '恢复账户' }}</h2>
-      <label class="field-label">操作原因<textarea v-model="statusChange.reason" class="real-select" required maxlength="256" rows="3" /></label>
-      <button class="button button--primary" type="button" :disabled="statusSaving || !statusChange.reason.trim()" @click="submitStatusChange">
-        {{ statusSaving ? '正在保存…' : '确认变更' }}
-      </button>
-      <button class="button button--quiet" type="button" @click="statusChange = undefined">取消</button>
-    </section>
+    <PortalDialog v-if="statusChange" :title="statusChange.targetStatus === 'FROZEN' ? '冻结账户' : '恢复账户'"
+      :busy="statusSaving" :alert="statusChange.targetStatus === 'FROZEN'" @close="statusChange = undefined">
+      <form class="portal-dialog-form" @submit.prevent="submitStatusChange">
+        <label class="field-label">操作原因<textarea v-model="statusChange.reason" class="real-select" required maxlength="256" rows="3" /></label>
+        <p v-if="statusError" class="error-inline" role="alert">{{ statusError }}</p>
+        <div class="portal-dialog-actions">
+          <button class="button button--secondary" type="button" :disabled="statusSaving" @click="statusChange = undefined">取消</button>
+          <button class="button" :class="statusChange.targetStatus === 'FROZEN' ? 'button--danger' : 'button--primary'" type="submit" :disabled="statusSaving || !statusChange.reason.trim()">
+            {{ statusSaving ? '正在保存…' : statusChange.targetStatus === 'FROZEN' ? '确认冻结' : '确认恢复' }}
+          </button>
+        </div>
+      </form>
+    </PortalDialog>
   </template>
 </template>
+
+<style scoped>
+.search-shortcut { color: var(--muted); border: 1px solid var(--line); padding-inline: 4px; font-size: 11px; }
+</style>
